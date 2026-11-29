@@ -14,6 +14,7 @@
  */
 import { supabase, isSupabaseConfigured } from './supabase.js'
 import { getCbStorage, getCbAuth, isCloudBaseBackend, isCloudBaseConfigured } from './cloudbase.js'
+import { newId } from './newId.js'
 
 export const GROUP_IMAGES_BUCKET = 'group-images'
 
@@ -38,6 +39,23 @@ export function groupImagePath(userId: string, groupId: string, filename: string
   return `${userId}/${groupId}/${filename}`
 }
 
+/** 原名可读部分的最大字符数（按码点计，防对象路径过长） */
+const MAX_BASE_CHARS = 40
+
+/**
+ * 给上传文件名加唯一后缀：`image.webp` → `image-<时间戳+随机>.webp`。
+ * 粘贴截图的 File.name 固定为 image.png（压缩后 image.webp），同一笔记多次粘贴
+ * 若直接拼路径会撞名（upload 是 upsert:false → 第二张失败）；从文件管理器复制的
+ * 同名图片同理。保留原名（去路径、截断）便于在存储后台辨认。
+ */
+export function uniqueImageFilename(filename: string): string {
+  const clean = (filename || '').split(/[\\/]/).pop() || ''
+  const m = clean.match(/^(.*?)(\.[A-Za-z0-9]+)?$/)
+  const base = Array.from((m?.[1] || '').trim()).slice(0, MAX_BASE_CHARS).join('') || 'image'
+  const ext = m?.[2] ? m[2].toLowerCase() : ''
+  return `${base}-${newId('')}${ext}`
+}
+
 function storageFrom(): any | null {
   if (isCloudBaseBackend()) return isCloudBaseConfigured ? getCbStorage(GROUP_IMAGES_BUCKET) : null
   return isSupabaseConfigured ? supabase.storage.from(GROUP_IMAGES_BUCKET) : null
@@ -51,7 +69,7 @@ export async function publicImageUrl(path: string): Promise<string> {
   return res?.data?.publicUrl || ''
 }
 
-/** 上传图片对象，返回 public URL；失败返回 null */
+/** 上传图片对象，返回 public URL；失败返回 null。文件名会自动加唯一后缀防撞名。 */
 export async function uploadGroupImage(
   userId: string,
   groupId: string,
@@ -60,7 +78,7 @@ export async function uploadGroupImage(
 ): Promise<string | null> {
   const st = storageFrom()
   if (!st) return null
-  const path = groupImagePath(userId, groupId, filename)
+  const path = groupImagePath(userId, groupId, uniqueImageFilename(filename))
   const { error } = await st.upload(path, blob, {
     contentType: blob.type || 'application/octet-stream',
     upsert: false,
