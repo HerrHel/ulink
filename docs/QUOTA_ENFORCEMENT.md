@@ -39,6 +39,11 @@
 > 本月 ≥80% 时出现）+ 设置「会员与权益」的「AI 试用 / 今日 AI 次数 / 额度刷新时区」行（恢复时刻经
 > `lib/quotaTime.ts` 换算为用户本地时间）；每次 AI 对话 / 整理后 `refreshAiAccessSoon` 以服务端为准刷新。
 
+> 2026-11-29：**智能预填不再悄悄消耗免费试用**。新建书签的自动预填只有 PRO 调 AI；免费 / 未登录 / 额度未知时请求体带
+> `noAi: true`，`ai-api` 经 `extractSkipsAi` 跳过 `checkAiAccess`（不查不扣，只读网页原标题 / 描述，aiGate 为 null）。
+> AI 提炼改为用户点弹窗里的「AI 补全 · 剩 N 次」才发生。同一网址本会话内 AI 结果缓存复用（`useBookmark` `_aiResultCache`，50 条），
+> 重复触发不再扣次；用了 AI 后 `refreshAiAccessSoon` 以服务端为准刷新各处剩余次数。
+
 ## 一、总览
 
 | 额度键 | 是否强制 | 强制点 | 备注 |

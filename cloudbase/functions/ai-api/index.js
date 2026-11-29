@@ -69,7 +69,7 @@ async function checkGlobalQuota(req, action) {
 }
 
 // AI 访问权判断与退还：见 ./ai-access.js（独立成模块以便单测）
-const { checkAiAccess, refundAiAccess } = require('./ai-access.js')
+const { checkAiAccess, refundAiAccess, extractSkipsAi } = require('./ai-access.js')
 
 // 派生产物（esbuild 从 functions/api/*.ts 生成，请勿手改）
 const candidates = require('./ai-candidates.js')
@@ -213,7 +213,10 @@ const server = http.createServer(async (req, res) => {
     const auth = await verifyCbToken(req.headers.authorization, { envId: ENV_ID }).catch(() => null)
     uid = auth && auth.ok ? auth.uid : null
     db = getDb()
-    access = await checkAiAccess(db, uid)
+    // 只读网页（noAi）不查也不扣 AI 次数；aiGate 为 null，前端不会误报「试用用完」
+    access = extractSkipsAi(action, bodyBuffer)
+      ? { allowed: false, consumed: null, reason: null }
+      : await checkAiAccess(db, uid)
 
     // candidates 是纯 AI 能力：无访问权直接拒绝（402 = 需付费 / 试用用完；401 = 需登录）
     if (action === 'candidates' && !access.allowed) {

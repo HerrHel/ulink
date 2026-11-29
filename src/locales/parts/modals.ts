@@ -42,6 +42,8 @@ export const modalsZh = {
       aiFetching: '提取中…',
       aiFetched: '已智能提取',
       aiFetchHint: '读取公网网页真实标题与描述，自动建议分类标签',
+      aiRefineBtn: 'AI 补全 · 剩 {n} 次',
+      aiRefineHint: '用 AI 提炼名称、备注和分类，每次消耗 1 次 AI 试用；同一网址重复点不再扣',
       aiFetchSuccess: '已成功提取网页信息',
       aiFetchFail: '未能获取网页信息，可直接手动填写',
       smartFillDisabledHint: '智能提取与信息补齐已在设置中关闭',

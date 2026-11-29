@@ -43,6 +43,8 @@ export interface FetchMetadataOptions {
   titleRule?: 'shorter'
   /** 「你告诉 AI 的」用户亲自写下的要求（优先级最高） */
   userRules?: string[]
+  /** 只读网页原标题 / 描述，不调大模型、不扣 AI 次数（免费用户的自动预填） */
+  noAi?: boolean
 }
 
 /**
@@ -167,8 +169,10 @@ export async function fetchUrlMetadataAsync(
         // 发送侧同样限量，避免把整库分类/标签塞进请求体（大库会顶成 413）
         availableAttributes: activeAttrs.slice(0, MAX_ATTR_NAMES).map(a => ({ id: a.id, name: a.name })),
         availableCategories: activeCats.slice(0, MAX_CATEGORY_NAMES).map(c => ({ id: c.id, name: c.name })),
-        ...(opts.styleSamples && opts.styleSamples.length > 0 ? { styleSamples: opts.styleSamples } : {}),
-        ...((opts.titleExamples?.length || opts.categoryHints?.length || opts.titleRule || opts.userRules?.length)
+        // 不调 AI 时不必发送用户写作风格与习惯
+        ...(opts.noAi ? { noAi: true } : {}),
+        ...(!opts.noAi && opts.styleSamples && opts.styleSamples.length > 0 ? { styleSamples: opts.styleSamples } : {}),
+        ...(!opts.noAi && (opts.titleExamples?.length || opts.categoryHints?.length || opts.titleRule || opts.userRules?.length)
           ? { habits: { titleExamples: opts.titleExamples ?? [], categoryHints: opts.categoryHints ?? [], titleRule: opts.titleRule, userRules: opts.userRules ?? [] } }
           : {}),
       }),

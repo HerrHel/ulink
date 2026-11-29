@@ -44,6 +44,8 @@ export const modalsEn = {
       aiFetching: 'Extracting…',
       aiFetched: 'Extracted',
       aiFetchHint: 'Fetch real page title, description, and suggested tags',
+      aiRefineBtn: 'AI refine · {n} left',
+      aiRefineHint: 'Use AI to refine the name, notes and category. Each use costs 1 AI trial credit; repeat clicks on the same URL are free',
       aiFetchSuccess: 'Page info extracted successfully',
       aiFetchFail: 'Failed to extract page info, you can enter manually',
       smartFillDisabledHint: 'AI extraction & auto-completion is disabled in Settings',

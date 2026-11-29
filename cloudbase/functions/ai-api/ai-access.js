@@ -51,4 +51,18 @@ async function refundAiAccess(db, uid, consumed) {
   }
 }
 
-module.exports = { checkAiAccess, refundAiAccess }
+/**
+ * extract 请求体带 noAi: true：只读网页原标题 / 描述（免费能力），不调大模型、不扣任何次数。
+ * 免费用户新建书签时的自动预填走这条路，AI 提炼要用户点「AI 补全」才发生（2026-11-29）。
+ */
+function extractSkipsAi(action, bodyBuffer) {
+  if (action !== 'extract' || !bodyBuffer || !bodyBuffer.length) return false
+  try {
+    const body = JSON.parse(bodyBuffer.toString('utf8'))
+    return !!(body && body.noAi === true)
+  } catch {
+    return false
+  }
+}
+
+module.exports = { checkAiAccess, refundAiAccess, extractSkipsAi }

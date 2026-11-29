@@ -18,13 +18,14 @@
               v-if="canAiFetch"
               type="button"
               class="btn-ai-fetch"
-              :class="{ loading: bmForm.isAiFetching, success: bmForm.aiFetchedSuccess }"
+              :class="{ loading: bmForm.isAiFetching, success: aiFetchDone }"
               :disabled="bmForm.isAiFetching"
               @click="onTriggerAiFetch"
-              :title="t('modal.bookmark.aiFetchHint')"
+              :title="aiTrialLeft !== null ? t('modal.bookmark.aiRefineHint') : t('modal.bookmark.aiFetchHint')"
+              data-testid="lv-bm-ai-fetch"
             >
-              <span class="ai-sparkle-icon" v-html="bmForm.aiFetchedSuccess ? I.check : I.sparkle"></span>
-              <span>{{ bmForm.isAiFetching ? t('modal.bookmark.aiFetching') : (bmForm.aiFetchedSuccess ? t('modal.bookmark.aiFetched') : t('modal.bookmark.aiFetchBtn')) }}</span>
+              <span class="ai-sparkle-icon" v-html="aiFetchDone ? I.check : I.sparkle"></span>
+              <span>{{ aiFetchLabel }}</span>
             </button>
           </div>
           <input
@@ -258,6 +259,7 @@ import { bmForm, closeBmModal, saveBm, isBmSaving, previewIconUrl, clearIcon, au
 import { I } from '../../config/icons.js'
 import { ATTR_IS_GROUP } from '../../config/constants.js'
 import { useE2E } from '../../composables/domain/useE2E.js'
+import { useEntitlement } from '../../composables/domain/useEntitlement.js'
 import E2ELockOverlay from '../ui/E2ELockOverlay.vue'
 import ChildBookmarkEditModal from './ChildBookmarkEditModal.vue'
 import { e2eFieldsOpen as e2eFieldsOpenLogic, e2eHintAccount as e2eHintAccountLogic, e2eHintPassword as e2eHintPasswordLogic } from './e2eHintText.js'
@@ -560,6 +562,19 @@ const canAiFetch = computed(() => {
   return u.length >= 4 && (u.startsWith('http://') || u.startsWith('https://') || u.includes('.'))
 })
 function onTriggerAiFetch() { triggerAiFetch(undefined, true) }
+// 免费试用：自动预填只读网页，AI 提炼要点按钮；按钮上写明剩余试用次数（PRO / 未登录不显示次数）
+const ent = useEntitlement()
+const aiTrialLeft = computed<number | null>(() => {
+  const v = ent.aiQuotaView.value
+  return v.kind === 'trial' || v.kind === 'low' || v.kind === 'exhausted' ? v.remaining : null
+})
+const aiFetchDone = computed(() => bmForm.aiRefined || (aiTrialLeft.value === null && bmForm.aiFetchedSuccess))
+const aiFetchLabel = computed(() => {
+  if (bmForm.isAiFetching) return t('modal.bookmark.aiFetching')
+  if (aiFetchDone.value) return t('modal.bookmark.aiFetched')
+  if (aiTrialLeft.value !== null) return t('modal.bookmark.aiRefineBtn', { n: aiTrialLeft.value })
+  return t('modal.bookmark.aiFetchBtn')
+})
 function useFaviconAsIcon() {
   bmForm.icon = bmForm.logoPreviewUrl
   bmForm.iconPreviewVisible = true
