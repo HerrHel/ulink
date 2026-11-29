@@ -27,8 +27,8 @@
  * ⚠️ 号为空即不渲染。绝不展示占位符——错误的备案号比不展示更容易被认定未履行义务。
  * ──────────────────────────────────────────────────────────── */
 var ICP_NUMBER = '鄂ICP备2026061718号-1'  // 工信部 ICP 备案号
-var MPS_NUMBER = ''  // 例：'鄂公网安备42011302000000号'
-var MPS_CODE = ''    // 公安平台下发的网站标识码（用于定位查询链接）
+var MPS_NUMBER = '鄂公网安备42011302001208号'  // 公安联网备案号
+var MPS_CODE = ''    // 公安平台下发的网站标识码；留空则自动取备案号中的数字
 
 ;(function renderBeian(){
   try {
@@ -43,9 +43,11 @@ var MPS_CODE = ''    // 公安平台下发的网站标识码（用于定位查�
         '<a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">' + ICP_NUMBER + '</a>'
       )
     }
-    if (MPS_NUMBER) {
-      var href = MPS_CODE
-        ? 'https://beian.mps.gov.cn/#/query/webSearch?code=' + encodeURIComponent(MPS_CODE)
+    // 公安备案号同样已在 about.html 静态写死，这里只兜底补回，已有则跳过（避免重复展示）。
+    if (MPS_NUMBER && host.textContent.indexOf(MPS_NUMBER) === -1) {
+      var code = MPS_CODE || MPS_NUMBER.replace(/\D/g, '')
+      var href = code
+        ? 'https://beian.mps.gov.cn/#/query/webSearch?code=' + encodeURIComponent(code)
         : 'https://beian.mps.gov.cn/'
       parts.push(
         '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' +

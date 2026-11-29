@@ -18,7 +18,7 @@ import {
   parseLegalDoc,
   renderLegalIndexHtml,
 } from '../../lib/legal/renderLegalDoc'
-import { ICP_NUMBER, MIIT_URL } from '../../config/site'
+import { ICP_NUMBER, MIIT_URL, MPS_NUMBER, MPS_CODE, mpsQueryUrl } from '../../config/site'
 
 describe('模块 7 审计：法律文档公开性判定与泄露防护', () => {
   it('isPublicLegalDoc 仅放行正式对外法律协议，严格排除内部待办与修订记录', () => {
@@ -111,6 +111,34 @@ describe('模块 7 审计：国家合规备案与工信部跳转一致性', () =
     }
     // 首页正文是 SPA：静态 DOM 里留一条指向宣传页的链接，供爬虫发现 /about
     expect(readFileSync(resolve(process.cwd(), 'app.html'), 'utf8')).toContain('<a href="/about"')
+  })
+
+  // 2026-11-29 公安联网备案通过：备案号必须与 ICP 号同时出现在首页底部，并链接公安备案平台。
+  // 《计算机信息网络国际联网安全保护管理办法》第 12 条 + 平台要求「显著位置标明并链接」。
+  it('公安联网备案号在 site.ts / landing.js / about.html / app.html 一致，且链接到备案平台查询页', () => {
+    expect(MPS_NUMBER).toMatch(/^[\u4e00-\u9fa5]公网安备\d{14}号$/)
+    // 未单独下发「网站标识码」时自动取备案号数字，保证查询链接可定位到本站记录
+    expect(mpsQueryUrl()).toBe(
+      `https://beian.mps.gov.cn/#/query/webSearch?code=${MPS_CODE || MPS_NUMBER.replace(/\D/g, '')}`,
+    )
+    expect(mpsQueryUrl()).toContain('code=42011302001208')
+
+    const landingJs = readFileSync(resolve(process.cwd(), 'public/landing.js'), 'utf8')
+    expect(landingJs).toContain(`MPS_NUMBER = '${MPS_NUMBER}'`)
+    expect(landingJs).toContain('beian.mps.gov.cn')
+
+    for (const f of ['about.html', 'app.html']) {
+      const html = readFileSync(resolve(process.cwd(), f), 'utf8')
+      expect(html, f).toContain(MPS_NUMBER)
+      expect(html, f).toContain('https://beian.mps.gov.cn/#/query/webSearch?code=42011302001208')
+    }
+
+    // 构建期还有一份内联副本（vite.config.ts 的 legalDocsPlugin，rolldown 不能 import 项目源文件）。
+    // 只改 src 会让「线上生成的 /legal/*.html」漏掉备案号——2026-11-29 就这么漏过一次，故在此钉死。
+    const viteConfig = readFileSync(resolve(process.cwd(), 'vite.config.ts'), 'utf8')
+    expect(viteConfig).toContain(`const MPS_NUMBER = '${MPS_NUMBER}'`)
+    expect(viteConfig).toContain('beian.mps.gov.cn')
+    expect(viteConfig).toContain(`const ICP_NUMBER = '${ICP_NUMBER}'`)
   })
 })
 

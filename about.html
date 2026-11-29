@@ -647,9 +647,10 @@ html[lang="en-US"] .display{line-height:1.12}
       <button id="lang-toggle-foot" class="lang-foot" type="button" data-i18n="lang.labelFoot">English</button>
     </nav>
     <!-- 备案号必须**静态**出现在 HTML 里：核查工具/爬虫不一定执行 JS，靠脚本注入会被判「未在首页底部标明备案号」。
-         ICP 号写死在此；公安联网备案号由 landing.js 在号下发后补入（同样落进静态可读的 DOM）。 -->
+         ICP 号与公安联网备案号均写死在此；landing.js 只做兜底（已存在则跳过，避免重复）。 -->
     <div class="foot-beian mono" id="foot-beian">
       <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">鄂ICP备2026061718号-1</a>
+      <a href="https://beian.mps.gov.cn/#/query/webSearch?code=42011302001208" target="_blank" rel="noopener noreferrer">鄂公网安备42011302001208号</a>
     </div>
   </div>
 </footer>

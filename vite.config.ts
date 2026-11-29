@@ -414,6 +414,11 @@ const OPERATOR = '武汉市武汉开发区（汉南区）赫尔网络工作室'
 const CONTACT_EMAIL = 'herr@ulink.ren'
 const ICP_NUMBER = '鄂ICP备2026061718号-1'
 const MIIT_URL = 'https://beian.miit.gov.cn/'
+/** 公安联网备案号（2026-11-29 通过）；与 src/config/site.ts 保持一致 */
+const MPS_NUMBER = '鄂公网安备42011302001208号'
+const MPS_CODE = ''
+const mpsQueryUrl = (code: string = MPS_CODE || MPS_NUMBER.replace(/\D/g, '')): string =>
+  code ? `https://beian.mps.gov.cn/#/query/webSearch?code=${encodeURIComponent(code)}` : 'https://beian.mps.gov.cn/'
 
 interface LegalDocInfo {
   slug: string
@@ -815,6 +820,9 @@ function switchHtml(activeSlug: string): string {
 
 function footHtml(): string {
   const icpLink = ICP_NUMBER ? ` · <a href="${MIIT_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(ICP_NUMBER)}</a>` : ''
+  const mpsLink = MPS_NUMBER
+    ? ` · <a href="${mpsQueryUrl()}" target="_blank" rel="noopener noreferrer">${escapeHtml(MPS_NUMBER)}</a>`
+    : ''
   return `<footer class="foot">
   <div class="foot-in">
     <ul class="foot-links">
@@ -825,7 +833,7 @@ function footHtml(): string {
       <li><a href="/">返回首页</a></li>
     </ul>
     <div class="foot-meta">
-      运营主体：${OPERATOR}（个体工商户）· 统一社会信用代码 92420113MAKNSDP56R${icpLink} · 联系邮箱
+      运营主体：${OPERATOR}（个体工商户）· 统一社会信用代码 92420113MAKNSDP56R${icpLink}${mpsLink} · 联系邮箱
       <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>
     </div>
   </div>
