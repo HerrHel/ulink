@@ -38,6 +38,11 @@ const {
 
 // 身份分层 + 分池全局桶（真源 cloudbase/_shared/tier-gate.ts，派生件勿手改）
 const { resolveIdentity, consumeBuckets, globalKey, rpcConsume } = require('./tier-gate.js')
+// 匿名 PoW 通行证（真源 cloudbase/_shared/abuse-guard.ts，派生件勿手改；签发在 account 云函数）
+const { PASS_HEADER, readPassSecrets, readAnonPassMode, admitAnonPass } = require('./abuse-guard.js')
+/** 匿名通行证开关：off / optional（默认，前端发版期兼容旧缓存）/ required（伪造 IP 头不再有用） */
+const ANON_PASS_MODE = readAnonPassMode(process.env.CHECK_LINK_ANON_PASS)
+const PASS_SECRETS = readPassSecrets(process.env)
 
 // 可选鉴权：仅用于「带 token 的登录用户」执行 linkcheck.daily，匿名调用不要求 token
 let verifyCbToken = null
@@ -129,7 +134,7 @@ function shanghaiDateKey() {
  * 返回 { ok:true } 放行；否则带 status：429 额度耗尽 / 401 令牌无效 / 503 配额服务不可用。
  * fail-closed：带无效 token 或任何异常都不再 return {ok:true} 静默跳过日配额（对齐 extract-video）。
  */
-async function checkDailyQuota(req, db, mode, identity) {
+async function checkDailyQuota(req, db, mode, identity, anonPass) {
   // cb-auth 缺失时无法验签，保持原放行（部署问题另行告警）
   if (!verifyCbToken) return { ok: true }
   try {
@@ -192,7 +197,10 @@ async function checkDailyQuota(req, db, mode, identity) {
       return { ok: true }
     }
 
-    // 确属匿名（无令牌）：走独立匿名配额键，而非直接放行
+    // 匿名 + 有效通行证：通行证额度 q 就是匿名额度（已在准入时扣过），不再按伪 IP 计日额度
+    if (anonPass) return { ok: true, scope: 'anonymous-pass' }
+
+    // 确属匿名（无令牌、未用通行证）：走独立匿名配额键，而非直接放行
     const ipHash = sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)
     const anon = await db.rpc('consume_rate_limit', {
       p_key: 'link-check:anon:' + ipHash + ':' + shanghaiDateKey(),
@@ -423,19 +431,46 @@ const server = http.createServer(async (req, res) => {
       return
     }
     const tier = identity.kind === 'authed' ? 'authed' : 'anon'
-    // 匿名个人桶仍是 IP 哈希（弱信号，可伪造）——匿名池全局上限才是硬闸；P1 改为 PoW 通行证
-    const personalKey = identity.kind === 'authed'
-      ? `check-link:uid:${identity.uid}`
-      : `check-link:ip:${sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)}`
     const gate = await consumeBuckets(consume, [
       { key: globalKey('check-link', tier), limit: tier === 'authed' ? RATE_LIMIT_GLOBAL_PER_MIN : RATE_LIMIT_ANON_GLOBAL_PER_MIN },
-      { key: personalKey, limit: RATE_LIMIT_PER_MIN },
+      ...(identity.kind === 'authed'
+        ? [{ key: `check-link:uid:${identity.uid}`, limit: RATE_LIMIT_PER_MIN }]
+        : []),
     ])
     if (!gate.ok) {
       if (gate.status === 503) console.error('[check-link] rate limit rpc failed (fail-closed)')
       sendJson(res, gate.status, { error: gate.status === 429 ? 'Rate limit exceeded' : 'Service temporarily unavailable' },
         gate.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
       return
+    }
+
+    // 匿名个人额度：有通行证按通行证 sid 计（伪造请求头拿不到新额度）；
+    // 未用通行证（optional 模式兼容旧前端）才退回弱 IP 哈希桶
+    let anonPass = null
+    if (identity.kind !== 'authed') {
+      const ap = await admitAnonPass(req.headers[PASS_HEADER], {
+        scope: 'check-link',
+        mode: ANON_PASS_MODE,
+        secrets: PASS_SECRETS,
+        consume,
+      })
+      if (ap.kind === 'reject') {
+        if (ap.status === 503) console.error('[check-link] anon pass unavailable (fail-closed):', ap.error)
+        sendJson(res, ap.status, { error: ap.error }, cors)
+        return
+      }
+      if (ap.kind === 'pass') {
+        anonPass = ap.claims
+      } else {
+        const ipGate = await consumeBuckets(consume, [
+          { key: `check-link:ip:${sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)}`, limit: RATE_LIMIT_PER_MIN },
+        ])
+        if (!ipGate.ok) {
+          sendJson(res, ipGate.status, { error: ipGate.status === 429 ? 'Rate limit exceeded' : 'Service temporarily unavailable' },
+            ipGate.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
+          return
+        }
+      }
     }
 
     let body
@@ -449,7 +484,7 @@ const server = http.createServer(async (req, res) => {
     const { url, bookmark_id, mode } = body
 
     // ── 登录用户每日手动检查额度 / 匿名独立额度（fail-closed；自动巡检不消耗）──
-    const dailyQuota = await checkDailyQuota(req, db, mode, identity)
+    const dailyQuota = await checkDailyQuota(req, db, mode, identity, anonPass)
     if (!dailyQuota.ok) {
       const status = dailyQuota.status || 429
       const error = status === 401 ? 'unauthorized' : status === 503 ? 'quota_unavailable' : status === 403 ? 'auto_not_in_plan' : 'linkcheck_daily_exceeded'

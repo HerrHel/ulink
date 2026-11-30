@@ -227,7 +227,8 @@ export function buildCorsHeaders(origin: string | null, allowed: string[]): Reco
   const headers: Record<string, string> = { 'Vary': 'Origin' }
   if (isOriginAllowed(origin, allowed)) {
     headers['Access-Control-Allow-Origin'] = origin!
-    headers['Access-Control-Allow-Headers'] = 'authorization, x-client-info, apikey, content-type'
+    // x-ulink-pass：匿名 PoW 通行证（cloudbase/_shared/abuse-guard.ts），浏览器跨域带它需预检放行
+    headers['Access-Control-Allow-Headers'] = 'authorization, x-client-info, apikey, content-type, x-ulink-pass'
   }
   return headers
 }

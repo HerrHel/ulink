@@ -167,3 +167,61 @@ describe('pickDifficulty', () => {
     expect(isPassScope(42)).toBe(false)
   })
 })
+
+describe('admitAnonPass（函数侧匿名准入）', () => {
+  const base = { scope: 'check-link' }
+  it('readAnonPassMode：默认 optional，只认 off / required', async () => {
+    const { readAnonPassMode } = await import('../../../cloudbase/_shared/abuse-guard')
+    expect(readAnonPassMode(undefined)).toBe('optional')
+    expect(readAnonPassMode(' REQUIRED ')).toBe('required')
+    expect(readAnonPassMode('off')).toBe('off')
+    expect(readAnonPassMode('yes')).toBe('optional')
+  })
+
+  it('off：忽略通行证，走旧路径', async () => {
+    const { admitAnonPass } = await import('../../../cloudbase/_shared/abuse-guard')
+    const { fn } = memoryConsume()
+    expect(await admitAnonPass('anything', { ...base, mode: 'off', secrets, consume: fn })).toEqual({ kind: 'legacy' })
+  })
+
+  it('optional：没带 → legacy；required：没带 → 428 pass_required', async () => {
+    const { admitAnonPass } = await import('../../../cloudbase/_shared/abuse-guard')
+    const { fn } = memoryConsume()
+    expect(await admitAnonPass(undefined, { ...base, mode: 'optional', secrets, consume: fn })).toEqual({ kind: 'legacy' })
+    expect(await admitAnonPass('', { ...base, mode: 'required', secrets, consume: fn }))
+      .toEqual({ kind: 'reject', status: 428, error: 'pass_required' })
+  })
+
+  it('未配置密钥：optional 降级旧路径，required 503', async () => {
+    const { admitAnonPass } = await import('../../../cloudbase/_shared/abuse-guard')
+    const { fn } = memoryConsume()
+    expect(await admitAnonPass('x', { ...base, mode: 'optional', secrets: null, consume: fn })).toEqual({ kind: 'legacy' })
+    expect(await admitAnonPass('x', { ...base, mode: 'required', secrets: null, consume: fn }))
+      .toEqual({ kind: 'reject', status: 503, error: 'pass_unavailable' })
+  })
+
+  it('带了无效通行证：即使 optional 也 428 pass_invalid（不静默降级）', async () => {
+    const { admitAnonPass } = await import('../../../cloudbase/_shared/abuse-guard')
+    const { fn } = memoryConsume()
+    expect(await admitAnonPass('v1.bad.sig', { ...base, mode: 'optional', secrets, consume: fn }))
+      .toEqual({ kind: 'reject', status: 428, error: 'pass_invalid' })
+    const other = mintPass(secrets, 'extract-video').pass
+    expect(await admitAnonPass(other, { ...base, mode: 'optional', secrets, consume: fn }))
+      .toEqual({ kind: 'reject', status: 428, error: 'pass_invalid' })
+  })
+
+  it('有效通行证：扣满 q 次后 429 pass_exhausted；计数异常 503', async () => {
+    const { admitAnonPass } = await import('../../../cloudbase/_shared/abuse-guard')
+    const { fn } = memoryConsume()
+    const { pass, claims } = mintPass(secrets, 'check-link')
+    for (let i = 0; i < claims.q; i++) {
+      const r = await admitAnonPass(pass, { ...base, mode: 'required', secrets, consume: fn })
+      expect(r.kind).toBe('pass')
+    }
+    expect(await admitAnonPass(pass, { ...base, mode: 'required', secrets, consume: fn }))
+      .toEqual({ kind: 'reject', status: 429, error: 'pass_exhausted' })
+    const boom: ConsumeFn = async () => { throw new Error('rpc') }
+    expect(await admitAnonPass(mintPass(secrets, 'check-link').pass, { ...base, mode: 'required', secrets, consume: boom }))
+      .toEqual({ kind: 'reject', status: 503, error: 'quota_unavailable' })
+  })
+})
