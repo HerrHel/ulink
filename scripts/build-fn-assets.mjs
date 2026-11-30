@@ -142,6 +142,15 @@ const JOBS = [
     from: 'cloudbase/_shared/abuse-guard.ts',
     to: 'cloudbase/functions/check-link/abuse-guard.js',
   },
+  // extract-video：同样接入分池全局桶与匿名通行证
+  {
+    from: 'cloudbase/_shared/abuse-guard.ts',
+    to: 'cloudbase/functions/extract-video/abuse-guard.js',
+  },
+  {
+    from: 'cloudbase/_shared/tier-gate.ts',
+    to: 'cloudbase/functions/extract-video/tier-gate.js',
+  },
   {
     from: 'cloudbase/_shared/tier-gate.ts',
     to: 'cloudbase/functions/account/tier-gate.js',

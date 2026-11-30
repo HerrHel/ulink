@@ -10,6 +10,7 @@
  *    统一消毒截断（防页面内容全量泄露进提示词），失败返回 null 不阻塞链接提取。
  */
 
+import { withAbusePass } from '../abuseGate.js'
 import { edgeFnUrl } from '../cloudbase.js'
 import { getApiToken } from '../authDriver.js'
 import { toast } from '../toast.js'
@@ -141,15 +142,29 @@ export async function fetchVideoExtractServer(
 
     const endpoint = edgeFnUrl('extract-video')
     if (!endpoint) return null
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...authHeaders,
-      },
-      body: JSON.stringify({ url: targetUrl }),
-      signal: options.signal,
-    })
+    const send = (extra: Record<string, string>) =>
+      fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          ...extra,
+          'Content-Type': 'application/json',
+          ...authHeaders,
+        },
+        body: JSON.stringify({ url: targetUrl }),
+        signal: options.signal,
+      })
+    // 未登录：带匿名 PoW 通行证，服务端要求（428）或本张用完时自动解题换新重试一次（lib/abuseGate.ts）。
+    // 登录用户按 uid 计额，不走通行证。
+    const res = token
+      ? await send({})
+      : (
+        await withAbusePass('extract-video', async (extra) => {
+          const r = await send(extra)
+          // 只为判断「是否要求通行证」窥一眼 body；用 clone，原响应体留给下面照常读取
+          const data = r.ok ? null : await r.clone().json().catch(() => null)
+          return { res: r, error: r.ok ? null : { message: `http_${r.status}`, code: String(r.status) }, data }
+        })
+      ).res
 
     // 429 分两种（云函数契约）：
     // 1) 今日额度用完：body 带 quota 字段 → 置 quotaExceeded，且调用方不得再降级抓取（等于绕过配额）；

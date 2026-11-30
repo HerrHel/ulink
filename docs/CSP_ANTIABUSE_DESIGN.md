@@ -1,6 +1,6 @@
 # CSP connect-src 收窄 × 「无可信 IP」防刷体系 统一设计（SEC-05 / D9）
 
-> **状态**：设计稿（2026-11-30）。**P0 代码已完成、未部署**（见 §7.1，PR #105）；**P1 代码已完成、未部署**（见 §7.2）；**P2 进行中**：check-link 已接入（§7.3），其余函数未接；P3–P5 未开始。实施按 §7 分阶段推进，每阶段可独立回滚。
+> **状态**：设计稿（2026-11-30）。**P0 代码已完成、未部署**（见 §7.1，PR #105）；**P1 代码已完成、未部署**（见 §7.2）；**P2 进行中**：check-link、extract-video 已接入（§7.3），其余函数未接；P3–P5 未开始。实施按 §7 分阶段推进，每阶段可独立回滚。
 > **取代**：`vite.config.ts` SEC-05 注释里「死链改走 Edge 后收窄 connect-src」的 L1 待办；
 > `docs/VIDEO_GO_LIVE_CHECKLIST.md` D9-1「其它函数 XFF 加固」；`docs/AI_BACKEND_SPLIT.md` 中海外探针「浏览器直连」的形态。
 > **相关**：`docs/QUOTA_ENFORCEMENT.md`（额度口径）、`docs/VIDEO_DEEP_EXTRACT.md` §8（XFF 实测）、`probe-pages/README.md`（海外探针安全边界）。
@@ -208,7 +208,8 @@ sig = HMAC-SHA256(PROBE_SHARED_SECRET, `${ts}\n${url}`)
 
 ### 4.1 原则
 
-1. **IP 不是身份**。CloudBase 网关不回填可信客户端 IP（2026-10-30 实测），`x-real-ip` / `X-Forwarded-For` 全部可伪造。IP 只产出 `weakIpHash` 写日志、辅助人工研判，**不得作为任何桶的唯一键**。
+1. **IP 不是身份**。CloudBase 网关不回填可信客户端 IP（2026-10-30 实测），`x-real-ip` / `X-Forwarded-For` 全部可伪造。IP **不得作为任何桶的唯一键**。
+   但它对「不伪造请求头的正常用户」仍是有效的产品限额（如匿名每天 1 次视频解析）。所以匿名请求是**通行证与 IP 层叠加**，不是二选一（2026-11-30 实施中修正）：正常用户照常被 IP 日额度限住；伪造 IP 的人绕得过 IP 层，绕不过每张通行证的算力成本。若改成「有通行证就跳过 IP 层」，前端又会在通行证用完时自动续领，正常匿名用户的额度就会悄悄变成无限。
 2. **身份必须有获取成本**。能拿到新额度的只有三种身份，各自有成本：登录 uid（邮箱验证码注册）、匿名通行证（PoW 算力）、无（只能用匿名共享池）。
 3. **全局桶按身份分池**。匿名池、登录池、PRO 池互不挤占；匿名刷量的爆炸半径 = 匿名池。
 4. **fail-closed 不变**。任何 RPC 错误 → 503，不放行（沿用 `consume_rate_limit` 只认显式 `true` 的约定）。
@@ -453,25 +454,28 @@ P0 的三项互不依赖、风险最低，建议立即排期；P1→P5 严格顺
 
 **部署**：给 `account` 配环境变量 `ABUSE_PASS_SECRET`（随机 ≥32 字符，只放云函数环境变量），然后 `node scripts/deploy-cloudbase-fn.mjs account`；send-feedback 的 pow.js 内容未变，可随下次部署。P2 接入函数时，该函数也要配**同一个** `ABUSE_PASS_SECRET`，且 CORS 的 `Access-Control-Allow-Headers` 要加 `X-Ulink-Pass`（check-link 的 `buildCorsHeaders` 与 http-kit 默认头都还没有）。
 
-### 7.3 P2 实施记录：check-link 接入匿名通行证（2026-11-30，代码完成、未部署）
+### 7.3 P2 实施记录：check-link、extract-video 接入匿名通行证（2026-11-30，代码完成、未部署）
 
 - `abuse-guard.ts` 新增 `readAnonPassMode` / `admitAnonPass`：函数侧匿名准入的纯函数，开关三档——
-  `off`（忽略通行证）/ `optional`（**默认**：带了按通行证计额，没带沿用旧的按 IP 额度）/ `required`（没带一律 428）。
+  `off`（忽略通行证）/ `optional`（**默认**：带了就验并扣通行证额度，没带也放行）/ `required`（没带一律 428）。
   带了无效通行证即使在 optional 下也回 428 `pass_invalid`，不静默降级。
-- check-link：匿名请求先过匿名池全局桶，再 `admitAnonPass`。有效通行证 → 按 `pass:check-link:<sid>` 计额（q=20/30min），
-  **跳过按伪 IP 的分钟桶与匿名日额度**；未用通行证（optional）→ 仍走 IP 哈希分钟桶 + 匿名日额度。
-  新环境变量 `CHECK_LINK_ANON_PASS`（默认 optional），并需配与 account **同一个** `ABUSE_PASS_SECRET`。
+- **叠加而非替代**（见 §4.1 第 1 条）：匿名请求依次过「匿名池全局桶 → 通行证（按 sid 计 q）→ 弱 IP 哈希分钟桶 → 原有匿名日额度」。
+  通行证只额外加算力成本，原有的 IP 分钟桶与匿名日额度一个不少。
+- **check-link**：新环境变量 `CHECK_LINK_ANON_PASS`（默认 optional）。
+- **extract-video**：同时补上 P-2——全局分钟桶挪到验签之后并分池（`EXTRACT_VIDEO_RATE_LIMIT_GLOBAL_PER_MIN` 现为登录池；新增 `EXTRACT_VIDEO_ANON_GLOBAL_PER_MIN`=300、`EXTRACT_VIDEO_UNVERIFIED_PER_MIN`=120），登录用户分钟桶改按 uid；
+  通行证只对同步解析计额（深度解析必须登录，不白扣）；新环境变量 `EXTRACT_VIDEO_ANON_PASS`（默认 optional）；匿名全局日额度 `EXTRACT_VIDEO_ANON_GLOBAL_DAILY` 保留。
+- 两个函数都要配与 account **同一个** `ABUSE_PASS_SECRET`。
 - 共享 CORS（`ssrf-guard.ts` 的 `buildCorsHeaders`）允许头加 `x-ulink-pass`，派生到 check-link / extract-video / jina-proxy。
-- 前端：`useDeadLinkChecker` 的 `callEdgeFunction` 未登录时走 `withAbusePass('check-link', …)`，登录用户不变。
-- 测试：`admitAnonPass` 三档与各拒绝分支；死链检测端到端（428 → 领证解题 → 带头重试成功）。
+- 前端：死链检测（`useDeadLinkChecker.callEdgeFunction`）与视频解析（`videoExtract.fetchVideoExtractServer`）未登录时走 `withAbusePass`，登录用户不变。
+- 测试：`admitAnonPass` 三档与各拒绝分支；死链检测、视频解析各一条端到端（428 → 领证解题 → 带头重试成功；登录用户不带通行证）。
 
 **上线顺序（必须按此执行）**：
-1. 部署 account（配 `ABUSE_PASS_SECRET`）与 check-link（同一密钥，`CHECK_LINK_ANON_PASS` 不配 = optional）；
+1. 部署 account（配 `ABUSE_PASS_SECRET`）、check-link、extract-video（同一密钥，`*_ANON_PASS` 不配 = optional）；
 2. 前端随 CI 发版，等旧缓存过期（PWA 自动更新，观察 1~2 天）；
 3. 复测：未登录检测正常；伪造 `X-Forwarded-For` 不再能拿到新额度（optional 下无通行证仍可，属预期）；
-4. 把 `CHECK_LINK_ANON_PASS` 切到 `required`。回滚 = 切回 optional，无需重新部署。
+4. 把 `CHECK_LINK_ANON_PASS`、`EXTRACT_VIDEO_ANON_PASS` 切到 `required`。回滚 = 切回 optional，无需重新部署。
 
-P2 余下：extract-video → share-ssr 验密 → ai-api/mimo-chat（按 D-3）→ 其余函数，以及全局日预算（届时加 `consume_rate_limit_n` 迁移）。
+P2 余下：share-ssr 验密 → ai-api/mimo-chat（按 D-3）→ 其余函数，以及全局日预算（届时加 `consume_rate_limit_n` 迁移）。
 
 ## 8. 待决策项
 

@@ -134,7 +134,7 @@ function shanghaiDateKey() {
  * 返回 { ok:true } 放行；否则带 status：429 额度耗尽 / 401 令牌无效 / 503 配额服务不可用。
  * fail-closed：带无效 token 或任何异常都不再 return {ok:true} 静默跳过日配额（对齐 extract-video）。
  */
-async function checkDailyQuota(req, db, mode, identity, anonPass) {
+async function checkDailyQuota(req, db, mode, identity) {
   // cb-auth 缺失时无法验签，保持原放行（部署问题另行告警）
   if (!verifyCbToken) return { ok: true }
   try {
@@ -197,10 +197,9 @@ async function checkDailyQuota(req, db, mode, identity, anonPass) {
       return { ok: true }
     }
 
-    // 匿名 + 有效通行证：通行证额度 q 就是匿名额度（已在准入时扣过），不再按伪 IP 计日额度
-    if (anonPass) return { ok: true, scope: 'anonymous-pass' }
-
-    // 确属匿名（无令牌、未用通行证）：走独立匿名配额键，而非直接放行
+    // 确属匿名（无令牌）：走独立匿名配额键，而非直接放行。
+    // 有通行证时这里照样计——IP 日额度是给「不伪造请求头的正常用户」的产品限额，
+    // 通行证只额外叠加算力成本，不取代它（否则通行证自动续领会让匿名额度变成无限）。
     const ipHash = sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)
     const anon = await db.rpc('consume_rate_limit', {
       p_key: 'link-check:anon:' + ipHash + ':' + shanghaiDateKey(),
@@ -444,9 +443,8 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 匿名个人额度：有通行证按通行证 sid 计（伪造请求头拿不到新额度）；
-    // 未用通行证（optional 模式兼容旧前端）才退回弱 IP 哈希桶
-    let anonPass = null
+    // 匿名：先过通行证（伪造请求头的人每 q 次要解一道题），再过弱 IP 哈希分钟桶与日额度。
+    // 两层叠加而非二选一：正常用户不伪造 IP，IP 层照常限住他们；伪造者绕得过 IP 层，绕不过算力。
     if (identity.kind !== 'authed') {
       const ap = await admitAnonPass(req.headers[PASS_HEADER], {
         scope: 'check-link',
@@ -459,17 +457,13 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, ap.status, { error: ap.error }, cors)
         return
       }
-      if (ap.kind === 'pass') {
-        anonPass = ap.claims
-      } else {
-        const ipGate = await consumeBuckets(consume, [
-          { key: `check-link:ip:${sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)}`, limit: RATE_LIMIT_PER_MIN },
-        ])
-        if (!ipGate.ok) {
-          sendJson(res, ipGate.status, { error: ipGate.status === 429 ? 'Rate limit exceeded' : 'Service temporarily unavailable' },
-            ipGate.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
-          return
-        }
+      const ipGate = await consumeBuckets(consume, [
+        { key: `check-link:ip:${sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)}`, limit: RATE_LIMIT_PER_MIN },
+      ])
+      if (!ipGate.ok) {
+        sendJson(res, ipGate.status, { error: ipGate.status === 429 ? 'Rate limit exceeded' : 'Service temporarily unavailable' },
+          ipGate.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
+        return
       }
     }
 
@@ -484,7 +478,7 @@ const server = http.createServer(async (req, res) => {
     const { url, bookmark_id, mode } = body
 
     // ── 登录用户每日手动检查额度 / 匿名独立额度（fail-closed；自动巡检不消耗）──
-    const dailyQuota = await checkDailyQuota(req, db, mode, identity, anonPass)
+    const dailyQuota = await checkDailyQuota(req, db, mode, identity)
     if (!dailyQuota.ok) {
       const status = dailyQuota.status || 429
       const error = status === 401 ? 'unauthorized' : status === 503 ? 'quota_unavailable' : status === 403 ? 'auto_not_in_plan' : 'linkcheck_daily_exceeded'
