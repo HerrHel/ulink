@@ -163,8 +163,10 @@ describe('Audit Fixes Batch 12', () => {
         'online',
         '192.168.1.1:8080',
       )
-      expect(result.verdict).toBe('alive')
-      expect(result.reason).toBe('ssrf')
+      // 2026-11-30 P-1：内网地址不参与检测（不论本机是否可达），不落标
+      expect(result.verdict).toBe('inconclusive')
+      expect(result.reason).toBe('intranet')
+      expect(result.persist).toBe(false)
     })
   })
 

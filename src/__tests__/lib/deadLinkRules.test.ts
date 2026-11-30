@@ -138,6 +138,20 @@ describe('判定规则表：优先级与可达性', () => {
     })
   })
 
+  describe('内网地址（P-1）', () => {
+    it('本机可达或不可达都命中 intranet → inconclusive，不落标', () => {
+      for (const reachable of [true, false]) {
+        const r = hit([edge(null), { reachable }, 'online', 'http://192.168.1.1/', IN], 'intranet')
+        expect(r.verdict).toBe('inconclusive')
+        expect(r.reason).toBe('intranet')
+        expect(r.persist).toBe(false)
+      }
+    })
+    it('Edge 判死也不落死链标（服务端探内网本就会被 SSRF 拒）', () => {
+      hit([edge('ok', 404), { reachable: false }, 'online', 'http://nas.local/', IN], 'intranet')
+    })
+  })
+
   describe('离线判定优先级最高', () => {
     it('离线 + Edge 拿到 200 → 仍不落标', () => {
       const r = hit([edge('ok', 200), { reachable: true }, 'offline', NORMAL_URL, IN], 'local.offline')

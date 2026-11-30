@@ -225,12 +225,24 @@ interface JwksCacheEntry {
 const JWKS_CACHE = new Map<string, JwksCacheEntry>()
 /** 公钥有效期：密钥轮换不会比这更频繁；命中失败时会强制刷新一次 */
 const JWKS_TTL_MS = 60 * 60 * 1000
+/**
+ * 强制刷新节流：kid 未命中会触发强刷，而 kid 由请求方任意填写——不节流时，
+ * 每个伪造 kid 的请求都会让云函数多打一次网关（外呼放大，且发生在限流之前）。
+ * 密钥轮换是小时级事件，60s 内最多强刷一次足够。
+ */
+const JWKS_FORCE_MIN_INTERVAL_MS = 60 * 1000
+const JWKS_LAST_FORCED = new Map<string, number>()
 
 export function clearJwksCache(envIdPrefix?: string): void {
-  if (!envIdPrefix) JWKS_CACHE.clear()
-  else {
+  if (!envIdPrefix) {
+    JWKS_CACHE.clear()
+    JWKS_LAST_FORCED.clear()
+  } else {
     for (const k of JWKS_CACHE.keys()) {
       if (k.startsWith(envIdPrefix)) JWKS_CACHE.delete(k)
+    }
+    for (const k of JWKS_LAST_FORCED.keys()) {
+      if (k.startsWith(envIdPrefix)) JWKS_LAST_FORCED.delete(k)
     }
   }
 }
@@ -249,6 +261,11 @@ export async function fetchJwks(envId: string, force = false): Promise<CbJwk[]> 
   const now = Date.now()
   const hit = JWKS_CACHE.get(key)
   if (!force && hit && hit.expiresAt > now) return hit.keys
+  if (force && hit && hit.expiresAt > now) {
+    const last = JWKS_LAST_FORCED.get(key) || 0
+    if (now - last < JWKS_FORCE_MIN_INTERVAL_MS) return hit.keys
+  }
+  if (force) JWKS_LAST_FORCED.set(key, now)
 
   const res = await fetch(jwksUrl(envId), {
     headers: { accept: 'application/json' },

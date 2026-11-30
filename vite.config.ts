@@ -96,6 +96,7 @@ const securityHeaders: Record<string, string> = {
   //   放大数据外泄面。收紧前先统一死链走 Edge、去掉浏览器直连任意 URL。
   // L1：已记录架构取舍，死链改走 Edge 后收窄 connect-src（去掉 https: 通配）。
   // 勿在未改 checkDirect 前私自收紧，否则死链检测失效。
+  // 收窄路线（死链服务端化 → 无可信 IP 防刷 → Report-Only 灰度 → enforce）见 docs/CSP_ANTIABUSE_DESIGN.md。
   // worker-src 'self' blob:：Vite dev/preview client 断线重连时用 blob Worker 做
   // 心跳 ping（waitForSuccessfulPing），未显式声明 worker-src 时回退 script-src
   // （无 blob:）会拦截 → HMR 无法自动恢复。blob worker 脚本源自页面自身同源 JS，
