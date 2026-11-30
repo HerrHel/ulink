@@ -2,7 +2,7 @@
 
 > 起草：2026-11-29 · 基线：`main@34968e4c`
 >
-> **进度**：P0 ✅ · P1 ✅ · P2 ✅（2026-11-29）· P3 ✅ · P4 ✅（2026-11-30，仅 P4-5 CSP 待决策 D2）· P5 ⏳ —— 各阶段完成记录见文末「执行记录」
+> **进度**：P0 ✅ · P1 ✅ · P2 ✅（2026-11-29）· P3 ✅ · P4 ✅ · P5 ✅（2026-11-30）—— **退役完成**；唯一保留项是 P5-4「是否删除 Supabase 云项目本身」，留给你决定。各阶段记录见文末「执行记录」
 >
 > 目标：把前端运行时、测试与 CI 里「Supabase 形态」整条兼容链卸掉，生产行为零变化。
 > 原则：**先翻转护栏，再删代码**；每步一个可单独 revert 的 PR；每步都有可量化的出口条件。
@@ -228,6 +228,15 @@ P0 护栏与审计 ──► P1 真源搬家 ──► P2 测试形态翻转 ─
 - **P4-4**：包体指纹基线下调到全 0（`scripts/bundle-legacy-baseline.json`），CI 已是「超过基线即红」，此后任何 Supabase 端点 / anon key / null client 回到生产包都会被拦。
 - **验证**：`typecheck`、`lint`、`lint:scripts` 通过；单测 466 文件 6502 passed / 32 skipped，覆盖率 语句 79.23 / 分支 69.75 / 函数 76.15 / 行 81.89（均高于门槛 75/65/72/78，且比 P2 时略升）；生产构建后 Supabase 指纹 5 项全部为 0（基线 3/5/2/1/0）；dev E2E 41 passed / 15 skipped（CI 参数）；CI 的 prod E2E 列表 39 passed。
 - **包体**：JS 总量 3254.8 KB → 3236.9 KB（gzip 1090.4 → 1084.5 KB）。注意这是与 P0 基线的直接比较，期间其他会话也有代码进出，不全是退役的贡献；退役本身的确定收益是上面 5 项指纹归零（项目 URL、anon key、Edge Function 端点、null client 不再下发）。
-- **新发现（P5 前置条件）**：运维脚本 `scripts/verify-smtp-auth.mjs` 默认从 **Supabase 管理 API** 读取 SMTP 密码，`apply-cloudbase-email-templates.mjs` 也读本地 `.env` 的 `VITE_SUPABASE_URL` + `SUPABASE_ACCESS_TOKEN`。它们只读本地 `.env`（不受 `.env.production` 改动影响），但**删除 Supabase 云项目（P5-4）之前必须先把 SMTP 密码的来源迁走**，否则发信排障工具会失效。
+- **新发现（P5 前置条件；2026-11-30 复核后降级为「可选回退」，见 P5 记录）**：运维脚本 `scripts/verify-smtp-auth.mjs` 默认从 **Supabase 管理 API** 读取 SMTP 密码，`apply-cloudbase-email-templates.mjs` 也读本地 `.env` 的 `VITE_SUPABASE_URL` + `SUPABASE_ACCESS_TOKEN`。它们只读本地 `.env`（不受 `.env.production` 改动影响），但**删除 Supabase 云项目（P5-4）之前必须先把 SMTP 密码的来源迁走**，否则发信排障工具会失效。
 
 **仍待处理**：P4-5（CSP 去掉 `wss://*.supabase.co`，决策 D2，需要你确认）；P5（删 `supabase/` 归档目录、迁移脚本，改 `share-dict-sync.test.ts` 不再读 `supabase/functions/share-html/index.ts`，处理上面的 SMTP 依赖后再考虑 Supabase 云项目本身）。
+
+### D2 + P5（2026-11-30）
+
+- **D2（按推荐执行）**：CSP `connect-src` 去掉 `wss://*.supabase.co`，保留 `'self' https:`（死链 `checkDirect` 直连任意 URL 所需，按约定不收紧）。改了 `vite.config.ts`（构建注入页面 meta 的唯一来源）、`public/privacy.html` / `terms.html` / `extension-guide.html` 各自写死的 meta、退役的 `public/_headers`，以及 `edge-headers` 云函数源码（该函数 2026-11-12 起不在入口路径上，**未部署**，仅保持源码一致）。前端已无任何 WebSocket（CloudBase SDK 只注册 auth / storage / rdb），dev HMR 同源 ws 由 `'self'` 覆盖。
+- **P5-1**：打本地 tag `supabase-archive-final`（指向 `b8b43d13`，删除前完整快照）后删除 `supabase/`（58 个受跟踪文件）、`scripts/transform-migrations.mjs`、`scripts/migrate-supabase-data.mjs`、`scripts/sync-email-template.cjs` 与 `npm run email:sync`。本机 Supabase CLI 缓存 `supabase/.temp/` 不入库、未动，`.gitignore` 继续忽略。找回方式写在 `docs/ARCHIVED_SUPABASE.md`。
+- **share-dict-sync 测试**：原来锁的是「Supabase 版 share-html 与 share-render 两份 T 字典同步」，归档删除后改为锁 `share-render.ts` 真源自身——双语分支存在、分类分享 key 齐全、**zh-CN 与 en-US key 集合一致**（英文 `*_one` 单数变体除外，且其基础键必须双语都有）。新断言首次运行即确认现状一致，没有发现缺译。
+- **P5-2**：AGENTS.md / CLAUDE.md / docs/README.md 更新；云函数头注释与迁移首行里「从 supabase/… 迁移而来」「源文件:」属历史叙述，配合 tag 仍可追溯，保留；「真源在 / 需与 supabase/… 同步」这类现在时描述已全部改写。派生资产重新生成零差异。
+- **对「SMTP 前置条件」的更正**：复核脚本后，`verify-smtp-auth.mjs` 是 `.env.local` 优先、未配置才回退 Supabase 管理 API；`apply-cloudbase-email-templates.mjs` 只有显式加 `--from-supabase` 才碰 Supabase。两者都是**可选回退**，不是硬依赖，P3+P4 记录里「必须先迁走」的说法偏重。删除 Supabase 云项目前只需确认 SMTP 密码已在 `.env.local`。
+- **仍留给你决定**：P5-4 是否暂停 / 删除 Supabase 云项目本身（不可逆，且是你账号下的操作）。代码、CI、线上前端都已不依赖它。

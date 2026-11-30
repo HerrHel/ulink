@@ -86,10 +86,12 @@ const securityHeaders: Record<string, string> = {
   // 时注入的组件样式 + TipTap 编辑器内联 style 依赖，移除需更大改造，列入中期）。
   //
   // SEC-05 / connect-src 权衡（有意放宽，勿在未改死链策略前收窄）：
-  // - 生产 `connect-src 'self' https: wss://*.supabase.co` 允许任意 https fetch。
+  // - 生产 `connect-src 'self' https:` 允许任意 https fetch。
+  //   （2026-11-30 Supabase 退役 D2：去掉了原先的 `wss://*.supabase.co`——Realtime 已删除，
+  //    前端不再有任何 WebSocket 连接；dev HMR 的同源 ws 由 'self' 覆盖。）
   // - 原因：客户端死链检查 `checkDirect` 用 no-cors 直连用户书签 URL（任意域名），
-  //   以及 favicon/部分外部资源；若改为仅 Edge Function 代检，才可把 connect-src
-  //   收到 self + supabase 主机。当前产品选择：弱外泄纵深换本地可达性探测。
+  //   以及 favicon/部分外部资源；若改为仅云函数代检，才可把 connect-src
+  //   收到 self + CloudBase 网关 / 海外探针主机。当前产品选择：弱外泄纵深换本地可达性探测。
   // - XSS 主防线是 script-src 'self'（无 unsafe-inline）；connect 宽只在脚本已失陷时
   //   放大数据外泄面。收紧前先统一死链走 Edge、去掉浏览器直连任意 URL。
   // L1：已记录架构取舍，死链改走 Edge 后收窄 connect-src（去掉 https: 通配）。
@@ -105,7 +107,7 @@ const securityHeaders: Record<string, string> = {
     "worker-src 'self' blob:",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
-    "connect-src 'self' https: wss://*.supabase.co",
+    "connect-src 'self' https:",
     // 字体已自托管（public/fonts/gf/，scripts/selfhost-google-fonts.mjs），不再放行 Google Fonts
     "font-src 'self'",
     // 浏览器扩展侧边栏以 iframe 嵌入 /app?mode=panel（见 src/lib/extPanel.ts）。dev/preview 放行整个

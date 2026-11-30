@@ -1,9 +1,10 @@
 /**
  * share-render — 分享页渲染核（可移植纯函数，零运行时依赖）。
  *
- * 与 `supabase/functions/share-html/index.ts` 中的渲染部分保持同步（该文件为 Deno
- * Edge Function 版，本文件为 Cloudflare Pages Functions 版；两处均为「取数 + 渲染」
- * 结构，渲染核不触碰任何平台特有 API，切换平台只需替换外层薄薄一层胶水）。
+ * 唯一真源：经 scripts/build-fn-assets.mjs 派生为 CloudBase share-ssr 云函数的 share-render.js。
+ * 渲染核不触碰任何平台特有 API，切换平台只需替换外层薄薄一层胶水。
+ * （历史上另有 Supabase Edge Function 版 share-html 需手工同步，已随 supabase/ 归档目录于
+ *  2026-11-30 删除，见 docs/ARCHIVED_SUPABASE.md。）
  *
  * 品牌：中文「与链」，英文「ulink」。支持中英双语：renderSharePage 传 locale
  * （'zh-CN' | 'en-US'），渲染文案随之切换（og:locale / lang / 全部 UI 文案）。

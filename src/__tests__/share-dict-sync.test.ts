@@ -3,32 +3,21 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 /**
- * P2-7：双份分享渲染的 T 字典同步护栏。
+ * 分享页 SSR 文案字典（functions/_lib/share-render.ts 的 T，派生到 share-ssr 云函数）护栏。
  *
- * 背景：分享页 SSR 有两个实现——
- *   1. functions/_lib/share-render.ts（Cloudflare Pages Functions，**当前真源**，
- *      含分类分享渲染 v2 卡片网格）
- *   2. supabase/functions/share-html/index.ts（Supabase Edge Function，旧方案保底，
- *      仅组分享渲染，不含分类页 key）
- * 两份 T 字典（zh-CN / en-US）靠手工同步——share-html 之前以「单文件镜像」方式内联，
- * 字典漏抄/漂移无人发现（P2-7）。
- *
- * 断言不变量（保守、不脆）：
- *   1. share-html 的 T key 集合 ⊆ share-render 的 T key 集合
- *      （share-render 是功能超集：多分类分享 key；share-html 不应有它没有的 key，
- *       否则说明改动顺序反了——CF 真源漏抄了 Deno 旧版）
- *   2. 上述子集关系对 zh-CN 与 en-US 两个语言分支分别成立
- *   3. 共享 key 的文案值必须逐字一致（双语都是）——同义不同文是漂移。
- *      实测基线：zh 18 / en 20 个共享 key 文案零差异（2026-09-02）。
- *
- * 注意：文案一致性断言较严，若未来有意让旧保底版文案不同步（例如停更文案），
- * 需先在注释中说明并拆分断言，不要直接放宽到「仅 key 子集」。
+ * 历史（P2-7）：曾有第二份渲染实现 supabase/functions/share-html/index.ts（Supabase Edge Function
+ * 旧保底），本文件原用于锁两份 T 字典 key/文案不漂移。2026-11-30（Supabase 退役 P5，
+ * docs/SUPABASE_RETIREMENT.md）归档目录删除后只剩一份真源，同步断言随之删除，改为锁真源自身：
+ *   1. 含 zh-CN / en-US 两个语言分支
+ *   2. 分类分享相关 key 双语齐全（防误删）
+ *   3. zh-CN 与 en-US 的 key 集合一致（防只加一种语言，另一语言页渲染出 key 名）。
+ *      例外：英文单数变体 `*_one`（pick() 在 n===1 时取它，否则回退基础键；中文无单复数，
+ *      不需要），但每个 `*_one` 的基础键必须双语都有。
  */
 
 const ROOT = resolve(import.meta.dirname, '../..')
 
 const SHARE_RENDER = resolve(ROOT, 'functions/_lib/share-render.ts')
-const SHARE_HTML = resolve(ROOT, 'supabase/functions/share-html/index.ts')
 
 /** 提取 `const NAME = {` 到括号配平的 `}`（含）之间的源码 */
 function extractConst(src: string, name: string): string {
@@ -155,32 +144,17 @@ function dictOf(src: string): Record<'zh' | 'en', Map<string, string>> {
   return { zh, en }
 }
 
-describe('P2-7 双份分享渲染 T 字典同步', () => {
+describe('分享页 SSR 文案字典（share-render 真源）', () => {
   const renderSrc = readFileSync(SHARE_RENDER, 'utf8')
-  const htmlSrc = readFileSync(SHARE_HTML, 'utf8')
 
-  it('两个文件都存在且含 T 字典', () => {
+  it('真源存在且含 zh-CN / en-US 两个语言分支', () => {
     expect(renderSrc.length).toBeGreaterThan(1000)
-    expect(htmlSrc.length).toBeGreaterThan(1000)
-    expect(extractConst(renderSrc, 'T')).toContain('zh-CN')
-    expect(extractConst(htmlSrc, 'T')).toContain('zh-CN')
+    const body = extractConst(renderSrc, 'T')
+    expect(body).toContain('zh-CN')
+    expect(body).toContain('en-US')
   })
 
-  it('share-html（旧保底）T key ⊆ share-render（CF 真源）T key —— zh-CN', () => {
-    const render = dictOf(renderSrc)
-    const html = dictOf(htmlSrc)
-    const missing = [...html.zh.keys()].filter(k => !render.zh.has(k))
-    expect(missing).toEqual([])
-  })
-
-  it('share-html T key ⊆ share-render T key —— en-US', () => {
-    const render = dictOf(renderSrc)
-    const html = dictOf(htmlSrc)
-    const missing = [...html.en.keys()].filter(k => !render.en.has(k))
-    expect(missing).toEqual([])
-  })
-
-  it('share-render 分类分享 key 存在于 share-render 中（防误删）', () => {
+  it('分类分享 key 双语齐全（防误删）', () => {
     const render = dictOf(renderSrc)
     for (const k of ['defaultCategoryName', 'emptyCategory', 'catDesc', 'catBookmarks', 'categoryMeta']) {
       expect(render.zh.has(k), `zh.${k}`).toBe(true)
@@ -188,23 +162,20 @@ describe('P2-7 双份分享渲染 T 字典同步', () => {
     }
   })
 
-  it('共享 key 文案逐字一致 —— zh-CN（防手工同步漂移）', () => {
+  it('zh-CN 与 en-US 的 key 集合一致（英文 *_one 单数变体除外）', () => {
     const render = dictOf(renderSrc)
-    const html = dictOf(htmlSrc)
-    const drifted: string[] = []
-    for (const [k, v] of html.zh) {
-      if (render.zh.has(k) && render.zh.get(k) !== v) drifted.push(`${k}: html=${JSON.stringify(v)} render=${JSON.stringify(render.zh.get(k))}`)
-    }
-    expect(drifted).toEqual([])
+    const isPluralOne = (k: string) => k.endsWith('_one')
+    const onlyZh = [...render.zh.keys()].filter(k => !render.en.has(k))
+    const onlyEn = [...render.en.keys()].filter(k => !render.zh.has(k) && !isPluralOne(k))
+    expect({ onlyZh, onlyEn }).toEqual({ onlyZh: [], onlyEn: [] })
+    expect(render.zh.size).toBeGreaterThan(10)
   })
 
-  it('共享 key 文案逐字一致 —— en-US（防手工同步漂移）', () => {
+  it('每个英文 *_one 单数变体都有双语基础键（pick() 回退目标存在）', () => {
     const render = dictOf(renderSrc)
-    const html = dictOf(htmlSrc)
-    const drifted: string[] = []
-    for (const [k, v] of html.en) {
-      if (render.en.has(k) && render.en.get(k) !== v) drifted.push(`${k}: html=${JSON.stringify(v)} render=${JSON.stringify(render.en.get(k))}`)
-    }
-    expect(drifted).toEqual([])
+    const ones = [...render.en.keys()].filter(k => k.endsWith('_one'))
+    expect(ones.length).toBeGreaterThan(0)
+    const orphan = ones.map(k => k.slice(0, -'_one'.length)).filter(b => !render.en.has(b) || !render.zh.has(b))
+    expect(orphan).toEqual([])
   })
 })

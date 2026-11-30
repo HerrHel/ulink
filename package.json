@@ -19,7 +19,6 @@
     "test:e2e:prod": "playwright test",
     "coverage": "vitest run --coverage",
     "ext:pack": "node scripts/pack-extension.js",
-    "email:sync": "node scripts/sync-email-template.cjs",
     "pages:dev": "npm run build && npx wrangler@latest pages dev dist --port 8788",
     "verify": "npm run lint && npm run lint:style && npm run typecheck && npm run test",
     "verify:fast": "npm run lint && npm run typecheck",

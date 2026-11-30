@@ -1,7 +1,7 @@
 /**
  * video-adapters.ts — 视频平台适配器纯逻辑（无 Deno / 无网络依赖，可被 vitest 单测）。
  *
- * 被 scripts/build-fn-assets.mjs 派生到 extract-video / jina-proxy（历史 Deno 入口 supabase/functions/extract-video/index.ts 亦引用），真源唯一，勿在 index.ts 内联镜像
+ * 被 scripts/build-fn-assets.mjs 派生到 extract-video / jina-proxy，真源唯一，勿在 index.ts 内联镜像
  * （与 check-link/ssrf-guard.ts 同一可测性约定：本文件不 import 任何 Deno 或 fetch API，
  * 真源经 src/__tests__/lib/videoExtractAdapters.test.ts 覆盖）。
  *

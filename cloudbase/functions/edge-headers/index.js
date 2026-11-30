@@ -39,7 +39,7 @@ const CSP = [
   "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "img-src 'self' data: https:",
-  "connect-src 'self' https: wss://*.supabase.co",
+  "connect-src 'self' https:",
   "font-src 'self' https://fonts.gstatic.com",
   ["frame-ancestors 'self'", ...EXT_FRAME_ORIGINS].join(' '),
   "form-action 'self'",

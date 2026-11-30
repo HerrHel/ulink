@@ -1,7 +1,7 @@
 /**
  * ssrf-guard.ts — SSRF 校验纯逻辑（无 Deno / 无网络依赖，可被 vitest 单测）。
  *
- * 被 scripts/build-fn-assets.mjs 派生到各云函数（历史 Deno 入口 supabase/functions/check-link/index.ts 亦引用）。本文件不得 import 任何 Deno
+ * 被 scripts/build-fn-assets.mjs 派生到各云函数与海外探针。本文件不得 import 任何 Deno
  * 或 fetch API，保证在 Node/vitest + jsdom 环境下可测。
  *
  * S7 三层防御中的「第一层（host 字面全量校验）」在此实现；DNS 层（best-effort

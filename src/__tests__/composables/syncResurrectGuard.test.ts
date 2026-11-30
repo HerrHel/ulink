@@ -19,7 +19,8 @@
  *     同步 op。
  *
  * 服务端防线（BEFORE UPDATE/INSERT 触发器 + 墓园）见
- * supabase/migrations/032_sync_delete_guard.sql 与 supabase/tests/database.test.sql。
+ * cloudbase/migrations/20261022000032_sync_delete_guard.sql（历史 pgTAP 断言在 tag supabase-archive-final 的
+ * supabase/tests/database.test.sql）。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'

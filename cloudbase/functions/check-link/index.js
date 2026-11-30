@@ -4,7 +4,7 @@
  * 从 supabase/functions/check-link/index.ts 迁移而来。**业务逻辑原样搬**：
  * SSRF 三层防御、手动 redirect 链逐跳校验、HEAD→GET 降级、S11 错误信息规范化——
  * 这些是踩过坑换来的，不重写。
- * SSRF 纯逻辑唯一真源是 `supabase/functions/check-link/ssrf-guard.ts`，
+ * SSRF 纯逻辑唯一真源是 `cloudbase/_shared/ssrf-guard.ts`（2026-11-29 自 supabase/functions/check-link/ 迁入），
  * 本目录的 `ssrf-guard.js` 由 esbuild 从真源生成（见 scripts/build-fn-assets.mjs），
  * 53 个单测覆盖的是真源，改逻辑只改一处。
  *
