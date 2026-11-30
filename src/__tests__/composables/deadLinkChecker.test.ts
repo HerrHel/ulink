@@ -330,3 +330,46 @@ describe('checkAll / isDead（RE-11 + attributes）', () => {
     })
   })
 })
+
+describe('内网书签不参与检测（2026-11-30 P-1）', () => {
+  it('checkUrl：内网地址直接 inconclusive(intranet)，不调云函数也不发直连', async () => {
+    const fetchSpy = vi.fn(async () => new Response(null, { status: 200 }))
+    vi.stubGlobal('fetch', fetchSpy)
+    const { checkUrl } = useDeadLinkChecker()
+    for (const u of ['http://192.168.1.1', 'http://nas.local:5000/', '10.0.0.8:8080', 'http://localhost:3000']) {
+      const r = await checkUrl(u)
+      expect(r.verdict).toBe('inconclusive')
+      expect(r.reason).toBe('intranet')
+      expect(r.persist).toBe(false)
+    }
+    expect(invokeMock).not.toHaveBeenCalled()
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('checkAll：内网书签不计入总数，且清掉旧逻辑误落的死链/被墙标', async () => {
+    const ds = useDataStore()
+    seedBm(ds, { id: 'pub', url: 'https://a.com' })
+    seedBm(ds, { id: 'router', url: 'http://192.168.1.1', attributes: { 'dead-link': true } })
+    seedBm(ds, { id: 'nas', url: 'http://nas.local', attributes: { 'gfw-blocked': true, keep: true } })
+
+    invokeMock.mockResolvedValue(edge('ok', 200))
+    const { checkAll, progress } = useDeadLinkChecker()
+    await checkAll(10, 0)
+
+    expect(progress.value.total).toBe(1)
+    expect(ds.bookmarkMap['router']?.attributes?.['dead-link']).toBeUndefined()
+    expect(ds.bookmarkMap['nas']?.attributes?.['gfw-blocked']).toBeUndefined()
+    expect(ds.bookmarkMap['nas']?.attributes?.keep).toBe(true)
+  })
+
+  it('checkOne：内网书签抹掉旧死链标', async () => {
+    const ds = useDataStore()
+    seedBm(ds, { id: 'router', url: 'http://192.168.1.1', attributes: { 'dead-link': true } })
+    const { checkOne, isDead } = useDeadLinkChecker()
+    const r = await checkOne('router')
+    expect(r?.reason).toBe('intranet')
+    expect(ds.bookmarkMap['router']?.attributes?.['dead-link']).toBeUndefined()
+    expect(isDead('router')).toBe(false)
+    expect(invokeMock).not.toHaveBeenCalled()
+  })
+})

@@ -13,8 +13,9 @@
  */
 
 const http = require('http')
-const crypto = require('crypto')
 const { verifyCbToken } = require('./cb-auth.js')
+// 身份分层 + 分池全局桶（真源 cloudbase/_shared/tier-gate.ts，派生件勿手改）
+const { resolveIdentity, consumeBuckets, globalKey, rpcConsume } = require('./tier-gate.js')
 
 // 2026-11-14 审计 #8：ai-api 直耗 MIMO_API_KEY，原先没有任何全局配额，
 // 且 cf-guard 的限流键取的是客户端可伪造的 CF-Connecting-IP（换头即绕过）。
@@ -29,43 +30,44 @@ function getDb() {
   return _db
 }
 
-/** 每 token（匿名共享桶）60s 窗口内的调用上限；DB 计数跨 isolate / 跨节点共享 */
+/** 每身份 60s 窗口内的调用上限；DB 计数跨实例共享。匿名个人桶是共享键（无可信身份可分） */
 const AIAPI_LIMIT_AUTHED = 30
 const AIAPI_LIMIT_ANON = 10
-// 真正的全局固定桶：checkGlobalQuota 跑在 requireAuth 之前，bucket 由**未验签**的
-// Bearer 字符串派生，随机 token 会无限新建计数行。固定桶先把总量卡死，避免
-// 「配额按 token 名存实亡 + rate_limit_counters 被无限灌入」。
+// 2026-11-30 P-2：全局桶按身份分池且挪到验签之后。原先固定桶在 requireAuth 之前扣减，
+// 匿名/伪造令牌刷满后登录用户也一起 429；且个人桶由**未验签**的 Bearer 派生，
+// 随机 token 会无限新建计数行。现在：离线验签通过才进登录池、按 uid 计；
+// 验不过的 Bearer 先进独立「未验证池」再走在线兜底。
 const AIAPI_LIMIT_GLOBAL = parseInt(process.env.AIAPI_GLOBAL_PER_MIN || '600', 10)
+const AIAPI_LIMIT_ANON_GLOBAL = parseInt(process.env.AIAPI_ANON_GLOBAL_PER_MIN || '120', 10)
+const AIAPI_LIMIT_UNVERIFIED = parseInt(process.env.AIAPI_UNVERIFIED_PER_MIN || '120', 10)
 
-async function checkGlobalQuota(req, action) {
-  const auth = String(req.headers.authorization || '')
-  const token = /^Bearer\s+(\S+)/i.exec(auth)?.[1] || ''
-  const bucket = token
-    ? crypto.createHash('sha256').update(token).digest('hex').slice(0, 20)
-    : 'anon'
-  try {
-    if (AIAPI_LIMIT_GLOBAL > 0) {
-      const g = await getDb().rpc('consume_rate_limit', {
-        p_key: `ai-api:global:${action}`,
-        p_limit: AIAPI_LIMIT_GLOBAL,
-        p_window_secs: 60,
-      })
-      if (g.error) return { ok: false, status: 503, error: 'quota_unavailable' }
-      if (g.data !== true) return { ok: false, status: 429, error: 'rate_limited' }
-    }
-    const r = await getDb().rpc('consume_rate_limit', {
-      p_key: `ai-api:${action}:${bucket}`,
-      p_limit: token ? AIAPI_LIMIT_AUTHED : AIAPI_LIMIT_ANON,
-      p_window_secs: 60,
-    })
-    if (r.error) return { ok: false, status: 503, error: 'quota_unavailable' }
-    // consume_rate_limit 拒绝时返回 {} 而非 false，判定必须是 data !== true
-    if (r.data !== true) return { ok: false, status: 429, error: 'rate_limited' }
-    return { ok: true }
-  } catch (err) {
-    console.error('[ai-api] global quota rpc failed (fail-closed):', String(err))
-    return { ok: false, status: 503, error: 'quota_unavailable' }
+/**
+ * 准入：解析身份 + 扣分池全局桶与个人桶。返回 { ok, uid } 或 { ok:false, status, error }。
+ * 无效令牌沿用原语义按匿名处理（是否改 401 见设计文档待决策 D-3）。
+ */
+async function admit(req, action) {
+  const consume = rpcConsume(getDb())
+  const idr = await resolveIdentity(req.headers.authorization, {
+    fn: 'ai-api',
+    verify: (h, o) => verifyCbToken(h, { envId: ENV_ID, ...o }),
+    consume,
+    unverifiedPerMin: AIAPI_LIMIT_UNVERIFIED,
+  })
+  if (!idr.ok) {
+    if (idr.status === 503) console.error('[ai-api] identity/rate rpc failed (fail-closed)')
+    return idr
   }
+  const uid = idr.identity.kind === 'authed' ? idr.identity.uid : null
+  const tier = uid ? 'authed' : 'anon'
+  const gate = await consumeBuckets(consume, [
+    { key: globalKey('ai-api', tier, action), limit: uid ? AIAPI_LIMIT_GLOBAL : AIAPI_LIMIT_ANON_GLOBAL },
+    { key: uid ? `ai-api:${action}:uid:${uid}` : `ai-api:${action}:anon`, limit: uid ? AIAPI_LIMIT_AUTHED : AIAPI_LIMIT_ANON },
+  ])
+  if (!gate.ok) {
+    if (gate.status === 503) console.error('[ai-api] rate limit rpc failed (fail-closed)')
+    return gate
+  }
+  return { ok: true, uid }
 }
 
 // AI 访问权判断与退还：见 ./ai-access.js（独立成模块以便单测）
@@ -202,16 +204,14 @@ const server = http.createServer(async (req, res) => {
     // 先读体校验上限，再扣全球限流与个人额度，避免 413 超大请求白扣次数
     const bodyBuffer = req.method === 'POST' ? await readBody(req) : undefined
 
-    // 全局硬闸：先于转发到 MIMO，避免匿名/伪造 IP 无限消耗上游额度
-    const quota = await checkGlobalQuota(req, action)
+    // 准入：验签取 uid → 分池全局桶 → 个人桶，先于转发到 MIMO（fail-closed）
+    // （handler 内的 cf-guard 也会再验一次 token 是否有效）
+    const quota = await admit(req, action)
     if (!quota.ok) {
       sendJson(res, quota.status, { success: false, error: quota.error }, req)
       return
     }
-
-    // 验签取 uid（handler 内的 cf-guard 也会再验一次 token 是否有效）
-    const auth = await verifyCbToken(req.headers.authorization, { envId: ENV_ID }).catch(() => null)
-    uid = auth && auth.ok ? auth.uid : null
+    uid = quota.uid
     db = getDb()
     // 只读网页（noAi）不查也不扣 AI 次数；aiGate 为 null，前端不会误报「试用用完」
     access = extractSkipsAi(action, bodyBuffer)

@@ -122,6 +122,11 @@ const JOBS = [
     from: 'cloudbase/_shared/http-kit.ts',
     to: `cloudbase/functions/${fn}/http-kit.js`,
   })),
+  // 2026-11-30：身份分层 + 分池全局桶（P-2，abuse-guard 雏形，见 docs/CSP_ANTIABUSE_DESIGN.md）
+  ...['check-link', 'ai-api'].map((fn) => ({
+    from: 'cloudbase/_shared/tier-gate.ts',
+    to: `cloudbase/functions/${fn}/tier-gate.js`,
+  })),
   // 支付请求/响应契约：前端 usePayment 直接 import 同一份 TS
   {
     from: 'src/contracts/pay.ts',

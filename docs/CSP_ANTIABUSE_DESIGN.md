@@ -1,0 +1,415 @@
+# CSP connect-src 收窄 × 「无可信 IP」防刷体系 统一设计（SEC-05 / D9）
+
+> **状态**：设计稿（2026-11-30）。**P0 代码已完成、未部署**（见 §7.1）；P1–P5 未开始。实施按 §7 分阶段推进，每阶段可独立回滚。
+> **取代**：`vite.config.ts` SEC-05 注释里「死链改走 Edge 后收窄 connect-src」的 L1 待办；
+> `docs/VIDEO_GO_LIVE_CHECKLIST.md` D9-1「其它函数 XFF 加固」；`docs/AI_BACKEND_SPLIT.md` 中海外探针「浏览器直连」的形态。
+> **相关**：`docs/QUOTA_ENFORCEMENT.md`（额度口径）、`docs/VIDEO_DEEP_EXTRACT.md` §8（XFF 实测）、`probe-pages/README.md`（海外探针安全边界）。
+
+---
+
+## 0. 一页结论
+
+三件事其实是一件事：**浏览器之所以要 `connect-src https:`，是因为死链检测在浏览器里直连任意 URL；而浏览器直连之所以「省事」，是因为服务端没有可靠的防刷手段来承接全部流量。**
+所以顺序必须是：先把服务端准入体系做扎实（B），再把死链检测全部收回服务端（A），最后才收窄 CSP（C）。
+
+| 块 | 做什么 | 关键决定 |
+|---|---|---|
+| **A 死链全量服务端化** | 删掉 `checkDirect` / 基线探针 / 境外探测；海外复核改由 `check-link` 服务端调用 `ulink-probe` | 「被墙」改由**两地服务端证据**判定（上海不通 + 海外通），不再依赖用户本机是否开了代理；内网书签改为「不检测」 |
+| **B 无可信 IP 防刷** | 统一 `abuse-guard` 真源：身份分层 → 全局桶**按身份分池** → 匿名用 **PoW 换短期通行证** → 全局日预算熔断 | IP 降级为只记日志的弱信号，**任何配额都不再以 IP 为唯一键**；匿名刷量最多耗尽匿名池，**打不到登录用户** |
+| **C CSP 收窄** | `connect-src 'self' https://ulink.ren <CloudBase SDK 实测主机>`，先网关 Report-Only 跑一周再切 | meta CSP 不支持 Report-Only/report-uri，灰度必须用网关头 + 页内 `securitypolicyviolation` 监听 |
+
+收益边界要说清楚：只收窄 connect-src，XSS 失陷后仍可经 `img-src https:`（`new Image().src`）和顶层导航外泄。C 是**纵深防御**，抬高外泄成本、消除「任意 fetch 读响应」这一最方便的通道，不是根治；`img-src` 的收窄列为 §5.5 后续项。
+
+---
+
+## 1. 现状核对（2026-11-30，代码实读）
+
+### 1.1 浏览器的跨域连接清单（connect-src 的真实消费者）
+
+| 调用点 | 目标 | 是否同源 `ulink.ren` | 收窄后去向 |
+|---|---|---|---|
+| `src/lib/cloudbase.ts` `invokeCbFunction` 及 `usePayment` / `useRedeem` / `mimoStream` / `jinaReader` / `videoExtract` 等十余处 `fetch(endpoint)` | `VITE_CLOUDBASE_FN_BASE=https://ulink.ren` 下的云函数路由 | ✅ 同源 | `'self'` 覆盖 |
+| CloudBase JS SDK（auth / rdb / storage） | `https://<envId>.api.tcloudbasegateway.com` 等（**需实测完整列表**，见 §5.2） | ❌ | 显式列入白名单 |
+| `src/lib/imageStorage.ts` 组图片公开读 | `<envId>.api.tcloudbasegateway.com/v1/storages/...` | ❌（走 img-src） | 不受 connect-src 影响 |
+| `useDeadLinkChecker.ts:304` `checkDirect` | **任意书签 URL**（no-cors） | ❌ | **删除**（A） |
+| `useDeadLinkChecker.ts:316` 基线探针 | `NETWORK_PROBE_URLS`：baidu / gstatic / cloudflare | ❌ | **删除**（A） |
+| `useDeadLinkChecker.ts:271` 受限网络探测 | `www.gstatic.com/generate_204` | ❌ | **删除**（A） |
+| `useDeadLinkChecker.ts:381` `probeOverseas` | `https://ulink-probe.pages.dev/api/check-link` | ❌ | **移到服务端**（A，§3.3） |
+| SW `runtimeCaching` favicon | `api.xinac.net`（Service Worker 发起） | ❌ | SW 脚本无 CSP 头，不受页面 CSP 约束；不变 |
+
+结论：除死链四处与 CloudBase SDK 外，前端**已经没有**需要任意 https 的 fetch。死链收回服务端后，connect-src 可以收到「同源 + CloudBase SDK 若干主机」。
+
+### 1.2 本机直连信号目前在决策里起什么作用
+
+`decideWithRule`（`src/lib/deadLinkDecision.ts:391`）用到三个本地信号：
+
+| 信号 | 来源 | 用途 | 去掉后的替代 |
+|---|---|---|---|
+| `localReachable` | `checkDirect`（no-cors，读不到状态码，RE-10 已注明只是弱信号） | ① 内网书签可达性 ② Edge 判死时「本机能通」→ 降为不确定 ③ Edge 通而本机不通 → 被墙 | ① 内网改「不检测」（§3.4）② 由**重试 + 历史软化**承担（已存在）③ 由**海外探针**承担（§3.3） |
+| `localNetwork`（offline/slow/ok） | 基线探针耗时 | 本机离线时一切判 inconclusive | `navigator.onLine` + **云函数调用本身失败**即视为离线（调用 check-link 都失败，说明不是目标站的问题） |
+| `restrictedNetwork` | 能否直连 gstatic | 「被墙名单」只在墙内启用 | 被墙改为两地服务端证据，名单只在海外探针不可用时作为降级先验，且固定按「墙内」口径（服务在上海） |
+
+### 1.3 核对中发现的现存问题（不论本设计是否实施都应知悉）
+
+| 编号 | 问题 | 证据 | 本设计中的处理 |
+|---|---|---|---|
+| **P-1** | **生产环境所有 `http://` 内网书签必被判死**。页面是 https，`fetch('http://192.168.x.x')` 先被 CSP `connect-src 'self' https:` 拦（不含 `http:`），即便放行也会被混合内容策略拦；拦截表现为 fetch reject → `checkDirect` 不可达 → `checkUrl` 直接返回 `dead/connect_err`（`useDeadLinkChecker.ts:458-467`）。路由器、NAS 等书签会被误标死链 | 代码路径 + CSP 文本 | §3.4：内网改为「不检测」，**可作为独立小修先上** |
+| **P-2** | **check-link 的全局桶在鉴权之前**（`index.js:353` 先扣 `check-link:global`，`:395` 才验 token）。匿名脚本刷满 2400/分钟，**付费用户的死链检测同样 429**。ai-api 同构（`checkGlobalQuota` 在 `requireAuth` 之前） | 代码顺序 | §4.4：全局桶按身份分池，匿名池耗尽不影响登录池 |
+| **P-3** | **海外探针是公开的免费「出海探测器」**：只校验 Origin（可伪造），限流是单 isolate 软闸、跨节点不共享（`probe-pages/README.md`「安全边界」自述） | README | §3.3：改为服务端 HMAC 调用，浏览器不再直连 |
+| **P-4** | **share-ssr 的分享级全局桶可被用来锁死某个分享**：`share-pass-gid:<gid>` 30 次/10 分钟与 IP 无关，攻击者用错误密码刷满后，真实访客 10 分钟内全部 429 | `share-ssr/index.js:433-460` | §4.8：gid 桶耗尽后转「PoW 门槛 + 递增难度」而非硬 429 |
+| **P-5** | **当前没有任何 CSP 违规遥测**：生产 CSP 由 `<meta>` 注入，meta 不支持 `report-uri` / `report-to`，也不支持 `Content-Security-Policy-Report-Only` | `securityMetaPlugin` | §5.3：页内监听 `securitypolicyviolation` + 网关 Report-Only 头 |
+| **P-6** | `img-src 'self' data: https:` 是独立外泄通道，收窄 connect-src 不能单独封死外泄 | CSP 文本 | §5.5：favicon 同源代理后再议 |
+| **P-7** | `pay` / `redeem` / `send-feedback` / `share-ssr` / `mimo-chat` / `check-link` / `extract-video` 各自复制了一份 `clientIp()`，口径一致但都不可信；`report-error` 已彻底不用 IP | grep `clientIp` | §4.6：收口到 `abuse-guard`，只产出 `weakIpHash` 用于日志 |
+
+---
+
+## 2. 目标与非目标
+
+**目标**
+1. 生产 CSP `connect-src` 去掉 `https:` 通配，只留同源与 CloudBase 必需主机。
+2. 死链检测结论**只由服务端证据**产生，浏览器只负责编排与展示。
+3. 所有云函数的配额/限流在「客户端 IP 完全可伪造」前提下仍然成立：**伪造任意请求头都拿不到新额度**；匿名滥用的爆炸半径只限于匿名池。
+4. 一套真源（`cloudbase/_shared/abuse-guard.ts` + `src/lib/abuseGate.ts`），新函数接入只需一行配置。
+
+**非目标**
+- 不引入第三方 WAF / 人机验证服务（成本、合规与「无第三方」承诺；`docs/compliance/*` 已对外写明「无感工作量证明 + 图形验证码兜底」）。
+- 不追求挡住「有算力的定向攻击者」：PoW 是**把成本对称化**，不是不可逾越；最后一道永远是全局预算熔断。
+- 不改额度数值（`plans.features` 仍是唯一来源），只改**计量键与准入顺序**。
+
+---
+
+## 3. 方案 A：死链检测全量服务端化
+
+### 3.1 新链路
+
+```
+浏览器 checkUrl(url)
+  ├─ 白名单 / 非 http(s) / 内网主机 ──→ 本地直接给结论（不发请求，见 §3.4）
+  └─ invokeCbFunction('check-link', { url, bookmark_id, mode })   ← 唯一网络请求，同源
+        │   （abuseGate：401/428/429 统一处理，见 §4.7）
+        ▼
+   check-link（上海）
+     ① admit()：身份 → 分池全局桶 → 个人桶 → 日额度（§4.4）
+     ② SSRF 校验 + 逐跳重定向（不变）
+     ③ 上海视角探测 → fetch_outcome / http_status（不变）
+     ④ 若 ③ ∈ {connect_error, timeout, gfw_blocked} 且 OVERSEAS_PROBE 已配置：
+          服务端 → ulink-probe（HMAC 签名请求，§3.3）→ overseas_outcome / overseas_status
+     ⑤ 返回 { fetch_outcome, http_status, overseas?: {outcome, status}, details }
+        ▼
+浏览器 decide(evidence, online)  → verdict（纯函数，规则表见 §3.5）
+```
+
+客户端 `Promise.all([measureNetworkBaseline, checkDirect, callEdgeFunction])` 收敛为单次调用；`detectRestrictedNetwork`、`measureNetworkBaseline`、`fetchNoCorsWithTimeout`、`probeOverseas`、`NETWORK_PROBE_URLS`、`OVERSEAS_ONLY_PROBE`、`lv_deadLinkBaseline` 本地键全部删除（`lv_deadLinkBaseline` 加入迁移清理）。
+
+### 3.2 「离线」判定的替代
+
+- `navigator.onLine === false` → 直接 inconclusive/offline（已有）。
+- 调用 check-link 本身网络失败（非 HTTP 错误、`TypeError: Failed to fetch`）→ 本条 inconclusive/offline，**且本批次熔断**：连续 3 条网络失败即中止 `checkAll`，toast「网络不可用，已暂停检测」。这比基线探针更准——基线探针测的是 baidu/gstatic，用户真正依赖的是能否连到我们的服务。
+- 服务端 503 `quota_unavailable` / 429 → inconclusive/`service_busy`（新增 reason，不进重试队列，不落标）。
+
+### 3.3 海外复核移到服务端
+
+**为什么可行**：`probe-pages/README.md` 2026-11-13 实测 `*.pages.dev` 自国内直连 200 / 0.43s 建连；云函数出网同属境内网络。**P0 必须先在 check-link 内实测**（上海机房 → `ulink-probe.pages.dev` 的成功率与 P95），不达标则走下方降级。
+
+**协议**（替换 Origin 门槛）：
+
+```
+GET https://ulink-probe.pages.dev/api/check-link?url=<enc>&ts=<ms>&sig=<hex>
+sig = HMAC-SHA256(PROBE_SHARED_SECRET, `${ts}\n${url}`)
+探针校验：|now - ts| ≤ 60s；sig timing-safe 相等；（可选）KV 记 sig 防 60s 内重放
+```
+
+- `PROBE_SHARED_SECRET` 只存在 check-link 环境变量与 CF Pages secret，**不进前端**。
+- 探针侧保留 Origin 白名单作为过渡期兼容（旧前端缓存仍在直连），P3 阶段删掉 Origin 通道，只认签名。
+- check-link 每次最多一次海外调用，超时 4.5s；海外结果只在国内为 `connect_error/timeout/gfw_blocked` 时请求，与现在前端条件一致，量级不变（CF 免费额度 100k/天足够）。
+- 海外调用计入同一次 admit 的成本（`cost = 2`，§4.5），不单独再扣用户额度。
+
+**降级（实测不达标时）**：check-link 签发一张 60s 有效、绑定 `url` 的探针票据 `{ url, ts, sig }` 随响应下发，浏览器拿票据直连探针。代价是 connect-src 需额外放行**一个**主机 `https://ulink-probe.pages.dev`——仍远好于 `https:` 通配，且探针不再是公开端点。
+
+### 3.4 内网书签：从「直连判活」改为「不检测」
+
+- 浏览器在 https 页面里**原理上无法**探测 `http://` 内网地址（CSP + 混合内容 + Chrome 私有网络访问策略三重限制），服务端更不该探测（SSRF）。现行逻辑把「探测不了」当成「死了」，即 P-1。
+- 新 verdict：沿用 `inconclusive`，新增 `reason: 'intranet'`；UI 在死链面板显示为「内网地址，不参与检测」，**不落标、不抹标、不进重试、不计额度**。
+- `checkAll` 过滤阶段直接排除内网书签（与白名单同等对待），进度总数不含它们。
+- 这一项不依赖 B/C，**可作为 P0 独立修复先上**。
+
+### 3.5 决策规则表改造
+
+`DecisionContext` 去掉 `localReachable` / `localNetwork` / `restrictedNetwork`，加入 `overseas`。规则（自上而下首个命中）：
+
+| id | 条件 | 结论 |
+|---|---|---|
+| `client.offline` | 本机离线 / 调用失败 | inconclusive · offline |
+| `service.busy` | 429 / 503 | inconclusive · service_busy |
+| `intranet` | 内网主机 | inconclusive · intranet |
+| `edge.dns_not_found` | 上海 NXDOMAIN | dead · dns_not_found（不变） |
+| `edge.ok.alive` | 上海 ok + 2xx/3xx | alive |
+| `edge.ok.dead` | 上海 ok + 404/410 | dead（不变，仍过历史软化） |
+| `edge.ok.unknown` | 上海 ok + 401/403/429/5xx | inconclusive · edge_unknown |
+| `edge.fail.overseas_alive` | 上海失败 + 海外 2xx/3xx | **gfw** |
+| `edge.fail.overseas_dead` | 上海失败 + 海外 dns_nxdomain | dead · dns_not_found |
+| `edge.fail.gfw_list` | 上海失败 + 海外不可用 + 命中被墙名单 | gfw（降级先验） |
+| `edge.fail` | 其余上海失败 | dead · connect_err / timeout（进重试，过历史软化） |
+| `ssrf` | ssrf_reject / redirect_denied | inconclusive · ssrf（不变） |
+
+注意 `edge.fail.overseas_dead` 只认海外 **NXDOMAIN**，海外 404 仍不改判（沿用 `useDeadLinkChecker.ts:510` 的既有结论）。
+
+**行为变化需要在 UI/文档里如实说明**：开着代理的用户，过去「本机能通的被墙站」会被判 alive，现在判 **gfw**（被墙是对大陆网络的客观描述，与用户是否翻墙无关）；「被墙」标签文案改为「境内无法直连」以免误解为「打不开」。
+
+### 3.6 成本
+
+- 服务端外呼次数**不变**（现在每条也都调 check-link）；海外复核从浏览器挪到服务端，每次多一次云函数出网（约 1 KB），按现有 5~15% 触发率可忽略。
+- 云函数平均执行时长上升（串行等海外 ≤ 4.5s）：仅对上海失败那部分请求生效；若资源点吃紧，可把海外复核拆成 `check-link?action=overseas` 二次调用（仍是同源，不影响 CSP）。
+
+---
+
+## 4. 方案 B：无可信 IP 下的准入与配额体系
+
+### 4.1 原则
+
+1. **IP 不是身份**。CloudBase 网关不回填可信客户端 IP（2026-10-30 实测），`x-real-ip` / `X-Forwarded-For` 全部可伪造。IP 只产出 `weakIpHash` 写日志、辅助人工研判，**不得作为任何桶的唯一键**。
+2. **身份必须有获取成本**。能拿到新额度的只有三种身份，各自有成本：登录 uid（邮箱验证码注册）、匿名通行证（PoW 算力）、无（只能用匿名共享池）。
+3. **全局桶按身份分池**。匿名池、登录池、PRO 池互不挤占；匿名刷量的爆炸半径 = 匿名池。
+4. **fail-closed 不变**。任何 RPC 错误 → 503，不放行（沿用 `consume_rate_limit` 只认显式 `true` 的约定）。
+5. **最后一道是钱**。每个会产生外呼/模型成本的函数有全局日预算，触顶熔断并告警，与身份无关。
+
+### 4.2 身份分层
+
+| 层 | 识别方式 | 获取成本 | 计量主键 |
+|---|---|---|---|
+| **T2 PRO** | Bearer token 验签 + `resolve_entitlement` | 付费 | `uid` |
+| **T1 登录免费** | Bearer token 验签 | 邮箱验证码注册（CloudBase `signUp` 强制 OTP） | `uid` |
+| **T0+ 匿名通行证** | `X-Ulink-Pass` 头，HMAC 签名 | 一次 PoW（动态难度） | `pass.sid` |
+| **T0 裸匿名** | 无 | 无 | 只进「裸匿名共享池」（极小，或直接要求 PoW） |
+
+**带了 Bearer 但验签失败 → 401**，绝不静默降级为匿名（各函数已统一此口径，保留）。
+
+### 4.3 PoW 通行证协议
+
+复用 `send-feedback/pow.js` 与 `src/lib/pow.ts` 的挑战/解题实现（已对拍单测），在其上加一层「通行证」，把「每次提交都解题」变成「解一次题换一段时间的额度」：
+
+```
+1) GET  /account?action=pass_challenge&scope=<check-link|extract-video|...>
+   ← { challenge, difficulty, exp, jti, signature }        # 难度由服务端按负载决定（§4.3.1）
+
+2) 浏览器在 Web Worker 里解题（pow.ts，Worker 同源打包，worker-src 'self' 已允许）
+
+3) POST /account?action=pass_redeem  { ...challenge, nonce }
+   服务端：verifyPowSolution → consume_rate_limit('pow-jti:'+jti, 1, ttl)（一次性防重放）
+   ← { pass: base64url(payload) + '.' + hmac }
+      payload = { sid: rand128, scope, iat, exp: iat+30min, q: <本通行证额度> }
+
+4) 之后请求带 X-Ulink-Pass；函数侧 verifyPass()：签名 → 未过期 → scope 匹配
+   → consume_rate_limit(`pass:${scope}:${sid}`, q, 1800)
+```
+
+- 签名密钥 `ABUSE_PASS_SECRET`：**所有函数共享同一密钥**（通行证要跨函数验），只放云函数环境变量；轮换时支持 `ABUSE_PASS_SECRET_PREV` 双密钥验签 30 分钟。
+- 通行证不落 localStorage（防跨账号串用、也无需加入 `ACCOUNT_SCOPED_KEYS`），只存内存 + sessionStorage；登录后立即弃用。
+- `scope` 防止「为便宜接口解的题」拿去刷昂贵接口；每个 scope 的 `q` 与 TTL 在 `abuse-guard` 配置表里集中定义。
+
+#### 4.3.1 动态难度
+
+难度 = `base + f(匿名池当前分钟使用率)`：
+
+| 匿名池使用率 | 难度（bit） | 浏览器期望耗时 |
+|---|---|---|
+| < 30% | 14 | ~0.1s |
+| 30–70% | 17 | ~0.6s |
+| 70–90% | 19 | ~2.5s |
+| > 90% | 21 | ~10s（并提示「当前访问量较大」） |
+
+使用率读 `rate_limit_counters` 的匿名池键（一次额外 RPC，只在签发挑战时）。上限 22 与 `pow.js` 的 `MAX_DIFFICULTY` 一致。
+
+### 4.4 准入管线（`admit()`，所有函数同一顺序）
+
+```
+admit(req, { fn, cost = 1, allowAnon, anonPassRequired }):
+  0. Origin 白名单（浏览器请求；无 Origin 的服务端调用另走签名，如 §3.3）
+  1. 身份解析：Bearer → uid（失败即 401）｜ X-Ulink-Pass → sid（失败即 428+新挑战）｜ 无
+  2. 若无身份：
+       allowAnon=false            → 401 login_required
+       anonPassRequired=true      → 428 pow_required + challenge
+       否则                        → 进裸匿名共享池（极小）
+  3. 分池全局桶（按身份层）：  `${fn}:global:${tier}`        ← 匿名池耗尽只影响匿名
+  4. 个人分钟桶：            `${fn}:${tier}:${uid|sid}`
+  5. 业务额度（日/月）：      consume_daily_feature_quota 等（仅 uid；sid 用通行证 q）
+  6. 全局日预算（与身份无关）：`${fn}:budget:${yyyy-mm-dd}`  按 cost 扣，触顶 503 busy + 告警
+  → { ok, tier, key, weakIpHash }  或  { status, error, challenge? }
+```
+
+与现状的关键差异：**第 3 步按 tier 分池且在第 1 步鉴权之后**（修 P-2）；第 6 步是唯一与身份无关的桶，它的阈值按「愿意为这个函数一天最多花多少钱」设，远高于正常峰值，只防灾难。
+
+`consume_rate_limit` 只支持 `+1`，`cost > 1` 的预算扣减需要新 RPC `consume_rate_limit_n(p_key, p_n, p_limit, p_window_secs)`（迁移新增，`service_role` only，语义同原函数）。
+
+### 4.5 统一错误契约
+
+| HTTP | `error` | 前端行为（abuseGate） |
+|---|---|---|
+| 401 | `login_required` / `invalid_token` | 弹登录（invalid_token 先刷新会话重试一次） |
+| 428 | `pow_required`（附 `pow` 挑战） | Worker 解题 → 换通行证 → 原请求重试一次 |
+| 429 | `rate_limited` / `*_daily_exceeded` | 带 `Retry-After`；批量任务降速/暂停；日额度类展示升级引导 |
+| 503 | `quota_unavailable` / `budget_exhausted` | 不重试，toast「服务繁忙」 |
+
+现有各函数的 429 body 字段（`limit`、`message`）保留，前端已有的提示文案不受影响。
+
+### 4.6 共享真源与派生
+
+- 新增 `cloudbase/_shared/abuse-guard.ts`：`admit()`、`issuePassChallenge()`、`redeemPass()`、`verifyPass()`、`weakIpHash()`、函数配置表 `ABUSE_POLICY`；PoW 原语从 `send-feedback/pow.js` 上移为 `cloudbase/_shared/pow.ts`（send-feedback 改为引用派生件）。
+- `scripts/build-fn-assets.mjs` 增加派生项：`abuse-guard.ts` → 各接入函数目录 `abuse-guard.js`（与 `ssrf-guard` / `cb-auth` 同模式），CI 校验派生件与真源一致。
+- 删除各函数内的 `clientIp()` 副本（P-7）。
+- 单测放 `src/__tests__/` 下对真源测试（与 ssrf-guard 53 个用例同模式）：分池隔离、bearer 失败不降级、通行证 scope 越权、jti 重放、过期、双密钥轮换、RPC 错误 fail-closed、`cost` 预算。
+
+### 4.7 前端 `src/lib/abuseGate.ts`
+
+- 包住 `invokeCbFunction` 与各处直接 `fetch(endpoint)`：统一注入 Bearer / `X-Ulink-Pass`，统一处理 §4.5 契约。
+- 通行证按 scope 缓存在内存；同一 scope 的并发 428 合并为一次解题（in-flight 去重，参考 `_baselineInflight` 模式）。
+- 解题放 Web Worker（`src/workers/pow.worker.ts`，Vite `new Worker(new URL(...), { type: 'module' })` 同源打包），主线程不卡；Worker 不可用时回退主线程分片计算（`requestIdleCallback`）。
+- `send-feedback` 现有「每次提交解题」流程迁到 abuseGate 后语义不变（scope=`feedback`，`q=1`，即一次一题）。
+
+### 4.8 各函数目标策略
+
+| 函数 | 现状（身份 / 桶） | 目标 |
+|---|---|---|
+| **check-link** | 匿名可用；全局桶在鉴权前（P-2）；匿名日额度按伪 IP | manual：T1/T2 按 uid 日额度；T0 必须通行证（scope `check-link`，q=20/30min）；auto：仅 T2；海外复核内聚（§3.3）；预算 cost=1/2 |
+| **extract-video** | 匿名可用；已有与 IP 无关的全局与匿名日额度 | 匿名改通行证；保留 `EXTRACT_VIDEO_ANON_GLOBAL_DAILY` 作为匿名池日上限；deep 仅 uid（不变） |
+| **mimo-chat** | 匿名走 IP 桶 + 匿名全局 120/min | **待决策 D-3**：AI 已是 PRO 专属 + uid 试用额度，建议匿名直接 401（`allowAnon=false`），消除整条匿名通道 |
+| **ai-api** | 全局桶在鉴权前；匿名共享 10/min | 同 mimo-chat 口径（D-3）；若保留匿名则改通行证 |
+| **jina-proxy** | 已强制登录 + uid + 全局 | 全局桶改为 `global:authed`；加预算 |
+| **send-feedback** | 每次提交 PoW；全局小时上限 | 迁到 abuse-guard（scope `feedback`，q=1），行为不变 |
+| **report-error** | 只用全局固定桶 + DB 熔断 | **不加 PoW**（错误上报必须零摩擦）；拆 `global:authed` / `global:anon` 两池，登录用户的报错不被匿名噪音挤掉 |
+| **share-ssr 验密** | (gid, 伪IP) + gid 全局 30/10min（P-4） | (gid, 通行证 sid) 10 次；gid 全局桶耗尽后**不再硬 429**，改为要求更高难度 PoW（每次尝试一题，难度随失败次数递增，上限 22）——真实访客多等几秒，爆破成本指数上升；share-ssr 页内脚本 `share-render-client` 加解题逻辑 |
+| **pay / redeem / account / share-admin** | 已强制登录，按 uid（pay 已去 IP） | 接入 admit 统一分池与契约；redeem 兑换码爆破加 `redeem:global:authed` 与 uid 失败计数（失败 5 次锁 30 分钟） |
+| **share-ssr 页面渲染 / 统计** | 公开 | 不设门槛（SEO 与社交爬虫）；统计已不存 IP，不变 |
+
+### 4.9 攻击模型与残余风险
+
+| 攻击 | 现状结果 | 新体系结果 | 残余 |
+|---|---|---|---|
+| 换 XFF 刷匿名额度 | 每个伪 IP 一个新桶，直到撞上全局桶 | XFF 无效；新额度只能靠解题，每张通行证需 ~0.1–10s CPU | 有算力者可批量解题 → 被匿名池全局上限 + 动态难度兜住 |
+| 刷满全局桶 DoS 全站 | check-link / ai-api 登录用户一起 429 | 只能耗尽匿名池 | 匿名用户受影响（可接受，且难度会升高） |
+| 批量注册账号 | 每号拿完整免费额度 | 同左，但 `global:authed` 与日预算封顶 | 依赖 CloudBase 注册的邮箱 OTP 成本；必要时开注册图形验证码 |
+| 通行证复用/转售 | — | scope + 30min TTL + sid 额度 q；可多端并发用但总额不变 | 可接受 |
+| 公开调用海外探针 | 只需伪造 Origin | 必须有 HMAC 签名 | 密钥泄露 → 轮换 |
+| 分享密码在线爆破 | gid 30 次/10 分钟上限，但可锁死分享 | 爆破成本指数上升，不锁死真实访客 | 弱密码仍可被慢速猜中 → 分享设密时提示强度 |
+| 预算耗尽式攻击 | 无此层 | 触顶 503 + 告警 | 攻击期间该函数对所有人不可用（有意：钱比可用性更硬） |
+
+---
+
+## 5. 方案 C：CSP 收窄
+
+### 5.1 目标策略
+
+```
+connect-src 'self' https://ulink.ren <CloudBase SDK 主机清单，§5.2 实测>
+            [降级时加：https://ulink-probe.pages.dev]
+```
+
+`'self'` 已覆盖 `https://ulink.ren`（入口即该域）；扩展侧栏 iframe 内页面同样是 `ulink.ren` 源，不受影响。dev CSP（`headersPlugin` 里的 `devCSP`）保留 `ws: wss:` 给 HMR，但同样去掉 `https:`，让本地开发尽早暴露漏网的直连。
+
+### 5.2 CloudBase SDK 主机必须实测，不能猜
+
+SDK v3 的 auth / rdb / storage / 验证码图片 / token 刷新可能各走不同主机（已知 `<envId>.api.tcloudbasegateway.com`，可能还有 `*.tcloudbaseapp.com`、`tcb-api.tencentcloudapi.com` 等）。方法：
+
+1. Playwright 跑 `e2e/` 中的真实登录 + 同步 + 上传 + 支付流程（prod 模式 `LV_E2E_PROD=1` 打真环境的只读冒烟），`page.on('request')` 收集所有非同源 host。
+2. 结果写进 `src/config/urls.ts` 的 `CSP_CONNECT_HOSTS` 常量，`vite.config.ts` 从这里生成 CSP（单一真源，替代四处手抄）。
+3. 新增单测：扫描 `src/` 中所有 `fetch(`/SDK 调用点的目标 host，断言属于 `CSP_CONNECT_HOSTS ∪ 同源`（防回归：以后谁再加浏览器直连第三方，CI 直接红）。
+
+### 5.3 灰度：Report-Only + 页内遥测
+
+meta CSP 不支持 Report-Only 与 report-uri（P-5），灰度分两条腿：
+
+- **网关头**：CloudBase「自定义域名 → Headers 设置」添加 `Content-Security-Policy-Report-Only: <目标策略>; report-uri https://ulink.ren/report-error?kind=csp`，动作**「仅不存在时添加」**（同 frame-ancestors 的教训：「覆盖」会抹掉 share-ssr 自带的严格 CSP）。
+- **页内监听**：`main.ts` 注册 `document.addEventListener('securitypolicyviolation', …)`，把 `violatedDirective / blockedURI(只取 origin) / sourceFile` 经 `errorReporter` 上报（复用 5s 节流与含密过滤；blockedURI 只留 origin，**不得上报完整书签 URL**——那是用户隐私）。这条在正式切换后也保留，长期充当回归报警。
+- `report-error` 增加 `kind=csp` 分支：只接受 CSP 报告 JSON 形状，落 `error_logs` 的 `component='csp'`。
+
+观察期 7 天，`blockedURI` 只出现已知可忽略项后才切 enforce。
+
+### 5.4 切换时必须同步修改的位置
+
+| 位置 | 改动 |
+|---|---|
+| `vite.config.ts` `securityHeaders` + `devCSP` | 生成自 `CSP_CONNECT_HOSTS`；删 SEC-05 「勿收紧」注释，改为指向本文 |
+| `public/privacy.html` / `terms.html` / `extension-guide.html` | 这三页手写 meta CSP（不经 `securityMetaPlugin`），同步收窄；**建议改为构建期注入**消除手抄 |
+| `public/_headers`（已退役的 CF 配置） | 同步或删除，避免误导 |
+| `cloudbase/functions/edge-headers` | 源码同步（不在入口路径，不部署） |
+| `scripts/check-prod-version.mjs`（`npm run check:prod`） | 增加断言：线上 `/app` meta CSP 的 connect-src **不含** `https:` 通配 |
+| `CLAUDE.md` / `AGENTS.md`「CSP / 安全头」段 | 改写「有意放宽、勿私自收紧」为新口径 |
+| `docs/compliance/*` | 若对外文件描述了 CSP 细节则同步 |
+
+### 5.5 后续：img-src
+
+`img-src https:` 的消费者是第三方 favicon（`api.xinac.net`）、组图片（CloudBase 存储）与笔记里的外链图片。若要再收：favicon 走同源代理（云函数 + 长缓存，同时消除「每个书签域名都发给第三方」的隐私问题，见 `urls.ts` 注释），笔记外链图片改为「点击加载」。工作量与本设计相当，**单独立项**，不在本次范围。
+
+---
+
+## 6. 不做什么、为什么
+
+- **不把 IP 换成「设备指纹」**：可伪造程度与 IP 相同，还引入隐私合规负担。
+- **不对 report-error 加 PoW**：错误上报失败无人知晓，摩擦的代价大于收益；它的成本已被 DB 熔断兜住。
+- **不保留「本机直连」作为可选增强**：只要浏览器里还有一处任意 URL 直连，connect-src 就收不了；而 P-1 说明它在生产里本就几乎不可用于内网，对公网的价值也已被海外复核覆盖。
+
+---
+
+## 7. 实施路线（每阶段可独立上线/回滚）
+
+| 阶段 | 内容 | 验证 | 回滚 |
+|---|---|---|---|
+| **P0 独立修复** | ① 内网书签改「不检测」（P-1）② check-link / ai-api 全局桶挪到鉴权后并按 authed/anon 分池（P-2 最小修）③ 实测上海云函数 → `ulink-probe.pages.dev` 成功率/P95 | 单测（deadLinkChecker、check-link 分池）；云函数日志统计 1 天 | 单文件 revert；函数回滚上一版本 |
+| **P1 abuse-guard 真源** | `_shared/abuse-guard.ts` + `_shared/pow.ts` + `consume_rate_limit_n` 迁移 + `account` 的 `pass_challenge/pass_redeem` + 前端 `abuseGate` + PoW Worker；先接 send-feedback（行为不变）验证管线 | 真源单测；e2e 反馈提交；`cloudbaseSession` 登录用例不受影响 | 函数未接入即无影响 |
+| **P2 函数逐个接入** | 顺序：check-link → extract-video → share-ssr 验密 → ai-api/mimo-chat（按 D-3）→ jina-proxy / report-error / pay / redeem；每接一个删一个 `clientIp()` | 每个函数：伪造 XFF 不得到新额度（脚本化复测 VIDEO_DEEP_EXTRACT §8 的实测步骤）；匿名刷满匿名池时登录用户仍 200 | 函数级回滚 |
+| **P3 死链服务端化** | check-link 内聚海外复核（或票据降级）；探针改 HMAC 并保留 Origin 兼容 2 周；前端删除直连/基线/境外探测，新规则表 §3.5；「被墙」文案改「境内无法直连」 | `deadLinkDecision` 规则表单测全量重写；手测：境外可达站判 gfw、NXDOMAIN 判死、离线判 offline | 前端 revert；check-link 的 `overseas` 字段前端忽略即兼容 |
+| **P4 CSP Report-Only** | `CSP_CONNECT_HOSTS` 真源 + e2e 收集 + 单测防回归；网关 Report-Only 头；页内 `securitypolicyviolation` 上报；report-error `kind=csp` | 观察 7 天 csp 日志 | 删网关头 |
+| **P5 CSP enforce** | 改 meta CSP + 三个静态页 + check:prod 断言 + 文档；探针删 Origin 通道 | `npm run check:prod`；e2e 全绿（CI `failOnFlakyTests`） | revert 一次构建 |
+
+P0 的三项互不依赖、风险最低，建议立即排期；P1→P5 严格顺序。
+
+### 7.1 P0 实施记录（2026-11-30，代码完成、未部署）
+
+| 项 | 改动 | 测试 |
+|---|---|---|
+| ① 内网不检测（P-1） | `deadLinkDecision.ts`：`intranet.reachable` / `intranet.dead` 合并为 `intranet` 规则 → inconclusive · `intranet`（新 reason）；`useDeadLinkChecker.ts`：新增 `isIntranetUrl()`，`checkUrl` 对内网直接返回、不发任何请求；`checkAll` 排除内网书签并**清掉存量误标**（`dead-link` / `gfw-blocked`）；`checkOne` 对内网同样抹标；`intranet` 进 `NON_RETRYABLE` | `deadLinkRules` / `deadLinkChecker` 新增用例；`audit-fixes-batch-12` 旧断言（内网可达 → alive）按新语义改写 |
+| ② 分池全局桶（P-2） | 新真源 `cloudbase/_shared/tier-gate.ts`（`resolveIdentity` / `consumeBuckets` / `rpcConsume`），派生到 check-link、ai-api。顺序改为：**离线验签**（不走 userinfo）→ 验不过的 Bearer 先扣 `<fn>:global:unverified` 再在线兜底 → 分池全局桶 `<fn>:global[:scope]:authed\|anon` → 个人桶（登录按 uid，匿名仍弱 IP / 共享键）。check-link 无效令牌仍 401；ai-api 无效令牌仍按匿名（D-3 待定） | `src/__tests__/lib/tierGate.test.ts` |
+| ②附 JWKS 强刷节流 | `cb-auth.ts`：kid 未命中的强制刷新 60s 内最多一次（伪造 kid 原本能让每个请求都多打一次网关，挪到限流之前会放大）；派生到全部 9 个用 cb-auth 的函数 | `cb-auth.test.ts` 新增节流用例 |
+| ③ 海外探针实测 | check-link 新增「影子测量」：`OVERSEAS_SHADOW_PROBE_URL` + `OVERSEAS_SHADOW_RATE`（默认 0 关闭）。上海视角失败的请求按比例调一次探针，只打 `[check-link] overseas_shadow {reached,http,outcome,ms,domestic}` 日志，不改返回、不记目标 URL | 需部署后开启采样，统计 1 天 |
+
+**新增环境变量（均有默认值，不配也能跑）**
+
+| 函数 | 变量 | 默认 | 含义 |
+|---|---|---|---|
+| check-link | `CHECK_LINK_GLOBAL_PER_MIN` | 2400 | **登录池**全局上限（原含义是全体共用） |
+| check-link | `CHECK_LINK_ANON_GLOBAL_PER_MIN` | 600 | 匿名池全局上限 |
+| check-link | `CHECK_LINK_UNVERIFIED_PER_MIN` | 300 | 离线验签失败的 Bearer 池 |
+| check-link | `OVERSEAS_SHADOW_PROBE_URL` / `OVERSEAS_SHADOW_RATE` | 空 / 0 | 影子测量开关 |
+| ai-api | `AIAPI_GLOBAL_PER_MIN` | 600 | **登录池**全局上限（按 action） |
+| ai-api | `AIAPI_ANON_GLOBAL_PER_MIN` | 120 | 匿名池全局上限（按 action） |
+| ai-api | `AIAPI_UNVERIFIED_PER_MIN` | 120 | 离线验签失败的 Bearer 池 |
+
+**部署与回滚**：`node scripts/deploy-cloudbase-fn.mjs check-link` / `ai-api`（cb-auth 节流随其他函数下次部署生效，无需专门发）；前端 ① 随 CI 发版。回滚 = 函数回滚上一版本 / revert 前端提交。部署后复测：伪造 XFF + 无 token 刷 check-link 到匿名池上限，同时带合法 token 的请求仍 200。
+
+**测量结论如何用**：日志 `reached=true` 占比 ≥ 98% 且 `ms` P95 < 3000 → D-1 选服务端；否则走 §3.3 的票据降级。测完把 `OVERSEAS_SHADOW_RATE` 置 0。
+
+---
+
+## 8. 待决策项
+
+| 编号 | 问题 | 建议 |
+|---|---|---|
+| **D-1** | 海外复核放服务端（多一跳、需实测）还是浏览器持票直连（connect-src 多一个主机） | 先实测；P95 < 3s 且成功率 > 98% 则服务端 |
+| **D-2** | 开代理的用户，「被墙站」从 alive 变 gfw，是否接受 | 接受，并把标签改为「境内无法直连」 |
+| **D-3** | mimo-chat / ai-api 是否彻底关闭匿名通道 | 关闭（AI 已是 PRO 专属 + uid 试用额度，匿名通道只剩被滥用的价值）；需先查 `ai_usage` 里匿名调用占比确认无正常流量 |
+| **D-4** | 匿名用户是否还能用死链检测 | 保留（通行证 q=20/30min），作为未登录体验的一部分 |
+| **D-5** | 各函数全局日预算阈值 | 取近 30 天日峰值 × 5，P2 接入时逐个定，写进 `ABUSE_POLICY` 并记入 `docs/QUOTA_ENFORCEMENT.md` |
+
+---
+
+## 9. 验收清单
+
+- [ ] 生产 `/app` 的 CSP `connect-src` 不含 `https:` 通配（`npm run check:prod` 断言）
+- [ ] `src/` 中无任何浏览器直连第三方的 fetch（单测扫描通过）
+- [ ] 7 天 CSP 违规日志无未知 host
+- [ ] 伪造 `X-Forwarded-For` / `X-Real-IP` 对任一函数都拿不到新额度（脚本复测记录附在本文）
+- [ ] 匿名刷满匿名池期间，登录用户调用 check-link / extract-video 仍 200
+- [ ] 海外探针无签名请求一律 403
+- [ ] 内网书签不再被标死链；境外可达站判「境内无法直连」；NXDOMAIN 判死链
+- [ ] 分享验密在 gid 桶耗尽后仍可通过（需解题），爆破脚本吞吐随失败次数下降
+- [ ] `CLAUDE.md` / `AGENTS.md` / `vite.config.ts` 注释中「connect-src 有意放宽、勿收紧」的旧口径全部更新

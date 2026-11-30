@@ -191,6 +191,17 @@ for (const [id, checks] of Object.entries(_history)) {
   if (checks.length > 0) results[id] = checks[0]  // 取最新一次记录覆盖 results
 }
 
+/** 书签 URL 是否指向内网/局域网主机（缺协议时按 http 补全再解析） */
+export function isIntranetUrl(url: string): boolean {
+  const raw = (url || '').trim()
+  if (!raw) return false
+  try {
+    return isPrivateOrLocalHost(new URL(/^https?:\/\//i.test(raw) ? raw : 'http://' + raw).hostname)
+  } catch {
+    return false
+  }
+}
+
 let _abort: AbortController | null = null
 
 /** 失败重试：最多条数 / 等待窗口 / 并发 */
@@ -448,23 +459,10 @@ export function useDeadLinkChecker() {
       return makeCheckResult({ verdict: 'alive', finalUrl: url, reason: 'no_edge' })
     }
 
-    const targetUrl = /^https?:\/\//i.test((url || '').trim()) ? (url || '').trim() : 'http://' + (url || '').trim()
-    let isIntranet = false
-    try {
-      isIntranet = isPrivateOrLocalHost(new URL(targetUrl).hostname)
-    } catch { /* ignore */ }
-
-    // 本机明确离线：内网直连必然失败，不能据此落 dead 标（离线结论一律 inconclusive）
-    if (isIntranet) {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        return makeCheckResult({ verdict: 'inconclusive', reason: 'offline' })
-      }
-      const direct = await checkDirect(targetUrl, 3000)
-      if (direct.reachable) {
-        return makeCheckResult({ verdict: 'alive', finalUrl: url, reason: 'ssrf' })
-      } else {
-        return makeCheckResult({ verdict: 'dead', reason: 'connect_err' })
-      }
+    // 内网/局域网地址不参与检测（P-1，见 deadLinkDecision 的 intranet 规则）：
+    // https 页面无法探测 http 内网（CSP + 混合内容），服务端探测内网又是 SSRF。
+    if (isIntranetUrl(url)) {
+      return makeCheckResult({ verdict: 'inconclusive', reason: 'intranet' })
     }
 
     if (!url || !url.startsWith('http')) {
@@ -550,7 +548,7 @@ export function useDeadLinkChecker() {
       'head_mismatch', // 两端信号冲突，复核可能收敛
     ])
     /** 与站点死活无关、重试无意义的原因 */
-    const NON_RETRYABLE: ReadonlySet<string> = new Set(['offline', 'ssrf'])
+    const NON_RETRYABLE: ReadonlySet<string> = new Set(['offline', 'ssrf', 'intranet'])
 
     const targets = toCheck.filter((bm) => {
       const r = results[bm.id]
@@ -612,8 +610,11 @@ export function useDeadLinkChecker() {
     if (checking.value) return
     const ds = useDataStore()
     // RE-11：排除软删与 ignored，避免污染回收站项
+    // 内网书签不参与检测；顺手清掉旧逻辑误落的死链/被墙标（P-1 存量修复）
+    _clearIntranetMarks()
     const all = ds.bookmarks.filter(
-      b => !b.deletedAt && b.url && b.url.startsWith('http') && !isUrlWhitelisted(b.url, b.attributes)
+      b => !b.deletedAt && b.url && b.url.startsWith('http') && !isUrlWhitelisted(b.url, b.attributes) &&
+        !isIntranetUrl(b.url)
     )
     // 规模上限：自动全量扫描的成本与书签数**成正比**（每个书签一次服务端外呼），
     // 超大书签库会让单次自动检测吃掉整个资源点套餐。
@@ -736,6 +737,16 @@ export function useDeadLinkChecker() {
     results[bookmarkId] = result
     _appendDeadLinkHistory(bookmarkId, result)
 
+    // 内网：旧逻辑可能误落过死链标，这里明确抹掉（检测结论本身仍是「不检测」）
+    if (result.reason === 'intranet') {
+      const cleared = _nextDeadAttrs(bm.attributes || {}, 'clear')
+      if (cleared) {
+        ds.updateBookmark(bookmarkId, { attributes: cleared as Bookmark['attributes'] })
+        debouncedSaveAppData()
+      }
+      return result
+    }
+
     // inconclusive 不落标也不抹标（保留上次状态，避免抖动）
     if (!result.persist) return result
 
@@ -763,6 +774,18 @@ export function useDeadLinkChecker() {
 
       const mode = r.verdict === 'alive' ? 'alive' : (r.verdict === 'gfw' ? 'blocked' : 'dead')
       const next = _nextDeadAttrs(attrs, mode)
+      if (next) patches[bm.id] = next
+    }
+    if (Object.keys(patches).length) ds.batchPatchBookmarkAttributes(patches)
+  }
+
+  /** 清掉内网书签上的死链/被墙标（旧版直连判定在生产里必然误判，见 P-1） */
+  function _clearIntranetMarks() {
+    const ds = useDataStore()
+    const patches: Record<string, Record<string, unknown>> = {}
+    for (const bm of ds.bookmarks) {
+      if (bm.deletedAt || !bm.url || !isIntranetUrl(bm.url)) continue
+      const next = _nextDeadAttrs(bm.attributes || {}, 'clear')
       if (next) patches[bm.id] = next
     }
     if (Object.keys(patches).length) ds.batchPatchBookmarkAttributes(patches)
