@@ -205,6 +205,21 @@ try {
   process.exit(1)
 }
 
+// ── 0.5) scf_bootstrap 必须是 LF ──
+// Windows 检出（core.autocrlf=true，或 .gitattributes 生效前的旧 worktree）会把它变成 CRLF，
+// Linux 读到 `#!/bin/bash<CR>` 直接起不来，网关回 x-cloudbase-upstream-status-code: 443，
+// 而部署本身照常「成功」（2026-11-30 实际发生过，四个函数宕机约半小时）。上传前就地转成 LF。
+if (!isEventFn) {
+  const bootstrap = resolve(FN_DIR, 'scf_bootstrap')
+  if (existsSync(bootstrap)) {
+    const raw = readFileSync(bootstrap, 'utf8')
+    if (raw.includes('\r')) {
+      writeFileSync(bootstrap, raw.replace(/\r\n?/g, '\n'))
+      console.log('⚠ scf_bootstrap 含 CRLF，已转换为 LF 后再上传（否则线上函数无法启动）')
+    }
+  }
+}
+
 // ── 1) 部署（cwd = 函数目录，scf_bootstrap 才能被识别）──
 if (!envOnly) {
   console.log(`部署 ${fnName} → ${httpPath}`)
