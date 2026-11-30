@@ -48,33 +48,25 @@ export default defineConfig({
       ? `npm run build && npm run preview -- --port ${port} --strictPort`
       : 'npm run dev',
     url: `http://localhost:${port}`,
-    // dev 也一律不复用常驻 server：常驻进程可能带开发机 .env.local（VITE_BACKEND=cloudbase 等），
+    // dev 也一律不复用常驻 server：常驻进程可能带开发机 .env.local（真 envId 等），
     // 会把本地配置泄漏进 CI；false 强制用下面注入的干净 env 起新进程。
     reuseExistingServer: false,
     timeout: isProd ? 300000 : 120000,
-    // L1/dev：2026-11-29（Supabase 退役 P2，docs/SUPABASE_RETIREMENT.md）起显式钉成**生产形态**
-    //   VITE_BACKEND=cloudbase + 假 envId / publishable key / 云函数基址，与单测默认配置一致；
-    //   不随开发机 .env.local 漂移。云端请求由各 spec 的 mock 拦截（*.tcloudbasegateway.com /
-    //   test.ulink.ren），不会真连网络。VITE_SUPABASE_* 假值仅为 P3 前尚存的遗留分支保底，P4 删除。
-    // （原 L2 真 Supabase 后端模式 LV_E2E_L2 已随 l2-sync-real.spec.ts 于 2026-11-29 删除，Supabase 退役 P2-5）
-    // prod：只透传 baseEnv——构建必须读 .env.production（VITE_BACKEND=cloudbase
-    //   + 真基址 https://ulink.ren）。此前把 L1 的 VITE_BACKEND:'' 也注入给 prod 构建，
-    //   导致「E2E Tests (prod build)」测的是 Supabase 形态 + 假基址，与线上形态相反，
+    // dev：显式钉成假 envId / publishable key / 云函数基址，与单测默认配置一致，不随开发机
+    //   .env.local 漂移。云端请求由各 spec 的 mock 拦截（*.tcloudbasegateway.com / *.ulink.ren），
+    //   不会真连网络。（2026-11-29 Supabase 退役：VITE_BACKEND 开关、VITE_SUPABASE_* 假值与
+    //   L1/L2 Supabase 形态均已删除，见 docs/SUPABASE_RETIREMENT.md。）
+    // prod：只透传 baseEnv——构建必须读 .env.production（真 envId + 真基址 https://ulink.ren）。
+    //   此前曾把 dev 的覆盖值也注入给 prod 构建，导致「E2E Tests (prod build)」测的不是线上形态，
     //   复现不了仅生产构建生效的问题（审计 #7）。CI runner 无 VITE_* 环境变量，
     //   不会覆盖 .env.production；本地跑 prod 模式时也以 .env.production 为准。
     env: isProd
       ? baseEnv
       : {
           ...baseEnv,
-          VITE_BACKEND: 'cloudbase',
           VITE_CLOUDBASE_FN_BASE: 'https://test.ulink.ren',
           VITE_CLOUDBASE_ENV_ID: 'test-env',
           VITE_PUBLISHABLE_KEY: 'test-publishable-key',
-          VITE_SUPABASE_URL:
-            process.env.VITE_SUPABASE_URL || 'https://l1mock.supabase.co',
-          VITE_SUPABASE_ANON_KEY:
-            process.env.VITE_SUPABASE_ANON_KEY ||
-            'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImwxbW9jayIsInJvbGUiOiJhbm9uIiwiaWF0IjoxNjQwOTk1MjAwLCJleHAiOjIwOTk1MTY4MDB9.l1-mock-e2e-key',
         },
   },
 })

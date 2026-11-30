@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 与链（ulink，原 LinkVault）— 单页书签管理器（PWA）。Vue 3 + Pinia + TipTap 编辑器，Vite + TypeScript，localStorage + IndexedDB（Dexie）持久化，云端同步/认证走**腾讯云开发 CloudBase**。**双语**：中文「与链」/英文「ulink」，UI 语言切换入口在设置面板（设置→语言）；源码注释沿用中文。
 
-> ⚠️ **后端现状（2026-11-10 核对）**：生产已全量切换 CloudBase（`VITE_BACKEND=cloudbase` 在 `.env.production`），Supabase 仅为历史迁移来源，**勿在 `supabase/` 目录加功能**。13 个 HTTP 云函数 + `maintenance` 定时任务，Cloudflare Pages 退役且 `/api/*` 迁入 `ai-api` 云函数，`video-worker` 容器已下线改走 MiMo 多模态直连。部署 `node scripts/deploy-cloudbase-fn.mjs <fn>`。完整说明见 `AGENTS.md` 顶部「后端现状」区块与 `docs/CLOUDBASE_MIGRATION.md`。
+> ⚠️ **后端现状（2026-11-10 核对）**：生产已全量切换 CloudBase；**2026-11-30 起前端已无 Supabase 代码**（`VITE_BACKEND` 开关、`lib/supabase.ts` 垫片、`@supabase/supabase-js` 依赖均已删除，见 `docs/SUPABASE_RETIREMENT.md`），Supabase 仅为历史迁移来源，**勿在 `supabase/` 目录加功能**。13 个 HTTP 云函数 + `maintenance` 定时任务，Cloudflare Pages 退役且 `/api/*` 迁入 `ai-api` 云函数，`video-worker` 容器已下线改走 MiMo 多模态直连。部署 `node scripts/deploy-cloudbase-fn.mjs <fn>`。完整说明见 `AGENTS.md` 顶部「后端现状」区块与 `docs/CLOUDBASE_MIGRATION.md`。
 
 > 本文档为精简版，完整架构与模块清单见根目录 `AGENTS.md`（两者需同步维护）。
 
@@ -29,7 +29,7 @@ npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 - 新组件放 `src/components/` 对应子目录；测试放 `src/__tests__/`（子目录 `composables/`、`stores/`）
 - 单测：vitest + jsdom + @vue/test-utils，setup 为 `src/__tests__/setup.ts`（mock localStorage，每测试自动建新 Pinia 实例）
 - E2E：Playwright 仅 chromium，baseURL `localhost:5173`，CI 下重试 2 次；dev 默认套件 2026-11-29 起也是 **CloudBase 形态**（假 envId / 基址，需登录的用例用 `e2e/helpers/cloudbaseSession.ts`：内存云端 + 真实 UI 密码登录；原 supabaseMock / L1 / L2 已删除，见 `docs/SUPABASE_RETIREMENT.md`）；**同步/支付**只在 prod 模式（`LV_E2E_PROD=1`，build+preview）跑：`e2e/helpers/cloudbaseMock.ts` 是多设备共享的内存 PostgREST 云端（复刻墓地/防复活触发器），用例见 `cloudbase-sync.spec.ts`（同步）、`cloudbase-security.spec.ts`（主密码跨设备 + 私密空间不上云）、`cloudbase-account-switch.spec.ts`（跨账号隔离：会话异常后换号、双标签页；mock 支持多账号 `createCloudBaseBackend(A, [B])`）、`purchase-flow.spec.ts`；CI 开 `failOnFlakyTests`，重试才过也判红
-- CI：四个 workflow —— `.github/workflows/ci.yml`（门禁 + 部署，`lint-test`、`unit`（3 分片，生产 CloudBase 形态）、`unit-legacy-supabase`（3 分片，历史 Supabase 形态，Supabase 退役 P4 删除）、`e2e` 并行，`unit` 后由 `coverage` 合并分片报告并判覆盖率门槛，全绿后 `deploy`）+ `cert-check.yml`（证书到期监控）+ `prune-hosting-assets.yml`（手动清理托管 assets/ 旧分包，默认只统计）+ `backup-check.yml`（每天北京时间 09:00 查当天 db_backup 是否存在，缺失即红并发邮件）。`deploy` 仅 main 且测试全绿才发：复用 build 产物 → `tcb login --cloudbase-api-key` → `tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>`（CloudBase 静态托管；入口文件最后上传，**不用 `--safe`**：它每次全量服务端备份且不清理，单步 6.5 分钟）。未配 secret 时跳过部署但门禁照常执行；手动重部署 `gh workflow run ci.yml --ref main`；线上版本自检 `npm run check:prod`。⚠️ **CI 部署与手动 `tcb hosting deploy` 互斥**，统一走 CI
+- CI：四个 workflow —— `.github/workflows/ci.yml`（门禁 + 部署，`lint-test`、`unit`（3 分片）、`e2e` 并行，`unit` 后由 `coverage` 合并分片报告并判覆盖率门槛，全绿后 `deploy`）+ `cert-check.yml`（证书到期监控）+ `prune-hosting-assets.yml`（手动清理托管 assets/ 旧分包，默认只统计）+ `backup-check.yml`（每天北京时间 09:00 查当天 db_backup 是否存在，缺失即红并发邮件）。`deploy` 仅 main 且测试全绿才发：复用 build 产物 → `tcb login --cloudbase-api-key` → `tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>`（CloudBase 静态托管；入口文件最后上传，**不用 `--safe`**：它每次全量服务端备份且不清理，单步 6.5 分钟）。未配 secret 时跳过部署但门禁照常执行；手动重部署 `gh workflow run ci.yml --ref main`；线上版本自检 `npm run check:prod`。⚠️ **CI 部署与手动 `tcb hosting deploy` 互斥**，统一走 CI
 - ESLint（`eslint.config.js`，Flat Config，v10）：ts/js 基础规则作用 `src/**/*.{js,ts}`（no-undef 由 TS 接管故关闭），`.vue` 由 vue flat/recommended 管理，高价值规则（require-v-for-key / no-mutating-props 等）钉 error：
   - error：no-eval / no-implied-eval / no-caller / no-redeclare / no-dupe-keys / no-duplicate-case
   - warn：no-unused-vars（`_` 前缀豁免，args 忽略）/ no-constant-condition / no-debugger / no-empty / no-unreachable / eqeqeq（smart）
@@ -41,7 +41,7 @@ npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 - `data.ts` — 数据 CRUD（bookmarks / siblingGroups / categories / customAttributes）、过滤、排序
 - `ui.ts` — 运行时 UI 状态；`undo.ts` — 每组独立 undo/redo 栈
 - 覆盖层：`toast.ts` / `contextMenu.ts` / `actionSheet.ts` / `attrDropdown.ts` / `overlay.ts`
-- 其余：`auth.ts`（认证状态；CloudBase / 历史 Supabase 由 `src/lib/authDriver.ts` 分流）、`e2e.ts`（加密开关与解锁状态）、`vault.ts`（主密码/生物识别安全）、`sync.ts`（同步状态/conflicts/realtime）、`share.ts`（分享只读态）+ `shareShadow.ts`（影子数据）
+- 其余：`auth.ts`（认证状态；身份 SDK 经 `src/lib/authDriver.ts` 驱动，类型为其自有的 `AuthUser` / `AuthSession`）、`e2e.ts`（加密开关与解锁状态）、`vault.ts`（主密码/生物识别安全）、`sync.ts`（同步状态/conflicts/realtime）、`share.ts`（分享只读态）+ `shareShadow.ts`（影子数据）
 - ⚠️ **禁止使用 bridge 服务定位器**：原 `composables/bridge.ts` 已彻底删除（commit 34a2fef9、055779e0），组件间通信一律走对应 Pinia Store
 
 ### 持久化
@@ -69,7 +69,7 @@ npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 
 - `src/crypto.ts` — PBKDF2（600K iterations）密钥派生 + AES-256-GCM；`encryptPassword` 生成 EncryptedPassword，`autoMigratePassword` 自动识别 3 种格式（对象/字符串/空）
 - `src/lib/editor.ts` — TipTap 实例注册表，GroupEditor.vue 在 onMounted 注册；Group.notes 存 TipTap HTML
-- 其余 lib：search（Fuse.js + pinyin-pro）、ai-classify、diffVersions、theme、toast（委托 useToastStore，setup 外可用）、errorReporter（→ report-error 云函数）、stats、head（SEO 注入）、recoveryKeyPDF；工具函数：newId、clone、storageSafe、withLock、boundedCache、dataReady、collectSubIds、download、dragHint、historyMax、preview、supabase（Supabase client 兼容层）
+- 其余 lib：search（Fuse.js + pinyin-pro）、ai-classify、diffVersions、theme、toast（委托 useToastStore，setup 外可用）、errorReporter（→ report-error 云函数）、stats、head（SEO 注入）、recoveryKeyPDF；工具函数：newId、clone、storageSafe、withLock、boundedCache、dataReady、collectSubIds、download、dragHint、historyMax、preview；数据访问统一 `lib/dbApi.ts`（`dbFrom`/`dbRpc` → CloudBase rdb）
 - **AI 工作台**：`src/lib/ai/`（~45 模块：mimo 主链路、universalAgent/tools、knowledge/localRAG、smartIntake、unifiedMedia 多模态媒体分流等）+ `components/chat/`（AiWorkspace 等 6 个组件）+ `useAiChat*`；云端 `mimo-chat`（SSE，按 uid 限流/额度，线上 `BILLING_MODE=enforce`）与 `ai-api`（AI 候选与元数据提取）
 - **计费会员**：`pay`/`redeem`/`account` 云函数 + `PurchaseModal.vue` + `usePayment`/`usePurchasePlans`/`useRedeem`/`useEntitlement`/`useTransactions`；价格与权益唯一来源 = `plans` 表（`price_cents` + `features`，PRO 月付 ¥15 / 季付 ¥36 / 年付 ¥108），前端不硬编码；微信 Native + 支付宝电脑/手机网站支付自适应收银台；**AI 为 PRO 专属**，免费为终身试用 `ai.trial.total`=30（`consume_ai_access`，mimo-chat 与 ai-api 共用）；**个性化**（原「AI 学习我的习惯」）＝`src/lib/ai/habitProfile.ts`（端侧采集用户对 AI 结果的修正 + 自写内容，按入口切片注入预填 / 发现好站 / 对话，开关 UI 状态 `aiStyleAdapt`，新增注入点必须同步发送摘要；「自定义偏好」（原「你告诉 AI 的」）＝个人记忆 `aiProfile.ts`，作为 `userRules` 发给所有 AI 入口、不受学习开关控制）；额度执行现状见 `docs/QUOTA_ENFORCEMENT.md`（AI token/请求、视频、死链、历史保留期已强制——云端历史 free 7 天 / PRO 365 天；storage.bytes 与 sync.devices 已撤下）
 - **i18n**：`src/i18n/index.ts`（`t`/`tN`/`detect`）+ `src/locales/{zh,en}.ts` + `src/locales/parts/*`；宣传页 `/about`（`about.html` + `public/landing.js`）自带词典（不引用 src），改文案两边同步；画面是真实应用截图（`scripts/capture-landing.mjs` 重拍），标题宋体子集改文案后重跑 `scripts/subset-landing-font.py`，价格区不写数字

@@ -101,29 +101,6 @@ export function _partitionRemoteDuplicates<T extends { id: string; deletedAt?: n
 }
 
 /**
- * realtime 单行快判：远端行与某个「本地未上云」存活项内容同键 → 返回该本地项。
- * 只做 dirty/new/pending 快判不做云端探测（realtime 无全量 ID 上下文，且能收到的
- * 同键 insert 主要来自对端离线重建后补推，快判已覆盖主场景）。
- */
-export function _findContentDuplicate<T extends { id: string; deletedAt?: number }>(
-  type: EntityType,
-  remoteItem: { id: string; url?: string; name?: string; categoryId?: string; deletedAt?: number },
-  locals: T[],
-  isUnsynced: (item: T) => boolean,
-): T | null {
-  if (type !== 'bookmark' && type !== 'group') return null
-  if (remoteItem.deletedAt) return null
-  const key = _dupKeyOf(type, remoteItem)
-  if (!key) return null
-  for (const l of locals) {
-    if (l.deletedAt || l.id === remoteItem.id) continue
-    if (!isUnsynced(l)) continue
-    if (_dupKeyOf(type, l as unknown as { url?: string; name?: string; categoryId?: string }) === key) return l
-  }
-  return null
-}
-
-/**
  * 远端行软删墓碑 op：跳过 insert 的同时把远端行以「携 deleted_at 的全量 upsert」
  * 入队，其余设备拉到墓碑后把各自副本软删进回收站，全设备收敛为一份。
  * op.data 是本地形态（camelCase，push 侧 toRemoteRow 统一转远端行）。

@@ -1666,11 +1666,6 @@ export default defineConfig({
               return 'dompurify'
             }
 
-            // Supabase 客户端（独立 chunk，便于缓存）
-            if (id.includes('node_modules/@supabase/')) {
-              return 'supabase'
-            }
-
             // fuse.js 模糊搜索（独立 chunk，按需加载）
             if (id.includes('node_modules/fuse.js/')) {
               return 'fuse'

@@ -1,23 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-// #20 双形态：取 token 在 Supabase 形态走 supabase.auth.getSession，
-// 在 CloudBase 形态走 authDriver.getApiToken。两者用同一个可控开关驱动，
-// 用例（未登录 / 已登录）在两种后端形态下语义一致。
+// 取 token 走 authDriver.getApiToken（可控开关驱动未登录 / 已登录）。
 const _token = vi.hoisted(() => ({ value: 'test-token' as string | null }))
 vi.mock('../../lib/authDriver.js', async (importOriginal) => {
   const mod = await importOriginal<Record<string, any>>()
   return { ...mod, getApiToken: async () => _token.value }
 })
-
-// supabase 客户端桩：登录态可控
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    auth: {
-      getSession: vi.fn(async () => ({ data: { session: { access_token: 'test-token' } } })),
-    },
-  },
-  isSupabaseConfigured: true,
-}))
 
 // askMiMo 桩（避免真实 LLM 请求），其余（含 sanitizeForPrompt 消毒截断）保留真实现
 const mockAskMiMo = vi.fn()
@@ -35,9 +23,7 @@ import {
   isVideoPlatformUrl,
   buildVideoContentText,
 } from '../../lib/ai/videoExtract.js'
-import { supabase } from '../../lib/supabase.js'
 import { edgeFnUrl } from '../../lib/cloudbase.js'
-import { isCloudBaseForm } from '../helpers/backendForm.js'
 
 const fetchMock = vi.fn()
 
@@ -46,9 +32,6 @@ describe('videoExtract — 服务端提取客户端与文字源总结', () => {
     vi.clearAllMocks()
     vi.stubGlobal('fetch', fetchMock)
     _token.value = 'test-token'
-    vi.mocked(supabase.auth.getSession).mockResolvedValue({
-      data: { session: { access_token: 'test-token' } },
-    } as never)
   })
 
   afterEach(() => {
@@ -57,17 +40,8 @@ describe('videoExtract — 服务端提取客户端与文字源总结', () => {
 
   // ── fetchVideoExtractServer ──
 
-  // 未登录的处理在两种形态下**契约不同**，分两条锁各自真实行为（而不是跳过其一）：
-  // - Supabase：无 session 直接不发请求（Edge Function 要求登录）
-  // - CloudBase：仍发请求但不带 Authorization（按匿名身份消耗匿名额度，不伪造身份）
-  it.runIf(!isCloudBaseForm())('未登录（Supabase 形态）：返回 null 且不发请求（由调用方降级本地链路）', async () => {
-    vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null } } as never)
-    const res = await fetchVideoExtractServer('https://www.bilibili.com/video/BV1xx411c7mD')
-    expect(res).toBeNull()
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
-
-  it.runIf(isCloudBaseForm())('未登录（CloudBase 形态）：仍发请求但不带 Authorization（匿名额度，不伪造身份）', async () => {
+  // 未登录：仍发请求但不带 Authorization（按匿名身份消耗匿名额度，不伪造身份）
+  it('未登录：仍发请求但不带 Authorization（匿名额度，不伪造身份）', async () => {
     _token.value = null
     fetchMock.mockResolvedValue({
       ok: true,

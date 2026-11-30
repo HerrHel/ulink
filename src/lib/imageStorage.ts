@@ -1,35 +1,38 @@
 /**
- * imageStorage.ts — 组笔记图片存储封装（Supabase Storage / CloudBase pgstore 双后端）
+ * imageStorage.ts — 组笔记图片存储封装（CloudBase pgstore）
  *
  * public bucket `group-images`，路径 `{userId}/{groupId}/{filename}`。
  * notes 里只存 public URL，不塞 base64；本模块提供上传/删除/路径提取/按组清理。
  * 所有操作前先判登录态，未登录（或后端未配置）静默跳过，不抛错。
  *
- * 双后端要点（2026-10-22 迁移）：
- * - CloudBase js-sdk 的 storage 刻意做成 Supabase 同形（upload(path, body, opts) →
- *   {data,error}、remove(paths)、list(prefix, opts)），故只换入口（storageFrom）。
- * - ⚠️ getPublicUrl 在 CloudBase 侧是 **async**（Supabase 侧同步）→ 统一 async 化。
- * - 公开 URL 形态两侧路径同构（`/object/public/group-images/<path>`，仅域名不同）
- *   → PUBLIC_PATH_RE 通用；白名单改为双前缀（存量笔记里的旧 Supabase URL 继续可读）。
+ * - CloudBase js-sdk 的 storage 是 upload(path, body, opts) → {data,error}、remove(paths)、
+ *   list(prefix, opts) 形态；getPublicUrl 是 **async**。
+ * - 公开 URL 路径形如 `/object/public/group-images/<path>`（历史 Supabase 同构）→ PUBLIC_PATH_RE 通用。
+ *
+ * 2026-11-29（Supabase 退役 P3-e，docs/SUPABASE_RETIREMENT.md）：删除 Supabase Storage 分支。
+ * 旧 Supabase 图片 URL 的识别保留为一条通用正则（不再读 VITE_SUPABASE_URL）：编辑器只把
+ * isGroupImageUrl 放行的 <img> 解析成图片节点，删掉识别会让「从未同步过的纯本地旧笔记」
+ * 在下次编辑时静默丢图。云端审计（notes / data_history）为 0 行，但本地数据无法审计。
  */
-import { supabase, isSupabaseConfigured } from './supabase.js'
-import { getCbStorage, getCbAuth, isCloudBaseBackend, isCloudBaseConfigured } from './cloudbase.js'
+import { getCbStorage, getCbAuth, isCloudBaseConfigured } from './cloudbase.js'
 import { newId } from './newId.js'
 
 export const GROUP_IMAGES_BUCKET = 'group-images'
 
-/** 本 bucket 的 public URL 前缀（双后端；未配置侧为空） */
-const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined) || ''
-export const GROUP_IMAGES_PUBLIC_PREFIX = SUPABASE_URL + '/storage/v1/object/public/group-images/'
 /** CloudBase pgstore 公开前缀（实测形态；前端运行时按 envId 组装） */
 export const CB_GROUP_IMAGES_PUBLIC_PREFIX = (() => {
   const envId = (import.meta.env.VITE_CLOUDBASE_ENV_ID as string | undefined) || ''
   return envId ? `https://${envId}.api.tcloudbasegateway.com/v1/storages/object/public/group-images/` : ''
 })()
 
-/** 双前缀白名单：存量笔记里的旧 Supabase URL 与新 CloudBase URL 均放行 */
+/** 历史 Supabase Storage 的本 bucket 公开 URL（只读兼容，见文件头） */
+const LEGACY_SUPABASE_IMAGE_RE = /^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/public\/group-images\//
+
+/** 白名单：CloudBase 公开 URL 与历史 Supabase 公开 URL 均放行 */
 export function isGroupImageUrl(src: string): boolean {
-  return !!src && (src.startsWith(GROUP_IMAGES_PUBLIC_PREFIX) || (!!CB_GROUP_IMAGES_PUBLIC_PREFIX && src.startsWith(CB_GROUP_IMAGES_PUBLIC_PREFIX)))
+  if (!src) return false
+  if (CB_GROUP_IMAGES_PUBLIC_PREFIX && src.startsWith(CB_GROUP_IMAGES_PUBLIC_PREFIX)) return true
+  return LEGACY_SUPABASE_IMAGE_RE.test(src)
 }
 
 /** 匹配 public URL 中 bucket 后的对象路径（两侧路径同构：/object/public/group-images/<path>） */
@@ -59,9 +62,8 @@ export function uniqueImageFilename(filename: string): string {
 type StorageResult<T = unknown> = { data?: T; error?: unknown; items?: Array<{ name: string }> } | null | undefined
 
 /**
- * 图片桶的最小公共接口：Supabase storage bucket 与 CloudBase 存储适配层都满足。
- * 两边返回形态略有差异（list 可能包一层 items、getPublicUrl 可能同步也可能异步），
- * 这里按最宽形态声明，读取处做形状判断。
+ * 图片桶的最小接口（CloudBase 存储适配层）。
+ * list 可能包一层 items、getPublicUrl 可能同步也可能异步，按最宽形态声明，读取处做形状判断。
  */
 interface ImageBucket {
   upload(path: string, body: Blob, opts: { contentType: string; upsert: boolean }): Promise<{ error?: unknown }>
@@ -71,13 +73,10 @@ interface ImageBucket {
 }
 
 function storageFrom(): ImageBucket | null {
-  if (isCloudBaseBackend()) {
-    return isCloudBaseConfigured ? (getCbStorage(GROUP_IMAGES_BUCKET) as unknown as ImageBucket) : null
-  }
-  return isSupabaseConfigured ? (supabase.storage.from(GROUP_IMAGES_BUCKET) as unknown as ImageBucket) : null
+  return isCloudBaseConfigured ? (getCbStorage(GROUP_IMAGES_BUCKET) as unknown as ImageBucket) : null
 }
 
-/** 由对象路径生成 public URL（仅在上传成功、有真实句柄时调用）；两侧统一 async */
+/** 由对象路径生成 public URL（仅在上传成功、有真实句柄时调用） */
 export async function publicImageUrl(path: string): Promise<string> {
   const st = storageFrom()
   if (!st) return ''
@@ -135,7 +134,7 @@ export async function deleteGroupImagePrefix(userId: string, groupId: string): P
   const prefix = `${userId}/${groupId}/`
   const res = await st.list(prefix, { limit: 200 }).catch(() => null)
   if (!res || res.error) return
-  // Supabase 返回 {data: FileObject[]}；CloudBase neo 面可能包一层 items——两种形状都认
+  // 可能是 {data: FileObject[]}，CloudBase neo 面也可能包一层 items——两种形状都认
   const entries: Array<{ name: string }> = Array.isArray(res.data)
     ? res.data
     : (res.data?.items || res.items || [])
@@ -148,13 +147,9 @@ async function getUserId(): Promise<string | null> {
   const st = storageFrom()
   if (!st) return null
   try {
-    if (isCloudBaseBackend()) {
-      const auth = getCbAuth() as { getSession?: () => Promise<{ data?: { session?: { user?: { id?: string } } } }> } | null
-      const res = await auth?.getSession?.()
-      return res?.data?.session?.user?.id ?? null
-    }
-    const { data } = await supabase.auth.getSession()
-    return data.session?.user?.id ?? null
+    const auth = getCbAuth() as { getSession?: () => Promise<{ data?: { session?: { user?: { id?: string } } } }> } | null
+    const res = await auth?.getSession?.()
+    return res?.data?.session?.user?.id ?? null
   } catch {
     return null
   }

@@ -2,7 +2,7 @@
 
 > 起草：2026-11-29 · 基线：`main@34968e4c`
 >
-> **进度**：P0 ✅（2026-11-29）· P1 ✅（2026-11-29）· P2 ✅（2026-11-29）· P3 ⏳ · P4 ⏳ · P5 ⏳ —— 各阶段完成记录见文末「执行记录」
+> **进度**：P0 ✅ · P1 ✅ · P2 ✅（2026-11-29）· P3 ✅ · P4 ✅（2026-11-30，仅 P4-5 CSP 待决策 D2）· P5 ⏳ —— 各阶段完成记录见文末「执行记录」
 >
 > 目标：把前端运行时、测试与 CI 里「Supabase 形态」整条兼容链卸掉，生产行为零变化。
 > 原则：**先翻转护栏，再删代码**；每步一个可单独 revert 的 PR；每步都有可量化的出口条件。
@@ -210,3 +210,24 @@ P0 护栏与审计 ──► P1 真源搬家 ──► P2 测试形态翻转 ─
 - **P2-5**：删除 `l1-sync-mock.spec.ts`、`l2-sync-real.spec.ts`、`helpers/supabaseMock.ts`、`helpers/l2Session.ts`，以及 `playwright.config.ts` 的 `LV_E2E_L2` 分支和 `.env.example` 的 L2 段。删除前做了用例对照：L1 happy path 的「设置抽屉显示登录邮箱 / 同步状态非失败」、冲突横幅的「同步冲突文案 / 保留本地 + 使用云端两个按钮 / 处理后横幅收起」，已补进 `cloudbase-sync.spec.ts` 的往返和冲突用例。同步类 spec 仍只在 prod 跑（避免 CI 重复跑两遍），skip 原因已更新。
 - **验证**：dev 默认 E2E 41 passed / 15 skipped（CI 参数：重试 2 次 + `failOnFlakyTests`）；CI 的 prod E2E 列表（7 个 spec）39 passed；包体指纹与基线一致；`lint`、`lint:scripts`、`typecheck` 通过。两套全量单测各有 3 条失败，都在 `useInlineRename.test.ts`：另一个会话未提交的改动把 `setEditInputRef` 改成了 `el instanceof HTMLInputElement`，测试里的假 input 被判为 null，与本次改动无关。排除这个文件后，生产形态 6541 条用例通过、覆盖率门槛通过。
 - **留给 P3**：`src/main.ts` 的 DEV-only `__LV_E2E__.addConflict` 钩子已经没有 E2E 在用了（原 `l1-sync-mock` 专用），可以随 P3 一并删除。
+
+### P3 + P4（2026-11-30）
+
+**前端运行时已无 Supabase 代码**：`src/lib/supabase.ts`、`isCloudBaseBackend()`、`VITE_BACKEND` 开关、`@supabase/supabase-js` 依赖全部删除。
+
+- **P3-a**：删 `SHARE_FUNCTION_BASE`（零引用）、`edgeFnUrl` 的 `functions/v1` 分支、反馈弹窗的 Supabase Edge Function 分支（`send-feedback` 只走 `invokeCbFunction`）。
+- **P3-b**：`errorReporter` / `useDeadLinkChecker` 只走 `invokeCbFunction`；`jinaReader` / `mimoStream` / `videoExtract` / `deepVideoExtract` 去掉 `apikey: <Supabase anon key>` 请求头与 `isSupabaseConfigured` 门控（已核实云函数只在 CORS 预检里允许 `apikey` 头，从不读取）；`usePayment` / `useRedeem` / `usePurchasePlans` / `useAccountDeletion` / `useSharePassword` / `share` store / `deepMediaUpload` 去掉「非 CloudBase 即退出」守卫。
+- **P3-c**：`dbApi` 返回类型从 supabase-js 推导改为 `cloudbase.ts` 自有的 `RdbBuilder<T = any>`（行类型 any 与原无类型客户端同语义，调用侧零改动）；删 `createSupabaseSyncPort`；`useSyncRealtime` 重写为只含 CloudBase 60s 轮询——删除 Supabase Realtime channel、`_handleRealtimeChange` 推送处理器（约 300 行，只能经 channel 触发，生产从未执行）、代际过滤与指数退避重连，以及随之成为孤儿的 `syncDedup._findContentDuplicate`。
+- **P3-d**：删 `createSupabaseAuthDriver` 与 `getApiToken` 末尾的 `supabase.auth.getSession()` 兜底；`Session` / `User` 改为 `authDriver.ts` 自有的 `AuthSession` / `AuthUser`。
+- **P3-e（偏离 D1=C，有意为之）**：删 Supabase Storage 分支，但**旧 Supabase 图片 URL 的识别保留为一条通用正则**（不再读 `VITE_SUPABASE_URL`、不写死项目 ref）。原因：编辑器只把 `isGroupImageUrl` 放行的 `<img>` 解析为图片节点，不放行的会在打开笔记时被丢弃；云端审计为 0，但「从未同步过的纯本地旧笔记」无法审计，删掉识别会让它们在下次编辑时静默丢图。已加单测锁住（`imageStorage.test.ts`「isGroupImageUrl 白名单」），注释写明这不是遗留代码。
+- **P3-f**：删 `lib/supabase.ts`、`isCloudBaseBackend()`、`__tests__/helpers/backendForm.ts`、`lib/supabase.test.ts`，以及 `src/main.ts` 的 DEV-only `__LV_E2E__` 钩子。测试侧：26 个文件的残留 `vi.mock('lib/supabase.js')` 直接删除；12 个把 mock 出来的 `supabase` 当假数据库用的文件改为文件内 `vi.hoisted` 定义的 `fakeDb`；`cloudbaseEnvSwitch.test.ts` 改为只锁 CloudBase 数据访问路径。
+- **测试的连带修正（重要）**：有 5 个测试文件（`security-module4-audit-fixes` 的 2 条 `purgeAccount`、`billing-prep`、`jinaReader`、`mimoClient`）的登录令牌**一直是经 `getApiToken` 末尾的 Supabase 兜底拿到的**——兜底删除后改为在 `authDriver` 层提供令牌（`getApiToken` mock 或注入驱动），走生产同一路径，断言不变。`usePayment` 的「非 CloudBase → not_configured」用例改为测仍存在的「云函数基址为空 → not_configured」。
+- **P4-1**：`package.json` 移除 `@supabase/supabase-js`（lockfile 移除 9 个包：supabase-js 及其 auth/functions/phoenix/postgrest/realtime/storage 子包 + iceberg-js）；删 `vite.config.ts` 的 `@supabase` 分包规则。
+- **P4-2**：`.env.production` / `.env.example` 删 `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` / `VITE_BACKEND`；`vitest.config.ts`、`vitest.ai-eval.config.ts`、`playwright.config.ts` 删对应注入。`VITE_OVERSEAS_PROBE_URL` 按约定保留。
+- **P4-3（提前执行）**：原计划 P3 期间保留旧形态套件作安全网、逐模块修剪；实际在 P3 删完 `isCloudBaseBackend()` 后旧形态已无分支可测（反而会因 publishable key 置空大面积误报），所以与 P3 一起删除：`vitest.supabase.config.ts`、`test:legacy-supabase` 脚本、CI `unit-legacy-supabase` 三个分片，`deploy.needs` 同步改为 `[lint-test, coverage, e2e]`。**CI 每次推送少跑一遍全量单测。**
+- **P4-4**：包体指纹基线下调到全 0（`scripts/bundle-legacy-baseline.json`），CI 已是「超过基线即红」，此后任何 Supabase 端点 / anon key / null client 回到生产包都会被拦。
+- **验证**：`typecheck`、`lint`、`lint:scripts` 通过；单测 466 文件 6502 passed / 32 skipped，覆盖率 语句 79.23 / 分支 69.75 / 函数 76.15 / 行 81.89（均高于门槛 75/65/72/78，且比 P2 时略升）；生产构建后 Supabase 指纹 5 项全部为 0（基线 3/5/2/1/0）；dev E2E 41 passed / 15 skipped（CI 参数）；CI 的 prod E2E 列表 39 passed。
+- **包体**：JS 总量 3254.8 KB → 3236.9 KB（gzip 1090.4 → 1084.5 KB）。注意这是与 P0 基线的直接比较，期间其他会话也有代码进出，不全是退役的贡献；退役本身的确定收益是上面 5 项指纹归零（项目 URL、anon key、Edge Function 端点、null client 不再下发）。
+- **新发现（P5 前置条件）**：运维脚本 `scripts/verify-smtp-auth.mjs` 默认从 **Supabase 管理 API** 读取 SMTP 密码，`apply-cloudbase-email-templates.mjs` 也读本地 `.env` 的 `VITE_SUPABASE_URL` + `SUPABASE_ACCESS_TOKEN`。它们只读本地 `.env`（不受 `.env.production` 改动影响），但**删除 Supabase 云项目（P5-4）之前必须先把 SMTP 密码的来源迁走**，否则发信排障工具会失效。
+
+**仍待处理**：P4-5（CSP 去掉 `wss://*.supabase.co`，决策 D2，需要你确认）；P5（删 `supabase/` 归档目录、迁移脚本，改 `share-dict-sync.test.ts` 不再读 `supabase/functions/share-html/index.ts`，处理上面的 SMTP 依赖后再考虑 Supabase 云项目本身）。

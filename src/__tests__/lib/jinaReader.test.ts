@@ -15,9 +15,15 @@ const h = vi.hoisted(() => ({
   getSession: vi.fn(),
 }))
 
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: { auth: { getSession: h.getSession } },
-  isSupabaseConfigured: true,
+// 登录令牌经 authDriver.getApiToken（生产 = CloudBase 会话）。Supabase 退役 P3 前这里 mock 的是
+// lib/supabase.js 的 auth.getSession（经 getApiToken 末尾兜底生效），兜底删除后改在驱动层提供。
+// 由用例可控的 h.getSession 决定有无会话（与原 Supabase 桩同一开关）。
+vi.mock('../../lib/authDriver.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getApiToken: async () => {
+    const r = (await h.getSession()) as { data?: { session?: { access_token?: string } | null } } | undefined
+    return r?.data?.session?.access_token || ''
+  },
 }))
 
 import { fetchPageContentViaJina } from '../../lib/ai/jinaReader.js'

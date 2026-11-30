@@ -7,7 +7,7 @@
  * 核销走 `redeem` 云函数：摘要只在服务端计算与校验，且 RPC 内有原子防双兑。
  */
 import { dbRpc } from '../../lib/dbApi.js'
-import { edgeFnUrl, isCloudBaseBackend } from '../../lib/cloudbase.js'
+import { edgeFnUrl } from '../../lib/cloudbase.js'
 import { getApiToken } from '../../lib/authDriver.js'
 
 export interface MyEntitlement {
@@ -197,8 +197,6 @@ export interface RedeemResult {
 export async function redeemCode(code: string): Promise<RedeemResult> {
   const trimmed = (code || '').trim()
   if (!trimmed) return { ok: false, error: 'invalid_code' }
-  if (!isCloudBaseBackend()) return { ok: false, error: 'not_configured' }
-
   const endpoint = edgeFnUrl('redeem')
   if (!endpoint) return { ok: false, error: 'not_configured' }
 

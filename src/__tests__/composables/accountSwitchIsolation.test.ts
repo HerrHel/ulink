@@ -14,30 +14,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
-vi.mock('../../lib/supabase.js', () => {
-  const nullQ = (): any => ({
-    then: (resolve: (v: unknown) => void) => resolve({ data: null, error: null }),
-    insert: () => Promise.resolve({ data: null, error: null }),
-    upsert: () => Promise.resolve({ data: null, error: null }),
-    select: () => nullQ(),
-    eq: () => nullQ(),
-    update: () => nullQ(),
-    delete: () => nullQ(),
-  })
-  const chan = (): any => ({ on: () => chan(), subscribe: () => ({ unsubscribe: () => {} }) })
-  return {
-    supabase: {
-      from: () => nullQ(),
-      auth: {
-        getSession: () => Promise.resolve({ data: { session: null } }),
-        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-      },
-      channel: () => chan(),
-      removeChannel: () => {},
-    },
-  }
-})
-
 import { useDataStore } from '../../stores/data.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { saveAppData } from '../../stores/app.js'

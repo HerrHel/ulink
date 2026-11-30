@@ -48,14 +48,15 @@ const _supabaseStub = vi.hoisted(() => ({
 // supabase 桩，用例的主体逻辑在 Supabase / CloudBase 两种后端形态下都成立；
 // dbApi 自身的形态分支由 src/__tests__/lib/dbApi*.test.ts 专门覆盖。
 vi.mock('../../lib/dbApi.js', async () => {
-  const { supabase } = await import('../../lib/supabase.js')
+  const { fakeDb } = fakeDbModule
   return {
-    dbFrom: (table: string) => (supabase as any).from(table),
-    dbRpc: (fn: string, args?: Record<string, unknown>) => (supabase as any).rpc(fn, args),
+    dbFrom: (table: string) => (fakeDb as any).from(table),
+    dbRpc: (fn: string, args?: Record<string, unknown>) => (fakeDb as any).rpc(fn, args),
   }
 })
 
-vi.mock('../../lib/supabase.js', () => {
+// 假数据库（原先 mock 已删除的 lib/supabase.js，Supabase 退役 P3-f 改为文件内定义）
+const fakeDbModule = vi.hoisted(() => {
   const thenable = (v: unknown) => ({ then: (resolve: (v: unknown) => void) => resolve(v) })
   const chainToList = () => {
     const self: { eq: ReturnType<typeof vi.fn>; order: () => { limit: () => unknown } } = { eq: vi.fn(), order: () => ({ limit: () => thenable(_supabaseStub.listRes) }) }
@@ -68,7 +69,7 @@ vi.mock('../../lib/supabase.js', () => {
   })
   const chainToSingle = () => ({ eq: () => chainToSingleInner() })
   return {
-    supabase: {
+    fakeDb: {
       from: vi.fn(() => {
         const select = vi.fn((cols: string) => {
           if (cols === 'data') return chainToSingle()
@@ -147,8 +148,8 @@ describe('fetchHistory — 版本历史合并编排核心契约', () => {
     const result = await fetchHistory('g-1')
     expect(result).toHaveLength(1)
     expect(result[0].id).toBe(90)
-    const { supabase } = await import('../../lib/supabase.js')
-    expect(supabase.from).not.toHaveBeenCalled()
+    const { fakeDb } = fakeDbModule
+    expect(fakeDb.from).not.toHaveBeenCalled()
   })
 
   it('★E2E 启用且解锁时按 itemId 类型调 decryptItem 揭密每个云端版本', async () => {
@@ -203,16 +204,16 @@ describe('restoreFromHistory — 历史恢复编排核心契约', () => {
     ds.bookmarks = [makeBookmark({ id: 'bm-1' })] as any
     const ok = await restoreFromHistory(5, 'g-1', 'group')
     expect(ok).toBe(true)
-    const { supabase } = await import('../../lib/supabase.js')
-    expect(supabase.from).not.toHaveBeenCalled()
+    const { fakeDb } = fakeDbModule
+    expect(fakeDb.from).not.toHaveBeenCalled()
   })
 
   it('★本地无版本 + 未登录 → 返 false 不查云端（HIST-1 安全纵深）', async () => {
     _authState.user = null
     const ok = await restoreFromHistory(999, 'g-1', 'group')
     expect(ok).toBe(false)
-    const { supabase } = await import('../../lib/supabase.js')
-    expect(supabase.from).not.toHaveBeenCalled()
+    const { fakeDb } = fakeDbModule
+    expect(fakeDb.from).not.toHaveBeenCalled()
   })
 
   it('本地未命中 + 已登录 supabase 兜底：error/data 空 → false；命中 → 用云端 data', async () => {

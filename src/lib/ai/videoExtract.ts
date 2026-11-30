@@ -10,8 +10,7 @@
  *    统一消毒截断（防页面内容全量泄露进提示词），失败返回 null 不阻塞链接提取。
  */
 
-import { supabase, isSupabaseConfigured } from '../supabase.js'
-import { isCloudBaseBackend, edgeFnUrl } from '../cloudbase.js'
+import { edgeFnUrl } from '../cloudbase.js'
 import { getApiToken } from '../authDriver.js'
 import { toast } from '../toast.js'
 import { askMiMo, sanitizeForPrompt } from './mimoClient.js'
@@ -24,7 +23,7 @@ import type { AiCandidateBookmark } from '../../types/ai.js'
 // 保留从本模块 re-export，兼容既有调用方（useAiChatAgent / 测试等）。
 export { isVideoPlatformUrl } from './videoPlatforms.js'
 
-/** extract-video Edge Function 返回的章节结构（yt-dlp info.chapters 归一） */
+/** extract-video 云函数 返回的章节结构（yt-dlp info.chapters 归一） */
 export interface VideoChapter {
   title: string
   start_time?: number
@@ -34,7 +33,7 @@ export interface VideoChapter {
 /** 服务端实际使用的解析通道（用于用户可见的来源披露与排障） */
 export type VideoExtractProvider = 'bilibili-native' | 'youtube-api' | 'worker' | 'jina'
 
-/** extract-video Edge Function 返回的统一内容结构 */
+/** extract-video 云函数 返回的统一内容结构 */
 export interface VideoExtractServerResult {
   source: VideoExtractSource
   url: string
@@ -124,7 +123,7 @@ export function buildVideoContentText(result: VideoExtractServerResult): string 
 }
 
 /**
- * 优先走服务端 extract-video Edge Function 提取视频简介/字幕/评论区。
+ * 优先走服务端 extract-video 云函数 提取视频简介/字幕/评论区。
  * 失败（未登录/未配置/网络/服务端错误）返回 null，调用方降级本地链路。
  */
 export async function fetchVideoExtractServer(
@@ -134,24 +133,11 @@ export async function fetchVideoExtractServer(
   if (!targetUrl) return null
   // AI 总开关关闭：不发起视频解析的 AI 网络请求，返回 null 交由本地链路降级
   if (!isAiEnabled()) return null
-  const cbMode = isCloudBaseBackend()
-  if (!cbMode && !isSupabaseConfigured) return null
-
   try {
-    let authHeaders: Record<string, string> = {}
-    if (cbMode) {
-      // 日配额按 uid 计量：必须带上 CloudBase 登录 token（匿名请求只会拿到匿名额度）
-      const token = await getApiToken()
-      if (token) authHeaders.Authorization = `Bearer ${token}`
-    } else {
-      const { data: sessionData } = await supabase.auth.getSession()
-      const token = sessionData?.session?.access_token
-      if (!token) return null
-      authHeaders = {
-        Authorization: `Bearer ${token}`,
-        apikey: (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) || '',
-      }
-    }
+    const authHeaders: Record<string, string> = {}
+    // 日配额按 uid 计量：必须带上 CloudBase 登录 token（匿名请求只会拿到匿名额度）
+    const token = await getApiToken()
+    if (token) authHeaders.Authorization = `Bearer ${token}`
 
     const endpoint = edgeFnUrl('extract-video')
     if (!endpoint) return null
@@ -245,11 +231,6 @@ export async function extractVideoInsightsWithAI(
   if (!isAiEnabled()) return { summary: null, candidates: [] }
   const trimmed = (contentText || '').trim()
   if (trimmed.length < SUMMARY_MIN_INPUT_CHARS) {
-    return { summary: null, candidates: [] }
-  }
-
-  const cbMode = isCloudBaseBackend()
-  if (!cbMode && !isSupabaseConfigured) {
     return { summary: null, candidates: [] }
   }
 

@@ -6,7 +6,7 @@
  *   - 下单请求契约与订单归一化；
  *   - HTTP 状态 / 后端错误码 → 前端错误枚举（决定收银台展示「请登录」还是「重试」等）；
  *   - 只有 HTTP 2xx 且 body.ok === true 才算下单成功；
- *   - 未登录 / 非 CloudBase 形态不发请求；
+ *   - 未登录 / 云函数基址未配置时不发请求；
  *   - 轮询直到 paid 才回调，且只回调一次。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -105,8 +105,9 @@ describe('usePayment.create — 下单', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('非 CloudBase 形态 → not_configured，且不发请求', async () => {
-    cb.isCloudBaseBackend.mockReturnValue(false)
+  // Supabase 退役 P3-b（2026-11-29）：「非 CloudBase 形态」分支已删除，未配置只剩「云函数基址为空」一种
+  it('云函数基址未配置 → not_configured，且不发请求', async () => {
+    cb.edgeFnUrl.mockReturnValueOnce('')
     const pay = usePayment()
     expect(await pay.create('plus_monthly', 'wechat')).toBeNull()
     expect(pay.error.value).toBe('not_configured')

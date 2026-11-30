@@ -65,33 +65,6 @@ vi.mock('../../stores/storage.js', async (importOriginal) => {
   }
 })
 
-vi.mock('../../lib/supabase.js', () => {
-  const nullQ = () => ({
-    then: (resolve: (v: unknown) => void) => resolve({ data: null, error: null }),
-    insert: () => Promise.resolve({ data: null, error: null }),
-    upsert: () => Promise.resolve({ data: null, error: null }),
-    select: () => nullQ(),
-    eq: () => nullQ(),
-    update: () => nullQ(),
-    delete: () => nullQ(),
-  })
-  const chan = () => ({
-    on: () => chan(),
-    subscribe: (_cb?: (status: string) => void) => ({ unsubscribe: () => {} }),
-  })
-  return {
-    supabase: {
-      from: () => nullQ(),
-      auth: {
-        getSession: () => Promise.resolve({ data: { session: null } }),
-        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-      },
-      channel: () => chan(),
-      removeChannel: () => {},
-    },
-  }
-})
-
 import { useDataStore } from '../../stores/data.js'
 import { useSyncStore } from '../../stores/sync.js'
 import { useAuthStore } from '../../stores/auth.js'

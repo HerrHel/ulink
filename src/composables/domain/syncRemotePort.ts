@@ -1,155 +1,40 @@
 /**
  * syncRemotePort — 同步远端 IO 端口
  *
- * push/pull/initialSync id probe 经此接口访问表数据；
- * 分享 RPC / setGroupPublic 可暂留直接 supabase。
- * 单测注入 fake port，避免 mock 整棵 supabase 客户端。
+ * push/pull/initialSync id probe 经此接口访问表数据；生产实现见 syncRemotePort.cloudbase.ts。
+ * 单测注入 fake port（setSyncRemotePort / createMemorySyncPort），无需 mock 整个云端 SDK。
+ * 2026-11-29（Supabase 退役 P3-c）：删除原 createSupabaseSyncPort。
  */
-import { supabase } from '../../lib/supabase.js'
-import { isCloudBaseBackend } from '../../lib/cloudbase.js'
 import { createCloudBaseSyncPort } from './syncRemotePort.cloudbase.js'
 import {
   fetchAllPages,
-  runPageQuery,
-  type PageableQuery,
   type SyncPortError,
   type SyncPortResult,
   type SyncRemotePort,
   type SyncTable,
 } from './syncPortCore.js'
 
-function toPortError(e: { message: string; code?: string } | null): SyncPortError {
-  return e ? { message: e.message, code: e.code } : null
-}
-
 // 契约与分页工具仍从本模块导出，保持既有调用方与测试的导入路径不变
 export type { SyncPortError, SyncPortResult, SyncRemotePort, SyncTable }
 export { fetchAllPages }
-
-/** 默认 Supabase 实现 */
-export function createSupabaseSyncPort(): SyncRemotePort {
-  return {
-    async upsert(table, row) {
-      // 刻意不指定 onConflict：让 PostgREST 以「表当前主键」为冲突目标。
-      //
-      // 历史 bug：原先写死 { onConflict: 'id' }，而同步表主键一度是单列
-      // `id TEXT PRIMARY KEY`（**全局唯一，而非 per-user 唯一**）。首装种子数据用的
-      // 是全局固定 id（bookmarks: b1~b5/sb1/sb2；categories: all/uncategorized/email/
-      // tools/ai/social/game；attributes: requires-login/ai/is-group，共 15 项推送项），
-      // 于是第一个把种子推上云的用户会占住这些 id；此后**每一个**新账户 upsert 都撞
-      // 这些行 → ON CONFLICT DO UPDATE → 触发 UPDATE 策略的 USING (auth.uid()=user_id)
-      // → 行属于别人，USING 为假 → `new row violates row-level security policy
-      // (USING expression)`，整批推送失败。
-      //
-      // 修复见迁移 027_per_user_id_composite_pk.sql：主键改为 (user_id, id) 复合主键。
-      // 但主键是 DDL、代码是前端资源，两者无法原子切换——若写死 onConflict，
-      // 迁移前后必有一段时间与库内主键不匹配（onConflict 指定的列组必须存在对应唯一
-      // 约束，否则 PostgREST 报 "no unique or exclusion constraint matching"）。
-      // 交给 PostgREST 读当前主键即可两个阶段都正确：迁移前 (id)、迁移后 (user_id, id)。
-      // 前提：row 必须携带全部主键列——toRemoteRow 已输出 id 与 user_id，满足。
-      const r = await supabase.from(table).upsert(row, { count: 'exact' })
-      return {
-        data: r.data,
-        error: r.error ? { message: r.error.message, code: r.error.code } : null,
-        // #27: 透传受影响行数。此前 upsert 不带 count → syncPush 的 `count===0`
-        // 判据恒 false，RLS 静默 0 行会被误判成功永久出队。仍不写死 onConflict
-        //（见上注释），count 选项不影响 PostgREST 取当前主键作冲突目标。
-        count: r.count,
-      }
-    },
-    async update(table, id, userId, patch) {
-      // 带 count:'exact' 区分无匹配更新（count=0）与成功更新（count>=1）。
-      // Supabase update 不命中时返 { data: null, error: null }，与成功同形——
-      // 仅靠 error 无法识别静默失败，必须靠 count 透传，否则 syncPush 会误判成功永久出队丢本地变更。
-      const r = await supabase
-        .from(table)
-        .update(patch, { count: 'exact' })
-        .eq('id', id)
-        .eq('user_id', userId)
-      return {
-        data: r.data,
-        error: r.error ? { message: r.error.message, code: r.error.code } : null,
-        count: r.count,
-      }
-    },
-    async delete(table, id, userId) {
-      const r = await supabase.from(table).delete().eq('id', id).eq('user_id', userId)
-      return { data: r.data, error: r.error ? { message: r.error.message, code: r.error.code } : null }
-    },
-    async selectSince(table, userId, since) {
-      return fetchAllPages<unknown>((from, to) =>
-        runPageQuery<unknown>(
-          supabase.from(table).select('*').eq('user_id', userId).gt('updated_at_num', since) as unknown as PageableQuery,
-          ['updated_at_num', 'id'],
-          from,
-          to,
-          toPortError,
-        ),
-      )
-    },
-    async selectSoftDeleted(table, userId, since) {
-      return fetchAllPages<{ id: string; updated_at_num?: number }>((from, to) =>
-        runPageQuery<{ id: string; updated_at_num?: number }>(
-          supabase
-            .from(table)
-            .select('id, updated_at_num')
-            .eq('user_id', userId)
-            .not('deleted_at', 'is', null)
-            .gt('updated_at_num', since) as unknown as PageableQuery,
-          ['updated_at_num', 'id'],
-          from,
-          to,
-          toPortError,
-        ),
-      )
-    },
-    async selectAllIds(table, userId) {
-      return fetchAllPages<{ id: string }>((from, to) =>
-        runPageQuery<{ id: string }>(
-          supabase.from(table).select('id').eq('user_id', userId) as unknown as PageableQuery,
-          ['id'],
-          from,
-          to,
-          toPortError,
-        ),
-      )
-    },
-    async selectGraveyardIds(userId) {
-      return fetchAllPages<{ table_name: string; item_id: string }>((from, to) =>
-        runPageQuery<{ table_name: string; item_id: string }>(
-          supabase
-            .from('deleted_item_graveyard')
-            .select('table_name, item_id')
-            .eq('user_id', userId) as unknown as PageableQuery,
-          ['table_name', 'item_id'],
-          from,
-          to,
-          toPortError,
-        ),
-      )
-    },
-  }
-}
 
 let _injected: SyncRemotePort | null = null
 let _default: SyncRemotePort | null = null
 
 /**
- * 默认端口按后端开关惰性创建：
- * - `VITE_BACKEND=cloudbase` → CloudBase PG 驱动
- * - 其余（含未设置）→ 现有 Supabase 驱动
+ * 默认端口 = CloudBase PG 驱动，惰性创建。
  *
  * 惰性而非模块顶层求值，是为了让 `setSyncRemotePort` 注入在任何调用顺序下都优先，
  * 同时避免 import 阶段就碰 CloudBase 单例初始化。
  */
 function defaultPort(): SyncRemotePort {
   if (!_default) {
-    _default = isCloudBaseBackend() ? createCloudBaseSyncPort() : createSupabaseSyncPort()
+    _default = createCloudBaseSyncPort()
   }
   return _default
 }
 
-/** 生产与默认：按后端开关选择 port；测试可 setSyncRemotePort 注入 */
+/** 生产与默认：CloudBase port；测试可 setSyncRemotePort 注入 */
 export function getSyncRemotePort(): SyncRemotePort {
   return _injected ?? defaultPort()
 }

@@ -56,23 +56,6 @@ vi.mock('../../composables/domain/syncRemotePort.js', () => ({
 }))
 const _lock = vi.hoisted(() => ({ withLockSpy: vi.fn(async (_n: string, fn: () => Promise<unknown>) => fn()) }))
 vi.mock('../../lib/withLock.js', () => ({ withLock: _lock.withLockSpy }))
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    from: () => ({
-      insert: () => Promise.resolve({ data: null, error: null }),
-      update: () => ({ eq: () => Promise.resolve({ data: null, error: null }) }),
-      upsert: () => Promise.resolve({ data: null, error: null }),
-      select: () => ({ eq: () => Promise.resolve({ data: [], error: null }), data: null }),
-      delete: () => Promise.resolve({ data: null, error: null }),
-    }),
-    auth: {
-      getSession: () => Promise.resolve({ data: { session: null } }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-    },
-    channel: () => ({ on: () => ({ subscribe: () => ({ unsubscribe: () => {} }) }) }),
-    removeChannel: () => {},
-  },
-}))
 vi.mock('../../stores/storage.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../stores/storage.js')>()
   return {

@@ -6,7 +6,7 @@ import { t } from '../i18n/index.js'
 import { useE2EStore } from './e2e.js'
 import { useVaultStore } from './vault.js'
 import { safeGetItem, safeSetItem, safeRemoveItem } from '../lib/storageSafe.js'
-import type { User, Session } from '@supabase/supabase-js'
+import type { AuthUser, AuthSession } from '../lib/authDriver.js'
 
 export const K_CUSTOM_NICKNAME = 'lv_user_nickname'
 export const K_CUSTOM_AVATAR = 'lv_user_avatar'
@@ -35,7 +35,7 @@ function _pickStr(src: Record<string, unknown> | null | undefined, keys: readonl
 }
 
 /** 云端昵称：metadata 多套键名 → 用户顶层字段 */
-export function _metaDisplayName(u: User | null): string {
+export function _metaDisplayName(u: AuthUser | null): string {
   if (!u) return ''
   const loose = u as unknown as LooseUser
   return _pickStr(loose.user_metadata, ['display_name', 'nickname', 'nickName', 'name'])
@@ -43,7 +43,7 @@ export function _metaDisplayName(u: User | null): string {
 }
 
 /** 云端头像：metadata 多套键名 → 用户顶层字段 */
-export function _metaAvatar(u: User | null): string {
+export function _metaAvatar(u: AuthUser | null): string {
   if (!u) return ''
   const loose = u as unknown as LooseUser
   return _pickStr(loose.user_metadata, ['avatar', 'avatarUrl', 'avatar_url', 'picture'])
@@ -125,8 +125,8 @@ export function _isRateLimitError(error: { code?: string; message?: string } | n
 }
 
 export const useAuthStore = defineStore('auth', () => {
-  const user = ref<User | null>(null)
-  const session = ref<Session | null>(null)
+  const user = ref<AuthUser | null>(null)
+  const session = ref<AuthSession | null>(null)
   const loading = ref(true)
   const authError = ref<string | null>(null)
   const authModalOpen = ref(false)
@@ -164,7 +164,7 @@ export const useAuthStore = defineStore('auth', () => {
   })
 
   /** 登录/会话恢复时把云端资料落到本地缓存，避免下次登出后彻底丢失 */
-  function _syncFromMetadata(u: User | null) {
+  function _syncFromMetadata(u: AuthUser | null) {
     if (!u) return
     const name = _metaDisplayName(u)
     if (name && !customNickname.value) {
@@ -246,7 +246,7 @@ export const useAuthStore = defineStore('auth', () => {
    * 单一入口写登录态：敏感密钥上锁收在这里，
    * 避免「抢救成功」和「真登出」两条路径漏掉其中一步。
    */
-  function applySession(s: Session | null) {
+  function applySession(s: AuthSession | null) {
     const prevUser = user.value
     session.value = s
     user.value = s?.user ?? null
@@ -265,7 +265,7 @@ export const useAuthStore = defineStore('auth', () => {
    * 被节流 / 在途 / 驱动不支持时跳过，不发请求。
    */
   type RecoverRefreshResult = {
-    session: Session | null
+    session: AuthSession | null
     reason: 'ok' | 'inflight' | 'throttled' | 'no-driver'
   }
   async function _recoverRefresh(driver: AuthDriver): Promise<RecoverRefreshResult> {

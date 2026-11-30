@@ -10,15 +10,11 @@ import {
 } from '../../lib/ai/mimoClient.js'
 import type { Category, CustomAttribute } from '../../types.js'
 
-// 官方通道依赖 Supabase 会话与 env；单测固定 mock：已配置 + 有效 token，
-// 覆盖「官方通道走 Edge Function 且不带模型密钥」的真实分流逻辑
-vi.mock('../../lib/supabase.js', () => ({
-  isSupabaseConfigured: true,
-  supabase: {
-    auth: {
-      getSession: async () => ({ data: { session: { access_token: 'sb-test-token' } }, error: null }),
-    },
-  },
+// 登录令牌经 authDriver.getApiToken（生产 = CloudBase 会话）。Supabase 退役 P3 前这里 mock 的是
+// lib/supabase.js 的 auth.getSession（经 getApiToken 末尾兜底生效），兜底删除后改在驱动层提供。
+vi.mock('../../lib/authDriver.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getApiToken: async () => 'sb-test-token',
 }))
 
 describe('mimoClient', () => {

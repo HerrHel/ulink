@@ -24,15 +24,16 @@ import { useInlineRename } from '../../composables/ui/useInlineRename.js'
 // supabase 桩，用例的主体逻辑在 Supabase / CloudBase 两种后端形态下都成立；
 // dbApi 自身的形态分支由 src/__tests__/lib/dbApi*.test.ts 专门覆盖。
 vi.mock('../../lib/dbApi.js', async () => {
-  const { supabase } = await import('../../lib/supabase.js')
+  const { fakeDb } = fakeDbModule
   return {
-    dbFrom: (table: string) => (supabase as any).from(table),
-    dbRpc: (fn: string, args?: Record<string, unknown>) => (supabase as any).rpc(fn, args),
+    dbFrom: (table: string) => (fakeDb as any).from(table),
+    dbRpc: (fn: string, args?: Record<string, unknown>) => (fakeDb as any).rpc(fn, args),
   }
 })
 
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
+// 假数据库（原先 mock 已删除的 lib/supabase.js，Supabase 退役 P3-f 改为文件内定义）
+const fakeDbModule = vi.hoisted(() => ({
+  fakeDb: {
     auth: {
       signInWithOtp: vi.fn(async () => ({ data: {}, error: null })),
       verifyOtp: vi.fn(async () => ({ data: {}, error: null })),
@@ -44,6 +45,26 @@ vi.mock('../../lib/supabase.js', () => ({
     },
   },
 }))
+
+/**
+ * purgeAccount 经 getApiToken → 驱动会话取令牌（生产 = CloudBase js-sdk 的 accessToken）。
+ * 2026-11-29（Supabase 退役 P3-d）前这两条用例靠 getApiToken 末尾的 supabase.auth 兜底拿到
+ * 上方 mock 的 'fake-token'；兜底删除后改为显式注入一个带令牌的驱动，走生产同一路径。
+ */
+async function withTokenDriver<T>(fn: () => Promise<T>): Promise<T> {
+  const { __setAuthDriverForTest } = await import('../../lib/authDriver.js')
+  __setAuthDriverForTest({
+    getSession: async () => ({ session: { accessToken: 'fake-token', user: { id: 'u1', user_metadata: {} } }, error: null }),
+    refreshSession: async () => ({ session: null, error: null }),
+    onAuthStateChange: () => {},
+    signOut: async () => ({ error: null }),
+  } as any)
+  try {
+    return await fn()
+  } finally {
+    __setAuthDriverForTest(null)
+  }
+}
 
 vi.mock('../../lib/cloudbase.js', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
@@ -295,7 +316,7 @@ describe('模块 4 审计修复专项回归套件 — 安全认证、E2E 与权�
     })) as any
 
     try {
-      const res = await purgeAccount()
+      const res = await withTokenDriver(() => purgeAccount())
       expect(res.ok).toBe(true)
 
       expect(e2eStore.isUnlocked).toBe(false)
@@ -831,7 +852,7 @@ describe('模块 4 审计修复专项回归套件 — 安全认证、E2E 与权�
     })) as any
 
     try {
-      const res = await purgeAccount()
+      const res = await withTokenDriver(() => purgeAccount())
       expect(res.ok).toBe(true)
       // 撤销堆栈必须被清空
       expect(undoStore.canUndo('g1')).toBe(false)

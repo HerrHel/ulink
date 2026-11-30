@@ -22,24 +22,6 @@ vi.mock('../../stores/storage.js', () => ({
   clearAllSyncOps: vi.fn(),
 }))
 
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    from: () => ({
-      then: () => ({ data: null, error: null }),
-      insert: () => Promise.resolve({ data: null, error: null }),
-      upsert: () => Promise.resolve({ data: null, error: null }),
-      select: () => ({ then: () => null, eq: () => null }),
-      eq: () => ({ then: () => null }),
-      update: () => ({ then: () => null }),
-      delete: () => ({ then: () => null }),
-    }),
-    auth: {
-      getSession: () => Promise.resolve({ data: { session: null } }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-    },
-  },
-}))
-
 import { _mergeOps } from '../../composables/domain/syncPush.js'
 import type { SyncOp } from '../../stores/storage.js'
 

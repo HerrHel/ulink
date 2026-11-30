@@ -73,28 +73,7 @@ jobs:
           name: dist-artifacts
           path: dist/
           retention-days: 1
-  # 历史 Supabase 形态单测（临时安全网，Supabase 退役 P4 删除，见 docs/SUPABASE_RETIREMENT.md）。
-  # 2026-11-29（P2）起默认套件 = 生产形态（VITE_BACKEND=cloudbase，下方 unit + coverage 判门槛）；
-  # 本 job 用 vitest.supabase.config.ts 把整套单测在旧形态下再跑一遍，守住 P3 逐模块删分支期间
-  # 尚未删除的 Supabase 分支。原名 unit-cloudbase（当时默认套件才是 Supabase 形态，两者已对调）。
-  # 2026-11-23：从 lint-test 拆成并行 job，再按文件分 3 片（单 job 约 5 分钟 → 每片约 2 分钟）。
-  unit-legacy-supabase:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '20'
-          cache: 'npm'
-      - run: npm ci
-      - name: Unit Tests (legacy Supabase form) ${{ matrix.shard }}/3
-        run: npm run test:legacy-supabase -- --shard=${{ matrix.shard }}/3
-
-  # 默认形态（= 生产 CloudBase 形态）单测，3 分片并行。#54（审计 2026-11-14）的覆盖率门槛不在分片里判
+  # 单测（CloudBase 唯一后端；2026-11-29 Supabase 退役后不再有第二套形态，原 unit-legacy-supabase 已删除），3 分片并行。#54（审计 2026-11-14）的覆盖率门槛不在分片里判
   # （单片只跑 1/3，必然低于门槛）：VITEST_COVERAGE_SHARD=1 让分片只产出含覆盖率
   # 原始数据的 blob，由下方 coverage job 合并后按全量判门槛。
   unit:
@@ -186,7 +165,7 @@ jobs:
           CI: true
       # test:e2e:prod（PurgeCSS/minify 回归）此前从未进 CI：默认 test:e2e 走 dev server，
       # 复现不了仅生产构建生效的问题。LV_E2E_PROD=1 让 webServer 改走 build + preview，
-      # 产物按 .env.production 构建（VITE_BACKEND=cloudbase，即线上后端形态）。
+      # 产物按 .env.production 构建（即线上 CloudBase 配置）。
       # #58：白名单原先只有 app / landing 两个纯 UI 文件，后端形态从未覆盖生产产物。
       # 现纳入 e2e/prod-backend-shape.spec.ts：不注入任何 mock，通过记录页面真实发出的
       # 后端请求断言走 CloudBase 基址、不出现 Supabase Edge Function 特征。
@@ -223,7 +202,7 @@ jobs:
   # 与手动 `tcb hosting deploy` 互斥：Git 部署每次 push 都会发布，
   # 再手动传一次会把线上覆盖成旧版本。统一走本 job。
   deploy:
-    needs: [lint-test, unit-legacy-supabase, coverage, e2e]
+    needs: [lint-test, coverage, e2e]
     # push 与手动触发都可发布，但都限定 main（PR 与其它分支绝不发布）
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest

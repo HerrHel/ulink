@@ -37,7 +37,6 @@ import { APP_CANONICAL_BASE } from '../config/urls.js'
 import { toast, toastWithAction } from '../lib/toast.js'
 import { CAT_ALL } from '../config/constants.js'
 import { dbRpc } from '../lib/dbApi.js'
-import { isCloudBaseBackend } from '../lib/cloudbase.js'
 import { t, tN } from '../i18n/index.js'
 import { extractGroupTitle, stripTags } from '../utils.js'
 import type { Bookmark, Category, SiblingGroup } from '../types.js'
@@ -403,7 +402,6 @@ export const useShareStore = defineStore('share', () => {
 
   /** 分享转化计数（「保存」真正完成）：best-effort，失败静默，绝不影响保存流程 */
   function _recordFork(kind: string, id: string): void {
-    if (!isCloudBaseBackend()) return
     try {
       void Promise.resolve(dbRpc('record_share_fork', { p_kind: kind, p_share_id: id })).catch(() => {})
     } catch {

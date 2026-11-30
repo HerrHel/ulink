@@ -7,14 +7,14 @@
  * 未上云」的碰撞跳过插入并入队远端行软删墓碑，全设备收敛为一份。
  *
  * 覆盖：normalizeSyncUrl / _dupKeyOf 纯函数；_partitionRemoteDuplicates 候选拆分；
- * _findContentDuplicate 快判；pull 集成（dirty 本地项去重 / 已上云合法重复不去重 /
+ * （realtime 快判 _findContentDuplicate 已随 Supabase 退役 P3-c 删除）；pull 集成（dirty 本地项去重 / 已上云合法重复不去重 /
  * 探测失败 fail-closed / 组同名同分类去重）。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
 import {
-  normalizeSyncUrl, _dupKeyOf, _partitionRemoteDuplicates, _findContentDuplicate,
+  normalizeSyncUrl, _dupKeyOf, _partitionRemoteDuplicates,
 } from '../../composables/domain/syncDedup.js'
 
 // ── 纯函数 ──────────────────────────────────────────────────────
@@ -51,7 +51,7 @@ describe('_dupKeyOf', () => {
 
 type DedupItem = { id: string; deletedAt?: number; url?: string; name?: string; categoryId?: string }
 
-describe('_partitionRemoteDuplicates / _findContentDuplicate', () => {
+describe('_partitionRemoteDuplicates', () => {
   const local: DedupItem[] = [
     { id: 'bm-offline', url: 'https://cloud.tencent.com' },
     { id: 'bm-dead', url: 'https://dead.com', deletedAt: 5 },
@@ -78,12 +78,6 @@ describe('_partitionRemoteDuplicates / _findContentDuplicate', () => {
     const { candidates, clean } = _partitionRemoteDuplicates(local, [{ id: 'c1', name: '工具' }], 'category')
     expect(candidates).toEqual([])
     expect(clean).toEqual([{ id: 'c1', name: '工具' }])
-  })
-  it('_findContentDuplicate 快判只命中未上云（dirty）同键项', () => {
-    const unsynced = (l: DedupItem) => l.id === 'bm-offline'
-    const dup = _findContentDuplicate('bookmark', { id: 'bm-online', url: 'https://cloud.tencent.com' }, local, unsynced)
-    expect(dup?.id).toBe('bm-offline')
-    expect(_findContentDuplicate('bookmark', { id: 'bm-online', url: 'https://cloud.tencent.com' }, local, () => false)).toBeNull()
   })
 })
 
@@ -126,27 +120,6 @@ vi.mock('../../stores/storage.js', async (importOriginal) => {
     },
     syncOpsCount: async () => _ops.length,
     clearAllSyncOps: async () => { _ops = [] },
-  }
-})
-
-vi.mock('../../lib/supabase.js', () => {
-  const nullQ = () => ({
-    then: (resolve: (v: unknown) => void) => resolve({ data: null, error: null }),
-    insert: () => Promise.resolve({ data: null, error: null }),
-    upsert: () => Promise.resolve({ data: null, error: null }),
-    select: () => nullQ(),
-    eq: () => nullQ(),
-    update: () => nullQ(),
-    delete: () => nullQ(),
-  })
-  return {
-    supabase: {
-      from: () => nullQ(),
-      auth: {
-        getSession: () => Promise.resolve({ data: { session: null } }),
-        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-      },
-    },
   }
 })
 

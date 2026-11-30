@@ -33,14 +33,6 @@ export const APP_CANONICAL_BASE = 'https://ulink.ren/'
 export const SHARE_BASE = `${APP_CANONICAL_BASE.replace(/\/+$/, '')}/s`
 
 /**
- * 公开分享页 SSR 函数基址（Supabase Edge Function `share-html`，跨域止血方案）。
- * 分享链接由 `${SHARE_FUNCTION_BASE}?gid=<gid>` 生成，爬虫与人类都拿到预渲染 HTML。
- * 由 VITE_SUPABASE_URL 推导（`https://<ref>.supabase.co` + `/functions/v1/share-html`）。
- * 同域 SSR 上线后此函数保留作向后兼容兜底（旧链接仍可访问），不再用于新链接生成。
- */
-export const SHARE_FUNCTION_BASE = `${import.meta.env.VITE_SUPABASE_URL || ''}/functions/v1/share-html`
-
-/**
  * 微软 Edge 官方扩展商店详情页链接。
  * 永久固定 ID：`epjlkfndeonlpjocdafoiaomdigopeeh`。
  */

@@ -9,8 +9,7 @@ import type { Category, CustomAttribute } from '../../types.js'
 import type { AiCandidateBookmark } from '../../types/ai.js'
 import { t } from '../../i18n/index.js'
 import { ULINK_AGENT_TOOLS } from './tools.js'
-import { isSupabaseConfigured } from '../supabase.js'
-import { isCloudBaseBackend, edgeFnUrl } from '../cloudbase.js'
+import { edgeFnUrl } from '../cloudbase.js'
 import { getApiToken } from '../authDriver.js'
 import { buildUlinkSystemPrompt, fitSystemPromptBudget, wrapUntrustedData, type DynamicContextSlice } from './mimoPrompt.js'
 import { parseMiMoReply } from './mimoReply.js'
@@ -349,31 +348,16 @@ export async function askMiMoStream(
 
   const requestBody = buildMiMoChatRequestBody(userQuery, context, config.model)
 
-  // 官方统一鉴权通道：AI 功能为会员服务，请求严格经由 Supabase Edge Function 服务端转发校验
-    // 会话令牌：CloudBase 模式同样携带 —— 服务端据此按 uid 计量与限流（收费的前提）；
+  // 官方统一鉴权通道：AI 功能为会员服务，请求严格经由 CloudBase 云函数 mimo-chat 服务端转发校验
+  // 会话令牌：CloudBase 模式同样携带 —— 服务端据此按 uid 计量与限流（收费的前提）；
   // 未登录 / 令牌缺失时服务端回退 IP 哈希限流，功能不受影响。
-  const cbMode = isCloudBaseBackend()
-  let authHeaders: Record<string, string> = {}
   let token = ''
   try {
     token = await getApiToken()
   } catch {
     token = ''
   }
-  if (!cbMode) {
-    if (!isSupabaseConfigured) {
-      throw new Error(t('ai.errNotConfigured'))
-    }
-    if (!token) {
-      throw new Error(t('ai.errNeedLogin'))
-    }
-    authHeaders = {
-      Authorization: `Bearer ${token}`,
-      apikey: (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) || '',
-    }
-  } else if (token) {
-    authHeaders = { Authorization: `Bearer ${token}` }
-  }
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
   const endpoint = edgeFnUrl('mimo-chat')
   if (!endpoint) {
     throw new Error(t('ai.errNotConfigured'))
@@ -661,30 +645,15 @@ export async function askMiMoRaw(
   if (!config.enabled) {
     throw new Error(t('ai.errDisabled'))
   }
-    // 会话令牌：CloudBase 模式同样携带 —— 服务端据此按 uid 计量与限流（收费的前提）；
+  // 会话令牌：CloudBase 模式同样携带 —— 服务端据此按 uid 计量与限流（收费的前提）；
   // 未登录 / 令牌缺失时服务端回退 IP 哈希限流，功能不受影响。
-  const cbMode = isCloudBaseBackend()
-  let authHeaders: Record<string, string> = {}
   let token = ''
   try {
     token = await getApiToken()
   } catch {
     token = ''
   }
-  if (!cbMode) {
-    if (!isSupabaseConfigured) {
-      throw new Error(t('ai.errNotConfigured'))
-    }
-    if (!token) {
-      throw new Error(t('ai.errNeedLogin'))
-    }
-    authHeaders = {
-      Authorization: `Bearer ${token}`,
-      apikey: (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) || '',
-    }
-  } else if (token) {
-    authHeaders = { Authorization: `Bearer ${token}` }
-  }
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
   const endpoint = edgeFnUrl('mimo-chat')
   if (!endpoint) {
     throw new Error(t('ai.errNotConfigured'))

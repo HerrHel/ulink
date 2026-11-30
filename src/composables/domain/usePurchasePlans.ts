@@ -9,7 +9,7 @@
  */
 
 import { dbRpc } from '../../lib/dbApi.js'
-import { edgeFnUrl, isCloudBaseBackend } from '../../lib/cloudbase.js'
+import { edgeFnUrl } from '../../lib/cloudbase.js'
 import { getApiToken } from '../../lib/authDriver.js'
 
 export interface PlanRow {
@@ -53,24 +53,22 @@ export async function fetchPurchasePlans(force = false): Promise<PlanRow[]> {
 
     // 2. 降级走云函数 pay
     try {
-      if (isCloudBaseBackend()) {
-        const endpoint = edgeFnUrl('pay')
-        const token = await getApiToken()
-        if (endpoint && token) {
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), 8000)
-          const res = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify({ action: 'plans' }),
-            signal: controller.signal,
-          }).finally(() => clearTimeout(timer))
-          const body = (await res.json().catch(() => ({}))) as { ok?: boolean; plans?: PlanRow[] }
-          if (body.ok && Array.isArray(body.plans) && body.plans.length > 0) {
-            cachedPlans = body.plans
-            lastFetchedAt = Date.now()
-            return cachedPlans
-          }
+      const endpoint = edgeFnUrl('pay')
+      const token = await getApiToken()
+      if (endpoint && token) {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 8000)
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ action: 'plans' }),
+          signal: controller.signal,
+        }).finally(() => clearTimeout(timer))
+        const body = (await res.json().catch(() => ({}))) as { ok?: boolean; plans?: PlanRow[] }
+        if (body.ok && Array.isArray(body.plans) && body.plans.length > 0) {
+          cachedPlans = body.plans
+          lastFetchedAt = Date.now()
+          return cachedPlans
         }
       }
     } catch {

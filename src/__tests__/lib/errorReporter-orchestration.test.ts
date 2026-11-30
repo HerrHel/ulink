@@ -42,17 +42,6 @@ vi.mock('../../lib/cloudbase.js', async (importOriginal) => {
   }
 })
 
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    functions: {
-      invoke: (fn: string, opts?: { body?: unknown }) => {
-        _sb.invokeSpy(opts?.body)
-        return _sb.resolved
-      },
-    },
-  },
-}))
-
 import {
   reportError,
   vueErrorHandler,

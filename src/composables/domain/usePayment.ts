@@ -11,7 +11,7 @@
  */
 
 import { ref, computed, readonly, onBeforeUnmount, getCurrentInstance } from 'vue'
-import { edgeFnUrl, isCloudBaseBackend } from '../../lib/cloudbase.js'
+import { edgeFnUrl } from '../../lib/cloudbase.js'
 import { getApiToken } from '../../lib/authDriver.js'
 import { getCachedPlans } from './usePurchasePlans.js'
 
@@ -110,10 +110,6 @@ export function usePayment() {
       }
     }
 
-    if (!isCloudBaseBackend()) {
-      error.value = 'not_configured'
-      return null
-    }
     const endpoint = edgeFnUrl('pay')
     if (!endpoint) {
       error.value = 'not_configured'
@@ -156,7 +152,6 @@ export function usePayment() {
     if (orderId.startsWith('test_ord_')) {
       return order.value
     }
-    if (!isCloudBaseBackend()) return null
     const endpoint = edgeFnUrl('pay')
     if (!endpoint) return null
     const token = await currentToken()

@@ -1,8 +1,7 @@
 import { ref, reactive, computed } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { debouncedSaveAppData } from '../../stores/app.js'
-import { supabase } from '../../lib/supabase.js'
-import { isCloudBaseBackend, invokeCbFunction } from '../../lib/cloudbase.js'
+import { invokeCbFunction } from '../../lib/cloudbase.js'
 import { getApiToken } from '../../lib/authDriver.js'
 import { safeGetItem, safeSetItem, safeRemoveItem, safeJsonParse } from '../../lib/storageSafe.js'
 import { fetchMyEntitlement, type MyEntitlement } from './useRedeem.js'
@@ -413,11 +412,7 @@ async function callEdgeFunction(
 ): Promise<EdgeEvidence> {
   try {
     const token = await getApiToken().catch(() => null)
-    const res = isCloudBaseBackend()
-      ? await invokeCbFunction('check-link', { url, bookmark_id: bookmarkId, mode }, undefined, { token })
-      : await supabase.functions.invoke('check-link', {
-          body: { url, bookmark_id: bookmarkId, mode },
-        })
+    const res = await invokeCbFunction('check-link', { url, bookmark_id: bookmarkId, mode }, undefined, { token })
     // 遇到限流 429 时，退避 800ms 后自动重试 1 次，避免批量扫描瞬时打爆导致大面积未确认
     if (res.error?.code === '429' && retry429) {
       await new Promise(r => setTimeout(r, 800))

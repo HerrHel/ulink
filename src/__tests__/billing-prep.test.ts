@@ -8,18 +8,16 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
+// 登录令牌经 authDriver.getApiToken（生产 = CloudBase 会话）。Supabase 退役 P3 前这里 mock 的是
+// lib/supabase.js 的 auth.getSession（经 getApiToken 末尾兜底生效），兜底删除后改在驱动层提供。
+vi.mock('../lib/authDriver.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getApiToken: async () => 'test-token',
+}))
+
 vi.mock('../../src/lib/cloudbase.js', () => ({
   isCloudBaseBackend: () => true,
   edgeFnUrl: (name: string) => `https://fn.example.com/${name}`,
-}))
-
-vi.mock('../../src/lib/supabase.js', () => ({
-  isSupabaseConfigured: true,
-  supabase: {
-    auth: {
-      getSession: async () => ({ data: { session: { access_token: 'test-token' } } }),
-    },
-  },
 }))
 
 import { AI_PROVIDERS, AI_PROVIDERS_UPDATED_AT, LEGAL_DOC_LINKS } from '../config/aiProviders'

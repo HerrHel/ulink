@@ -82,7 +82,7 @@
 import { computed, nextTick, ref, reactive, watch } from 'vue'
 import { useMaskClose } from '../../../composables/ui/useMaskClose.js'
 import { useUIStore } from '../../../stores/ui.js'
-import { isCloudBaseBackend, invokeCbFunction, getCbFnBase, getCbAuth } from '../../../lib/cloudbase.js'
+import { invokeCbFunction, getCbFnBase, getCbAuth } from '../../../lib/cloudbase.js'
 import { solvePow } from '../../../lib/pow.js'
 import { toast } from '../../../lib/toast.js'
 import { APP_VERSION } from '../../../version.js'
@@ -98,11 +98,6 @@ const { onMaskMouseDown: onFeedbackMaskMouseDown, onMaskClick: onFeedbackMaskCli
 
 // ── 反馈（A4-007：状态进 overlays.feedback，支持 Esc / popstate）──
 const FEEDBACK_EMAIL = 'support@ulink.ren'
-
-/** 反馈接口 = Supabase Edge Function（--no-verify-jwt，凭 anon key 调用）。 */
-const FEEDBACK_ENDPOINT = `${import.meta.env.VITE_SUPABASE_URL || ''}/functions/v1/send-feedback`
-
-const FEEDBACK_ANON_KEY = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '')
 
 /** 服务端错误码 → 提示文案键（未列出的错误统一走 feedbackFailed）。 */
 const FEEDBACK_ERROR_KEYS: Record<string, string> = {
@@ -169,7 +164,6 @@ async function solvePowChallenge(ch: PowChallenge): Promise<PowSolution | null> 
 
 /** 取一份 PoW 解答；stash 用后即清（jti 一次性，服务端防重放） */
 async function ensurePowSolution(): Promise<PowSolution | null> {
-  if (!isCloudBaseBackend()) return null
   if (powStash) {
     const s = powStash
     powStash = null
@@ -311,7 +305,7 @@ async function submitFeedback() {
   feedbackSending.value = true
   try {
     // PoW 无感解答（预解过则零等待）；有效 PoW 服务端直接放行
-    const pow = isCloudBaseBackend() ? await ensurePowSolution() : null
+    const pow = await ensurePowSolution()
     const payload: Record<string, unknown> = {
       message: feedbackText.value.trim(),
       contact: feedbackContact.value.trim(),
@@ -321,42 +315,29 @@ async function submitFeedback() {
       website: feedbackHoneypot.value,
     }
     if (pow) payload.pow = pow
-    let ok = false
-    let errCode = ''
-    if (isCloudBaseBackend()) {
-      if (!getCbFnBase()) { toast(t('settings.feedbackFailed'), false); return }
-      // 服务端成功回 {ok:true}（honeypot 也回 ok——对机器人保持静默）；失败回 {error:'...'}。
-      // 非 2xx 时 invokeCbFunction 仍读 body，所以错误码在 data.error 里。
-      let r = await invokeCbFunction('send-feedback', payload)
-      let d = (r.data || {}) as { error?: string; ok?: boolean; pow?: PowChallenge }
-      // PoW 失效（过期/重放）且服务端附新挑战 → 自动重解重交一次（仍无感）
-      if (d.error === 'pow_required' && d.pow) {
-        const retried = await solvePowChallenge(d.pow)
-        if (retried) {
-          payload.pow = retried
-          r = await invokeCbFunction('send-feedback', payload)
-          d = (r.data || {}) as { error?: string; ok?: boolean; pow?: PowChallenge }
-        }
+    // 反馈接口 = CloudBase HTTP 云函数 send-feedback（Supabase 退役 P3-a 删除了原 Edge Function 分支）
+    if (!getCbFnBase()) { toast(t('settings.feedbackFailed'), false); return }
+    // 服务端成功回 {ok:true}（honeypot 也回 ok——对机器人保持静默）；失败回 {error:'...'}。
+    // 非 2xx 时 invokeCbFunction 仍读 body，所以错误码在 data.error 里。
+    let r = await invokeCbFunction('send-feedback', payload)
+    let d = (r.data || {}) as { error?: string; ok?: boolean; pow?: PowChallenge }
+    // PoW 失效（过期/重放）且服务端附新挑战 → 自动重解重交一次（仍无感）
+    if (d.error === 'pow_required' && d.pow) {
+      const retried = await solvePowChallenge(d.pow)
+      if (retried) {
+        payload.pow = retried
+        r = await invokeCbFunction('send-feedback', payload)
+        d = (r.data || {}) as { error?: string; ok?: boolean; pow?: PowChallenge }
       }
-      // 图形人机验证兜底（PoW 失败/缺失时）：弹验证码，验证后带 captcha_token 重交
-      if (d.error === 'captcha_required' && !captcha.visible) {
-        feedbackSending.value = false
-        await startCaptcha()
-        return
-      }
-      ok = !r.error || d.ok === true
-      errCode = d.error || ''
-    } else {
-      if (!FEEDBACK_ENDPOINT || !FEEDBACK_ANON_KEY) { toast(t('settings.feedbackFailed'), false); return }
-      const res = await fetch(FEEDBACK_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', apikey: FEEDBACK_ANON_KEY },
-        body: JSON.stringify(payload),
-      })
-      const data = (await res.json().catch(() => ({}))) as { error?: string }
-      ok = res.ok
-      errCode = data.error || ''
     }
+    // 图形人机验证兜底（PoW 失败/缺失时）：弹验证码，验证后带 captcha_token 重交
+    if (d.error === 'captcha_required' && !captcha.visible) {
+      feedbackSending.value = false
+      await startCaptcha()
+      return
+    }
+    const ok = !r.error || d.ok === true
+    const errCode = d.error || ''
     if (!ok) {
       toast(t(FEEDBACK_ERROR_KEYS[errCode] || 'settings.feedbackFailed'), false)
       return

@@ -5,7 +5,7 @@
  * 与平台解析的区别：不抓取任何第三方页面、不使用代理、不需要浏览器扩展；
  * 文件由用户主动选择，服务端处理完即删除（对象生命周期由调用方/worker 清理）。
  */
-import { getCbStorage, isCloudBaseBackend, isCloudBaseConfigured } from '../cloudbase.js'
+import { getCbStorage, isCloudBaseConfigured } from '../cloudbase.js'
 
 export type DeepUploadKind = 'audio' | 'video' | 'image'
 
@@ -79,7 +79,7 @@ function safeName(name: string): string {
  */
 export async function uploadDeepMediaFile(file: File, userId: string): Promise<DeepUploadFile> {
   if (!userId) throw new Error('请先登录后再上传')
-  if (!isCloudBaseBackend() || !isCloudBaseConfigured) throw new Error('上传存储未配置')
+  if (!isCloudBaseConfigured) throw new Error('上传存储未配置')
   const kind = validateUploadFile(file)
   const st = getCbStorage(DEEP_MEDIA_BUCKET) as
     | { upload?: (path: string, body: File, opts?: Record<string, unknown>) => Promise<{ error?: unknown }>; getPublicUrl?: (path: string) => unknown }

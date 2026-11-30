@@ -9,16 +9,6 @@ import { setActivePinia, createPinia } from 'pinia'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 
 const invokeMock = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    functions: { invoke: invokeMock },
-    from: vi.fn(),
-    auth: {
-      getSession: () => Promise.resolve({ data: { session: null } }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-    },
-  },
-}))
 
 // #20 双形态：CloudBase 形态下 SUT 走 invokeCbFunction（返回同构的 { data, error }），
 // 这里让它也指向同一个 invokeMock —— 两种后端都命中同一份桩，判定用例在两边同样成立。

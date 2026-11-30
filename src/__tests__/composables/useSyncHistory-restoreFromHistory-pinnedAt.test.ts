@@ -28,9 +28,6 @@ vi.mock('../../composables/domain/useE2E.js', () => ({
     decryptItem: vi.fn(async (_t: string, item: Record<string, unknown>) => item),
   }),
 }))
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: { from: vi.fn(() => ({ select: vi.fn(() => ({ eq: vi.fn().mockReturnThis(), single: vi.fn() })) })) },
-}))
 vi.mock('../../stores/app.js', () => ({ saveAppData: vi.fn() }))
 vi.mock('../../lib/editor.js', () => ({
   EditorManager: { get: () => null, silentSetContent: () => false, isSilentSetContent: () => false },

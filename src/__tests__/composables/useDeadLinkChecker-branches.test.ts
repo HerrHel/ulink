@@ -24,16 +24,6 @@ import { setActivePinia, createPinia } from 'pinia'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 
 const invokeMock = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    functions: { invoke: invokeMock },
-    from: vi.fn(),
-    auth: {
-      getSession: () => Promise.resolve({ data: { session: null } }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-    },
-  },
-}))
 
 vi.mock('../../stores/app.js', () => ({
   saveAppData: vi.fn(),
@@ -46,7 +36,6 @@ vi.mock('../../lib/cloudbase.js', async (importOriginal) => {
   const mod = await importOriginal<Record<string, any>>()
   return { ...mod, invokeCbFunction: invokeMock }
 })
-
 
 import { useDeadLinkChecker } from '../../composables/domain/useDeadLinkChecker.js'
 import { useDataStore } from '../../stores/data.js'

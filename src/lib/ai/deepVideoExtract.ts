@@ -11,8 +11,7 @@
  * 401 login_required / 429 deep_quota_exceeded / 503 deep_unavailable / 超时 / 取消 / 网络。
  * 静默降级等于绕过用户配额与隐私披露，故本模块绝不返回「假成功」。
  */
-import { supabase, isSupabaseConfigured } from '../supabase.js'
-import { isCloudBaseBackend, edgeFnUrl } from '../cloudbase.js'
+import { edgeFnUrl } from '../cloudbase.js'
 import { getApiToken } from '../authDriver.js'
 import { t } from '../../i18n/index.js'
 import { isAiEnabled } from './aiEnabled.js'
@@ -106,8 +105,7 @@ export function isDeepVideoError(err: unknown): err is DeepVideoError {
 
 /** 深度解析后端是否可用（未配置后端 / 未拼出函数地址时由调用方如实拒绝） */
 export function isDeepVideoAvailable(): boolean {
-  if (!edgeFnUrl('extract-video')) return false
-  return isCloudBaseBackend() || isSupabaseConfigured
+  return Boolean(edgeFnUrl('extract-video'))
 }
 
 /** 单次提交请求超时（云函数侧 POST worker 为 15s，这里留 5s 余量） */
@@ -133,24 +131,11 @@ export function deepStageLabel(stage: string | undefined | null): string {
   return t(STAGE_LABEL_KEYS[stage as DeepVideoStage] || 'ai.deepProcessing')
 }
 
-/** 组装鉴权头：CloudBase 与 Supabase 两种后端口径与 videoExtract 保持一致 */
+/** 组装鉴权头：与 videoExtract 口径一致（有 CloudBase 登录令牌才带 Bearer） */
 async function buildAuthHeaders(): Promise<Record<string, string>> {
-  if (isCloudBaseBackend()) {
-    try {
-      const token = await getApiToken()
-      return token ? { Authorization: `Bearer ${token}` } : {}
-    } catch {
-      return {}
-    }
-  }
   try {
-    const { data } = await supabase.auth.getSession()
-    const token = data?.session?.access_token
-    if (!token) return {}
-    return {
-      Authorization: `Bearer ${token}`,
-      apikey: (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) || '',
-    }
+    const token = await getApiToken()
+    return token ? { Authorization: `Bearer ${token}` } : {}
   } catch {
     return {}
   }
