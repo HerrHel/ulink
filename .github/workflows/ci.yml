@@ -92,8 +92,14 @@ jobs:
       - name: Unit Tests ${{ matrix.shard }}/3
         env:
           VITEST_COVERAGE_SHARD: '1'
-        run: npx vitest run --coverage --shard=${{ matrix.shard }}/3 --reporter=blob
+        # blob 与 dot 并存：只挂 blob 时控制台零输出，失败用例 / 未处理异常全藏在 blob 里，
+        # 分片红了日志只剩「exit code 1」（2026-11-30 unit (2) 三次即如此）。dot 只打点，
+        # 但结尾会打印失败用例详情与 Unhandled Errors，足以定位。
+        run: npx vitest run --coverage --shard=${{ matrix.shard }}/3 --reporter=dot --reporter=blob
+      # if: always()：分片失败时也上传 blob，便于下载后 `npx vitest --merge-reports` 本地复盘
+      # （此前失败分片的产物恰恰缺失）。coverage job 仍因 needs 失败而不运行，不影响门禁。
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: vitest-blob-${{ matrix.shard }}
           path: .vitest-reports/
