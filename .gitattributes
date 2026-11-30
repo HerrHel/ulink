@@ -1,0 +1,5 @@
+# CloudBase 云函数启动脚本在 Linux 上执行：必须是 LF。
+# Windows 下 core.autocrlf=true 会把它检出成 CRLF，`#!/bin/bash\r` 导致函数无法启动，
+# 网关回 x-cloudbase-upstream-status-code: 443（2026-11-30 从 worktree 部署时实际发生过）。
+scf_bootstrap text eol=lf
+*.sh text eol=lf
