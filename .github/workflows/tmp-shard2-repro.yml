@@ -1,0 +1,30 @@
+# 临时取证：并行重复跑 unit 第 2 分片，复现偶发 exit 1。取证完成后删除。
+name: tmp-shard2-repro
+on:
+  push:
+    branches: ["ci/unit-shard-observability"]
+jobs:
+  repro:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - name: shard 2/3 rep ${{ matrix.rep }}
+        env:
+          VITEST_COVERAGE_SHARD: '1'
+        run: npx vitest run --coverage --shard=2/3 --reporter=dot --reporter=blob
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: repro-blob-${{ matrix.rep }}
+          path: .vitest-reports/
+          include-hidden-files: true
+          retention-days: 3
