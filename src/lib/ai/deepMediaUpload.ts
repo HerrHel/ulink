@@ -89,7 +89,11 @@ export async function uploadDeepMediaFile(file: File, userId: string): Promise<D
   const fallbackMime = kind === 'audio' ? 'audio/mpeg' : kind === 'video' ? 'video/mp4' : 'image/jpeg'
   const { error } = await st.upload(path, file, { contentType: file.type || fallbackMime, upsert: false })
   if (error) throw new Error((error as Error)?.message || '上传失败')
-  const pub: any = await Promise.resolve(st.getPublicUrl?.(path))
+  // 两种存储 SDK 的返回字段大小写不同（publicUrl / publicURL），按最宽形态读取
+  const pub = (await Promise.resolve(st.getPublicUrl?.(path))) as
+    | { data?: { publicUrl?: string; publicURL?: string } }
+    | null
+    | undefined
   const url = pub?.data?.publicUrl || pub?.data?.publicURL || ''
   if (!url) throw new Error('获取文件地址失败')
   return { kind, url, title: file.name, path }

@@ -163,6 +163,7 @@ export const purchaseEn = {
       plan_not_found: 'Plan not found or no longer available.',
       order_not_found: 'Order not found or expired.',
       channel_error: 'Payment channel error. Please try again later.',
+      temporarily_unavailable: 'Payment service is temporarily busy. Please try again shortly.',
       network: 'Network error. Please check your connection and retry.',
       unknown: 'Payment failed. Please try again later.',
     },

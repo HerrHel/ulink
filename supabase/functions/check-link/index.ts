@@ -8,7 +8,7 @@ import {
   buildCorsHeaders,
   isTargetDnsSafeSyncResults,
   validateUrlShape,
-} from './ssrf-guard.ts'
+} from '../../../cloudbase/_shared/ssrf-guard.ts'
 
 /**
  * SSRF/CORS 纯逻辑的唯一真源为同目录 ssrf-guard.ts，此处直接相对路径 import

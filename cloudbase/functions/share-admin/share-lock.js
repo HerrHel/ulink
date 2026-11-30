@@ -1,4 +1,4 @@
-// 本文件由 scripts/build-fn-assets.mjs 从 supabase/functions/_shared/share-lock.ts 生成，请勿手改
+// 本文件由 scripts/build-fn-assets.mjs 从 cloudbase/_shared/share-lock.ts 生成，请勿手改
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -18,7 +18,7 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// supabase/functions/_shared/share-lock.ts
+// cloudbase/_shared/share-lock.ts
 var share_lock_exports = {};
 __export(share_lock_exports, {
   PASSWORD_MAX_LEN: () => PASSWORD_MAX_LEN,

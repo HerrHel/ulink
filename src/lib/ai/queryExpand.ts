@@ -117,6 +117,37 @@ export function parseExpandReply(raw: string): string[] {
   return whole && text.length <= MAX_TERM_LEN && !GARBAGE_TERM_RE.test(whole) ? [whole] : []
 }
 
+/** 站内操作 / 指令类诉求：答案不靠检索，扩展词毫无用处 */
+const OPERATION_INTENT_RE =
+  /(导出|备份|删除|删掉|删了|清空|清理|合并|去重|重复|切换|主题|深色|浅色|暗色|布局|体检|移到|挪到|移动|新建|创建|重命名|改名|打标|标签|置顶|恢复|撤销|回收站|export|backup|delete|remove|merge|duplicate|theme|dark mode|layout|rename|restore|trash)/i
+/** 明确指向用户自己书签库的说法：这类才值得为召回多花一次请求 */
+const OWN_LIBRARY_RE = /(我(的|收藏|存|保存|记|之前|以前|上次)|收藏过|存过|库里|书签里|笔记里|my (bookmarks?|notes?|library|vault)|i (saved|bookmarked))/i
+/** 「找东西」的说法：带上它，操作词 / 泛问句也可能是在检索自己的库 */
+const RETRIEVAL_RE = /(找|搜|哪个|哪些|有没有|在哪|之前|以前|上次|相关|关于|find|search|which|where)/i
+/** 只要外部推荐 / 泛知识问答：模型自身知识回答，与本地召回无关 */
+const GENERAL_ASK_RE = /(推荐|有哪些值得|有什么好用|是什么|怎么用|区别|对比|你.{0,2}(能|会|可以)|recommend|what is|how to|compare|can you)/i
+
+/**
+ * 召回薄弱时是否值得发起查询改写（2026-11-29 审计）。
+ *
+ * 改写请求串行挡在主对话之前：MiMo 实测 2.4~3.5 秒（超时上限 4 秒），而且在服务端
+ * 与主对话一样计 1 次 AI 次数（免费试用直接少一次）。旧实现只看「本地召回 < 3 条」，
+ * 导出 / 删除 / 推荐 / 能力询问这类与检索无关的提问几乎每次都会触发。
+ * 这里只在「像是在找自己库里的东西」时才改写：带网址一律跳过；站内操作、泛知识问答
+ * 不带「找 / 哪个 / 有没有」这类检索说法时跳过。
+ */
+export function shouldExpandQuery(query: string): boolean {
+  const q = (query || '').trim()
+  if (q.length < 4) return false
+  if (/https?:\/\//i.test(q)) return false
+  const retrieval = RETRIEVAL_RE.test(q)
+  // 「库里有重复帮我合并」是操作不是检索：操作词优先于「我的 / 库里」
+  if (OPERATION_INTENT_RE.test(q) && !retrieval) return false
+  if (OWN_LIBRARY_RE.test(q)) return true
+  if (GENERAL_ASK_RE.test(q) && !retrieval) return false
+  return true
+}
+
 /**
  * 模型辅助查询改写：仅外发用户 query 本身生成概念扩展词。
  *
@@ -127,7 +158,7 @@ export function parseExpandReply(raw: string): string[] {
  */
 export async function expandQueryTerms(
   query: string,
-  opts?: { signal?: AbortSignal; isZh?: boolean }
+  opts?: { signal?: AbortSignal; isZh?: boolean; turnId?: string }
 ): Promise<string[]> {
   const key = normalizeExpandKey(query)
   if (!key) return []
@@ -153,7 +184,14 @@ export async function expandQueryTerms(
         // 隐私红线：仅携带用户 query，绝不携带分类/标签/书签数据
         { role: 'user', content: query.trim().slice(0, 500) },
       ]
-      reply = await askMiMoRaw(messages, { signal: controller.signal, temperature: 0.3 })
+      // 关掉思考（纯结构化小任务，实测 3.5s → 2.4s）；turnId 让服务端把这次改写算进同一次提问
+      reply = await askMiMoRaw(messages, {
+        signal: controller.signal,
+        temperature: 0.3,
+        thinking: false,
+        turnId: opts?.turnId,
+        traceId: opts?.turnId,
+      })
     } finally {
       clearTimeout(timer)
       opts?.signal?.removeEventListener('abort', onAbort)

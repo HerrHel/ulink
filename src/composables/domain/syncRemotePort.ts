@@ -10,11 +10,17 @@ import { isCloudBaseBackend } from '../../lib/cloudbase.js'
 import { createCloudBaseSyncPort } from './syncRemotePort.cloudbase.js'
 import {
   fetchAllPages,
+  runPageQuery,
+  type PageableQuery,
   type SyncPortError,
   type SyncPortResult,
   type SyncRemotePort,
   type SyncTable,
 } from './syncPortCore.js'
+
+function toPortError(e: { message: string; code?: string } | null): SyncPortError {
+  return e ? { message: e.message, code: e.code } : null
+}
 
 // 契约与分页工具仍从本模块导出，保持既有调用方与测试的导入路径不变
 export type { SyncPortError, SyncPortResult, SyncRemotePort, SyncTable }
@@ -71,68 +77,56 @@ export function createSupabaseSyncPort(): SyncRemotePort {
       return { data: r.data, error: r.error ? { message: r.error.message, code: r.error.code } : null }
     },
     async selectSince(table, userId, since) {
-      return fetchAllPages<unknown>(async (from, to) => {
-        let q: any = supabase.from(table).select('*').eq('user_id', userId).gt('updated_at_num', since)
-        if (typeof q.order === 'function') q = q.order('updated_at_num', { ascending: true }).order('id', { ascending: true })
-        const hasRange = typeof q.range === 'function'
-        if (hasRange) q = q.range(from, to)
-        const r = await q
-        return {
-          data: (r.data as unknown[]) || null,
-          error: r.error ? { message: r.error.message, code: r.error.code } : null,
-          hasRange,
-        }
-      })
+      return fetchAllPages<unknown>((from, to) =>
+        runPageQuery<unknown>(
+          supabase.from(table).select('*').eq('user_id', userId).gt('updated_at_num', since) as unknown as PageableQuery,
+          ['updated_at_num', 'id'],
+          from,
+          to,
+          toPortError,
+        ),
+      )
     },
     async selectSoftDeleted(table, userId, since) {
-      return fetchAllPages<{ id: string; updated_at_num?: number }>(async (from, to) => {
-        let q: any = supabase
-          .from(table)
-          .select('id, updated_at_num')
-          .eq('user_id', userId)
-          .not('deleted_at', 'is', null)
-          .gt('updated_at_num', since)
-        if (typeof q.order === 'function') q = q.order('updated_at_num', { ascending: true }).order('id', { ascending: true })
-        const hasRange = typeof q.range === 'function'
-        if (hasRange) q = q.range(from, to)
-        const r = await q
-        return {
-          data: (r.data as Array<{ id: string; updated_at_num?: number }>) || null,
-          error: r.error ? { message: r.error.message, code: r.error.code } : null,
-          hasRange,
-        }
-      })
+      return fetchAllPages<{ id: string; updated_at_num?: number }>((from, to) =>
+        runPageQuery<{ id: string; updated_at_num?: number }>(
+          supabase
+            .from(table)
+            .select('id, updated_at_num')
+            .eq('user_id', userId)
+            .not('deleted_at', 'is', null)
+            .gt('updated_at_num', since) as unknown as PageableQuery,
+          ['updated_at_num', 'id'],
+          from,
+          to,
+          toPortError,
+        ),
+      )
     },
     async selectAllIds(table, userId) {
-      return fetchAllPages<{ id: string }>(async (from, to) => {
-        let q: any = supabase.from(table).select('id').eq('user_id', userId)
-        if (typeof q.order === 'function') q = q.order('id', { ascending: true })
-        const hasRange = typeof q.range === 'function'
-        if (hasRange) q = q.range(from, to)
-        const r = await q
-        return {
-          data: (r.data as Array<{ id: string }>) || null,
-          error: r.error ? { message: r.error.message, code: r.error.code } : null,
-          hasRange,
-        }
-      })
+      return fetchAllPages<{ id: string }>((from, to) =>
+        runPageQuery<{ id: string }>(
+          supabase.from(table).select('id').eq('user_id', userId) as unknown as PageableQuery,
+          ['id'],
+          from,
+          to,
+          toPortError,
+        ),
+      )
     },
     async selectGraveyardIds(userId) {
-      return fetchAllPages<{ table_name: string; item_id: string }>(async (from, to) => {
-        let q: any = supabase
-          .from('deleted_item_graveyard')
-          .select('table_name, item_id')
-          .eq('user_id', userId)
-        if (typeof q.order === 'function') q = q.order('table_name', { ascending: true }).order('item_id', { ascending: true })
-        const hasRange = typeof q.range === 'function'
-        if (hasRange) q = q.range(from, to)
-        const r = await q
-        return {
-          data: (r.data as Array<{ table_name: string; item_id: string }>) || null,
-          error: r.error ? { message: r.error.message, code: r.error.code } : null,
-          hasRange,
-        }
-      })
+      return fetchAllPages<{ table_name: string; item_id: string }>((from, to) =>
+        runPageQuery<{ table_name: string; item_id: string }>(
+          supabase
+            .from('deleted_item_graveyard')
+            .select('table_name, item_id')
+            .eq('user_id', userId) as unknown as PageableQuery,
+          ['table_name', 'item_id'],
+          from,
+          to,
+          toPortError,
+        ),
+      )
     },
   }
 }

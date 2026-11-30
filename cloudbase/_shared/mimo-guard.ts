@@ -259,6 +259,18 @@ export function validateChatBody(
     payload.tool_choice = b.tool_choice
   }
 
+  // ── thinking：只认 MiMo 的 {type:'enabled'|'disabled'}，其余形态拒收 ──
+  // 2026-11-29 token 审计：查询改写、整理未分类这类纯结构化小任务关掉思考，
+  // 实测延迟 3.5s → 2.4s、输出 token 减半；不传则保持上游默认（开启）。
+  if (b.thinking !== undefined) {
+    const th = b.thinking as { type?: unknown } | null
+    if (!th || typeof th !== 'object' || Array.isArray(th) || Object.keys(th).length !== 1 ||
+      (th.type !== 'enabled' && th.type !== 'disabled')) {
+      return { ok: false, status: 400, error: 'Invalid thinking' }
+    }
+    payload.thinking = { type: th.type }
+  }
+
   return { ok: true, value: payload }
 }
 

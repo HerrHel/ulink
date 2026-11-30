@@ -1,7 +1,7 @@
 /**
  * CloudBase 令牌校验单测（cb-auth）
  *
- * 目标：supabase/functions/_shared/cb-auth.ts（零第三方依赖，可直测）
+ * 目标：cloudbase/_shared/cb-auth.ts（零第三方依赖，可直测）
  *
  * 用本地生成的 RSA 密钥对扮演 CloudBase 网关的签名私钥，覆盖真实会遇到的
  * 全部失败形态：签名篡改、过期、算法混淆（alg=none / HS256）、kid 轮换、
@@ -19,7 +19,7 @@ import {
   userinfoUrl,
   clearJwksCache,
   type CbJwk,
-} from '../../supabase/functions/_shared/cb-auth'
+} from '../../cloudbase/_shared/cb-auth'
 
 const KID = 'test-kid-1'
 let privateKey: KeyObject

@@ -1,4 +1,4 @@
-// 本文件由 scripts/build-fn-assets.mjs 从 supabase/functions/_shared/cb-auth.ts 生成，请勿手改
+// 本文件由 scripts/build-fn-assets.mjs 从 cloudbase/_shared/cb-auth.ts 生成，请勿手改
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -18,7 +18,7 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// supabase/functions/_shared/cb-auth.ts
+// cloudbase/_shared/cb-auth.ts
 var cb_auth_exports = {};
 __export(cb_auth_exports, {
   clearJwksCache: () => clearJwksCache,

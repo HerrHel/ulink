@@ -1,8 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
 
-/** L2 真后端：不注入 mock URL，让 shell / Vite .env 提供真 VITE_SUPABASE_* */
-const isL2 = !!process.env.LV_E2E_L2
-
 /**
  * 生产构建模式（npm run test:e2e:prod）：webServer 改为 build + preview，
  * 直接对生产产物跑 e2e——覆盖 PurgeCSS/minify 等仅生产构建生效的回归
@@ -16,7 +13,7 @@ const port = isProd ? 5174 : 5173
 
 // process.env 的值类型是 string | undefined，而 Playwright 的 webServer.env 只接受
 // Record<string, string>（含 undefined 既过不了类型检查、运行时还可能注入 "undefined" 字符串）。
-// 先收敛成纯字符串表，作为 L1/L2 两种形态共用的底座。
+// 先收敛成纯字符串表，作为 dev / prod 两种 webServer 共用的底座。
 const baseEnv: Record<string, string> = Object.fromEntries(
   Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined),
 )
@@ -55,23 +52,24 @@ export default defineConfig({
     // 会把本地配置泄漏进 CI；false 强制用下面注入的干净 env 起新进程。
     reuseExistingServer: false,
     timeout: isProd ? 300000 : 120000,
-    // L1/dev：显式把 VITE_BACKEND 钉成 ''（Supabase 形态），避免开发机 .env.local 的
-    //   VITE_BACKEND=cloudbase 泄漏进 CI；VITE_CLOUDBASE_FN_BASE 同样显式化给假值。
-    //   注入 Supabase 假凭证保证 supabase-js 非 null client（请求由 supabaseMock 拦截）。
-    //   session mock 按 VITE_BACKEND 分流：Supabase 写 linkvault_auth；切到 cloudbase 形态时
-    //   e2e/helpers/supabaseMock.ts 的 installSupabaseMock 改写 credentials_*/tcb_* 键（见该文件）。
-    // L2：纯透传真实环境（真后端），不注入任何 mock fallback。
-    // prod：与 L2 一样只透传 baseEnv——构建必须读 .env.production（VITE_BACKEND=cloudbase
+    // L1/dev：2026-11-29（Supabase 退役 P2，docs/SUPABASE_RETIREMENT.md）起显式钉成**生产形态**
+    //   VITE_BACKEND=cloudbase + 假 envId / publishable key / 云函数基址，与单测默认配置一致；
+    //   不随开发机 .env.local 漂移。云端请求由各 spec 的 mock 拦截（*.tcloudbasegateway.com /
+    //   test.ulink.ren），不会真连网络。VITE_SUPABASE_* 假值仅为 P3 前尚存的遗留分支保底，P4 删除。
+    // （原 L2 真 Supabase 后端模式 LV_E2E_L2 已随 l2-sync-real.spec.ts 于 2026-11-29 删除，Supabase 退役 P2-5）
+    // prod：只透传 baseEnv——构建必须读 .env.production（VITE_BACKEND=cloudbase
     //   + 真基址 https://ulink.ren）。此前把 L1 的 VITE_BACKEND:'' 也注入给 prod 构建，
     //   导致「E2E Tests (prod build)」测的是 Supabase 形态 + 假基址，与线上形态相反，
     //   复现不了仅生产构建生效的问题（审计 #7）。CI runner 无 VITE_* 环境变量，
     //   不会覆盖 .env.production；本地跑 prod 模式时也以 .env.production 为准。
-    env: isL2 || isProd
+    env: isProd
       ? baseEnv
       : {
           ...baseEnv,
-          VITE_BACKEND: '',
+          VITE_BACKEND: 'cloudbase',
           VITE_CLOUDBASE_FN_BASE: 'https://test.ulink.ren',
+          VITE_CLOUDBASE_ENV_ID: 'test-env',
+          VITE_PUBLISHABLE_KEY: 'test-publishable-key',
           VITE_SUPABASE_URL:
             process.env.VITE_SUPABASE_URL || 'https://l1mock.supabase.co',
           VITE_SUPABASE_ANON_KEY:

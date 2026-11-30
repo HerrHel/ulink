@@ -136,7 +136,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const plan = computed<TaskDagPlan | null>(() => {
-  return ((props.card.payload as any)?.plan as TaskDagPlan) || null
+  return ((props.card.payload as { plan?: TaskDagPlan } | undefined)?.plan) || null
 })
 
 const progress = computed(() => {

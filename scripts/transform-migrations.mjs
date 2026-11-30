@@ -1,3 +1,5 @@
+// ⚠️ 已退役（2026-11-29 核实）：一次性迁移工具，仅在 2026-10-22 切换 CloudBase 时用过，supabase/migrations 自此冻结。
+//    新迁移一律直接写 cloudbase/migrations/，不要再跑本脚本；按 docs/SUPABASE_RETIREMENT.md P5 随 supabase/ 一并删除。
 // 把 supabase/migrations 的 SQL 适配为 CloudBase PG 可执行版本
 // 用法: node scripts/transform-migrations.mjs
 //

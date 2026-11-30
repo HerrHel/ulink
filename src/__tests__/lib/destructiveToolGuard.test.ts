@@ -62,6 +62,14 @@ describe('#9 isDestructiveToolCall 白名单', () => {
     expect(isDestructiveToolCall({ name: 'export_data' })).toBe(true)
   })
 
+  it('删分类 / 删标签 / 删工作台属批量改动，同样先出确认卡；重命名等不拦', () => {
+    expect(isDestructiveToolCall({ name: 'manage_categories', arguments: { action: 'delete' } })).toBe(true)
+    expect(isDestructiveToolCall({ name: 'manage_tags', arguments: { action: 'delete' } })).toBe(true)
+    expect(isDestructiveToolCall({ name: 'manage_workspaces', arguments: { action: 'delete' } })).toBe(true)
+    expect(isDestructiveToolCall({ name: 'manage_categories', arguments: { action: 'rename' } })).toBe(false)
+    expect(isDestructiveToolCall({ name: 'manage_workspaces', arguments: { action: 'add_bookmarks' } })).toBe(false)
+  })
+
   it('非破坏性动作不拦（不删工具、不影响普通问答）', () => {
     expect(isDestructiveToolCall({ name: 'manage_settings', arguments: { action: 'toggle_theme' } })).toBe(false)
     expect(isDestructiveToolCall({ name: 'manage_bookmarks', arguments: { action: 'add' } })).toBe(false)

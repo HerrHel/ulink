@@ -1,8 +1,8 @@
 /**
  * 购买流程 E2E（仅生产构建产物，CloudBase 形态）。
  *
- * 为什么只在 prod 跑：usePayment 只在 isCloudBaseBackend() 时下单，dev 套件是 Supabase 形态
- * （下单直接 not_configured）。prod 产物按 .env.production 构建，与线上形态一致。
+ * 为什么只在 prod 跑：支付链路以生产构建为准（2026-11-29 前 dev 套件还是 Supabase 形态，下单直接
+ * not_configured；现在 dev 也是 CloudBase 形态，但为避免 CI 重复跑仍只在 prod 跑）。
  *
  * 全程零真实出站：page.route 拦截 CloudBase 网关（*.tcloudbasegateway.com：登录 + rdb RPC）
  * 与同域云函数 https://ulink.ren/pay，按用例返回固定响应。登录走真实 UI（密码登录），
@@ -175,7 +175,7 @@ async function subscribeMonthly(modal: ReturnType<Page['locator']>) {
 }
 
 test.describe('购买流程（仅 prod 构建，CloudBase 形态）', () => {
-  test.skip(!isProd, '支付仅在 CloudBase 形态下单；dev 套件为 Supabase 形态，由 LV_E2E_PROD=1 覆盖')
+  test.skip(!isProd, '支付链路以生产构建为准，只在 LV_E2E_PROD=1 跑（dev 套件虽已是 CloudBase 形态，避免 CI 重复跑两遍）')
   test.setTimeout(90000)
 
   test('微信扫码：下单 → 出码 → 轮询到账 → 成功页，会员权益刷新为 PRO', async ({ page }) => {

@@ -10,13 +10,16 @@
  * 再按浏览器顺序派发 dragenter / dragover / drop，走与真实拖放相同的事件处理链。
  */
 import { test, expect, type Page } from '@playwright/test'
-import { installSupabaseMock } from './helpers/supabaseMock'
+import type { CbBackend } from './helpers/cloudbaseMock'
+import { gotoAppSignedIn, installCloudBaseSession } from './helpers/cloudbaseSession'
 
+// 已登录的 CloudBase 形态（内存云端，零真实出站）；2026-11-29 自 supabaseMock 迁移（Supabase 退役 P2-4）
+let cb: CbBackend
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('lv_locale', 'zh-CN')
   })
-  await installSupabaseMock(page)
+  cb = await installCloudBaseSession(page)
 })
 
 const BOOKMARK_HTML = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
@@ -66,8 +69,7 @@ async function dropFiles(
 }
 
 async function ready(page: Page) {
-  await page.goto('/app')
-  await page.getByTestId('lv-card-grid').waitFor({ state: 'attached', timeout: 15000 })
+  await gotoAppSignedIn(page, cb)
 }
 
 test.describe('从系统拖入文件', () => {

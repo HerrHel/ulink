@@ -24,7 +24,7 @@ import {
   isPrivateHost as isPrivateIpOrHost,
   parseIPv4Hostname,
   parseIPv6Hostname,
-} from '../../supabase/functions/check-link/ssrf-guard.js'
+} from '../../cloudbase/_shared/ssrf-guard.js'
 
 /** 回环/本机字面量（IPv6 去方括号后比对：URL.hostname 对 IPv6 会带 []）。 */
 const PRIVATE_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1', '::'])

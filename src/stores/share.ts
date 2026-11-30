@@ -47,10 +47,69 @@ type ForkPayload =
   | { kind: 'category'; data: PublicCategoryData }
 
 /**
+ * 分享数据的原始行形态：远端 RPC 返回下划线字段、SSR 注水与本地快照是驼峰字段，
+ * 两套命名都可能出现，全部可缺。用显式形态代替 any，读取处的回退链才有类型约束。
+ */
+interface SharedRowShape {
+  id?: string | number
+  title?: string
+  name?: string
+  url?: string
+  username?: string
+  password?: Bookmark['password']
+  notes?: string
+  icon?: string
+  categoryId?: string
+  category_id?: string
+  parentId?: string | null
+  parent_id?: string | null
+  order?: unknown
+  useCount?: number
+  use_count?: number
+  attributes?: Record<string, boolean>
+  isExpanded?: boolean
+  is_expanded?: boolean
+  createdAt?: number
+  created_at_num?: number
+  created_at?: number
+  updatedAt?: number
+  updated_at_num?: number
+  updated_at?: number
+  pinnedAt?: number
+  pinned_at?: number
+  deletedAt?: number
+  deleted_at?: number | string | null
+  bookmarkIds?: unknown
+  bookmark_ids?: unknown
+  isPublic?: boolean
+  is_public?: boolean
+}
+
+/** deleted_at 可能是时间戳或 ISO 字符串 */
+function readDeletedAt(r: SharedRowShape): number | undefined {
+  if (r.deletedAt !== undefined) return r.deletedAt
+  if (!r.deleted_at) return undefined
+  return typeof r.deleted_at === 'number' ? r.deleted_at : Date.parse(r.deleted_at)
+}
+
+/** SSR 预注入数据（share-ssr 写入 window.__INITIAL_SHARE_DATA__） */
+interface InitialShareData {
+  type?: 'group' | 'category'
+  id?: string
+  data?: {
+    category?: PublicCategoryData['category']
+    groups?: SharedRowShape[]
+    group?: SharedRowShape & { id: string }
+    bookmarks?: SharedRowShape[]
+  } & Partial<PublicCategoryData>
+}
+
+/**
  * 规范化分享书签数据：兼容远端/SSR 的下划线字段与本地驼峰字段
  */
-export function normalizeSharedBookmark(raw: any, fallbackCategoryId = ''): Bookmark {
-  if (!raw) return raw
+export function normalizeSharedBookmark(input: unknown, fallbackCategoryId = ''): Bookmark {
+  if (!input) return input as Bookmark
+  const raw = input as SharedRowShape
   return {
     id: String(raw.id || ''),
     title: raw.title || '',
@@ -68,15 +127,16 @@ export function normalizeSharedBookmark(raw: any, fallbackCategoryId = ''): Book
     createdAt: raw.createdAt ?? raw.created_at_num ?? raw.created_at ?? 0,
     updatedAt: raw.updatedAt ?? raw.updated_at_num ?? raw.updated_at ?? 0,
     pinnedAt: raw.pinnedAt ?? raw.pinned_at ?? undefined,
-    deletedAt: raw.deletedAt ?? (raw.deleted_at ? (typeof raw.deleted_at === 'number' ? raw.deleted_at : Date.parse(raw.deleted_at)) : undefined),
+    deletedAt: readDeletedAt(raw),
   }
 }
 
 /**
  * 规范化分享组数据：确保 bookmarkIds、isPublic、updatedAt 等关键字段规范化
  */
-export function normalizeSharedGroup(raw: any): SiblingGroup {
-  if (!raw) return raw
+export function normalizeSharedGroup(input: unknown): SiblingGroup {
+  if (!input) return input as SiblingGroup
+  const raw = input as SharedRowShape
   return {
     id: String(raw.id || ''),
     name: raw.name || '',
@@ -85,17 +145,17 @@ export function normalizeSharedGroup(raw: any): SiblingGroup {
     order: typeof raw.order === 'number' ? raw.order : 0,
     isExpanded: Boolean(raw.isExpanded ?? raw.is_expanded),
     attributes: raw.attributes || {},
-    bookmarkIds: Array.isArray(raw.bookmarkIds)
+    bookmarkIds: (Array.isArray(raw.bookmarkIds)
       ? raw.bookmarkIds
       : Array.isArray(raw.bookmark_ids)
         ? raw.bookmark_ids
-        : [],
+        : []) as string[],
     notes: raw.notes || '',
     useCount: raw.useCount ?? raw.use_count ?? 0,
     updatedAt: raw.updatedAt ?? raw.updated_at_num ?? raw.updated_at ?? 0,
     isPublic: Boolean(raw.isPublic ?? raw.is_public),
     pinnedAt: raw.pinnedAt ?? raw.pinned_at ?? undefined,
-    deletedAt: raw.deletedAt ?? (raw.deleted_at ? (typeof raw.deleted_at === 'number' ? raw.deleted_at : Date.parse(raw.deleted_at)) : undefined),
+    deletedAt: readDeletedAt(raw),
   }
 }
 
@@ -233,20 +293,21 @@ export const useShareStore = defineStore('share', () => {
     }
 
     // ── SSR 预注入数据秒级水合（零网络等待，杜绝客户端直连 Supabase 延时与转圈卡死）──
-    const winData = typeof window !== 'undefined' ? (window as unknown as { __INITIAL_SHARE_DATA__?: any }).__INITIAL_SHARE_DATA__ : null
+    const winData = typeof window !== 'undefined' ? (window as unknown as { __INITIAL_SHARE_DATA__?: InitialShareData }).__INITIAL_SHARE_DATA__ : null
     if (winData) {
       if (catId && winData.type === 'category' && winData.id === catId && winData.data?.category) {
         category.value = winData.data.category
         groups.value = (winData.data.groups || []).map(normalizeSharedGroup)
-        bookmarks.value = (winData.data.bookmarks || []).map((b: any) =>
-          normalizeSharedBookmark(b, winData.data.category.id),
+        bookmarks.value = (winData.data.bookmarks || []).map((b) =>
+          normalizeSharedBookmark(b, winData.data!.category!.id),
         )
         _fillShadow()
         ui.curCat = winData.data.category.id
         const focusMatch = typeof window !== 'undefined' ? window.location.hash.match(/^#focus-([a-zA-Z0-9_-]+)$/) : null
         const initialFocusId = focusMatch ? focusMatch[1] : null
         ui.focusedGroupId = initialFocusId && groups.value.some(g => g.id === initialFocusId) ? initialFocusId : null
-        _applyCategoryHead(winData.data)
+        // 进入本分支前已校验 winData.data.category 存在，SSR 注水形态即 PublicCategoryData
+        _applyCategoryHead(winData.data as PublicCategoryData)
         loading.value = false
         error.value = ''
         _maybeAutosave()
@@ -254,7 +315,7 @@ export const useShareStore = defineStore('share', () => {
       }
       if (!catId && winData.type === 'group' && winData.id === route && winData.data?.group) {
         group.value = normalizeSharedGroup(winData.data.group)
-        bookmarks.value = (winData.data.bookmarks || []).map((b: any) =>
+        bookmarks.value = (winData.data.bookmarks || []).map((b) =>
           normalizeSharedBookmark(b, group.value!.categoryId),
         )
         _fillShadow()

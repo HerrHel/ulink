@@ -1,7 +1,7 @@
 /**
  * 分享访问密码单测（share-lock）
  *
- * 目标：supabase/functions/_shared/share-lock.ts
+ * 目标：cloudbase/_shared/share-lock.ts
  *
  * 覆盖点（每一项都对应一个真实攻击面）：
  * - 摘要不可逆、salt 随机、错误密码不通过、台账格式异常一律 fail-closed
@@ -21,7 +21,7 @@ import {
   buildTicketCookie,
   clearTicketCookie,
   TICKET_TTL_SEC,
-} from '../../supabase/functions/_shared/share-lock'
+} from '../../cloudbase/_shared/share-lock'
 
 const SECRET = 'test-secret-please-change'
 

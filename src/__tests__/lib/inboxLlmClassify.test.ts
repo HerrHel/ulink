@@ -115,3 +115,21 @@ describe('draftDiff — 笔记组归类项应用与撤销', () => {
     expect(group.categoryId).toBe('uncategorized')
   })
 })
+
+describe('buildLlmClassifyMessages 单条消息预算（mimo-guard 4000 字）', () => {
+  it('80 条长标题按字符预算截断，送审消息始终低于 4000 字', async () => {
+    const { buildLlmClassifyMessages, LLM_CLASSIFY_ITEMS_CHAR_BUDGET } = await import('../../lib/ai/inboxLlmClassify.js')
+    const items = Array.from({ length: 80 }, (_, i) => ({
+      id: `b${i}`,
+      title: '超长标题'.repeat(20) + i,
+      url: `https://sub${i}.very-long-domain-name-example.com/path`,
+    }))
+    const cats = [{ id: 'c1', name: '开发工具', icon: '', color: '', order: 0 }]
+    const { messages, sendable } = buildLlmClassifyMessages(items, cats as never, true)
+    const total = messages.reduce((n, m) => n + String(m.content).length + m.role.length, 0)
+    expect(total).toBeLessThan(4000)
+    expect(sendable.length).toBeGreaterThan(0)
+    expect(sendable.length).toBeLessThan(80)
+    expect(String(messages[1].content).length).toBeLessThan(LLM_CLASSIFY_ITEMS_CHAR_BUDGET + 200)
+  })
+})

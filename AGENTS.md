@@ -13,7 +13,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 > - 环境 `ulink-d1g5srvjo54b1886a`（ap-shanghai，个人版），PG `postgres-2m9745ae`
 > - 13 个 HTTP 云函数 + `maintenance` 定时任务：`account / ai-api / check-link / edge-headers / extract-video / jina-proxy / mimo-chat / pay / redeem / report-error / send-feedback / share-admin / share-ssr`，代码在 `cloudbase/functions/<name>/`
 > - 视频/媒体解析现状：`ulink-video-worker` 云托管容器已于 2026-11 **下线并删除**（消除每月 ~365 元常驻成本与版权下载风险；`scripts/video-worker/` 仅归档保留，切勿重新部署）；深度媒体解析已升级为音视频直连境内大模型（MiMo-V2.6-Flash 原生多模态，音频客户端 16kHz 压缩并物化、视频关键帧秒级对齐），用户在聊天面板直接上传拥有权利的媒体文件；`extract-video` 保留 B 站原生适配器与 r.jina.ai 兜底
-> - 云函数部署：`node scripts/deploy-cloudbase-fn.mjs <fn>`（`--env-only` 只换环境变量；`maintenance` 会自动幂等补建每日 03:00 备份触发器）；派生资产 `node scripts/build-fn-assets.mjs`
+> - 云函数部署：`node scripts/deploy-cloudbase-fn.mjs <fn>`（`--env-only` 只换环境变量；`maintenance` 会自动幂等补建每日 03:00 备份触发器）；派生资产 `node scripts/build-fn-assets.mjs`（云函数共享 TS 真源在 `cloudbase/_shared/`，改真源后重跑，CI 有漂移守卫）
 > - **前端部署**：`ulink.ren` = **CloudBase 静态托管**，由 `.github/workflows/ci.yml` 的 `deploy` job 用 `tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>` 发布（测试全绿才发；入口文件最后上传）。Cloudflare Pages **已全面退役**（原 `/api/ai-candidates` 与 `/api/extract-metadata` 已于 2026-11-09 迁入 CloudBase `ai-api`，`CF_FN_BASE` 默认置空），不要用 `npm run pages:deploy`
 > - 线上自检：`npm run check:prod`（比对 `https://ulink.ren/version.json` 的 commit 与本地 HEAD；构建时 `buildInfoPlugin` 注入）
 > - 客户端双后端入口：`src/lib/dbApi.ts`（`dbFrom`/`dbRpc`）；`VITE_BACKEND` 在 `vitest.config.ts` 钉死为空
@@ -234,7 +234,7 @@ CSS 按功能模块拆分到 `src/styles/` 目录：tokens.css（设计变量）
 - UI 文本用中文，代码注释用中文
 - 测试文件放 `src/__tests__/`，子目录有 `composables/` 和 `stores/`
 - 单元测试使用 vitest + jsdom + @vue/test-utils
-- E2E 测试在 `e2e/`，使用 Playwright（`playwright.config.ts` 自动起 dev server，baseURL `localhost:5173`，仅 chromium，CI 下重试 2 次且 `failOnFlakyTests`——重试才过也判红）。dev 模式为 Supabase 形态（`e2e/helpers/supabaseMock.ts`）；**线上 CloudBase 形态的同步与支付只在 prod 模式跑**（`LV_E2E_PROD=1`）：`e2e/helpers/cloudbaseMock.ts` 是多设备共享的内存 PostgREST 云端（复刻 032/035 墓地与防复活触发器），用例 `cloudbase-sync.spec.ts`（双设备往返 / 删除不复活 / 离线补推 / 冲突 / 云端故障）、`cloudbase-security.spec.ts`（主密码跨设备：云端全表无明文 / base64 泄露、错误密码不改云端；私密空间数据不上云）、`cloudbase-account-switch.spec.ts`（跨账号隔离：A 会话异常断掉后登录 B 不串号、切回 A 原样恢复并补推；双标签页换号后另一页自动重载不写旧快照。mock 多账号 `createCloudBaseBackend(A, [B])` + `liveFor(table, sub)`，`LV_E2E_DEBUG=1` 打印各标签页导航/认证日志）与 `purchase-flow.spec.ts`；设备操作辅助在 `e2e/helpers/cloudbaseDevice.ts`
+- E2E 测试在 `e2e/`，使用 Playwright（`playwright.config.ts` 自动起 dev server，baseURL `localhost:5173`，仅 chromium，CI 下重试 2 次且 `failOnFlakyTests`——重试才过也判红）。dev 模式 2026-11-29 起也是 **CloudBase 形态**（`playwright.config.ts` 注入假 envId / publishable key / 基址 `test.ulink.ren`；需登录的用例用 `e2e/helpers/cloudbaseSession.ts`：内存云端 + 真实 UI 密码登录；原 Supabase 形态的 supabaseMock / l1-sync-mock / l2-sync-real 已删除，见 `docs/SUPABASE_RETIREMENT.md` P2）；**同步与支付只在 prod 模式跑**（`LV_E2E_PROD=1`）：`e2e/helpers/cloudbaseMock.ts` 是多设备共享的内存 PostgREST 云端（复刻 032/035 墓地与防复活触发器），用例 `cloudbase-sync.spec.ts`（双设备往返 / 删除不复活 / 离线补推 / 冲突 / 云端故障）、`cloudbase-security.spec.ts`（主密码跨设备：云端全表无明文 / base64 泄露、错误密码不改云端；私密空间数据不上云）、`cloudbase-account-switch.spec.ts`（跨账号隔离：A 会话异常断掉后登录 B 不串号、切回 A 原样恢复并补推；双标签页换号后另一页自动重载不写旧快照。mock 多账号 `createCloudBaseBackend(A, [B])` + `liveFor(table, sub)`，`LV_E2E_DEBUG=1` 打印各标签页导航/认证日志）与 `purchase-flow.spec.ts`；设备操作辅助在 `e2e/helpers/cloudbaseDevice.ts`
 - 测试 setup 文件 `src/__tests__/setup.ts`：mock localStorage，每个测试自动创建新 Pinia 实例
 
 ## 移动端拖拽排序
@@ -259,9 +259,9 @@ CSS 按功能模块拆分到 `src/styles/` 目录：tokens.css（设计变量）
   - `lint-test`：npm ci → lint → typecheck → `npm audit --omit=dev --audit-level=high`（blocking）→ `npm run build` 产物上传 artifact
   - `unit`：3 分片并行（`--shard=i/3 --reporter=blob`，`VITEST_COVERAGE_SHARD=1` 让分片只产出含覆盖率原始数据的 blob、不判门槛）
   - `coverage`：`needs: unit`，`vitest --merge-reports --coverage` 合并 3 片结果并按 `vitest.config.ts` 的 thresholds 判覆盖率门槛
-  - `unit-cloudbase`：3 分片并行，`npm run test:cloudbase -- --shard=i/3`（整套单测在 CloudBase 形态下再跑一遍）
+  - `unit-legacy-supabase`：3 分片并行，`npm run test:legacy-supabase -- --shard=i/3`（整套单测在**历史 Supabase 形态**下再跑一遍；2026-11-29 Supabase 退役 P2 起默认 `unit` 已是生产形态，本 job 为临时安全网，P4 删除，见 `docs/SUPABASE_RETIREMENT.md`）
   - `e2e`：Playwright chromium（带 `~/.cache/ms-playwright` 缓存加速）
-  - `deploy`：`needs: [lint-test, unit-cloudbase, coverage, e2e]`（**测试全绿才发布**）+ `if: refs/heads/main`（PR 与其它分支绝不发布）→ 复用 `lint-test` 构建产物 → `tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>`（CloudBase 静态托管）。**不用 `--safe`**：它每次发布前把线上全部文件服务端复制到 `.cloudbase-backup/` 且从不清理，文件越积越多、单步 6.5 分钟；改由 `--entry` 保证入口最后上传，中途失败线上仍是旧版本。回滚：`gh workflow run ci.yml --ref <旧提交>`
+  - `deploy`：`needs: [lint-test, unit-legacy-supabase, coverage, e2e]`（**测试全绿才发布**）+ `if: refs/heads/main`（PR 与其它分支绝不发布）→ 复用 `lint-test` 构建产物 → `tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>`（CloudBase 静态托管）。**不用 `--safe`**：它每次发布前把线上全部文件服务端复制到 `.cloudbase-backup/` 且从不清理，文件越积越多、单步 6.5 分钟；改由 `--entry` 保证入口最后上传，中途失败线上仍是旧版本。回滚：`gh workflow run ci.yml --ref <旧提交>`
     - 认证：`tcb login --cloudbase-api-key`（非交互），密钥取 `secrets.CLOUDBASE_APIKEY`；**未配该 secret 时跳过部署并告警**，门禁照常执行
     - 手动重部署：`gh workflow run ci.yml --ref main`
     - 线上版本自检：`npm run check:prod` —— 比对 `https://ulink.ren/version.json` 的 `commit` 与本地 HEAD（构建时由 vite `buildInfoPlugin` 注入；设置→关于 也显示短提交号），并探测安全防护（CSP/Referrer/XCTO）。退出码 0=一致且安全防护完整 / 1=不一致 / 2=线上无该端点（旧版本）/ 3=网络失败 / 4=版本一致但安全防护不完整

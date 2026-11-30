@@ -471,9 +471,12 @@ const { onMaskMouseDown, onMaskClick } = useMaskClose(onClose)
   visibility:hidden;
   transition:grid-template-rows .24s var(--ease-out),visibility 0s .24s;
 }
+/* 展开态用 inherit 而不是 visible：visible 会盖过父级 .modal-mask 关闭时的 visibility:hidden，
+   弹窗关掉后这个密码框仍「透明但可点」地浮在屏幕中央，吞掉后续确认框按钮的点击
+   （2026-11-29 E2E 发现：密码登录后拖入导入书签，确认框「确定」点不动）。 */
 .auth-pw-slot--open{
   grid-template-rows:1fr;
-  visibility:visible;
+  visibility:inherit;
   transition:grid-template-rows .24s var(--ease-out),visibility 0s 0s;
 }
 .auth-pw-slot-inner{

@@ -9,7 +9,7 @@
 | 路径 | 是什么 | 现在还用吗 |
 |---|---|---|
 | `migrations/` | 39 个 PostgreSQL 迁移 SQL（Supabase 时代） | **仅作历史记录**。`scripts/transform-migrations.mjs` 会读它；`src/__tests__/composables/syncResurrectGuard.test.ts` 只在注释里引用路径，不读文件 |
-| `functions/` | 旧 Edge Functions（check-link / share-html / send-feedback / report-error / extract-video / jina-proxy / mimo-chat） | 已被 `cloudbase/functions/` 下的云函数取代；注意 `share-html` 的对应物是 **`share-ssr`**（不是同名函数） |
+| `functions/` | 旧 Edge Functions（check-link / share-html / send-feedback / report-error / extract-video / jina-proxy / mimo-chat） | 已被 `cloudbase/functions/` 下的云函数取代；注意 `share-html` 的对应物是 **`share-ssr`**（不是同名函数）。**2026-11-29**：原先夹在这里的 5 个云函数共享真源（`ssrf-guard` / `cb-auth` / `share-lock` / `video-adapters` / `mimo-guard`）已 `git mv` 到 **`cloudbase/_shared/`**，由 `scripts/build-fn-assets.mjs` 派生；这里剩下的 `index.ts` 是纯历史 Deno 入口，import 已改指新位置 |
 | `tests/database.test.sql` | pgTAP 不变量断言（曾防「history applied ≠ 实际 schema」型事故） | **不再被 CI 执行**（原 `supabase-db-test` job 已于 2026-10-27 移除，见 `.github/workflows/ci.yml` 注释） |
 | `email-templates/` | 旧邮件模板 | 已被 `cloudbase/` 下的腾讯云 exmail 模板取代（`scripts/apply-cloudbase-email-templates.mjs`） |
 | `verify/` | 历史校验脚本 | 归档 |
@@ -25,6 +25,9 @@
    CloudBase shim，不引用 `src/lib`。）
 2. `scripts/transform-migrations.mjs` —— 读取 `migrations/` 做转换。
 3. ~~`src/__tests__/composables/syncResurrectGuard.test.ts` 读 `migrations/`~~ —— 仅头注释引用路径，不读文件。
+4. `src/__tests__/share-dict-sync.test.ts` 读 `functions/share-html/index.ts` 做三方文案同步校验。
+
+> 退役进度与剩余步骤见 `docs/SUPABASE_RETIREMENT.md`。~~云函数安全代码真源在 `functions/` 下~~ —— 已于 2026-11-29 迁到 `cloudbase/_shared/`（退役 P1）。
 
 ## CloudBase 侧的对应物
 

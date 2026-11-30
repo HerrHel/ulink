@@ -56,16 +56,32 @@ export function uniqueImageFilename(filename: string): string {
   return `${base}-${newId('')}${ext}`
 }
 
-function storageFrom(): any | null {
-  if (isCloudBaseBackend()) return isCloudBaseConfigured ? getCbStorage(GROUP_IMAGES_BUCKET) : null
-  return isSupabaseConfigured ? supabase.storage.from(GROUP_IMAGES_BUCKET) : null
+type StorageResult<T = unknown> = { data?: T; error?: unknown; items?: Array<{ name: string }> } | null | undefined
+
+/**
+ * 图片桶的最小公共接口：Supabase storage bucket 与 CloudBase 存储适配层都满足。
+ * 两边返回形态略有差异（list 可能包一层 items、getPublicUrl 可能同步也可能异步），
+ * 这里按最宽形态声明，读取处做形状判断。
+ */
+interface ImageBucket {
+  upload(path: string, body: Blob, opts: { contentType: string; upsert: boolean }): Promise<{ error?: unknown }>
+  remove(paths: string[]): Promise<{ error?: unknown }>
+  list(prefix: string, opts: { limit: number }): Promise<StorageResult<Array<{ name: string }> | { items?: Array<{ name: string }> }>>
+  getPublicUrl(path: string): StorageResult<{ publicUrl?: string }> | Promise<StorageResult<{ publicUrl?: string }>>
+}
+
+function storageFrom(): ImageBucket | null {
+  if (isCloudBaseBackend()) {
+    return isCloudBaseConfigured ? (getCbStorage(GROUP_IMAGES_BUCKET) as unknown as ImageBucket) : null
+  }
+  return isSupabaseConfigured ? (supabase.storage.from(GROUP_IMAGES_BUCKET) as unknown as ImageBucket) : null
 }
 
 /** 由对象路径生成 public URL（仅在上传成功、有真实句柄时调用）；两侧统一 async */
 export async function publicImageUrl(path: string): Promise<string> {
   const st = storageFrom()
   if (!st) return ''
-  const res: any = await Promise.resolve(st.getPublicUrl(path))
+  const res = await Promise.resolve(st.getPublicUrl(path))
   return res?.data?.publicUrl || ''
 }
 
@@ -117,10 +133,12 @@ export async function deleteGroupImagePrefix(userId: string, groupId: string): P
   const st = storageFrom()
   if (!st) return
   const prefix = `${userId}/${groupId}/`
-  const res: any = await st.list(prefix, { limit: 200 }).catch(() => null)
+  const res = await st.list(prefix, { limit: 200 }).catch(() => null)
   if (!res || res.error) return
   // Supabase 返回 {data: FileObject[]}；CloudBase neo 面可能包一层 items——两种形状都认
-  const entries: Array<{ name: string }> = Array.isArray(res.data) ? res.data : (res.data?.items || res.items || [])
+  const entries: Array<{ name: string }> = Array.isArray(res.data)
+    ? res.data
+    : (res.data?.items || res.items || [])
   const paths = entries.map((f: { name: string }) => prefix + f.name)
   await deleteImagePaths(paths)
 }

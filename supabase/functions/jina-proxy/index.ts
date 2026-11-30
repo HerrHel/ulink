@@ -1,10 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { validateInputUrl, isUrlDnsSafe } from '../extract-video/video-adapters.ts'
+import { validateInputUrl, isUrlDnsSafe } from '../../../cloudbase/_shared/video-adapters.ts'
 import {
   isOriginAllowed,
   buildCorsHeaders,
-} from '../check-link/ssrf-guard.ts'
+} from '../../../cloudbase/_shared/ssrf-guard.ts'
 
 /**
  * jina-proxy — 通用页面读取（r.jina.ai）服务端转发

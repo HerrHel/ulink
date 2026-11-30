@@ -26,7 +26,7 @@
 `probeOverseas` 直接跳过。
 
 探测逻辑没有丢，已抽到 `functions/_lib/probe-core.ts`；本 Worker 只是它的一个
-新的部署形态，SSRF 校验仍复用 `supabase/functions/check-link/ssrf-guard.ts` 真源。
+新的部署形态，SSRF 校验仍复用 `cloudbase/_shared/ssrf-guard.ts` 真源（2026-11-29 自 supabase/functions/check-link/ 迁入）。
 
 ## 部署
 

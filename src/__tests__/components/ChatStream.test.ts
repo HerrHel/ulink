@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ChatStream from '../../components/chat/ChatStream.vue'
+import { makeTestStreamController } from '../helpers/chatStreamController.js'
 import { setLocale } from '../../i18n/index.js'
 import type { ChatTurn } from '../../lib/ai/chatSessions.js'
 import { parseTurnContentSegments } from '../../lib/ai/chatStreamParser.js'
@@ -12,18 +13,7 @@ function mountStream(turns: ChatTurn[]) {
       dynamicQuickHints: [],
       copiedActionKey: null,
       loadingText: '思考中…',
-      formatReasoningSec: () => '',
-      getCleanCopyText: (s?: string) => s || '',
-      getTurnSegments: () => [],
-      getTurnAttachedCards: () => [],
-      getAttachedNotes: () => [],
-      hasUnaddedInTurn: () => false,
-      getCardCandidateList: () => [],
-      getSelectedCandidateCount: () => 0,
-      isAllCandidatesSelected: () => false,
-      isCandidateSelected: () => false,
-      formatDomain: () => '',
-      getActionCardNavTarget: () => null,
+      controller: makeTestStreamController(),
     },
   })
 }
@@ -101,18 +91,7 @@ describe('ChatStream — 预判建议按钮与写回笔记图标', () => {
         dynamicQuickHints: [],
         copiedActionKey: null,
         loadingText: '思考中…',
-        formatReasoningSec: () => '',
-        getCleanCopyText: (s?: string) => s || '',
-        getTurnSegments: () => segments,
-        getTurnAttachedCards: () => [],
-        getAttachedNotes: () => [],
-        hasUnaddedInTurn: () => false,
-        getCardCandidateList: () => [],
-        getSelectedCandidateCount: () => 0,
-        isAllCandidatesSelected: () => false,
-        isCandidateSelected: () => false,
-        formatDomain: () => '',
-        getActionCardNavTarget: () => null,
+        controller: makeTestStreamController({ getTurnSegments: () => segments }),
       },
     })
     expect(wrapper.find('.chat-flow-table-wrap').exists()).toBe(true)

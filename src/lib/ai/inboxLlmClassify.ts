@@ -14,6 +14,8 @@ import { isPrivateUrl } from './urlGuard.js'
 /** 单次最多送审条数：控制 token 与响应时长 */
 export const LLM_CLASSIFY_MAX_ITEMS = 80
 const TIMEOUT_MS = 30000
+/** 条目部分的字符预算（分类名另算，单条消息总长留在 4000 以内） */
+export const LLM_CLASSIFY_ITEMS_CHAR_BUDGET = 2800
 const MAX_TITLE_LEN = 80
 
 export interface LlmClassifyItem {
@@ -87,32 +89,34 @@ export function parseLlmClassifyReply(text: string): Array<{ i: number; c: strin
   return []
 }
 
-export async function classifyWithLlm(
+/**
+ * 组装送审消息（纯函数，供 token 审计与单测复用）：
+ * 可外发条目 + 分类名映射 + system/user 两条消息。
+ */
+export function buildLlmClassifyMessages(
   items: LlmClassifyItem[],
   categories: Category[],
-  opts?: { signal?: AbortSignal; isZh?: boolean },
-): Promise<LlmClassifyResult> {
-  const assignments = new Map<string, string>()
-  if (!items.length || !categories.length) return { assignments, sentCount: 0 }
-  if (!getMiMoConfig().enabled) return { assignments, sentCount: 0, error: 'disabled' }
-
+  zh = true,
+): { messages: MiMoChatMessage[]; sendable: Array<{ id: string; text: string }>; byName: Map<string, string> } {
   const sendable: Array<{ id: string; text: string }> = []
+  // 字符预算：mimo-guard 单条消息 4000 字硬上限，80 条长标题（80 字 + 域名）可达 8000+ 字，
+  // 整轮 413 后一条也归不了。按预算截断，没送到的留给下一次整理（sentCount 如实报数）。
+  let used = 0
   for (const it of items) {
     if (sendable.length >= LLM_CLASSIFY_MAX_ITEMS) break
     const text = describe(it)
-    if (text) sendable.push({ id: it.id, text })
+    if (!text) continue
+    const line = text.length + String(sendable.length + 1).length + 3
+    if (used + line > LLM_CLASSIFY_ITEMS_CHAR_BUDGET) break
+    used += line
+    sendable.push({ id: it.id, text })
   }
-  if (!sendable.length) return { assignments, sentCount: 0 }
-
   const byName = new Map<string, string>()
   for (const c of categories) {
     const name = (c.name || '').trim()
     if (name && !isThreePartCipher(name)) byName.set(name.toLowerCase(), c.id)
   }
   const catNames = categories.map((c) => (c.name || '').trim()).filter((n) => n && !isThreePartCipher(n))
-  if (!catNames.length) return { assignments, sentCount: 0 }
-
-  const zh = opts?.isZh !== false
   const system = zh
     ? '你是书签归类助手。给你一组「现有分类」和若干编号书签（标题与域名），为每条书签从现有分类里选最合适的一个。' +
       '只能使用给定的分类名原文，不得新造；拿不准就填空字符串。只输出 JSON 数组，形如 [{"i":1,"c":"分类名"}]，不要任何解释。'
@@ -122,17 +126,35 @@ export async function classifyWithLlm(
     (zh ? '现有分类：' : 'Categories: ') + JSON.stringify(catNames) + '\n' +
     (zh ? '书签：\n' : 'Bookmarks:\n') +
     sendable.map((s, idx) => `${idx + 1}. ${s.text}`).join('\n')
-  const messages: MiMoChatMessage[] = [
-    { role: 'system', content: system },
-    { role: 'user', content: user },
-  ]
+  return {
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
+    sendable,
+    byName,
+  }
+}
+
+export async function classifyWithLlm(
+  items: LlmClassifyItem[],
+  categories: Category[],
+  opts?: { signal?: AbortSignal; isZh?: boolean },
+): Promise<LlmClassifyResult> {
+  const assignments = new Map<string, string>()
+  if (!items.length || !categories.length) return { assignments, sentCount: 0 }
+  if (!getMiMoConfig().enabled) return { assignments, sentCount: 0, error: 'disabled' }
+
+  const { messages, sendable, byName } = buildLlmClassifyMessages(items, categories, opts?.isZh !== false)
+  if (!sendable.length || !byName.size) return { assignments, sentCount: 0 }
 
   const controller = new AbortController()
   const onAbort = () => controller.abort()
   opts?.signal?.addEventListener('abort', onAbort)
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
-    const reply = await askMiMoRaw(messages, { signal: controller.signal, temperature: 0.1 })
+    // 只输出 JSON 的归类任务不需要思考：关掉省一半输出与首包时间
+    const reply = await askMiMoRaw(messages, { signal: controller.signal, temperature: 0.1, thinking: false })
     for (const { i, c } of parseLlmClassifyReply(reply)) {
       const target = sendable[i - 1]
       const catId = c ? byName.get(c.toLowerCase()) : undefined

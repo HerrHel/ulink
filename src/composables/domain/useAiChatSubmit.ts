@@ -17,7 +17,7 @@ import { containsVideoPlatformUrl } from '../../lib/ai/videoPlatforms.js'
 import { askMiMoStream, getMiMoConfig, sanitizeToolResult, type MiMoChatMessage } from '../../lib/ai/mimoClient.js'
 import { dispatchSiteCommand } from '../../lib/ai/siteCommander.js'
 import { normalizeWorkspaceTopic, extractWorkspaceTopic } from '../../lib/ai/siteActions.js'
-import { updateSession, type AiChatSession, type ChatTurn } from '../../lib/ai/chatSessions.js'
+import { updateSession, type ChatTurn } from '../../lib/ai/chatSessions.js'
 import {
   resolveCardContext,
   formatAttachedCardsForPrompt,
@@ -28,55 +28,69 @@ import { formatAttachedFilesForPrompt } from '../../lib/ai/attachmentHelper.js'
 import { prepareUnifiedMedia } from '../../lib/ai/unifiedMedia.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { vaultRAG } from '../../lib/ai/localRAG.js'
-import { expandQueryTerms } from '../../lib/ai/queryExpand.js'
+import { expandQueryTerms, shouldExpandQuery } from '../../lib/ai/queryExpand.js'
 import { remember, buildProfilePrompt } from '../../lib/ai/aiProfile.js'
-import { buildUserMentalModel, formatMentalModelPrompt } from '../../lib/ai/mentalModel.js'
-import { buildChatHabitPrompt } from '../../lib/ai/habitProfile.js'
+import { buildReplayHistory } from '../../lib/ai/chatHistoryReplay.js'
+import { collectViewContext, collectLibraryContext } from '../../lib/ai/chatContextSlice.js'
 import { buildSendSummary } from '../../lib/ai/sendSummary.js'
 import { isAiEnabled } from '../../lib/ai/aiEnabled.js'
 import {
   inferToolExecStatus,
   formatToolResultForModel,
+  allResultsHitlGated,
   type ToolExecStatus,
 } from '../../lib/ai/toolResult.js'
 import { toast } from '../../lib/toast.js'
 import { refreshAiAccessSoon, notifyAiTrialExhausted } from './useEntitlement.js'
 import { createAiAgentToolRunner } from './useAiChatAgent.js'
-import type { AbortControllerSlot, ChatTurnsChangeReason } from './useAiChatSessions.js'
-import type { useI18n } from '../../i18n/index.js'
+import type { AiChatEnv, AiChatRequestState, AiChatSessionPort, AiChatUiHooks } from './aiChatContract.js'
 import { presetReplies } from '../../lib/ai/suggestedReplies.js'
-import type { useDataStore } from '../../stores/data.js'
-import type { useUIStore } from '../../stores/ui.js'
 import { useAppStore } from '../../stores/app.js'
-import type { AiSearchPreference } from '../../types/ai.js'
-import { reactive, type Ref, type ComputedRef } from 'vue'
+import { reactive } from 'vue'
 
-/** 本层依赖的共享状态与回调（由 useAiChat Facade 注入） */
-export interface AiChatSubmitContext {
-  ds: ReturnType<typeof useDataStore>
-  ui: ReturnType<typeof useUIStore>
-  aiQuery: Ref<string>
-  aiLoading: Ref<boolean>
-  loadingTextKey: Ref<string>
-  preferences: Ref<AiSearchPreference[]>
-  inputHistory: Ref<string[]>
-  historyCursor: Ref<number>
-  chatTurns: Ref<ChatTurn[]>
-  sessions: Ref<AiChatSession[]>
-  currentSessionId: Ref<string>
-  abortSlot: AbortControllerSlot
-  isZh: ComputedRef<boolean>
-  t: ReturnType<typeof useI18n>['t']
-  tN: ReturnType<typeof useI18n>['tN']
-  persistCurrentSession: () => void
-  handleCreateSession: () => void
-  /** 对话轮次变化后需要滚动到底部时回调 */
-  onTurnsChanged?: (reason?: ChatTurnsChangeReason) => void
-  /** aiQuery 被代码改写后回调（供调用方重置输入框高度） */
-  onQueryChanged?: () => void
-  /** 提交对话需切回「对话」tab 时回调 */
-  showAiTab?: () => void
+/** 本层依赖的共享状态与回调（由 useAiChat Facade 注入；分组与所有权见 aiChatContract.ts） */
+export type AiChatSubmitContext = AiChatEnv &
+  AiChatRequestState &
+  AiChatSessionPort &
+  Pick<AiChatUiHooks, 'onTurnsChanged' | 'onQueryChanged' | 'showAiTab'>
+
+type AskMiMoContext = Parameters<typeof askMiMoStream>[1]
+type MiMoToolCall = NonNullable<Awaited<ReturnType<typeof askMiMoStream>>['toolCalls']>[number]
+type AgentToolRunner = ReturnType<typeof createAiAgentToolRunner>
+
+/** 单次工具执行结果（首轮与续轮同形） */
+interface ToolResultRecord {
+  id: string
+  name: string
+  resultText: string
+  status: ToolExecStatus
 }
+
+/** 统一媒体预处理产物（图片直接看 / 音视频 part / ASR·OCR 附加提示） */
+interface UnifiedMediaPayload {
+  images: string[]
+  mediaParts: Array<Record<string, unknown>>
+  extraPrompt: string
+}
+
+/**
+ * 一次提交在各分支间共享的只读上下文。
+ * assistantTurn 必须是 reactive 代理（流式写入经代理才能驱动 ChatStream 更新）。
+ */
+interface SubmitRun {
+  raw: string
+  promptWithCards: string
+  turnId: string
+  resolvedCards: ResolvedCardContext[]
+  unifiedMedia: UnifiedMediaPayload
+  assistantTurn: ChatTurn
+  controller: AbortController
+  failTurn: (err: unknown) => void
+  onStreamStall: (idleMs: number) => void
+}
+
+/** 分支结果：stop = 已中止或已自行收尾（跳过卡片/预判挂载）；continue = 交回统一收尾 */
+type BranchOutcome = 'stop' | 'continue'
 
 function resolveAppStore() {
   try {
@@ -163,6 +177,510 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
         : t('ai.searchFailed')
   }
 
+  // ════════════════════════════════════════════════════════════════════
+  // 提交分支（自 handleAiSubmit 拆出，行为不变）
+  // 每个分支返回 'stop' | 'continue'：
+  //   stop     = 已中止或已自行收尾，handleAiSubmit 直接 return（跳过卡片 / 预判挂载，finally 照常）
+  //   continue = 交给 handleAiSubmit 统一挂载工作台卡片与预判胶囊
+  // assistantTurn 是 reactive 代理（见 handleAiSubmit 内注释），分支里直接写字段即可驱动流式渲染。
+  // ════════════════════════════════════════════════════════════════════
+
+  /** 站内指令 / In-App Agent CLI（传 abort 信号：停止生成后不再执行命令副作用） */
+  async function runSiteCommandBranch(run: SubmitRun): Promise<BranchOutcome> {
+    const { raw, assistantTurn, controller } = run
+    const siteCmd = await dispatchSiteCommand(raw, { ds, ui, app, signal: controller.signal })
+    if (controller.signal.aborted) return 'stop'
+    if (!siteCmd.handled) return 'continue'
+    assistantTurn.loading = false
+    assistantTurn.content = siteCmd.reply
+    assistantTurn.steps = siteCmd.steps
+    assistantTurn.actionCard = siteCmd.actionCard
+    if (siteCmd.actionCard) {
+      assistantTurn.suggestedReplies = presetReplies('action')
+    }
+    return 'stop'
+  }
+
+  /** 视频链接：服务端解析视频内的书签候选 + 文字源总结 */
+  async function runVideoBranch(run: SubmitRun): Promise<BranchOutcome> {
+    const { raw, assistantTurn, controller } = run
+    // 服务端解析被挡下后会降级 fetchPageContentViaJina 把 URL 发给第三方，外发前二次把关
+    if (isAiEnabled() === false) {
+      toast(t('settings.aiDisabledTip'), false)
+      return 'stop'
+    }
+    const res = await extractBookmarksFromVideo(raw, ds.categories, ds.customAttributes)
+    if (controller.signal.aborted) return 'stop'
+    assistantTurn.loading = false
+    assistantTurn.candidates = res.bookmarks
+    if (res.bookmarks.length === 0 && res.summary) {
+      const titlePrefix =
+        res.videoTitle &&
+        !res.videoTitle.includes('404') &&
+        !res.videoTitle.includes('视频去哪了') &&
+        !res.videoTitle.includes('视频不见了')
+          ? `**${res.videoTitle}**\n\n`
+          : ''
+      assistantTurn.content = `${titlePrefix}${res.summary}`
+      assistantTurn.suggestedReplies = presetReplies('note')
+    } else {
+      assistantTurn.content = formatFoundCount(res.bookmarks.length, res.videoTitle, res.bookmarks)
+      // 文字源总结（简介/字幕/评论区提炼）：带用户问题时为「回答提问」模式，标签随之切换，无则缺省
+      if (res.summary) {
+        const summaryLabel = res.question ? t('ai.videoAnswerLabel') : t('ai.videoSummaryLabel')
+        assistantTurn.content += `\n\n**${summaryLabel}**\n${res.summary}`
+      }
+      if (res.bookmarks.length > 0) {
+        assistantTurn.suggestedReplies = presetReplies('sitesShort')
+      }
+    }
+    return 'continue'
+  }
+
+  /** 纯网址：相似站点检索 */
+  async function runSimilarSitesBranch(run: SubmitRun): Promise<BranchOutcome> {
+    const { raw, assistantTurn, controller } = run
+    const res = await findSimilarWebsites(raw, domain(raw), preferences.value, ds.categories, ds.customAttributes)
+    if (controller.signal.aborted) return 'stop'
+    assistantTurn.loading = false
+    assistantTurn.candidates = res
+    assistantTurn.content = formatFoundCount(res.length, undefined, res)
+    if (res.length > 0) {
+      assistantTurn.suggestedReplies = presetReplies('sites')
+    }
+    return 'continue'
+  }
+
+  /**
+   * 端侧轻量混合 RAG：从全库毫秒级检索与本轮用户意图最高相关的书签与笔记片段。
+   * 模糊查询的召回增强：本地召回薄弱（<3 条）时，让模型仅基于用户 query 生成概念扩展词
+   * 并入检索词重查（书签库数据不出去，仅 query 经官方通道外发）。
+   * expandQueryTerms 内部 fail-open，失败返回 [] 不阻塞主流程；shouldExpandQuery 挡掉
+   * 与检索无关的提问（导出 / 删除 / 推荐 / 带网址），省一次串行请求与一次 AI 次数。
+   */
+  async function retrieveVaultKnowledge(
+    raw: string,
+    controller: AbortController,
+    requestTraceId: string,
+  ): Promise<string | undefined> {
+    try {
+      vaultRAG.buildIndex(ds.bookmarks, ds.siblingGroups, ds.categories, ds.customAttributes)
+      const ragChunks = vaultRAG.queryRelevantContext(raw)
+      if (ragChunks.length < 3 && shouldExpandQuery(raw) && !controller.signal.aborted) {
+        const terms = await expandQueryTerms(raw, { signal: controller.signal, isZh: isZh.value, turnId: requestTraceId })
+        if (terms.length > 0 && !controller.signal.aborted) {
+          const expanded = vaultRAG.queryRelevantContext(`${raw} ${terms.join(' ')}`)
+          // 本地已召回优先，扩展结果去重补足至 10 条
+          const seen = new Set(ragChunks.map((c) => c.id))
+          for (const c of expanded) {
+            if (ragChunks.length >= 10) break
+            if (!seen.has(c.id)) {
+              seen.add(c.id)
+              ragChunks.push(c)
+            }
+          }
+        }
+      }
+      if (ragChunks.length > 0) {
+        return vaultRAG.formatChunksForPrompt(ragChunks, 2200)
+      }
+    } catch (ragErr) {
+      console.warn('[ulink AI] localRAG index/query failed:', ragErr)
+    }
+    return undefined
+  }
+
+  /**
+   * 执行单个工具调用并推断语义状态（首轮与续轮共用；原先两处逐字复制）。
+   * 单工具异常如实回传错误结果（role:'tool'），不冒充成功、不落入本地兜底改写。
+   */
+  async function executeToolCall(
+    assistantTurn: ChatTurn,
+    controller: AbortController,
+    runner: AgentToolRunner,
+    call: MiMoToolCall,
+  ): Promise<ToolResultRecord> {
+    const steps = (assistantTurn.steps ||= [])
+    steps.push({ text: t('ai.toolCallStep', { name: call.name }), done: true })
+    let resultText: string
+    let threw = false
+    try {
+      resultText = await runner(assistantTurn, controller, call)
+    } catch (toolErr) {
+      console.warn('[ulink AI] tool execution failed:', toolErr)
+      threw = true
+      resultText = t('ai.toolResultError', { name: call.name })
+      steps.push({ text: resultText, done: false })
+    }
+    // 语义状态：多数工具只生成 HITL 待确认卡片，不能让模型误以为「已办成」。
+    // notExecutedTexts 用 t() 现算，避免依赖具体语言包字面量。
+    const status = inferToolExecStatus({
+      name: call.name,
+      args: call.arguments,
+      argsParseFailed: call.argsParseFailed,
+      resultText,
+      threw,
+      notExecutedTexts: [
+        t('ai.toolResultArgsInvalid', { name: call.name }),
+        t('ai.toolResultArgsRejected', { name: call.name }),
+        t('ai.toolResultNotExecuted', { name: call.name }),
+        t('ai.toolResultUnknown', { name: call.name }),
+      ],
+    })
+    return { id: call.id, name: call.name, resultText, status }
+  }
+
+  /**
+   * 首轮 user 消息由 askMiMoStream 组装成「文本 + image_url + mediaParts」多模态 content；
+   * 续轮若只补回纯文本，模型从第 2 次 LLM 调用起就看不到图片/音视频。这里按首轮同口径重构。
+   */
+  function buildMultimodalUserContent(run: SubmitRun): MiMoChatMessage['content'] {
+    const roundImageUrls = (run.unifiedMedia.images || [])
+      .filter((url) => typeof url === 'string' && /^data:image\//i.test(url))
+      .slice(0, 4)
+    const roundMediaParts = Array.isArray(run.unifiedMedia.mediaParts) ? run.unifiedMedia.mediaParts : []
+    const imageParts: Array<Record<string, unknown>> = roundImageUrls.map((url) => ({
+      type: 'image_url',
+      image_url: { url },
+    }))
+    if (imageParts.length === 0 && roundMediaParts.length === 0) return run.promptWithCards
+    return [{ type: 'text', text: run.promptWithCards }, ...imageParts, ...roundMediaParts]
+  }
+
+  /**
+   * 真 Agent 多步循环：首轮工具结果以 role:'tool' 回传后继续放开 Tool Calling，
+   * 模型可自主串联多步工具链（如体检 → 收件箱清零 → 建工作台），直至收束结论或达到轮次上限。
+   */
+  async function runAgentFollowUps(
+    run: SubmitRun,
+    first: { calls: MiMoToolCall[]; results: ToolResultRecord[]; reply: string },
+    shared: {
+      history: MiMoChatMessage[]
+      contextSlice: AskMiMoContext['contextSlice']
+      profilePrompt: string
+      requestTraceId: string
+      runner: AgentToolRunner
+    },
+  ): Promise<BranchOutcome> {
+    const { assistantTurn, controller, onStreamStall } = run
+    const MAX_AGENT_ROUNDS = 4
+    const roundHistory: MiMoChatMessage[] = [
+      ...shared.history,
+      { role: 'user', content: buildMultimodalUserContent(run) },
+    ]
+    let pendingCalls = first.calls
+    let pendingResults = first.results
+    let pendingReply = first.reply
+    let followUpDone = false
+
+    // 本轮工具全被确认门槛拦下（只出了确认卡）：续轮只会说「请点卡片确认」，
+    // 却要多等一次首字、多扣一次 AI 次数 —— 直接固定提示收束（2026-11-29 审计）
+    const skipFollowUp = allResultsHitlGated(first.results)
+    if (skipFollowUp) assistantTurn.content = t('ai.hitlAwaitConfirm')
+
+    for (let round = 0; !skipFollowUp && round < MAX_AGENT_ROUNDS && !controller.signal.aborted; round++) {
+      // 本轮协议链：assistant(tool_calls) → tool(逐条结果)
+      roundHistory.push({
+        role: 'assistant',
+        content: pendingReply,
+        tool_calls: pendingCalls.map((c) => ({
+          id: c.id,
+          type: 'function' as const,
+          function: { name: c.name, arguments: JSON.stringify(c.arguments || {}) },
+        })),
+      })
+      for (const r of pendingResults) {
+        roundHistory.push({
+          role: 'tool',
+          tool_call_id: r.id,
+          // 状态标记必须在脱敏/限长之后拼，保证不被截断；模型据此区分
+          // 「卡片已生成但未确认」与「操作已真实落地」。
+          content: formatToolResultForModel(sanitizeToolResult(r.resultText), r.status, isZh.value),
+        })
+      }
+
+      // 最后一轮强制收束为纯文本结论，保证必有最终答复
+      const isLastRound = round === MAX_AGENT_ROUNDS - 1
+      try {
+        const followUpRes = await askMiMoStream(
+          '',
+          {
+            categories: ds.categories,
+            customAttributes: ds.customAttributes,
+            isZh: isZh.value,
+            signal: controller.signal,
+            history: roundHistory,
+            enableTools: !isLastRound,
+            // 续轮必须与首轮看到同一份动态情境，否则第 2 步起 Agent 在
+            // 「失忆」状态下继续操作书签库（且 system prompt 前后不一致）。
+            contextSlice: shared.contextSlice,
+            profilePrompt: shared.profilePrompt,
+            traceId: shared.requestTraceId,
+            turnId: shared.requestTraceId,
+          },
+          {
+            onContentDelta(_delta, accumulatedContent) {
+              if (controller.signal.aborted) return
+              assistantTurn.content = accumulatedContent
+              onTurnsChanged?.('stream')
+            },
+            onStall: onStreamStall,
+          },
+        )
+        if (controller.signal.aborted) return 'stop'
+        followUpDone = true
+        if (followUpRes.reply.trim()) {
+          assistantTurn.content = followUpRes.cleanText || followUpRes.reply
+          assistantTurn.candidates = followUpRes.candidates?.length ? followUpRes.candidates : assistantTurn.candidates
+        }
+        if (followUpRes.suggestedReplies?.length) {
+          assistantTurn.suggestedReplies = followUpRes.suggestedReplies
+        }
+
+        // 模型不再请求工具：多步链收束
+        if (!followUpRes.toolCalls?.length) break
+
+        // 模型继续请求工具：执行后下一轮以 role:'tool' 回传，形成完整多步链
+        pendingCalls = followUpRes.toolCalls
+        pendingReply = followUpRes.reply || ''
+        pendingResults = []
+        for (const call of followUpRes.toolCalls) {
+          const result = await executeToolCall(assistantTurn, controller, shared.runner, call)
+          pendingResults.push(result)
+          // 多轮工具链累积持久化：多轮对话回放 assistant→tool 协议链不失忆
+          if (assistantTurn.toolCalls && assistantTurn.toolResults) {
+            assistantTurn.toolCalls.push({ id: call.id, name: call.name, arguments: call.arguments })
+            assistantTurn.toolResults.push({
+              toolCallId: call.id,
+              name: call.name,
+              resultText: result.resultText,
+              status: result.status,
+            })
+          }
+        }
+        sessions.value = updateSession(currentSessionId.value, chatTurns.value)
+      } catch (followUpErr: unknown) {
+        // 续轮失败不覆盖前面已执行的真实结果，仅记录并收束
+        console.warn('[ulink AI] tool result follow-up failed:', followUpErr)
+        break
+      }
+    }
+    if (followUpDone) (assistantTurn.steps ||= []).push({ text: t('ai.toolFollowUpStep'), done: true })
+    // 兜底 B：工具确实执行了（有真实副作用），但模型没能给出总结时也不能留白，
+    // 否则用户既看不到结果说明、也不知道刚才改了什么。提示里给出撤销入口。
+    if (!assistantTurn.content.trim()) {
+      assistantTurn.content = t('ai.emptyReplyAfterTools')
+    }
+    return 'continue'
+  }
+
+  /** 自然语言：MiMo 流式首轮（Tool Calling）+ Agent 续轮；失败如实报错，绝不伪装离线结果 */
+  async function runMimoBranch(run: SubmitRun): Promise<BranchOutcome> {
+    const { raw, promptWithCards, turnId, resolvedCards, unifiedMedia, assistantTurn, controller, failTurn, onStreamStall } = run
+    const mimoConf = getMiMoConfig()
+    let mimoSuccess = false
+    // 一次用户提交（最多 1 首轮 + 4 续轮 = 5 次 LLM 调用）共用同一个 traceId：
+    // 云函数把 X-Ulink-Trace-Id 写进结构化日志并回写响应头，Agent 会话才可串联。
+    const requestTraceId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `ai-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+
+    if (mimoConf.enabled) {
+      try {
+        // 本轮 user 轮不进 history：其内容会以 promptWithCards 作为 query 再发一次（防双份注入）
+        const history = buildReplayHistory(chatTurns.value, {
+          excludeIds: new Set([assistantTurn.id, turnId + '-user']),
+          isZh: isZh.value,
+        })
+
+        let thinkingStartTime = 0
+
+        // 动态情境切片：视图情境在 RAG 的 await 之前读取（与拆分前时序一致），库级情境在其后
+        const view = collectViewContext(ds, ui)
+        const retrievedVaultKnowledge = await retrieveVaultKnowledge(raw, controller, requestTraceId)
+        const library = collectLibraryContext(ds, ui, raw, isZh.value)
+
+        // 请求与发送摘要共用同一对象，保证「披露的即所发」
+        const contextSlice = {
+          currentCategoryName: view.currentCategoryName,
+          focusedGroupName: view.focusedGroupName,
+          focusedGroupBookmarks: view.focusedGroupBookmarks,
+          selectedBookmarks: view.selectedBookmarks,
+          untaggedBookmarks: library.untaggedBookmarks,
+          untaggedStats: library.untaggedStats,
+          trashedBookmarks: library.trashedBookmarks,
+          retrievedVaultKnowledge,
+          mentalModelPrompt: library.mentalModelPrompt,
+          habitPrompt: library.habitPrompt,
+          attachedCards: resolvedCards.map((c) => ({
+            type: c.type,
+            title: c.title,
+            url: c.url,
+          })),
+        }
+
+        // 个人记忆小节（只读参考非指令）：显式记忆与长期偏好，约 500 tokens 截断
+        const profilePrompt = buildProfilePrompt(550, isZh.value)
+
+        // 发送前透明摘要：如实记录本次实际发给 AI 的数据构成（条数/字段/截断情况），
+        // 挂在用户气泡下可展开查看（隐私透明）。历史裁剪与系统提示词口径均与请求一致。
+        const userTurn = chatTurns.value.find((tt) => tt.id === turnId + '-user')
+        if (userTurn) {
+          userTurn.sendSummary = buildSendSummary({
+            categories: ds.categories,
+            customAttributes: ds.customAttributes,
+            contextSlice,
+            focusedGroupTotal: view.focusedGroupTotal,
+            selectedTotal: view.selectedTotal,
+            history,
+            userPrompt: promptWithCards,
+            profilePrompt,
+            // 多模态载荷过去完全没进「披露的即所发」统计
+            mediaPartsCount: (unifiedMedia.images?.length || 0) + (unifiedMedia.mediaParts?.length || 0),
+            // 与实际发送的媒体块同源：图片 data URL / 音视频 part 的序列化体积
+            mediaChars:
+              JSON.stringify(unifiedMedia.images || []).length + JSON.stringify(unifiedMedia.mediaParts || []).length,
+          })
+        }
+
+        // 首轮不按关键词阉割工具：是否调工具交还模型判断（旧实现 tool_choice:'none' 的误判
+        // 导致「只有思考、没有回复」）。enableTools 仅保留给续轮最后一轮强制收束与视频提取。
+        const mimoRes = await askMiMoStream(
+          promptWithCards,
+          {
+            categories: ds.categories,
+            customAttributes: ds.customAttributes,
+            isZh: isZh.value,
+            signal: controller.signal,
+            history,
+            contextSlice,
+            profilePrompt,
+            images: unifiedMedia.images,
+            mediaParts: unifiedMedia.mediaParts,
+            traceId: requestTraceId,
+            turnId: requestTraceId,
+          },
+          {
+            onReasoningDelta(_delta, accumulatedReasoning) {
+              if (controller.signal.aborted) return
+              if (!thinkingStartTime) {
+                thinkingStartTime = Date.now()
+                assistantTurn.isThinking = true
+                assistantTurn._thinkingOpen = true
+              }
+              assistantTurn.reasoning = accumulatedReasoning
+              onTurnsChanged?.('stream')
+            },
+            onContentDelta(_delta, accumulatedContent) {
+              if (controller.signal.aborted) return
+              if (assistantTurn.isThinking) {
+                assistantTurn.isThinking = false
+                assistantTurn.reasoningTimeMs = Date.now() - (thinkingStartTime || Date.now())
+                // 正式回答开始流出时，默认折叠思考过程，让出核心视线（用户可随时点击展开）
+                assistantTurn._thinkingOpen = false
+              }
+              assistantTurn.content = accumulatedContent
+              onTurnsChanged?.('stream')
+            },
+            onStall: onStreamStall,
+          },
+        )
+
+        if (controller.signal.aborted) return 'stop'
+        // MiMo 响应已成功落地：此后（工具链/持久化）异常不得再落入本地兜底改写结果，
+        // 否则会把已发生副作用的工具链掩盖成「本地甄选」结果
+        mimoSuccess = true
+        assistantTurn.loading = false
+        assistantTurn.isThinking = false
+        if (thinkingStartTime && !assistantTurn.reasoningTimeMs) {
+          assistantTurn.reasoningTimeMs = Date.now() - thinkingStartTime
+        }
+        assistantTurn.content = mimoRes.cleanText || mimoRes.reply
+        assistantTurn.reasoning = mimoRes.reasoning || assistantTurn.reasoning
+        assistantTurn.candidates = mimoRes.candidates
+        if (mimoRes.suggestedReplies?.length) {
+          assistantTurn.suggestedReplies = mimoRes.suggestedReplies
+        }
+        assistantTurn.steps = []
+
+        // 兜底 A：模型只输出思考、不给正文（长 reasoning 后收束失败）时不得留白
+        if (!mimoRes.toolCalls?.length && !assistantTurn.content.trim()) {
+          assistantTurn.content = t('ai.emptyReply')
+        }
+
+        // Agent 工具执行器：首轮与续轮共用同一分发（单一分发点，防多轮复刻同类分支）
+        const runner = createAiAgentToolRunner({ ds, ui, t, tN })
+
+        // 若大模型自主触发了标准 Tool Calling，即刻调度并挂载行动卡片
+        if (mimoRes.toolCalls?.length) {
+          // 工具调用流已触发：清空首轮预发言草稿，避免续轮流式输出时突兀覆盖闪烁
+          assistantTurn.content = ''
+          const toolResults: ToolResultRecord[] = []
+          for (const call of mimoRes.toolCalls) {
+            // 「停止生成」后不再执行后续工具副作用（已执行的照常持久化）
+            if (controller.signal.aborted) break
+            toolResults.push(await executeToolCall(assistantTurn, controller, runner, call))
+          }
+
+          // 持久化到会话轮次：多轮对话还原 assistant→tool→assistant 协议链用。
+          // 仅持久化真实执行过的调用，中止后未执行的不得混入协议链（否则 tool_calls 与 tool 结果数量不匹配）
+          const executedCalls = mimoRes.toolCalls.slice(0, toolResults.length)
+          assistantTurn.preToolContent = mimoRes.reply || ''
+          assistantTurn.toolCalls = executedCalls.map((c) => ({ id: c.id, name: c.name, arguments: c.arguments }))
+          assistantTurn.toolResults = toolResults.map((r) => ({
+            toolCallId: r.id,
+            name: r.name,
+            resultText: r.resultText,
+            status: r.status,
+          }))
+          sessions.value = updateSession(currentSessionId.value, chatTurns.value)
+
+          // 已中止：不再续轮，但已执行工具的真实结果已持久化
+          if (controller.signal.aborted) {
+            assistantTurn.loading = false
+            return 'stop'
+          }
+
+          const followUps = await runAgentFollowUps(
+            run,
+            { calls: mimoRes.toolCalls, results: toolResults, reply: mimoRes.reply || '' },
+            { history, contextSlice, profilePrompt, requestTraceId, runner },
+          )
+          if (followUps === 'stop') return 'stop'
+        }
+
+        persistCurrentSession()
+      } catch (mimoErr: unknown) {
+        if (controller.signal.aborted) return 'stop'
+        // 仅 MiMo 请求本身失败才处理；工具链异常已在上游如实回传，不落兜底
+        if (mimoSuccess) {
+          console.warn('[ulink AI] post-response processing failed:', mimoErr)
+          assistantTurn.loading = false
+          assistantTurn.isThinking = false
+          if (!assistantTurn.content) assistantTurn.content = t('ai.searchFailed')
+          return 'stop'
+        }
+        console.warn('[ulink AI] MiMo API call failed:', mimoErr)
+        // 统一失败收口：复位思考态 + 保留流式中断前已生成的内容 + 本地化原因
+        failTurn(mimoErr)
+      }
+    } else {
+      failTurn(new Error(t('ai.errDisabled')))
+    }
+
+    // 彻底废除保底假回复：AI 请求失败如实报错，绝不伪装成离线甄选搜索
+    if (!mimoSuccess) {
+      assistantTurn.loading = false
+      assistantTurn.isThinking = false
+      assistantTurn.candidates = []
+      if (!assistantTurn.content) {
+        assistantTurn.content = t('ai.searchFailed')
+      }
+    }
+    return 'continue'
+  }
+
   /** 核心提交分流：自动识别视频 / 网址 / 自然语言需求 */
   async function handleAiSubmit() {
     // 1. 抓取并解析用户拖入附加的卡片与笔记、添加或粘贴的附件文件
@@ -235,7 +753,7 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
     // 构建发给模型的完整提示词（内嵌详细卡片与多模态附件材料）
     const cardSection = resolvedCards.length > 0 ? formatAttachedCardsForPrompt(resolvedCards, isZh.value) : ''
     // 统一媒体入口：图片/视频/音频都从这里走；按用户问题决定「直接看图」还是「ASR/OCR 深度解析」
-    let unifiedMedia: { images: string[]; mediaParts: Array<Record<string, unknown>>; extraPrompt: string } = {
+    let unifiedMedia: UnifiedMediaPayload = {
       images: [],
       mediaParts: [],
       extraPrompt: '',
@@ -255,9 +773,9 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
             loadingTextKey.value = 'ai.deepProcessing'
           },
         })
-      } catch (mediaErr: any) {
+      } catch (mediaErr: unknown) {
         console.warn('[ulink AI] prepareUnifiedMedia failed:', mediaErr)
-        toast(mediaErr?.message || t('ai.searchFailed'), false)
+        toast((mediaErr instanceof Error && mediaErr.message) || t('ai.searchFailed'), false)
         // 仅当本次请求仍持有控制器时才复位共享状态；若已被停止/切会话接管，
         // 不得覆盖新请求的 aiLoading / abortSlot（对照 finally 的同款守卫）。
         if (abortSlot.current === controller) {
@@ -374,20 +892,21 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
       toast(t('ai.slowResponse'), false)
     }
 
+    const run: SubmitRun = {
+      raw,
+      promptWithCards,
+      turnId,
+      resolvedCards,
+      unifiedMedia,
+      assistantTurn,
+      controller,
+      failTurn,
+      onStreamStall,
+    }
+
     try {
-      // 优先尝试站内指令/In-App Agent CLI 调度（传 abort 信号：停止生成后不再执行命令副作用）
-      const siteCmd = await dispatchSiteCommand(raw, { ds, ui, app, signal: controller.signal })
-      if (controller.signal.aborted) return
-      if (siteCmd.handled) {
-        assistantTurn.loading = false
-        assistantTurn.content = siteCmd.reply
-        assistantTurn.steps = siteCmd.steps
-        assistantTurn.actionCard = siteCmd.actionCard
-        if (siteCmd.actionCard) {
-          assistantTurn.suggestedReplies = presetReplies('action')
-        }
-        return
-      }
+      // 优先尝试站内指令/In-App Agent CLI 调度（命中即收尾，不挂预判胶囊）
+      if ((await runSiteCommandBranch(run)) === 'stop') return
 
       // 视频平台判定统一走单一真源（src/config/videoPlatforms.json），
       // 不再手写域名正则——历史上客户端/云函数/worker 三份清单各写一份导致漂移。
@@ -397,624 +916,13 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
       const isUrl = !/\s/.test(raw) && /^(https?:\/\/|[a-zA-Z0-9-]+\.[a-zA-Z]{2,})/.test(raw)
       loadingTextKey.value = isVideo ? 'ai.extracting' : isUrl ? 'ai.analyzing' : 'ai.thinking'
 
-      if (isVideo) {
-        // 同理：服务端解析被挡下后会降级 fetchPageContentViaJina 把 URL 发给第三方
-        if (isAiEnabled() === false) {
-          toast(t('settings.aiDisabledTip'), false)
-          return
-        }
-        const res = await extractBookmarksFromVideo(raw, ds.categories, ds.customAttributes)
-        if (controller.signal.aborted) return
-        assistantTurn.loading = false
-        assistantTurn.candidates = res.bookmarks
-        if (res.bookmarks.length === 0 && res.summary) {
-          const titlePrefix =
-            res.videoTitle &&
-            !res.videoTitle.includes('404') &&
-            !res.videoTitle.includes('视频去哪了') &&
-            !res.videoTitle.includes('视频不见了')
-              ? `**${res.videoTitle}**\n\n`
-              : ''
-          assistantTurn.content = `${titlePrefix}${res.summary}`
-          assistantTurn.suggestedReplies = presetReplies('note')
-        } else {
-          assistantTurn.content = formatFoundCount(res.bookmarks.length, res.videoTitle, res.bookmarks)
-          // 文字源总结（简介/字幕/评论区提炼）：带用户问题时为「回答提问」模式，标签随之切换，无则缺省
-          if (res.summary) {
-            const summaryLabel = res.question ? t('ai.videoAnswerLabel') : t('ai.videoSummaryLabel')
-            assistantTurn.content += `\n\n**${summaryLabel}**\n${res.summary}`
-          }
-          if (res.bookmarks.length > 0) {
-            assistantTurn.suggestedReplies = presetReplies('sitesShort')
-          }
-        }
-      } else if (isUrl) {
-        const res = await findSimilarWebsites(raw, domain(raw), preferences.value, ds.categories, ds.customAttributes)
-        if (controller.signal.aborted) return
-        assistantTurn.loading = false
-        assistantTurn.candidates = res
-        assistantTurn.content = formatFoundCount(res.length, undefined, res)
-        if (res.length > 0) {
-          assistantTurn.suggestedReplies = presetReplies('sites')
-        }
-      } else {
-        const mimoConf = getMiMoConfig()
-        let mimoSuccess = false
-        // 一次用户提交（最多 1 首轮 + 4 续轮 = 5 次 LLM 调用）共用同一个 traceId：
-        // 云函数把 X-Ulink-Trace-Id 写进结构化日志并回写响应头，Agent 会话才可串联。
-        const requestTraceId =
-          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-            ? crypto.randomUUID()
-            : `ai-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-
-        if (mimoConf.enabled) {
-          try {
-            const history: MiMoChatMessage[] = []
-            // 回放文本统一限长：留出充足余量低于 mimo-guard 4000 字符硬性单条上限，
-            // 多轮回放的 user promptContent / assistant 结论不设限会逐轮膨胀直至整轮失败
-            const REPLAY_MSG_MAX_LEN = 3500
-            const replayText = (s: string) => (s || '').slice(0, REPLAY_MSG_MAX_LEN)
-            for (const t of chatTurns.value) {
-              if (t.loading || t.id === assistantTurn.id) continue
-              // 本轮 user 轮不进 history：其内容会以 promptWithCards 作为 query 再发一次，
-              // 否则同一条消息双份注入（浪费上下文预算且放大注入面）
-              if (t.id === turnId + '-user') continue
-              if (t.role === 'user') {
-                if (t.content) history.push({ role: 'user', content: replayText(t.promptContent || t.content) })
-                continue
-              }
-              // assistant 轮：无工具链则直接回传文本；有工具链则还原
-              // assistant(tool_calls) → tool(结果) → assistant(续轮结论) 的协议序列，
-              // 多轮对话不再对已执行的工具结果失忆
-              if (t.toolCalls?.length && t.toolResults?.length) {
-                history.push({
-                  role: 'assistant',
-                  content: replayText(t.preToolContent || ''),
-                  tool_calls: t.toolCalls.map((c) => ({
-                    id: c.id || `call_${Date.now()}`,
-                    type: 'function' as const,
-                    function: {
-                      name: c.name,
-                      arguments: typeof c.arguments === 'string' ? c.arguments : JSON.stringify(c.arguments || {}),
-                    },
-                  })),
-                })
-                for (const r of t.toolResults) {
-                  // 回放同样过 sanitizeToolResult：持久化的历史可能来自修复前的版本，
-                  // 脱敏/限长在发送前统一兜底（与当轮回传同口径）。
-                  // 旧会话没有 status 字段时按工具名推断，保证协议链状态标记不缺失。
-                  const status = r.status || inferToolExecStatus({ name: r.name, resultText: r.resultText })
-                  history.push({
-                    role: 'tool',
-                    tool_call_id: r.toolCallId || (r as any).id,
-                    content: formatToolResultForModel(sanitizeToolResult(r.resultText), status, isZh.value),
-                  })
-                }
-                if (t.content) history.push({ role: 'assistant', content: replayText(t.content) })
-              } else if (t.content) {
-                history.push({ role: 'assistant', content: replayText(t.content) })
-              }
-            }
-
-            let thinkingStartTime = 0
-
-            // 动态构建情境切片 (Dynamic Context Slice)
-            let focusedGroupName: string | undefined
-            let focusedGroupBookmarks: Array<{ title: string; url: string }> | undefined
-            let focusedGroupTotal: number | undefined
-            if (ui.focusedGroupId && ds.groupMap[ui.focusedGroupId]) {
-              const grp = ds.groupMap[ui.focusedGroupId]
-              focusedGroupName = grp.name
-              const validGroupItems = (grp.bookmarkIds || [])
-                .map((id: string) => ds.bookmarkMap[id])
-                .filter((b: any) => b && !b.deletedAt)
-              // 截断前总数进发送摘要：披露「注入 N/总数 M」的真实截断情况
-              focusedGroupTotal = validGroupItems.length
-              focusedGroupBookmarks = validGroupItems
-                .slice(0, 10)
-                .map((b: any) => ({ title: b.title, url: b.url }))
-            }
-
-            let currentCategoryName: string | undefined
-            if (ui.curCat && ui.curCat !== 'all' && ui.curCat !== 'uncategorized') {
-              const cat = ds.categories.find((c: any) => c.id === ui.curCat && !c.deletedAt)
-              if (cat) currentCategoryName = cat.name
-            }
-
-            let selectedBookmarks: Array<{ title: string; url: string }> | undefined
-            let selectedTotal: number | undefined
-            if (ui.batchMode && ui.batchSelected?.length) {
-              const validSelectedItems = ui.batchSelected
-                .map((id: string) => ds.bookmarkMap[id])
-                .filter((b: any) => b && !b.deletedAt)
-              selectedTotal = validSelectedItems.length
-              selectedBookmarks = validSelectedItems
-                .slice(0, 8)
-                .map((b: any) => ({ title: b.title, url: b.url }))
-            }
-
-            // 端侧轻量混合 RAG：从全库毫秒级检索与本轮用户意图最高相关的书签与笔记片段
-            let retrievedVaultKnowledge: string | undefined
-            try {
-              vaultRAG.buildIndex(ds.bookmarks, ds.siblingGroups, ds.categories, ds.customAttributes)
-              let ragChunks = vaultRAG.queryRelevantContext(raw)
-              // 模糊查询的召回增强：本地召回薄弱（<3 条）时，让模型仅基于用户 query 生成
-              // 概念扩展词并入检索词重查（书签库数据不出去，仅 query 经官方通道外发）。
-              // expandQueryTerms 内部 fail-open，失败返回 [] 不阻塞主流程
-              if (ragChunks.length < 3 && !controller.signal.aborted) {
-                const terms = await expandQueryTerms(raw, { signal: controller.signal, isZh: isZh.value })
-                if (terms.length > 0 && !controller.signal.aborted) {
-                  const expanded = vaultRAG.queryRelevantContext(`${raw} ${terms.join(' ')}`)
-                  // 本地已召回优先，扩展结果去重补足至 10 条
-                  const seen = new Set(ragChunks.map((c) => c.id))
-                  for (const c of expanded) {
-                    if (ragChunks.length >= 10) break
-                    if (!seen.has(c.id)) {
-                      seen.add(c.id)
-                      ragChunks.push(c)
-                    }
-                  }
-                }
-              }
-              if (ragChunks.length > 0) {
-                retrievedVaultKnowledge = vaultRAG.formatChunksForPrompt(ragChunks, 2200)
-              }
-            } catch (ragErr) {
-              console.warn('[ulink AI] localRAG index/query failed:', ragErr)
-            }
-
-            // 动态情境切片：请求与发送摘要共用同一对象，保证「披露的即所发」
-            // 端侧隐式心智模型合成（领域专注度、价值取向与审美画像）
-            let mentalModelPrompt: string | undefined
-            try {
-              const mentalModel = buildUserMentalModel({
-                bookmarks: ds.bookmarks,
-                groups: ds.siblingGroups,
-                categories: ds.categories,
-                customAttributes: ds.customAttributes,
-                activeGroupId: ui.focusedGroupId || undefined,
-              })
-              mentalModelPrompt = formatMentalModelPrompt(mentalModel, 260, isZh.value)
-            } catch (mmErr) {
-              console.warn('[ulink AI] mentalModel synthesis failed:', mmErr)
-            }
-
-            // 用户习惯（AI 学习我的习惯）：写作 / 命名 / 修正习惯，与发送摘要共用同一 contextSlice
-            let habitPrompt: string | undefined
-            try {
-              habitPrompt = buildChatHabitPrompt({
-                bookmarks: ds.bookmarks,
-                groups: ds.siblingGroups,
-                categories: ds.categories,
-                isZh: isZh.value,
-              }) || undefined
-            } catch (hErr) {
-              console.warn('[ulink AI] habit profile failed:', hErr)
-            }
-
-            // 动态感知：若用户意图涉及标签补全或书签扫描，抓取库内未打标签的书签明细注入情境切片
-            // 严格区分顶级独立书签与从属子书签，避免子书签占满截断配额或造成全盲
-            let untaggedBookmarks: Array<{ id: string; title: string; url: string; category?: string }> | undefined
-            let untaggedStats: {
-              totalCount: number
-              topLevelCount: number
-              subCount: number
-              subGroupSummary?: string
-            } | undefined
-            if (/(?:补打|打标|打标签|未打标|标签|补齐标签|扫描书签|盘点书签|分析书签|书签扫描)/i.test(raw)) {
-              const catMap = new Map(ds.categories.map((c) => [c.id, c.name]))
-              const allUntagged = ds.bookmarks.filter(
-                (b) => !b.deletedAt && (!b.attributes || Object.keys(b.attributes).length === 0) && !b.id.startsWith('bm_ulink_')
-              )
-
-              // 严格区分顶级书签（独立站点）与子书签（从属子账号/子页面）
-              const topLevelUntagged = allUntagged.filter((b) => !b.parentId)
-              const subUntagged = allUntagged.filter((b) => !!b.parentId)
-
-              // 聚合子书签从属关系：按 parentId 统计归拢，绝不与独立顶级书签大杂烩平铺
-              const subByParent = new Map<string, Array<{ id: string; title: string; url: string }>>()
-              for (const sub of subUntagged) {
-                if (sub.parentId) {
-                  const list = subByParent.get(sub.parentId) || []
-                  list.push({ id: sub.id, title: sub.title || '无标题', url: sub.url })
-                  subByParent.set(sub.parentId, list)
-                }
-              }
-
-              const subSummaries: string[] = []
-              for (const [parentId, subList] of subByParent.entries()) {
-                const parentBm = ds.bookmarkMap[parentId] || ds.bookmarks.find((b) => b.id === parentId)
-                const parentName = parentBm?.title || '未知父站点'
-                subSummaries.push(`父站点「${parentName}」下挂 ${subList.length} 个子页面/子账号`)
-              }
-
-              untaggedStats = {
-                totalCount: allUntagged.length,
-                topLevelCount: topLevelUntagged.length,
-                subCount: subUntagged.length,
-                subGroupSummary: subSummaries.length > 0 ? subSummaries.slice(0, 5).join('；') + (subSummaries.length > 5 ? ` 等共 ${subSummaries.length} 个父站点` : '') : undefined,
-              }
-
-              // 仅提取顶级独立书签供 AI 重点分析与打标，确保配额全部分配给独立站点
-              untaggedBookmarks = topLevelUntagged
-                .slice(0, 15)
-                .map((b) => ({
-                  id: b.id,
-                  title: b.title || '无标题',
-                  url: b.url,
-                  category: b.categoryId ? catMap.get(b.categoryId) : undefined,
-                }))
-            }
-
-            // 动态感知：若用户提问涉及回收站，提取回收站暂存项明细注入情境切片
-            let trashedBookmarks: Array<{ title: string; url: string }> | undefined
-            if (/(?:回收站|垃圾桶)/i.test(raw)) {
-              trashedBookmarks = ds.bookmarks
-                .filter((b) => b.deletedAt)
-                .slice(0, 10)
-                .map((b) => ({ title: b.title || '无标题', url: b.url }))
-            }
-
-            // 动态情境切片：请求与发送摘要共用同一对象，保证「披露的即所发」
-            const contextSlice = {
-              currentCategoryName,
-              focusedGroupName,
-              focusedGroupBookmarks,
-              selectedBookmarks,
-              untaggedBookmarks,
-              untaggedStats,
-              trashedBookmarks,
-              retrievedVaultKnowledge,
-              mentalModelPrompt,
-              habitPrompt,
-              attachedCards: resolvedCards.map((c) => ({
-                type: c.type,
-                title: c.title,
-                url: c.url,
-              })),
-            }
-
-            // 个人记忆小节（只读参考非指令）：显式记忆与长期偏好，约 500 tokens 截断
-            const profilePrompt = buildProfilePrompt(550, isZh.value)
-
-            // 发送前透明摘要：如实记录本次实际发给 AI 的数据构成（条数/字段/截断情况），
-            // 挂在用户气泡下可展开查看（隐私透明）。历史裁剪与系统提示词口径均与请求一致。
-            const userTurn = chatTurns.value.find((tt) => tt.id === turnId + '-user')
-            if (userTurn) {
-              userTurn.sendSummary = buildSendSummary({
-                categories: ds.categories,
-                customAttributes: ds.customAttributes,
-                contextSlice,
-                focusedGroupTotal,
-                selectedTotal,
-                history,
-                userPrompt: promptWithCards,
-                profilePrompt,
-                // 多模态载荷过去完全没进「披露的即所发」统计
-                mediaPartsCount:
-                  (unifiedMedia.images?.length || 0) + (unifiedMedia.mediaParts?.length || 0),
-                // 与实际发送的媒体块同源：图片 data URL / 音视频 part 的序列化体积
-                mediaChars:
-                  JSON.stringify(unifiedMedia.images || []).length +
-                  JSON.stringify(unifiedMedia.mediaParts || []).length,
-              })
-            }
-
-            // 首轮不再按关键词阉割工具。
-            // 旧实现用 resolveUserInteractionIntent 判「像不像操作请求」，不像就
-            // tool_choice:'none'。实测该判据把「把这本书签移到合适的分类」「清理未分类
-            // 书签」统统判成闲聊，于是模型看得见 tools 定义却被告知不许调用，在
-            // reasoning 里反复琢磨 manage_bookmarks 的参数格式，18 秒后输出空正文
-            // （截图现象：只有思考、没有回复）。
-            // 是否调工具交还模型判断：多调一次工具最坏是可撤销的副作用，
-            // 而「想做事却不能做」的结果是空白回复，用户完全无解。
-            // enableTools 仅保留给两个确定场景：续轮最后一轮强制收束（mimoStream 侧）
-            // 与视频提取不需要工具（videoExtract）。
-            const mimoRes = await askMiMoStream(
-              promptWithCards,
-              { 
-                categories: ds.categories,
-                customAttributes: ds.customAttributes,
-                isZh: isZh.value,
-                signal: controller.signal,
-                history,
-                contextSlice,
-                profilePrompt,
-                images: unifiedMedia.images,
-                mediaParts: unifiedMedia.mediaParts,
-                traceId: requestTraceId,
-              },
-              {
-                onReasoningDelta(_delta, accumulatedReasoning) {
-                  if (controller.signal.aborted) return
-                  if (!thinkingStartTime) {
-                    thinkingStartTime = Date.now()
-                    assistantTurn.isThinking = true
-                    assistantTurn._thinkingOpen = true
-                  }
-                  assistantTurn.reasoning = accumulatedReasoning
-                  onTurnsChanged?.('stream')
-                },
-                onContentDelta(_delta, accumulatedContent) {
-                  if (controller.signal.aborted) return
-                  if (assistantTurn.isThinking) {
-                    assistantTurn.isThinking = false
-                    assistantTurn.reasoningTimeMs = Date.now() - (thinkingStartTime || Date.now())
-                    // 正式回答开始流出时，默认折叠思考过程，让出核心视线（用户可随时点击展开）
-                    assistantTurn._thinkingOpen = false
-                  }
-                  assistantTurn.content = accumulatedContent
-                  onTurnsChanged?.('stream')
-                },
-                onStall: onStreamStall,
-              }
-            )
-
-            if (controller.signal.aborted) return
-            // MiMo 响应已成功落地：此后（工具链/持久化）异常不得再落入本地兜底改写结果，
-            // 否则会把已发生副作用的工具链掩盖成「本地甄选」结果
-            mimoSuccess = true
-            assistantTurn.loading = false
-            assistantTurn.isThinking = false
-            if (thinkingStartTime && !assistantTurn.reasoningTimeMs) {
-              assistantTurn.reasoningTimeMs = Date.now() - thinkingStartTime
-            }
-            assistantTurn.content = mimoRes.cleanText || mimoRes.reply
-            assistantTurn.reasoning = mimoRes.reasoning || assistantTurn.reasoning
-            assistantTurn.candidates = mimoRes.candidates
-            if (mimoRes.suggestedReplies?.length) {
-              assistantTurn.suggestedReplies = mimoRes.suggestedReplies
-            }
-            assistantTurn.steps = []
-
-            // 兜底 A：模型只输出思考、不给正文（长 reasoning 后收束失败）时不得留白。
-            // 静默空白会让用户以为卡死——这是本轮「光思考不回复」体验的直接来源之一。
-            if (!mimoRes.toolCalls?.length && !assistantTurn.content.trim()) {
-              assistantTurn.content = t('ai.emptyReply')
-            }
-
-            // Agent 工具执行器：首轮与续轮工具链共用同一分发（单一分发点，防多轮复刻同类分支）
-            const runAgentToolCall = createAiAgentToolRunner({ ds, ui, t, tN })
-
-            // 核心：若大模型自主触发了标准 Tool Calling (Function Calling)，即刻调度并挂载行动卡片
-            if (mimoRes.toolCalls?.length) {
-              // 工具调用流已触发：清空首轮预发言草稿，避免在后续续轮流式输出时发生突兀覆盖闪烁
-              assistantTurn.content = ''
-              const toolResults: Array<{ id: string; name: string; resultText: string; status: ToolExecStatus }> = []
-              for (const call of mimoRes.toolCalls) {
-                // 「停止生成」后不再执行后续工具副作用（已执行的照常持久化）
-                if (controller.signal.aborted) break
-                assistantTurn.steps.push({ text: t('ai.toolCallStep', { name: call.name }), done: true })
-                // 单工具异常如实回传错误结果（role:'tool'），不冒充成功、不落入本地兜底改写
-                let resultText: string
-                let threw = false
-                try {
-                  resultText = await runAgentToolCall(assistantTurn, controller, call)
-                } catch (toolErr) {
-                  console.warn('[ulink AI] tool execution failed:', toolErr)
-                  threw = true
-                  resultText = t('ai.toolResultError', { name: call.name })
-                  assistantTurn.steps.push({ text: resultText, done: false })
-                }
-                // 语义状态：多数工具只生成 HITL 待确认卡片，不能让模型误以为「已办成」。
-                // notExecutedTexts 用 t() 现算，避免依赖具体语言包字面量。
-                const status = inferToolExecStatus({
-                  name: call.name,
-                  args: call.arguments,
-                  argsParseFailed: call.argsParseFailed,
-                  resultText,
-                  threw,
-                  notExecutedTexts: [
-                    t('ai.toolResultArgsInvalid', { name: call.name }),
-                    t('ai.toolResultArgsRejected', { name: call.name }),
-                    t('ai.toolResultNotExecuted', { name: call.name }),
-                    t('ai.toolResultUnknown', { name: call.name }),
-                  ],
-                })
-                toolResults.push({ id: call.id, name: call.name, resultText, status })
-              }
-
-              // 持久化到会话轮次：多轮对话还原 assistant→tool→assistant 协议链用。
-              // 仅持久化真实执行过的调用，中止后未执行的不得混入协议链（否则 tool_calls 与 tool 结果数量不匹配）
-              const executedCalls = mimoRes.toolCalls.slice(0, toolResults.length)
-              assistantTurn.preToolContent = mimoRes.reply || ''
-              assistantTurn.toolCalls = executedCalls.map((c) => ({
-                id: c.id,
-                name: c.name,
-                arguments: c.arguments,
-              }))
-              assistantTurn.toolResults = toolResults.map((r) => ({
-                toolCallId: r.id,
-                name: r.name,
-                resultText: r.resultText,
-                status: r.status,
-              }))
-              sessions.value = updateSession(currentSessionId.value, chatTurns.value)
-
-              // 已中止：不再续轮，但已执行工具的真实结果已持久化
-              if (controller.signal.aborted) {
-                assistantTurn.loading = false
-                return
-              }
-
-              // 真 Agent 多步循环：tool 结果以 role:'tool' 回传后继续放开 Tool Calling，
-              // 模型可自主串联多步工具链（如体检 → 收件箱清零 → 建工作台），直至收束结论或达到轮次上限
-              const MAX_AGENT_ROUNDS = 4
-              // 首轮 user 消息由 askMiMoStream 组装成「文本 + image_url + mediaParts」多模态 content；
-              // 续轮若只补回纯文本，模型从第 2 次 LLM 调用起就看不到图片/音视频。这里按首轮
-              // 同口径重构多模态 content 复用为续轮 user 消息，保证 Agent 多步全程可见附件。
-              const roundImageUrls = (unifiedMedia.images || [])
-                .filter((url) => typeof url === 'string' && /^data:image\//i.test(url))
-                .slice(0, 4)
-              const roundMediaParts = Array.isArray(unifiedMedia.mediaParts) ? unifiedMedia.mediaParts : []
-              const imageParts: Array<Record<string, unknown>> = roundImageUrls.map((url) => ({
-                type: 'image_url',
-                image_url: { url },
-              }))
-              let multimodalUserContent: MiMoChatMessage['content'] = promptWithCards
-              if (imageParts.length > 0 || roundMediaParts.length > 0) {
-                const parts: Array<Record<string, unknown>> = [
-                  { type: 'text', text: promptWithCards },
-                  ...imageParts,
-                  ...roundMediaParts,
-                ]
-                multimodalUserContent = parts
-              }
-              const roundHistory: MiMoChatMessage[] = [
-                ...history,
-                { role: 'user', content: multimodalUserContent },
-              ]
-              let pendingCalls = mimoRes.toolCalls
-              let pendingResults = toolResults
-              let pendingReply = mimoRes.reply || ''
-              let followUpDone = false
-
-              for (let round = 0; round < MAX_AGENT_ROUNDS && !controller.signal.aborted; round++) {
-                // 本轮协议链：assistant(tool_calls) → tool(逐条结果)
-                roundHistory.push({
-                  role: 'assistant',
-                  content: pendingReply,
-                  tool_calls: pendingCalls.map((c) => ({
-                    id: c.id,
-                    type: 'function' as const,
-                    function: { name: c.name, arguments: JSON.stringify(c.arguments || {}) },
-                  })),
-                })
-                for (const r of pendingResults) {
-                  roundHistory.push({
-                    role: 'tool',
-                    tool_call_id: r.id,
-                    // 状态标记必须在脱敏/限长之后拼，保证不被截断；模型据此区分
-                    // 「卡片已生成但未确认」与「操作已真实落地」。
-                    content: formatToolResultForModel(
-                      sanitizeToolResult(r.resultText),
-                      r.status,
-                      isZh.value,
-                    ),
-                  })
-                }
-
-                // 最后一轮强制收束为纯文本结论，保证必有最终答复
-                const isLastRound = round === MAX_AGENT_ROUNDS - 1
-                try {
-                  const followUpRes = await askMiMoStream(
-                    '',
-                    {
-                      categories: ds.categories,
-                      customAttributes: ds.customAttributes,
-                      isZh: isZh.value,
-                      signal: controller.signal,
-                      history: roundHistory,
-                      enableTools: !isLastRound,
-                      // 续轮必须与首轮看到同一份动态情境，否则第 2 步起 Agent 在
-                      // 「失忆」状态下继续操作书签库（且 system prompt 前后不一致）。
-                      contextSlice,
-                      profilePrompt,
-                      traceId: requestTraceId,
-                    },
-                    {
-                      onContentDelta(_delta, accumulatedContent) {
-                        if (controller.signal.aborted) return
-                        assistantTurn.content = accumulatedContent
-                        onTurnsChanged?.('stream')
-                      },
-                      onStall: onStreamStall,
-                    },
-                  )
-                  if (controller.signal.aborted) return
-                  followUpDone = true
-                  if (followUpRes.reply.trim()) {
-                    assistantTurn.content = followUpRes.cleanText || followUpRes.reply
-                    assistantTurn.candidates = followUpRes.candidates?.length ? followUpRes.candidates : assistantTurn.candidates
-                  }
-                  if (followUpRes.suggestedReplies?.length) {
-                    assistantTurn.suggestedReplies = followUpRes.suggestedReplies
-                  }
-
-                  // 模型不再请求工具：多步链收束
-                  if (!followUpRes.toolCalls?.length) break
-
-                  // 模型继续请求工具：执行后下一轮以 role:'tool' 回传，形成完整多步链
-                  pendingCalls = followUpRes.toolCalls
-                  pendingReply = followUpRes.reply || ''
-                  pendingResults = []
-                  for (const call of followUpRes.toolCalls) {
-                    assistantTurn.steps.push({ text: t('ai.toolCallStep', { name: call.name }), done: true })
-                    // 同上：工具异常如实回传错误结果，不冒充成功
-                    let resultText: string
-                    let threw = false
-                    try {
-                      resultText = await runAgentToolCall(assistantTurn, controller, call)
-                    } catch (toolErr) {
-                      console.warn('[ulink AI] tool execution failed:', toolErr)
-                      threw = true
-                      resultText = t('ai.toolResultError', { name: call.name })
-                      assistantTurn.steps.push({ text: resultText, done: false })
-                    }
-                    const status = inferToolExecStatus({
-                      name: call.name,
-                      args: call.arguments,
-                      argsParseFailed: call.argsParseFailed,
-                      resultText,
-                      threw,
-                      notExecutedTexts: [
-                        t('ai.toolResultArgsInvalid', { name: call.name }),
-                        t('ai.toolResultArgsRejected', { name: call.name }),
-                        t('ai.toolResultNotExecuted', { name: call.name }),
-                        t('ai.toolResultUnknown', { name: call.name }),
-                      ],
-                    })
-                    pendingResults.push({ id: call.id, name: call.name, resultText, status })
-                    // 多轮工具链累积持久化：多轮对话回放 assistant→tool 协议链不失忆
-                    if (assistantTurn.toolCalls && assistantTurn.toolResults) {
-                      assistantTurn.toolCalls.push({ id: call.id, name: call.name, arguments: call.arguments })
-                      assistantTurn.toolResults.push({ toolCallId: call.id, name: call.name, resultText, status })
-                    }
-                  }
-                  sessions.value = updateSession(currentSessionId.value, chatTurns.value)
-                } catch (followUpErr: unknown) {
-                  // 续轮失败不覆盖前面已执行的真实结果，仅记录并收束
-                  console.warn('[ulink AI] tool result follow-up failed:', followUpErr)
-                  break
-                }
-              }
-              if (followUpDone) assistantTurn.steps.push({ text: t('ai.toolFollowUpStep'), done: true })
-              // 兜底 B：工具确实执行了（有真实副作用），但模型没能给出总结时也不能留白，
-              // 否则用户既看不到结果说明、也不知道刚才改了什么。提示里给出撤销入口。
-              if (!assistantTurn.content.trim()) {
-                assistantTurn.content = t('ai.emptyReplyAfterTools')
-              }
-            }
-
-            persistCurrentSession()
-          } catch (mimoErr: unknown) {
-            if (controller.signal.aborted) return
-            // 仅 MiMo 请求本身失败才处理；工具链异常已在上游如实回传，不落兜底
-            if (mimoSuccess) {
-              console.warn('[ulink AI] post-response processing failed:', mimoErr)
-              assistantTurn.loading = false
-              assistantTurn.isThinking = false
-              if (!assistantTurn.content) assistantTurn.content = t('ai.searchFailed')
-              return
-            }
-            console.warn('[ulink AI] MiMo API call failed:', mimoErr)
-            // 统一失败收口：复位思考态 + 保留流式中断前已生成的内容 + 本地化原因
-            failTurn(mimoErr)
-          }
-        } else {
-          failTurn(new Error(t('ai.errDisabled')))
-        }
-
-        // 彻底废除保底假回复：AI 请求失败如实报错，绝不伪装成离线甄选搜索
-        if (!mimoSuccess) {
-          assistantTurn.loading = false
-          assistantTurn.isThinking = false
-          assistantTurn.candidates = []
-          if (!assistantTurn.content) {
-            assistantTurn.content = t('ai.searchFailed')
-          }
-        }
-      }
+      const outcome = isVideo
+        ? await runVideoBranch(run)
+        : isUrl
+          ? await runSimilarSitesBranch(run)
+          : await runMimoBranch(run)
+      // 'stop'：已中止 / 已自行收尾，跳过下方卡片与预判挂载（finally 照常执行）
+      if (outcome === 'stop') return
 
       // 智能挂载行动卡片：当单轮甄选到 3 个及以上候选站点且未挂载卡片时，出具一键装配工作台卡片
       if (assistantTurn.candidates && assistantTurn.candidates.length >= 3 && !assistantTurn.actionCard) {

@@ -172,6 +172,7 @@ export const purchaseZh = {
       plan_not_found: '套餐不存在或已下架。',
       order_not_found: '订单不存在或已失效。',
       channel_error: '支付渠道异常，请稍后重试。',
+      temporarily_unavailable: '支付服务暂时繁忙，请稍后重试。',
       network: '网络异常，请检查网络后重试。',
       unknown: '支付失败，请稍后重试。',
     },

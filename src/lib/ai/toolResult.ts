@@ -42,6 +42,17 @@ export const HARDCODED_NOT_EXECUTED_TEXTS = {
 /** runner 返回 res.success=false 时的动态消息前缀；产出方与判定方共用，避免误报 executed */
 export const DYNAMIC_NOT_EXECUTED_PREFIX = '未执行：'
 
+/** 破坏性门槛拦下、只生成了确认卡的结果文案标记（useAiChatAgent 产出，续轮跳过判定共用） */
+export const HITL_GATED_MARK = '需用户显式确认（proposed'
+
+/**
+ * 本轮所有工具结果都是「被确认门槛拦下、只出了确认卡」：此时再发一轮续轮，模型能说的只有
+ * 「请点卡片确认」，却要多等一次首字延迟、多扣一次 AI 次数（2026-11-29 审计），直接用固定提示收束。
+ */
+export function allResultsHitlGated(results: ReadonlyArray<{ resultText: string }>): boolean {
+  return results.length > 0 && results.every((r) => r.resultText.startsWith(DYNAMIC_NOT_EXECUTED_PREFIX) && r.resultText.includes(HITL_GATED_MARK))
+}
+
 /** 上述硬编码失败文案的前缀（覆盖含动态原因分支），供 inferToolExecStatus 兜底前缀匹配 */
 export const NOT_EXECUTED_TEXT_PREFIXES: readonly string[] = [
   DYNAMIC_NOT_EXECUTED_PREFIX,

@@ -20,33 +20,19 @@ import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { saveAppData } from '../../stores/app.js'
 import { updateSession, resetSessionToDraft, type ChatTurn } from '../../lib/ai/chatSessions.js'
 export type { ChatTurn } from '../../lib/ai/chatSessions.js'
-import type { AiSearchPreference } from '../../types/ai.js'
-import { useAiChatSessions, type ChatTurnsChangeReason } from './useAiChatSessions.js'
+import type { AiSearchPreference, AiQuickHint } from '../../types/ai.js'
+import { useAiChatSessions } from './useAiChatSessions.js'
+import type { AiChatUiHooks } from './aiChatContract.js'
 export type { ChatTurnsChangeReason } from './useAiChatSessions.js'
 import { useAiChatSubmit } from './useAiChatSubmit.js'
 import { useAiActionCards } from './useAiActionCards.js'
 import { SLASH_COMMAND_KEYS as SLASH_COMMANDS } from '../../lib/ai/slashCommands.js'
 export type { SlashCommandItem } from '../../lib/ai/slashCommands.js'
 
-/** 空态快捷提示项 */
-interface QuickHint {
-  label: string
-  query: string
-}
+type QuickHint = AiQuickHint
 
-/** useAiChat 可选回调：全部为 UI 侧（DetailPanel）注入的副作用钩子，composable 不碰 DOM */
-export interface UseAiChatOptions {
-  /** 对话轮次变化后需要滚动到底部时回调（handleAiSubmit / handleActionCardClick / handleStopGenerating / switchSession 收尾处） */
-  onTurnsChanged?: (reason?: ChatTurnsChangeReason) => void
-  /** aiQuery 被代码改写后回调（供调用方重置输入框高度） */
-  onQueryChanged?: () => void
-  /** 需要聚焦输入框时回调（新建/切换会话、撤回消息、斜杠补全后） */
-  focusInput?: () => void
-  /** 收起会话历史下拉菜单时回调 */
-  closeSessionMenu?: () => void
-  /** 提交对话需切回「对话」tab 时回调 */
-  showAiTab?: () => void
-}
+/** useAiChat 可选回调：全部为宿主组件注入的 DOM 副作用钩子（真源 aiChatContract.AiChatUiHooks） */
+export type UseAiChatOptions = AiChatUiHooks
 
 export function useAiChat(options: UseAiChatOptions = {}) {
   const { onTurnsChanged, onQueryChanged, focusInput, closeSessionMenu, showAiTab } = options
@@ -115,7 +101,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
       })
     } else if (ui.curCat && ui.curCat !== CAT_ALL && ui.curCat !== CAT_UNCATEGORIZED) {
       // 2. 情境感知：若当前选定了特定分类
-      const cat = ds.categories.find((c: any) => !c.deletedAt && c.id === ui.curCat)
+      const cat = ds.categories.find((c) => !c.deletedAt && c.id === ui.curCat)
       if (cat?.name) {
         const cName = cat.name.length > 8 ? cat.name.slice(0, 8) + '…' : cat.name
         hints.push({

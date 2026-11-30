@@ -1,15 +1,15 @@
 /**
  * cloudbaseEnvSwitch — 后端开关真源契约（双形态共用）
  *
- * 背景（审计 #25）：`npm run test:cloudbase` 的既有用例里，一部分整体
+ * 背景（审计 #25）：CloudBase 形态套件（当时的 `npm run test:cloudbase`）的既有用例里，一部分整体
  * vi.mock('lib/cloudbase.js') / vi.mock('lib/dbApi.js')，开关本身
  * （isCloudBaseBackend 读 import.meta.env.VITE_BACKEND）在任何门禁里都没有
  * 「真源」断言——config 设了 VITE_BACKEND=cloudbase 却没人验证代码真的跟着切。
  *
  * 本文件**不 mock** lib/cloudbase.js / lib/dbApi.js，只把云 SDK 底座
  * （@cloudbase/js-sdk）换成 fake：
- *   - 默认套件（vitest.config：VITE_BACKEND=''）→ 锁 Supabase 分支
- *   - cloudbase 套件（vitest.cloudbase.config：VITE_BACKEND='cloudbase'）
+ *   - Supabase 形态套件（vitest.supabase.config：VITE_BACKEND=''）→ 锁 Supabase 分支
+ *   - 默认套件（vitest.config：VITE_BACKEND='cloudbase'，2026-11-29 起）
  *     → 锁 CloudBase 分支（含 dbFrom/dbRpc 真的拿到 rdb builder）
  * 同一文件在两套件里断言方向相反：谁改坏 env 开关（改名/默认值翻转/硬编码），
  * 对应门禁立刻红，而不是被 mock 掩盖。

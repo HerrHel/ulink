@@ -4,17 +4,14 @@
  * 背景：prod e2e 白名单此前只有 app.spec.ts / landing.spec.ts 两个纯 UI 文件，
  * 认证 / 同步 / 后端形态从未在「生产构建产物」上被覆盖。生产构建按
  * .env.production 注入 VITE_BACKEND=cloudbase，前端应初始化 CloudBase 形态，
- * 而非默认套件（dev）里的 Supabase 形态。
+ * （2026-11-29 起默认 dev 套件也是 CloudBase 形态，但只有本 spec 看的是生产构建产物本身。）
  *
- * 为何不复用 e2e/l1-sync-mock.spec.ts：它用 Supabase 形态的假会话注入
- * （linkvault_auth / credentials_* 键），在 LV_E2E_PROD=1 的 CloudBase 产物上
- * 实测登录态无法恢复（设置页不显示假用户邮箱），与 prod 不兼容（审计 #58 提醒点）。
  * 本 spec **不注入任何登录态 / REST mock**，与 prod 产物天然兼容：只记录页面
  * 真实发出的后端请求，断言走 CloudBase 基址、不出现 Supabase Edge Function 特征。
  * 零凭据、零真实数据依赖；即便 CI 无外网，请求发出即被 page.on('request') 捕获。
  *
- * 仅对 LV_E2E_PROD=1 生效；dev（Supabase 形态）下整组按形态门控跳过，
- * 同步链路改由 e2e/l1-sync-mock.spec.ts 在默认 dev 套件覆盖，不用空 skip 占位。
+ * 仅对 LV_E2E_PROD=1 生效（断言的是生产产物的后端基址），dev 下整组跳过；
+ * 同步链路由 e2e/cloudbase-sync.spec.ts 覆盖。
  */
 import { test, expect } from '@playwright/test'
 

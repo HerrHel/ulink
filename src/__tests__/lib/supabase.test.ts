@@ -138,7 +138,7 @@ describe('supabase.ts 已配置分支——createClient config 契约', () => {
     vi.stubEnv('VITE_SUPABASE_URL', 'https://test.supabase.co')
     vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'test-anon-key')
     // 显式钉 Supabase 后端：CloudBase 后端下即使 Supabase 配置齐全也不建真客户端（见下一用例），
-    // 不钉的话 test:cloudbase 配置会走空客户端分支
+    // 不钉的话 默认（CloudBase 形态）配置会走空客户端分支
     vi.stubEnv('VITE_BACKEND', 'supabase')
     // mock 真 SDK createClient：resetModules 后 doMock 在动态 import 前注册生效
     createClientSpy = vi.fn(() => ({ _fake: true }) as any)

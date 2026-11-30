@@ -63,18 +63,22 @@ jobs:
       # 生产构建进入门禁验证（提前捕获构建期错误），产物供 deploy 复用，避免重复构建
       - name: Build
         run: npm run build
+      # Supabase 退役护栏（docs/SUPABASE_RETIREMENT.md P0-1）：生产包里的 Supabase 遗留指纹
+      # 只降不升，比 scripts/bundle-legacy-baseline.json 多即红，防止退役过程中有人新加 Supabase 分支。
+      - name: Bundle legacy fingerprints (no regrowth)
+        run: node scripts/check-bundle-legacy.mjs
       - name: Upload build dist
         uses: actions/upload-artifact@v4
         with:
           name: dist-artifacts
           path: dist/
           retention-days: 1
-  # CloudBase 形态单测（生产形态）：默认套件 VITE_BACKEND='' 使 isCloudBaseBackend()===true
-  # 分支在 CI 零执行。独立配置（vitest.cloudbase.config.ts，见 #20）把**整个单测集**
-  # 在云形态下再跑一遍，只排除少数「Supabase 形态专用」文件（清单与原因写在配置里）。
-  # 新增测试默认自动获得双形态覆盖，别再往 exclude 里加而不写原因。
+  # 历史 Supabase 形态单测（临时安全网，Supabase 退役 P4 删除，见 docs/SUPABASE_RETIREMENT.md）。
+  # 2026-11-29（P2）起默认套件 = 生产形态（VITE_BACKEND=cloudbase，下方 unit + coverage 判门槛）；
+  # 本 job 用 vitest.supabase.config.ts 把整套单测在旧形态下再跑一遍，守住 P3 逐模块删分支期间
+  # 尚未删除的 Supabase 分支。原名 unit-cloudbase（当时默认套件才是 Supabase 形态，两者已对调）。
   # 2026-11-23：从 lint-test 拆成并行 job，再按文件分 3 片（单 job 约 5 分钟 → 每片约 2 分钟）。
-  unit-cloudbase:
+  unit-legacy-supabase:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -87,10 +91,10 @@ jobs:
           node-version: '20'
           cache: 'npm'
       - run: npm ci
-      - name: Unit Tests (CloudBase) ${{ matrix.shard }}/3
-        run: npm run test:cloudbase -- --shard=${{ matrix.shard }}/3
+      - name: Unit Tests (legacy Supabase form) ${{ matrix.shard }}/3
+        run: npm run test:legacy-supabase -- --shard=${{ matrix.shard }}/3
 
-  # 默认形态单测，3 分片并行。#54（审计 2026-11-14）的覆盖率门槛不在分片里判
+  # 默认形态（= 生产 CloudBase 形态）单测，3 分片并行。#54（审计 2026-11-14）的覆盖率门槛不在分片里判
   # （单片只跑 1/3，必然低于门槛）：VITEST_COVERAGE_SHARD=1 让分片只产出含覆盖率
   # 原始数据的 blob，由下方 coverage job 合并后按全量判门槛。
   unit:
@@ -186,9 +190,9 @@ jobs:
       # #58：白名单原先只有 app / landing 两个纯 UI 文件，后端形态从未覆盖生产产物。
       # 现纳入 e2e/prod-backend-shape.spec.ts：不注入任何 mock，通过记录页面真实发出的
       # 后端请求断言走 CloudBase 基址、不出现 Supabase Edge Function 特征。
-      # 未纳入 l1-sync-mock.spec.ts：其 Supabase 形态假会话注入在 prod CloudBase 产物上
-      # 实测不兼容（登录态无法恢复）；prod 构建 env 保持纯透传，不注入任何 VITE_* 覆盖，
-      # 以免产物与线上形态不一致。dev 形态的同步链路由默认 test:e2e 的 L1 mock 覆盖。
+      # prod 构建 env 保持纯透传，不注入任何 VITE_* 覆盖，以免产物与线上形态不一致。
+      # （原 Supabase 形态的 l1-sync-mock.spec.ts 已于 2026-11-29 删除，其断言并入 cloudbase-sync.spec.ts；
+      #   默认 test:e2e 的 dev 套件同日起也是 CloudBase 形态，见 docs/SUPABASE_RETIREMENT.md P2。）
       # e2e/purchase-flow.spec.ts（2026-11-17）：购买流程只在 CloudBase 形态下单，故仅在 prod 跑；
       # page.route 拦截 CloudBase 网关（登录/rdb）与 https://ulink.ren/pay，零真实出站。
       # e2e/cloudbase-sync.spec.ts（2026-11-18）：线上同步链路（CloudBase rdb）的端到端覆盖——
@@ -196,8 +200,10 @@ jobs:
       # 覆盖往返、删除不复活、离线补推、冲突、云端故障恢复。
       # e2e/cloudbase-security.spec.ts（2026-11-18）：主密码跨设备（云端全表含 data_history 无明文 /
       # base64 泄露、错误密码不改云端）与私密空间不上云。
+      # e2e/cloudbase-account-switch.spec.ts（2026-11-29 补入）：跨账号隔离（会话异常后换号、双标签页），
+      # 此前文档写有覆盖但从未进 CI 列表；Supabase 退役 P2 删 L1 后它是换号隔离的主护栏。
       - name: E2E Tests (prod build)
-        run: npx playwright test e2e/app.spec.ts e2e/landing.spec.ts e2e/prod-backend-shape.spec.ts e2e/purchase-flow.spec.ts e2e/cloudbase-sync.spec.ts e2e/cloudbase-security.spec.ts --config playwright.config.ts
+        run: npx playwright test e2e/app.spec.ts e2e/landing.spec.ts e2e/prod-backend-shape.spec.ts e2e/purchase-flow.spec.ts e2e/cloudbase-sync.spec.ts e2e/cloudbase-security.spec.ts e2e/cloudbase-account-switch.spec.ts --config playwright.config.ts
         env:
           CI: true
           LV_E2E_PROD: '1'
@@ -217,7 +223,7 @@ jobs:
   # 与手动 `tcb hosting deploy` 互斥：Git 部署每次 push 都会发布，
   # 再手动传一次会把线上覆盖成旧版本。统一走本 job。
   deploy:
-    needs: [lint-test, unit-cloudbase, coverage, e2e]
+    needs: [lint-test, unit-legacy-supabase, coverage, e2e]
     # push 与手动触发都可发布，但都限定 main（PR 与其它分支绝不发布）
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest

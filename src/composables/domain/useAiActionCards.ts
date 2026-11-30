@@ -20,34 +20,46 @@ import {
   healDeadlink,
   batchTagBookmarks,
 } from '../../lib/ai/siteCommander.js'
-import { updateSession, type AiChatSession, type ChatTurn, type ChatActionCard } from '../../lib/ai/chatSessions.js'
+import { updateSession, type ChatTurn, type ChatActionCard } from '../../lib/ai/chatSessions.js'
 import { applyDraftDiff, type DraftDiffPayload } from '../../lib/ai/draftDiff.js'
 import { executeDagStep, executeAllDagSteps, type TaskDagPlan } from '../../lib/ai/taskPlanner.js'
-import type { useI18n } from '../../i18n/index.js'
-import type { useDataStore } from '../../stores/data.js'
-import type { useUIStore } from '../../stores/ui.js'
 import { useAppStore } from '../../stores/app.js'
-import type { ChatTurnsChangeReason } from './useAiChatSessions.js'
-import type { Ref } from 'vue'
+import type { AiActionCardCandidate, AiCandidateBookmark } from '../../types/ai.js'
+import type { AiChatEnv, AiChatSessionPort, AiChatUiHooks } from './aiChatContract.js'
+import type { TaskDagStep } from '../../lib/ai/taskPlanner.js'
 
-/** 行动卡片 payload 内的候选条目（与原 DetailPanel 内联 any 形态一致） */
-interface ActionCardCandidate {
-  title: string
-  url: string
-  [key: string]: unknown
+type ActionCardCandidate = AiActionCardCandidate
+
+/** 本层依赖的共享状态与回调（由 useAiChat Facade 注入；分组契约见 aiChatContract.ts） */
+export type AiActionCardsContext = AiChatEnv &
+  Pick<AiChatSessionPort, 'chatTurns' | 'sessions' | 'currentSessionId'> &
+  Pick<AiChatUiHooks, 'onTurnsChanged'>
+
+/** batch_tag_bookmarks 条目（DAG 步骤参数与卡片 payload 同形） */
+type BatchTagItem = Parameters<typeof batchTagBookmarks>[0][number]
+
+/** 卡片 payload 的已知字段（payload 本身是 Record<string, unknown>，按需窄化读取） */
+interface ActionCardPayloadShape {
+  createdGid?: string
+  candidates?: ActionCardCandidate[]
+  diffPayload?: DraftDiffPayload
+  plan?: TaskDagPlan
+  topic?: string
+  targetCatId?: string
+  deadBmId?: string
+  replacement?: AiCandidateBookmark
+  items?: BatchTagItem[]
+  toolCall?: { name: string; arguments?: Record<string, unknown> }
 }
 
-/** 本层依赖的共享状态与回调（由 useAiChat Facade 注入） */
-export interface AiActionCardsContext {
-  ds: ReturnType<typeof useDataStore>
-  ui: ReturnType<typeof useUIStore>
-  chatTurns: Ref<ChatTurn[]>
-  sessions: Ref<AiChatSession[]>
-  currentSessionId: Ref<string>
-  t: ReturnType<typeof useI18n>['t']
-  tN: ReturnType<typeof useI18n>['tN']
-  /** 对话轮次变化后需要滚动到底部时回调 */
-  onTurnsChanged?: (reason?: ChatTurnsChangeReason) => void
+function payloadOf(card: ChatActionCard): ActionCardPayloadShape {
+  return (card.payload ?? {}) as ActionCardPayloadShape
+}
+
+/** 读取 DAG 步骤 / 卡片 payload 里的 items 数组（非数组一律视为空） */
+function readBatchTagItems(args: unknown): BatchTagItem[] {
+  const items = (args as { items?: unknown } | null | undefined)?.items
+  return Array.isArray(items) ? (items as BatchTagItem[]) : []
 }
 
 function resolveAppStore() {
@@ -67,7 +79,7 @@ export function useAiActionCards(context: AiActionCardsContext) {
     if (card.resultGid && ds.groupMap[card.resultGid]) {
       return card.resultGid
     }
-    const payloadGid = (card.payload as any)?.createdGid
+    const payloadGid = payloadOf(card).createdGid
     if (payloadGid && ds.groupMap[payloadGid]) {
       return payloadGid
     }
@@ -91,28 +103,33 @@ export function useAiActionCards(context: AiActionCardsContext) {
   }
 
   function getCardCandidateList(card: ChatActionCard): ActionCardCandidate[] {
-    const payload = card.payload as any
-    if (Array.isArray(payload?.candidates)) {
-      return payload.candidates
-    }
-    return []
+    const candidates = payloadOf(card).candidates
+    return Array.isArray(candidates) ? candidates : []
   }
 
+  /**
+   * 当前勾选集合（纯读）：未初始化即「默认全选」。
+   * 旧实现在 isCandidateSelected / getSelectedCandidateCount 里顺手写 selectedCandidateUrls，
+   * 这两个函数在模板渲染期被调用 → 渲染期写响应式状态（自激更新 + 隐含依赖）。
+   * 现在查询侧只推导，真正落盘由命令侧（toggle / 执行）经 initCardCandidateSelection 完成。
+   */
+  function selectedUrlsOf(card: ChatActionCard): string[] {
+    return card.selectedCandidateUrls ?? getCardCandidateList(card).map((c) => c.url).filter(Boolean)
+  }
+
+  /** 命令侧：首次改动勾选前把「默认全选」物化到卡片上 */
   function initCardCandidateSelection(card: ChatActionCard) {
     if (!card.selectedCandidateUrls) {
-      const list = getCardCandidateList(card)
-      card.selectedCandidateUrls = list.map((c) => c.url).filter(Boolean)
+      card.selectedCandidateUrls = selectedUrlsOf(card)
     }
   }
 
   function isCandidateSelected(card: ChatActionCard, url: string): boolean {
-    initCardCandidateSelection(card)
-    return card.selectedCandidateUrls?.includes(url) ?? true
+    return selectedUrlsOf(card).includes(url)
   }
 
   function getSelectedCandidateCount(card: ChatActionCard): number {
-    initCardCandidateSelection(card)
-    return card.selectedCandidateUrls?.length ?? 0
+    return selectedUrlsOf(card).length
   }
 
   function isAllCandidatesSelected(card: ChatActionCard): boolean {
@@ -152,7 +169,7 @@ export function useAiActionCards(context: AiActionCardsContext) {
 
   // ── 虚拟演练草稿层辅助 ──
   function getDiffPayload(card: ChatActionCard): DraftDiffPayload | null {
-    return ((card.payload as any)?.diffPayload as DraftDiffPayload) || null
+    return payloadOf(card).diffPayload || null
   }
 
   function toggleDiffItemSelection(card: ChatActionCard, itemId: string) {
@@ -177,7 +194,28 @@ export function useAiActionCards(context: AiActionCardsContext) {
 
   // ── 任务规划流水线辅助 ──
   function getDagPlan(card: ChatActionCard): TaskDagPlan | null {
-    return ((card.payload as any)?.plan as TaskDagPlan) || null
+    return payloadOf(card).plan || null
+  }
+
+  /** DAG 步骤执行器（单步触发与全量调度共用一份分发，原先两处逐字复制） */
+  async function runDagStepAction(step: TaskDagStep): Promise<{ success: boolean; output: string }> {
+    if (step.actionName === 'audit_vault') {
+      const res = await dispatchSiteCommand('/health', { ds, ui, app })
+      return { success: true, output: res.reply }
+    } else if (step.actionName === 'inbox_zero') {
+      const res = await applyInboxZeroClustering({ ds, ui, app })
+      // 真有归类落盘，或未分类本就清零，才算这一步成功；取消 / 一项没动但仍有剩余 → 如实判失败
+      const ok = res.movedCount > 0 || res.nestedCount > 0 || res.remaining === 0
+      return { success: ok, output: res.message }
+    } else if (step.actionName === 'merge_duplicates') {
+      const res = await mergeDuplicateBookmarks({ ds, ui, app })
+      const ok = res.mergedCount > 0 || !res.message.includes('取消')
+      return { success: ok, output: res.message }
+    } else if (step.actionName === 'batch_tag_bookmarks') {
+      const res = await batchTagBookmarks(readBatchTagItems(step.actionArgs), { ds, ui, app })
+      return { success: res.success, output: res.message }
+    }
+    return { success: true, output: t('ai.dagStepSuccess') }
   }
 
   async function runSingleDagStep(card: ChatActionCard, stepId: string) {
@@ -189,25 +227,7 @@ export function useAiActionCards(context: AiActionCardsContext) {
     const persistTurns = () => { sessions.value = updateSession(sessionIdAtStart, turnsAtStart) }
     card.executing = true
     try {
-      await executeDagStep(plan, stepId, async (step) => {
-        if (step.actionName === 'audit_vault') {
-          const res = await dispatchSiteCommand('/health', { ds, ui, app })
-          return { success: true, output: res.reply }
-        } else if (step.actionName === 'inbox_zero') {
-          const res = await applyInboxZeroClustering({ ds, ui, app })
-          const ok = res.movedCount > 0 || res.nestedCount > 0 || res.remaining === 0
-          return { success: ok, output: res.message }
-        } else if (step.actionName === 'merge_duplicates') {
-          const res = await mergeDuplicateBookmarks({ ds, ui, app })
-          const ok = res.mergedCount > 0 || !res.message.includes('取消')
-          return { success: ok, output: res.message }
-        } else if (step.actionName === 'batch_tag_bookmarks') {
-          const items = Array.isArray((step.actionArgs as any)?.items) ? (step.actionArgs as any).items : []
-          const res = await batchTagBookmarks(items, { ds, ui, app })
-          return { success: res.success, output: res.message }
-        }
-        return { success: true, output: t('ai.dagStepSuccess') }
-      })
+      await executeDagStep(plan, stepId, runDagStepAction)
       if (plan.status === 'completed') {
         card.completed = true
       }
@@ -255,26 +275,7 @@ export function useAiActionCards(context: AiActionCardsContext) {
       } else if (card.type === 'dag_plan' || card.actionName === 'execute_dag_plan') {
         const plan = getDagPlan(card)
         if (plan) {
-          await executeAllDagSteps(plan, async (step) => {
-            if (step.actionName === 'audit_vault') {
-              const res = await dispatchSiteCommand('/health', { ds, ui, app })
-              return { success: true, output: res.reply }
-            } else if (step.actionName === 'inbox_zero') {
-              const res = await applyInboxZeroClustering({ ds, ui, app })
-              // 真有归类落盘，或未分类本就清零，才算这一步成功；取消 / 一项没动但仍有剩余 → 如实判失败
-              const ok = res.movedCount > 0 || res.nestedCount > 0 || res.remaining === 0
-              return { success: ok, output: res.message }
-            } else if (step.actionName === 'merge_duplicates') {
-              const res = await mergeDuplicateBookmarks({ ds, ui, app })
-              const ok = res.mergedCount > 0 || !res.message.includes('取消')
-              return { success: ok, output: res.message }
-            } else if (step.actionName === 'batch_tag_bookmarks') {
-              const items = Array.isArray((step.actionArgs as any)?.items) ? (step.actionArgs as any).items : []
-              const res = await batchTagBookmarks(items, { ds, ui, app })
-              return { success: res.success, output: res.message }
-            }
-            return { success: true, output: t('ai.dagStepSuccess') }
-          })
+          await executeAllDagSteps(plan, runDagStepAction)
           card.completed = plan.status === 'completed'
           if (plan.status === 'completed') {
             toast(t('ai.dagPlanCompleted'), true)
@@ -345,15 +346,12 @@ export function useAiActionCards(context: AiActionCardsContext) {
         onTurnsChanged?.('action')
         persistTurns()
       } else if (card.actionName === 'create_topic_workspace') {
-        const payload = (card.payload || {}) as {
-          topic?: string
-          candidates?: any[]
-          targetCatId?: string
-        }
-        const rawCandidates = payload.candidates || []
+        const payload = payloadOf(card)
+        const rawCandidates = getCardCandidateList(card)
         initCardCandidateSelection(card)
         const selectedUrls = new Set(card.selectedCandidateUrls || [])
-        const finalCandidates = rawCandidates.filter((c: any) => selectedUrls.has(c.url))
+        // 候选条目由 AI 工具结果写入，形态即 AiCandidateBookmark（title/url + 可选元数据）
+        const finalCandidates = rawCandidates.filter((c) => selectedUrls.has(c.url)) as unknown as AiCandidateBookmark[]
 
         const res = await createTopicWorkspace(
           payload.topic || t('ai.wsTopicDefault'),
@@ -387,10 +385,7 @@ export function useAiActionCards(context: AiActionCardsContext) {
           if (res.message) toast(res.message, false)
         }
       } else if (card.actionName === 'heal_deadlink') {
-        const payload = (card.payload || {}) as {
-          deadBmId?: string
-          replacement?: any
-        }
+        const payload = payloadOf(card)
         if (payload.deadBmId && payload.replacement) {
           const res = await healDeadlink(payload.deadBmId, payload.replacement, {
             ds,
@@ -417,10 +412,7 @@ export function useAiActionCards(context: AiActionCardsContext) {
           }
         }
       } else if (card.actionName === 'batch_tag_bookmarks') {
-        const payload = (card.payload || {}) as {
-          items?: Array<{ bookmarkId?: string; url?: string; title?: string; tags: string[] }>
-        }
-        const items = payload.items || []
+        const items = readBatchTagItems(card.payload)
         if (items.length > 0) {
           const res = await batchTagBookmarks(items, { ds, ui, app })
           if (res.success && res.taggedCount > 0) {
@@ -442,9 +434,7 @@ export function useAiActionCards(context: AiActionCardsContext) {
         // 2026-11-14 审计 #9：破坏性写工具（删除/移动/清空回收站/导出/合并去重）
         // 必须由用户显式确认。确认后**直接执行**同一个 tool call（走同一分发器与门槛），
         // 并把结果作为一条 assistant 回合回写 —— 不再要求用户「重发上一条指令」。
-        const toolCall = (card.payload as {
-          toolCall?: { name: string; arguments?: Record<string, any> }
-        } | null)?.toolCall
+        const toolCall = payloadOf(card).toolCall
         if (!toolCall) {
           toast(t('ai.actionFailed'), false)
         } else {
@@ -473,9 +463,9 @@ export function useAiActionCards(context: AiActionCardsContext) {
           }
         }
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('handleActionCardClick error:', err)
-      toast(err?.message || t('ai.actionFailed'), false)
+      toast((err instanceof Error && err.message) || t('ai.actionFailed'), false)
     } finally {
       card.executing = false
       persistTurns()

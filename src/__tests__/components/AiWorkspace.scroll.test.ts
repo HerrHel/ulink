@@ -23,6 +23,7 @@ vi.mock('../../lib/ai/mimoClient.js', () => ({
 
 vi.mock('../../lib/ai/queryExpand.js', () => ({
   expandQueryTerms: vi.fn(async () => []),
+  shouldExpandQuery: vi.fn(() => true),
 }))
 
 import AiWorkspace from '../../components/chat/AiWorkspace.vue'

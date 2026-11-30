@@ -78,11 +78,18 @@ describe('usePayment.create — 下单', () => {
     [401, {}, 'unauthorized'],
     [429, {}, 'rate_limited'],
     [503, { error: 'channel_not_configured' }, 'channel_not_configured'],
-    [503, { error: 'whatever' }, 'not_configured'],
+    // 契约收口（contracts/pay.ts）：503 只有显式 not_configured 才算「未配置」，
+    // 落单失败 / DB 抖动是可重试的「暂时繁忙」；服务端 5xx 不再冒充「网络异常」
+    [503, { error: 'not_configured' }, 'not_configured'],
+    [503, { error: 'temporarily_unavailable' }, 'temporarily_unavailable'],
+    [503, { error: 'order_attach_failed' }, 'temporarily_unavailable'],
+    [503, { error: 'whatever' }, 'temporarily_unavailable'],
     [502, {}, 'channel_error'],
     [400, { error: 'plan_not_found' }, 'plan_not_found'],
     [400, { error: 'plan_not_payable' }, 'plan_not_payable'],
-    [500, { error: 'some_internal_code' }, 'network'],
+    [400, { error: 'invalid_params' }, 'unknown'],
+    [500, { error: 'internal_error' }, 'unknown'],
+    [500, { error: 'some_internal_code' }, 'unknown'],
   ])('HTTP %i %j → 错误 %s', async (status, body, expected) => {
     respond(status as number, body)
     const pay = usePayment()

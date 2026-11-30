@@ -308,6 +308,8 @@ export const aiEn = {
     slowResponse: 'The model is responding slowly and is still working. You can stop and retry if it stalls.',
     streamInterrupted: '(Generation was interrupted — the text above is partial; retry to complete it.)',
     emptyReply: 'The AI returned no content this time. Please retry or rephrase.',
+    hitlAwaitConfirm:
+      'This step deletes, moves or clears data, so a confirmation card is ready. Check it and click its button to run it — nothing changes until you do.',
     emptyReplyAfterTools:
       'The actions were applied but the AI produced no summary. Expand the steps above for details, or say "undo" to revert.',
     newSession: 'New session',

@@ -13,11 +13,11 @@ import {
   parseBilibiliAiConclusion,
   parseYouTubeVideo,
   parseYouTubeComments,
-} from './video-adapters.ts'
+} from '../../../cloudbase/_shared/video-adapters.ts'
 import {
   isOriginAllowed,
   buildCorsHeaders,
-} from '../check-link/ssrf-guard.ts'
+} from '../../../cloudbase/_shared/ssrf-guard.ts'
 
 /**
  * extract-video — 视频内容「简介/字幕/评论区」服务端转发提取

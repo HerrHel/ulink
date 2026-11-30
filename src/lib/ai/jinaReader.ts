@@ -179,9 +179,9 @@ export async function fetchPageContentViaJina(
       // 限制上下文长度，防 context 溢出；视频深度提取场景可调大 maxChars 以覆盖字幕/评论区
       markdown: text.slice(0, options.maxChars ?? 8000),
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     clearTimeout(timeoutId)
-    if (err.name === 'AbortError') {
+    if (err instanceof Error && err.name === 'AbortError') {
       return {
         success: false,
         url: cleanUrl,
@@ -191,7 +191,7 @@ export async function fetchPageContentViaJina(
     return {
       success: false,
       url: cleanUrl,
-      error: t('ai.jinaNetError', { msg: err?.message || 'Unknown error' }),
+      error: t('ai.jinaNetError', { msg: (err instanceof Error && err.message) || 'Unknown error' }),
     }
   }
 }

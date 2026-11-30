@@ -55,3 +55,16 @@ export interface AiVideoExtractResult {
   /** 用户随链接提出的具体问题（剥掉 URL 与标题块后），有值时 summary 为「回答提问」模式 */
   question?: string
 }
+
+/** AI 对话空态快捷提示项（useAiChat.dynamicQuickHints 元素；ChatStream 渲染） */
+export interface AiQuickHint {
+  label: string
+  query: string
+}
+
+/** 行动卡片 payload 内的候选条目（模板只读 title / url，执行时整条透传） */
+export interface AiActionCardCandidate {
+  title: string
+  url: string
+  [key: string]: unknown
+}

@@ -20,67 +20,22 @@
 
 const http = require('http')
 const { verifyCbToken } = require('./cb-auth.js')
+const { parseAllowedOrigins, createCorsPolicy, sendJson, readJsonBody: readJsonBodyLimited, consumeRateLimit } = require('./http-kit.js')
 const { hashPassword, validatePasswordInput } = require('./share-lock.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean)
+const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS)
 
 /** 写操作限流：每用户 20 次 / 分钟（正常用户远达不到） */
 const WRITE_LIMIT_PER_MIN = 20
 const BODY_LIMIT = 4096
 
-function isOriginAllowed(origin) {
-  if (!origin) return true // 无 Origin 的服务端/同源调用放行
-  // 未配置白名单即拒绝跨域（fail-closed），与 ssrf-guard.js / pay/index.js 口径一致
-  if (ALLOWED_ORIGINS.length === 0) return false
-  return ALLOWED_ORIGINS.includes(origin)
-}
-
-function corsHeaders(origin) {
-  const h = {
-    'Access-Control-Allow-Headers': 'authorization, content-type, apikey, x-client-info',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    Vary: 'Origin',
-  }
-  if (origin && isOriginAllowed(origin)) h['Access-Control-Allow-Origin'] = origin
-  return h
-}
-
-function sendJson(res, status, obj, extra) {
-  const body = JSON.stringify(obj)
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
-    'Cache-Control': 'no-store',
-    ...extra,
-  })
-  res.end(body)
-}
-
-function readJsonBody(req) {
-  return new Promise((resolve, reject) => {
-    let size = 0
-    const chunks = []
-    req.on('data', (c) => {
-      size += c.length
-      if (size > BODY_LIMIT) {
-        reject(new Error('too_large'))
-        req.destroy()
-        return
-      }
-      chunks.push(c)
-    })
-    req.on('end', () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'))
-      } catch {
-        reject(new Error('invalid_json'))
-      }
-    })
-    req.on('error', reject)
-  })
-}
+// CORS / JSON 响应 / 读 body：真源 cloudbase/_shared/http-kit.ts（build-fn-assets 派生）
+const corsPolicy = createCorsPolicy({ allowedOrigins: ALLOWED_ORIGINS })
+const isOriginAllowed = corsPolicy.isOriginAllowed
+const corsHeaders = corsPolicy.headersFor
+const readJsonBody = (req) => readJsonBodyLimited(req, BODY_LIMIT)
 
 function isValidShareId(id) {
   return typeof id === 'string' && /^[a-zA-Z0-9_-]{2,64}$/.test(id)
@@ -175,19 +130,15 @@ const server = http.createServer(async (req, res) => {
 
     // 3) 限流（fail-closed：先限流再执行 scryptSync 派生，避免被刷慢哈希打满 CPU）
     const db = getDb()
-    const rl = await db.rpc('consume_rate_limit', {
-      // 只按 uid 计数：uid 已验签可信；旧 key 拼了可伪造的请求头 IP，换头即得新桶
-      p_key: `share-admin:${uid}`,
-      p_limit: WRITE_LIMIT_PER_MIN,
-      p_window_secs: 60,
-    })
-    if (rl.error) {
-      console.error('[share-admin] rate limit failed (fail-closed):', rl.error)
+    // 只按 uid 计数：uid 已验签可信；旧 key 拼了可伪造的请求头 IP，换头即得新桶
+    const rl = await consumeRateLimit(db, `share-admin:${uid}`, WRITE_LIMIT_PER_MIN, 60, (err) =>
+      console.error('[share-admin] rate limit failed (fail-closed):', err),
+    )
+    if (rl === 'error') {
       sendJson(res, 503, { error: 'temporarily_unavailable' }, cors)
       return
     }
-    // 已知坑：拒绝时 data 可能是 {} 而非 false
-    if (rl.data !== true) {
+    if (rl === 'limited') {
       sendJson(res, 429, { error: 'rate_limited' }, { ...cors, 'Retry-After': '60' })
       return
     }

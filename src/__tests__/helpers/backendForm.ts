@@ -2,8 +2,8 @@
  * 后端形态探针（仅供单测使用）。
  *
  * 同一份单测会在两种后端形态下各跑一遍：
- *   - 默认套件（vitest.config.ts）：VITE_BACKEND = '' → Supabase 形态
- *   - vitest.cloudbase.config.ts：VITE_BACKEND = 'cloudbase' → 生产形态
+ *   - 默认套件（vitest.config.ts）：VITE_BACKEND = 'cloudbase' → 生产形态（2026-11-29 Supabase 退役 P2 起）
+ *   - vitest.supabase.config.ts（npm run test:legacy-supabase）：VITE_BACKEND = '' → 历史 Supabase 形态（临时，P4 删除）
  *
  * 绝大多数用例应当写成「形态无关」；只有在**契约本身就不同**的地方才用
  * `it.runIf(...)` / `it.skipIf(...)` 分成两条断言 —— 分开写而不是跳过，

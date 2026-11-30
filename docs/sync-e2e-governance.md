@@ -1,5 +1,7 @@
 # LinkVault 双轨治理：同步协议瘦身 × Playwright 分层 E2E
 
+> **2026-11-29 更新（Supabase 退役 P2，见 `docs/SUPABASE_RETIREMENT.md`）**：本文的 L1（`l1-sync-mock.spec.ts` + `helpers/supabaseMock.ts`）与 L2（`l2-sync-real.spec.ts` + `helpers/l2Session.ts`、`LV_E2E_L2`）已删除。同步 E2E 由 CloudBase 形态的 `cloudbase-sync` / `cloudbase-security` / `cloudbase-account-switch`（`helpers/cloudbaseMock.ts` 内存云端，prod 构建）承担；下文是历史记录。
+
 > **状态（2026-10-31 校正）**：分层治理结论仍成立，但正文若干数字/口径已过期——`useCloudSync.ts` 现约 **473 行**（含 CloudBase 身份认领、熔断、去重编排，非 218 行）；Playwright 现为 **`workers: 3`**（文件级并行）；L2「真后端」仍只覆盖 **Supabase 分支**（`e2e/helpers/l2Session.ts` 只认 `VITE_SUPABASE_*`，不含 CloudBase）；同步 IO 已收口到 `syncRemotePort`（内含 Supabase / CloudBase 两实现）。新增子模块 `syncCircuit.ts`、`syncDedup.ts`、`syncPortCore.ts`、`syncRemotePort.cloudbase.ts`。
 > 状态：**Phase 0–3 主线已实施**（2026-07 收尾）  
 > 决策：双线并行；覆盖 Phase 0–3 全里程碑  

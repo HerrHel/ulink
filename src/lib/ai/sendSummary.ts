@@ -10,7 +10,7 @@
  * 隐式情境注入（未打标/回收站书签）、心智模型画像，以及分类/标签截断后的真实条数。
  */
 import type { Category, CustomAttribute } from '../../types.js'
-import { buildUlinkSystemPrompt, MAX_CATEGORY_NAMES, MAX_ATTR_NAMES, type DynamicContextSlice } from './mimoPrompt.js'
+import { buildUlinkSystemPrompt, fitSystemPromptBudget, MAX_CATEGORY_NAMES, MAX_ATTR_NAMES, type DynamicContextSlice } from './mimoPrompt.js'
 import { selectHistorySlice, type MiMoChatMessage } from './mimoStream.js'
 import { ULINK_AGENT_TOOLS } from './tools.js'
 
@@ -51,6 +51,8 @@ export interface AiSendSummary {
   mediaPartsCount: number
   /** 本轮媒体载荷序列化字符数（可选，兼容旧快照 fixture） */
   mediaChars?: number
+  /** 为压进系统提示词 4000 字上限而裁掉 / 截短的段落（未裁剪为 undefined） */
+  trimmedSections?: string[]
   /** 历史上下文实际注入条数（经最近轮次 + 字符预算裁剪后） */
   historyTurnsIncluded: number
   /** 本轮用户提问（含附件展开）字符数 */
@@ -83,12 +85,20 @@ export interface AiSendSummaryInput {
 
 /** 汇总本次发送给 AI 的数据摘要（与实际请求同口径组装） */
 export function buildSendSummary(input: AiSendSummaryInput): AiSendSummary {
-  const slice = input.contextSlice || {}
+  // 与请求同口径先压预算：披露的是「真正发出去的」情境，而不是裁剪前的
+  const fitted = fitSystemPromptBudget({
+    categories: input.categories,
+    customAttributes: input.customAttributes,
+    contextSlice: input.contextSlice || {},
+    profilePrompt: input.profilePrompt,
+  })
+  const slice = fitted.contextSlice
+  const profilePrompt = fitted.profilePrompt
   const systemPrompt = buildUlinkSystemPrompt({
     categories: input.categories,
     customAttributes: input.customAttributes,
     contextSlice: slice,
-    profilePrompt: input.profilePrompt,
+    profilePrompt,
   })
   const historySlice = selectHistorySlice(input.history || [])
   // mimoStream 已修过同类问题：content 可能是多模态数组，.length 只数元素个数
@@ -138,7 +148,7 @@ export function buildSendSummary(input: AiSendSummaryInput): AiSendSummary {
     attachedCardsCount: slice.attachedCards?.length || 0,
     vaultKnowledgeChars,
     // 如实统计实际注入的个人记忆条数（与请求同源的 profilePrompt 逐行计数）
-    profileEntries: (input.profilePrompt || '').split('\n').filter((l) => l.startsWith('- ')).length,
+    profileEntries: (profilePrompt || '').split('\n').filter((l) => l.startsWith('- ')).length,
     hasMentalModel: !!slice.mentalModelPrompt,
     mentalModelChars,
     hasHabits: !!slice.habitPrompt,
@@ -148,6 +158,7 @@ export function buildSendSummary(input: AiSendSummaryInput): AiSendSummary {
     toolsSchemaChars,
     mediaPartsCount,
     mediaChars,
+    trimmedSections: fitted.trimmed.length ? fitted.trimmed : undefined,
     historyTurnsIncluded: historySlice.length,
     userPromptChars,
     systemPromptChars,

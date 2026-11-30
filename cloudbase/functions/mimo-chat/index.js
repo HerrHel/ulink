@@ -24,6 +24,7 @@ const crypto = require('crypto')
 const { Readable, Transform } = require('stream')
 const { validateChatBody, isOriginAllowed, buildCorsHeaders } = require('./mimo-guard.js')
 const { verifyCbToken } = require('./cb-auth.js')
+const { TurnBillingLedger, sanitizeTurnId } = require('./turn-billing.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
@@ -362,6 +363,12 @@ async function materializeAudioUrls(messages) {
   return targets.length
 }
 
+/**
+ * 按「一次用户提问」计次（2026-11-29）：同一 X-Ulink-Turn-Id 的改写 / 主对话 / 续轮只扣一次
+ * 试用或每日·每月次数；token 预扣仍按请求走。实例内存登记，多实例最坏退化为多扣（旧行为）。
+ */
+const turnLedger = new TurnBillingLedger()
+
 const server = http.createServer(async (req, res) => {
   const startedAt = Date.now()
   const origin = req.headers['origin'] || null
@@ -383,6 +390,9 @@ const server = http.createServer(async (req, res) => {
   let dailyConsumed = false     // 每日请求数是否已消费（失败出口需退回）
   let trialConsumed = false     // 免费用户终身试用次数是否已消费（失败出口需退回）
   let isTrial = false           // 本次请求按免费试用计（跳过每日次数与 token 预扣）
+  const turnId = sanitizeTurnId(req.headers['x-ulink-turn-id'])
+  let turnCovered = false       // 同一次提问已扣过次数，本请求不再扣
+  let turnRegistered = false    // 本请求是该提问的扣费请求（失败退还时撤销登记）
   let connectionClosed = false  // 客户端连接是否已关闭（长 await 后据此尽早收口）
   let inChars = 0
   let outBytes = 0
@@ -427,6 +437,10 @@ const server = http.createServer(async (req, res) => {
     // 不应消耗用户当天额度（客户端主动断连不在此列）。
     const effectiveStatus = typeof e.status === 'number' ? e.status : res.statusCode
     // 试用次数同口径退还：服务端原因导致的失败不消耗用户的终身试用
+    if (turnRegistered && effectiveStatus >= 400) {
+      turnRegistered = false
+      turnLedger.revoke(uid, turnId)
+    }
     if (trialConsumed && effectiveStatus >= 400 && uid && db) {
       trialConsumed = false
       try {
@@ -667,7 +681,13 @@ const server = http.createServer(async (req, res) => {
     // ai.trial.total，用完返回 402 ai_trial_exhausted。试用请求跳过每日次数与 token 预扣
     //（免费档已无这两个键；单次输出由 guard 限长，30 次成本有界）。
     // 必须登录：试用次数记在账号上，匿名无法计次。RPC 故障 fail-closed。
-    if (BILLING_MODE === 'enforce') {
+    const covered = BILLING_MODE === 'enforce' && uid ? turnLedger.claim(uid, turnId) : null
+    if (covered) {
+      turnCovered = true
+      isTrial = covered.trial
+      logEvent('info', 'turn_covered', { turnId })
+    }
+    if (BILLING_MODE === 'enforce' && !turnCovered) {
       if (!uid) {
         logEvent('warn', 'login_required', { status: 401, errorKind: 'login_required' })
         sendJson(res, 401, { error: 'login_required', message: '登录后可使用 AI 功能（新用户赠送试用次数）' }, cors)
@@ -693,6 +713,8 @@ const server = http.createServer(async (req, res) => {
         if (a.tier === 'trial') {
           isTrial = true
           trialConsumed = true
+          turnLedger.register(uid, turnId, true)
+          turnRegistered = !!turnId
         }
       } catch (e) {
         logEvent('error', 'ai_access_rpc_failed', { status: 503, errorKind: 'ai_access_exception', error: String((e && e.message) || e) })
@@ -706,7 +728,7 @@ const server = http.createServer(async (req, res) => {
     // 与 token 月度额度互补：防止单日高频刷（token 总量尚未耗尽时也能拦住）。
     // 统一走 consume_daily_feature_quota：内部处理 expired/refunded 回落 free、UTC+8 自然日。
     // RPC 失败 fail-open，避免配额系统故障误伤用户。
-    if (BILLING_MODE === 'enforce' && uid && !isTrial) {
+    if (BILLING_MODE === 'enforce' && uid && !isTrial && !turnCovered) {
       try {
         const daily = await db.rpc('consume_daily_feature_quota', {
           p_uid: uid,
@@ -732,6 +754,8 @@ const server = http.createServer(async (req, res) => {
           return
         } else {
           dailyConsumed = true
+          turnLedger.register(uid, turnId, false)
+          turnRegistered = !!turnId
         }
       } catch (e) {
         logEvent('warn', 'daily_quota_rpc_failed', { errorKind: 'quota_exception', error: String((e && e.message) || e) })

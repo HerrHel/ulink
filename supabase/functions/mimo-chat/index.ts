@@ -4,7 +4,7 @@ import {
   validateChatBody,
   isOriginAllowed,
   buildCorsHeaders,
-} from './mimo-guard.ts'
+} from '../../../cloudbase/_shared/mimo-guard.ts'
 
 /**
  * mimo-chat — 小米 MiMo 大模型的服务端安全转发（密钥永不出后端）

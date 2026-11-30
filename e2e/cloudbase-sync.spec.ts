@@ -21,7 +21,7 @@ import {
 } from './helpers/cloudbaseDevice'
 
 test.describe('CloudBase 同步（仅 prod 构建）', () => {
-  test.skip(!isProd, '同步走 CloudBase 仅在生产形态；dev 套件为 Supabase 形态，由 LV_E2E_PROD=1 覆盖')
+  test.skip(!isProd, '同步链路以生产构建为准，只在 LV_E2E_PROD=1 跑（dev 套件虽已是 CloudBase 形态，避免 CI 重复跑两遍）')
   test.setTimeout(120000)
 
   let devices: Device[] = []
@@ -54,6 +54,18 @@ test.describe('CloudBase 同步（仅 prod 构建）', () => {
     await expect(card(a.page, 'E2E甲书签')).toHaveCount(1) // 只有改名后的那一张（hasText 子串匹配）
     // 同一 id，没有生成重复条目
     expect(backend.live('bookmarks').filter((r) => String(r.title).startsWith('E2E甲书签'))).toHaveLength(1)
+
+    // 设置抽屉：显示已登录邮箱，同步状态文案不是「同步失败」
+    // （2026-11-29 自 l1-sync-mock.spec.ts 的 happy path 迁入，Supabase 退役 P2-5）
+    await a.page.getByTestId('lv-btn-settings').click()
+    const drawer = a.page.getByTestId('lv-settings-drawer')
+    await expect(drawer).toBeVisible({ timeout: 5000 })
+    await expect(drawer.getByText(backend.user.email)).toBeVisible({ timeout: 5000 })
+    const syncLabel = a.page.getByTestId('lv-sync-label')
+    await expect(syncLabel).toBeVisible()
+    await expect(syncLabel).not.toHaveText(/同步失败/)
+    await a.page.keyboard.press('Escape')
+    await expect(drawer).toBeHidden({ timeout: 3000 })
   })
 
   test('删除不复活：A 删除后，B 同步、刷新、再同步都不会把它推回云端', async ({ browser }) => {
@@ -119,7 +131,19 @@ test.describe('CloudBase 同步（仅 prod 构建）', () => {
     // 横幅出现前，B 的离线修改不得静默覆盖云端
     expect(backend.row('bookmarks', 'cf1')?.title).toBe('冲突-甲改')
 
-    await banner.getByTestId('lv-conflict-keep-local').first().click()
+    // 横幅 UI：文案 + 该条冲突同时给出「保留本地」「使用云端」两个选项
+    // （2026-11-29 自 l1-sync-mock.spec.ts 的冲突横幅用例迁入，Supabase 退役 P2-5）
+    await expect(banner.getByText(/同步冲突/)).toBeVisible()
+    const row = banner.locator('.conflict-item', { hasText: '冲突-乙离线改' })
+    await expect(row).toHaveCount(1, { timeout: 5000 })
+    await expect(row.getByTestId('lv-conflict-use-remote')).toBeVisible()
+    const keepLocal = row.getByTestId('lv-conflict-keep-local')
+    await expect(keepLocal).toBeVisible()
+
+    await keepLocal.click()
+    await expect(row).toHaveCount(0, { timeout: 5000 })
+    // 唯一一条冲突处理完，横幅收起
+    await expect(banner).toBeHidden({ timeout: 5000 })
     await expect(card(b.page, '冲突-乙离线改')).toBeVisible()
     await expect.poll(() => backend.row('bookmarks', 'cf1')?.title, { timeout: 20000 }).toBe('冲突-乙离线改')
 

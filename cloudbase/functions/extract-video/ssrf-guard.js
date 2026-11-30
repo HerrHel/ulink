@@ -1,4 +1,4 @@
-// 本文件由 scripts/build-fn-assets.mjs 从 supabase/functions/check-link/ssrf-guard.ts 生成，请勿手改
+// 本文件由 scripts/build-fn-assets.mjs 从 cloudbase/_shared/ssrf-guard.ts 生成，请勿手改
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -18,7 +18,7 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// supabase/functions/check-link/ssrf-guard.ts
+// cloudbase/_shared/ssrf-guard.ts
 var ssrf_guard_exports = {};
 __export(ssrf_guard_exports, {
   ALLOWED_PORTS: () => ALLOWED_PORTS,

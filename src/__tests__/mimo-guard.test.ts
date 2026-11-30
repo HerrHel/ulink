@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 /**
  * mimo-chat 转发层守卫单测（对齐 ssrf-guard.test.ts 的纯逻辑直测模式）。
- * 目标：supabase/functions/mimo-chat/mimo-guard.ts（零 Deno 依赖）。
+ * 目标：cloudbase/_shared/mimo-guard.ts（零 Deno 依赖）。
  */
 import {
   validateChatBody,
@@ -12,7 +12,7 @@ import {
   MAX_MESSAGES_DEFAULT,
   MAX_MESSAGE_CHARS_DEFAULT,
   MAX_TOTAL_CHARS_DEFAULT,
-} from '../../supabase/functions/mimo-chat/mimo-guard.js'
+} from '../../cloudbase/_shared/mimo-guard.js'
 
 const opts = {
   defaultModel: 'mimo-v2.6-flash',
@@ -272,5 +272,21 @@ describe('mimo-guard 音视频多模态预算（2026-11-03 支持 video_url / in
     expect(st.video).toBe(1)
     expect(st.audio).toBe(1)
     expect(st.chars).toBeGreaterThan(100)
+  })
+})
+
+describe('mimo-guard thinking 透传（2026-11-29）', () => {
+  it('只放行 {type:enabled|disabled}，原样写进上游请求体；不传则不带', () => {
+    const r = validateChatBody({ messages: okMessages, thinking: { type: 'disabled' } }, opts)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.value.thinking).toEqual({ type: 'disabled' })
+    const plain = validateChatBody({ messages: okMessages }, opts)
+    if (plain.ok) expect('thinking' in plain.value).toBe(false)
+  })
+  it('非法形态一律 400（不许借字段夹带上游参数）', () => {
+    for (const bad of ['disabled', { type: 'off' }, { type: 'disabled', budget_tokens: 99999 }, [], null]) {
+      const r = validateChatBody({ messages: okMessages, thinking: bad }, opts)
+      expect(r.ok, JSON.stringify(bad)).toBe(false)
+    }
   })
 })

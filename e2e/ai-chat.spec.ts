@@ -15,7 +15,8 @@
  * 确保走 MiMo 自然语言链路。分流用例均断言 mock 被调用/未被调用，确认真实经过目标分支（防假绿）。
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { installSupabaseMock } from './helpers/supabaseMock'
+// 已登录的 CloudBase 形态（内存云端，零真实出站）；2026-11-29 自 supabaseMock 迁移（Supabase 退役 P2-4）
+import { gotoAppSignedIn, installCloudBaseSession } from './helpers/cloudbaseSession'
 
 // 锁定 zh-CN：CI 浏览器默认 en-US，i18n 会渲染英文导致中文断言失配
 test.beforeEach(async ({ page }) => {
@@ -112,7 +113,7 @@ async function expectPersisted(page: Page, urlPart: string) {
 test.describe('AI 对话全链路（mock SSE）', () => {
   test('流式渲染 + 候选卡片快捷存入落库', async ({ page }) => {
     test.setTimeout(60000)
-    await installSupabaseMock(page)
+    const cb = await installCloudBaseSession(page)
     await mockMimoSse(page, () =>
       sse([
         deltaContent('推荐两个画图工具：'),
@@ -121,7 +122,7 @@ test.describe('AI 对话全链路（mock SSE）', () => {
       ]),
     )
 
-    await page.goto('/app')
+    await gotoAppSignedIn(page, cb)
     await openAiPanel(page)
 
     await page.locator('.chat-textarea').fill('帮我推荐一些画图的网站')
@@ -149,7 +150,7 @@ test.describe('AI 对话全链路（mock SSE）', () => {
 
   test('行动卡片（create_workspace）点击 → 建组落库 + 续轮结论', async ({ page }) => {
     test.setTimeout(60000)
-    await installSupabaseMock(page)
+    const cb = await installCloudBaseSession(page)
     await mockMimoSse(page, (n) => {
       if (n === 1) {
         // 第 1 轮：正文带候选卡 + create_workspace 工具调用
@@ -164,7 +165,7 @@ test.describe('AI 对话全链路（mock SSE）', () => {
       ])
     })
 
-    await page.goto('/app')
+    await gotoAppSignedIn(page, cb)
     await openAiPanel(page)
 
     await page.locator('.chat-textarea').fill('帮我推荐一个AI工具导航站')
@@ -197,7 +198,7 @@ test.describe('AI 对话全链路（mock SSE）', () => {
 test.describe('AI 提问分流路由（mock）', () => {
   test('视频分流：b23 短链 → extract-video 提炼 + 用户问题透传总结', async ({ page }) => {
     test.setTimeout(60000)
-    await installSupabaseMock(page)
+    const cb = await installCloudBaseSession(page)
 
     // extract-video Edge Function mock：记录请求体，返回结构化文字源（简介/字幕/评论区）
     const extractCalls: Array<Record<string, unknown>> = []
@@ -238,7 +239,7 @@ test.describe('AI 提问分流路由（mock）', () => {
       })
     })
 
-    await page.goto('/app')
+    await gotoAppSignedIn(page, cb)
     await openAiPanel(page)
 
     await page
@@ -275,7 +276,7 @@ test.describe('AI 提问分流路由（mock）', () => {
 
   test('网址分流：平替挖掘走本地知识库，不进 MiMo / 视频链路', async ({ page }) => {
     test.setTimeout(60000)
-    await installSupabaseMock(page)
+    const cb = await installCloudBaseSession(page)
 
     // 两个旁路 mock 均带计数：断言分流未误入其它链路（防假绿）
     let extractCalls = 0
@@ -300,7 +301,7 @@ test.describe('AI 提问分流路由（mock）', () => {
       })
     })
 
-    await page.goto('/app')
+    await gotoAppSignedIn(page, cb)
     await openAiPanel(page)
 
     await page.locator('.chat-textarea').fill('https://www.figma.com/design/mock')
@@ -375,10 +376,10 @@ test.describe('流式生成时手动上翻不抢控制权（真实浏览器滚�
 
   test('AiWorkspace 全屏工作台：流式期间滚轮上翻后保持阅读位置，不被后续增量拽回底部', async ({ page }) => {
     test.setTimeout(60000)
-    await installSupabaseMock(page)
+    const cb = await installCloudBaseSession(page)
     await installControllableStreamFetch(page)
 
-    await page.goto('/app')
+    await gotoAppSignedIn(page, cb)
     await page.getByTestId('lv-card-grid').waitFor({ state: 'attached', timeout: 15000 })
     await page.locator('[data-testid="rail-item-ai"]').click()
     const ta = page.locator('.ai-minimal-textarea')
@@ -433,10 +434,10 @@ test.describe('流式生成时手动上翻不抢控制权（真实浏览器滚�
 
   test('DetailPanel 侧边 AI 栏：流式期间滚轮上翻后保持阅读位置，不被后续增量拽回底部', async ({ page }) => {
     test.setTimeout(60000)
-    await installSupabaseMock(page)
+    const cb = await installCloudBaseSession(page)
     await installControllableStreamFetch(page)
 
-    await page.goto('/app')
+    await gotoAppSignedIn(page, cb)
     await openAiPanel(page)
     await page.locator('.chat-textarea').fill('侧边栏输出 30 条建议')
     await page.locator('.chat-send-btn').click()

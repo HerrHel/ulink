@@ -7,7 +7,8 @@
  * 共享状态（aiQuery/aiLoading/在途控制器槽位）由 useAiChat Facade 显式注入，
  * 不建模块级单例；行为与拆分前逐字一致。
  */
-import { computed, onUnmounted, ref, type Ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
+import type { AiChatEnv, AiChatRequestState, AiChatUiHooks } from './aiChatContract.js'
 import { toast, toastWithUndo, showConfirm } from '../../lib/toast.js'
 import { useToastStore } from '../../stores/toast.js'
 import {
@@ -25,7 +26,6 @@ import {
   type AiChatSession,
   type ChatTurn,
 } from '../../lib/ai/chatSessions.js'
-import type { useI18n } from '../../i18n/index.js'
 
 /** 对话轮次变化原因：submit/session/revoke 需主动回到底部，stream/action/stop 仅在跟随底部时自动滚动 */
 export type ChatTurnsChangeReason = 'submit' | 'session' | 'stream' | 'action' | 'stop' | 'revoke'
@@ -35,20 +35,10 @@ export interface AbortControllerSlot {
   current: AbortController | null
 }
 
-/** 本层依赖的共享状态与 UI 回调（由 useAiChat Facade 注入） */
-export interface AiChatSessionsContext {
-  aiQuery: Ref<string>
-  aiLoading: Ref<boolean>
-  t: ReturnType<typeof useI18n>['t']
-  /** 对话轮次变化后需要滚动到底部时回调 */
-  onTurnsChanged?: (reason?: ChatTurnsChangeReason) => void
-  /** aiQuery 被代码改写后回调（供调用方重置输入框高度） */
-  onQueryChanged?: () => void
-  /** 需要聚焦输入框时回调 */
-  focusInput?: () => void
-  /** 收起会话历史下拉菜单时回调 */
-  closeSessionMenu?: () => void
-}
+/** 本层依赖的共享状态与 UI 回调（由 useAiChat Facade 注入；分组与所有权见 aiChatContract.ts） */
+export type AiChatSessionsContext = Pick<AiChatRequestState, 'aiQuery' | 'aiLoading'> &
+  Pick<AiChatEnv, 't'> &
+  Pick<AiChatUiHooks, 'onTurnsChanged' | 'onQueryChanged' | 'focusInput' | 'closeSessionMenu'>
 
 export function useAiChatSessions(context: AiChatSessionsContext) {
   const { aiQuery, aiLoading, t, onTurnsChanged, onQueryChanged, focusInput, closeSessionMenu } = context

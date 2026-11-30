@@ -303,6 +303,7 @@ export const aiZh = {
     slowResponse: '模型响应较慢，仍在等待；如长时间无响应可停止后重试。',
     streamInterrupted: '（生成已中断，以上为已生成内容，可重试补齐）',
     emptyReply: 'AI 这次没有返回内容，请重试或换个说法。',
+    hitlAwaitConfirm: '这一步会删除、移动或清空数据，已经为您生成确认卡片：核对无误后点卡片上的按钮才会执行，不点就什么都不会改。',
     emptyReplyAfterTools: '操作已执行，但 AI 没有生成说明文字；可展开上方步骤查看详情，或说「撤销」回退。',
     newSession: '新建会话',
     alreadyNewSession: '当前已是新会话',

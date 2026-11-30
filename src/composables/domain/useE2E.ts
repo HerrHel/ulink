@@ -678,12 +678,31 @@ export function useE2E() {
     // 全部 bump updatedAt=now（否则 push 后远端 isRemoteNewer=false → skip → 迁移静默失败）
     const ds = useDataStore()
     const now = Date.now()
-    const origSnapshot = {
+    const takeSnapshot = () => ({
       bookmarks: ds.bookmarks.slice(),
       siblingGroups: ds.siblingGroups.slice(),
       categories: ds.categories.slice(),
       customAttributes: ds.customAttributes.slice(),
+    })
+    type Snapshot = ReturnType<typeof takeSnapshot>
+    // 快照指纹（元素引用 + id:updatedAt）：步骤 4 是一长串 await（逐字段 AES 解/加），
+    // 期间用户仍可编辑（本地 CRUD 不受同步锁约束）。提交前指纹不一致 → 本轮作废重算，
+    // 否则步骤 6 整表覆盖会把这段时间内的新增 / 修改静默抹掉（lost update）。
+    const fingerprint = (snap: Snapshot): string[] =>
+      [snap.bookmarks, snap.siblingGroups, snap.categories, snap.customAttributes].flatMap(arr =>
+        (arr as Array<{ id: string; updatedAt?: unknown }>).map(it => `${it.id}:${String(it.updatedAt ?? '')}`))
+    const snapshotUnchanged = (snap: Snapshot, fp: string[]): boolean => {
+      const cur = takeSnapshot()
+      const sameRefs = (['bookmarks', 'siblingGroups', 'categories', 'customAttributes'] as const).every(k => {
+        const a = cur[k] as unknown[]
+        const b = snap[k] as unknown[]
+        return a.length === b.length && a.every((x, i) => x === b[i])
+      })
+      if (!sameRefs) return false
+      const curFp = fingerprint(cur)
+      return curFp.length === fp.length && curFp.every((x, i) => x === fp[i])
     }
+    let origSnapshot: Snapshot = takeSnapshot() // 步骤 7 回滚用；锁内每轮重取
 
     const reencryptFieldToPlain = async (v: string): Promise<string> => {
       if (typeof v !== 'string' || !v) return v
@@ -725,89 +744,117 @@ export function useE2E() {
       return p
     }
 
-    let newBookmarks: Array<Record<string, unknown>>
-    let newGroups: Array<Record<string, unknown>>
-    let newCategories: Array<Record<string, unknown>>
-    let newAttrs: Array<Record<string, unknown>>
-    try {
-      newBookmarks = await Promise.all(ds.bookmarks.map(async b => {
-        const nb: Record<string, unknown> = { ...b }
-        nb.title = await reencryptFieldToPlain(b.title as string)
-        nb.url = await reencryptFieldToPlain(b.url as string)
-        nb.username = await reencryptFieldToPlain(b.username as string)
-        nb.notes = await reencryptFieldToPlain(b.notes as string)
-        if (b.password != null && b.password !== '') nb.password = await reencryptPassword(b.password)
-        nb.updatedAt = now
-        return nb
-      }))
-      newGroups = await Promise.all(ds.siblingGroups.map(async g => {
-        const ng: Record<string, unknown> = { ...g }
-        ng.name = await reencryptFieldToPlain(g.name as string)
-        ng.notes = await reencryptFieldToPlain(g.notes as string)
-        ng.updatedAt = now
-        return ng
-      }))
-      newCategories = await Promise.all(ds.categories.map(async c => {
-        const nc: Record<string, unknown> = { ...c }
-        nc.name = await reencryptFieldToPlain(c.name as string)
-        nc.updatedAt = now
-        return nc
-      }))
-      newAttrs = await Promise.all(ds.customAttributes.map(async a => {
-        const na: Record<string, unknown> = { ...a }
-        na.name = await reencryptFieldToPlain(a.name as string)
-        na.updatedAt = now
-        return na
-      }))
-    } catch {
-      // 步骤 4 任一字段抛错：store/IDB/canary 全未动，cryptoKey 旧值未变，零损失
-      return false
+    // 步骤 4 产物：目标态四数组。build 失败返回 null（store/IDB/canary 全未动，零损失）
+    type Target = {
+      bookmarks: Array<Record<string, unknown>>
+      siblingGroups: Array<Record<string, unknown>>
+      categories: Array<Record<string, unknown>>
+      customAttributes: Array<Record<string, unknown>>
     }
-
-    // ── 步骤 5：提前切全局 key 为 newKey，为步骤 8 push 时 encryptItem 用 newKey ──
-    // 此处尚未 mutate store，失败回滚只需 _setKey(oldKey)（store 仍是旧态）
-    _setKey(newKey)
-
-    // ── 步骤 6：commit 目标态副本进 store（直接 mutate，绕 CRUD/历史/回声，对齐 decryptStoreItems）──
-    ds.bookmarks = newBookmarks as never
-    ds.siblingGroups = newGroups as never
-    ds.categories = newCategories as never
-    ds.customAttributes = newAttrs as never
-    ds._syncMaps()
-    ds._bumpSearchVersion()
-    _cancelPendingHist()
-
-    // ── 步骤 7：落 IDB（内存是明文+password 对象，与现有架构一致）──
-    // flushSaveAppData 内部 _dataSnapshot + safeParse + saveData
-    const flushed = await flushSaveAppData()
-    if (!flushed) {
-      // IDB 写失败：回滚 _setKey(oldKey) + store 还原原引用 + 重建索引
-      _setKey(oldKey)
-      ds.bookmarks = origSnapshot.bookmarks as never
-      ds.siblingGroups = origSnapshot.siblingGroups as never
-      ds.categories = origSnapshot.categories as never
-      ds.customAttributes = origSnapshot.customAttributes as never
-      ds._syncMaps()
-      return false
-    }
-
-    // ── 步骤 8：push 覆盖云端（整行 upsert，带新 updatedAt 覆盖远端旧密文）──
-    // 缺陷#3：_reencryptCloudPush 抛异常时绝不能跳过步骤 9 的 canary 覆盖——本地/IDB
-    // 已是新 key，若 canary 仍停在旧值，下次 unlock 用旧 canary 派生旧 key 验证失败 →
-    // 全库永久不可解。对齐 setupMasterPassword 的 try/catch 写法：push 异常仅告警并
-    // 标记可重试，步骤 9 的 canary 写入是必经路径（保留「push 部分失败也覆盖」语义）。
-    try {
-      const pushed = await _reencryptCloudPush()
-      if (!pushed) {
-        console.warn('[e2e] 改主密码后数据重加密推云未完成：已保留队列，待下次同步重试')
+    const buildTarget = async (snap: Snapshot): Promise<Target | null> => {
+      try {
+        const bookmarks = await Promise.all(snap.bookmarks.map(async b => {
+          const nb: Record<string, unknown> = { ...b }
+          nb.title = await reencryptFieldToPlain(b.title as string)
+          nb.url = await reencryptFieldToPlain(b.url as string)
+          nb.username = await reencryptFieldToPlain(b.username as string)
+          nb.notes = await reencryptFieldToPlain(b.notes as string)
+          if (b.password != null && b.password !== '') nb.password = await reencryptPassword(b.password)
+          nb.updatedAt = now
+          return nb
+        }))
+        const siblingGroups = await Promise.all(snap.siblingGroups.map(async g => {
+          const ng: Record<string, unknown> = { ...g }
+          ng.name = await reencryptFieldToPlain(g.name as string)
+          ng.notes = await reencryptFieldToPlain(g.notes as string)
+          ng.updatedAt = now
+          return ng
+        }))
+        const categories = await Promise.all(snap.categories.map(async c => {
+          const nc: Record<string, unknown> = { ...c }
+          nc.name = await reencryptFieldToPlain(c.name as string)
+          nc.updatedAt = now
+          return nc
+        }))
+        const customAttributes = await Promise.all(snap.customAttributes.map(async a => {
+          const na: Record<string, unknown> = { ...a }
+          na.name = await reencryptFieldToPlain(a.name as string)
+          na.updatedAt = now
+          return na
+        }))
+        return { bookmarks, siblingGroups, categories, customAttributes }
+      } catch {
+        return null
       }
-    } catch (e) {
-      console.warn('[e2e] 改主密码后数据重加密推云异常，标记可重试:', e)
-      // 异常路径 pushFromQueue 可能未跑到，显式置 error 态确保有可重试标记
-      const syncStore = useSyncStore()
-      syncStore.setSyncStatus('error')
-      syncStore.setSyncError('E2E 改主密码后存量数据重加密待重试')
     }
+
+    // 2026-11-29 红队：步骤 4~8 全程持有 linkvault-sync 锁。
+    // 旧实现只在步骤 8 内部才拿锁，步骤 4~7 期间（数秒：逐字段解密/重加密 + IDB 落盘）
+    // pull / Realtime 照常合并：① 合并进 store 的远端变更随即被步骤 6 整表覆盖丢失；
+    // ② 步骤 5 切到 newKey 后到步骤 6 之间合并进来的旧 key 密文，newKey 解不开、残留
+    //    三段密文，又没经过步骤 4 的 oldKey 解密，步骤 8 整行 upsert 后在新 key 下永久不可解。
+    // 锁内调用 _reencryptCloudPush({ lockHeld: true })：Web Locks 不可重入，不能再套 withLock。
+    const committed = await withLock('linkvault-sync', async (): Promise<boolean> => {
+      // ── 步骤 4：重加密到「目标态副本」；快照在 await 期间被本地编辑改动则重算（最多 3 轮）──
+      let target: Target | null = null
+      for (let attempt = 0; attempt < 3; attempt++) {
+        origSnapshot = takeSnapshot()
+        const fp = fingerprint(origSnapshot)
+        const built = await buildTarget(origSnapshot)
+        if (!built) return false
+        if (snapshotUnchanged(origSnapshot, fp)) { target = built; break }
+      }
+      // 3 轮仍追不上本地编辑（极端高频写入）：放弃本次改密，旧 key / 旧数据原样保留
+      if (!target) return false
+
+      // ── 步骤 5：提前切全局 key 为 newKey，为步骤 8 push 时 encryptItem 用 newKey ──
+      // 此处尚未 mutate store，失败回滚只需 _setKey(oldKey)（store 仍是旧态）
+      // 步骤 5~6 之间无 await：快照校验通过后同步提交，不再给本地编辑插入的窗口
+      _setKey(newKey)
+
+      // ── 步骤 6：commit 目标态副本进 store（直接 mutate，绕 CRUD/历史/回声，对齐 decryptStoreItems）──
+      ds.bookmarks = target.bookmarks as never
+      ds.siblingGroups = target.siblingGroups as never
+      ds.categories = target.categories as never
+      ds.customAttributes = target.customAttributes as never
+      ds._syncMaps()
+      ds._bumpSearchVersion()
+      _cancelPendingHist()
+
+      // ── 步骤 7：落 IDB（内存是明文+password 对象，与现有架构一致）──
+      // flushSaveAppData 内部 _dataSnapshot + safeParse + saveData
+      const flushed = await flushSaveAppData()
+      if (!flushed) {
+        // IDB 写失败：回滚 _setKey(oldKey) + store 还原原引用 + 重建索引
+        _setKey(oldKey)
+        ds.bookmarks = origSnapshot.bookmarks as never
+        ds.siblingGroups = origSnapshot.siblingGroups as never
+        ds.categories = origSnapshot.categories as never
+        ds.customAttributes = origSnapshot.customAttributes as never
+        ds._syncMaps()
+        return false
+      }
+
+      // ── 步骤 8：push 覆盖云端（整行 upsert，带新 updatedAt 覆盖远端旧密文）──
+      // 缺陷#3：_reencryptCloudPush 抛异常时绝不能跳过步骤 9 的 canary 覆盖——本地/IDB
+      // 已是新 key，若 canary 仍停在旧值，下次 unlock 用旧 canary 派生旧 key 验证失败 →
+      // 全库永久不可解。对齐 setupMasterPassword 的 try/catch 写法：push 异常仅告警并
+      // 标记可重试，步骤 9 的 canary 写入是必经路径（保留「push 部分失败也覆盖」语义）。
+      try {
+        const pushed = await _reencryptCloudPush({ lockHeld: true })
+        if (!pushed) {
+          console.warn('[e2e] 改主密码后数据重加密推云未完成：已保留队列，待下次同步重试')
+        }
+      } catch (e) {
+        console.warn('[e2e] 改主密码后数据重加密推云异常，标记可重试:', e)
+        // 异常路径 pushFromQueue 可能未跑到，显式置 error 态确保有可重试标记
+        const syncStore = useSyncStore()
+        syncStore.setSyncStatus('error')
+        syncStore.setSyncError('E2E 改主密码后存量数据重加密待重试')
+      }
+      return true
+    })
+    if (!committed) return false
 
     // ── 步骤 9：覆盖 canaryData（无条件，即便 push 部分失败也覆盖——否则本机下次 unlock 用旧 canary 失败）──
     let newCanaryData: Record<string, unknown>
@@ -867,7 +914,9 @@ export function useE2E() {
 
   // 重加密 push：unsubscribeRealtime + 暂停 autoSync + setReencrypting → 清旧队列防
   // 旧密文 op 复活 → 标全部 dirty+newIds（强制整行 upsert）→ enqueueDirtyAsOps + pushFromQueue
-  async function _reencryptCloudPush(): Promise<boolean> {
+  // lockHeld：调用方已持有 linkvault-sync（changeMasterPassword 步骤 4~8），此处不得再
+  // withLock（Web Locks 不可重入，会自锁死）。
+  async function _reencryptCloudPush(opts: { lockHeld?: boolean } = {}): Promise<boolean> {
     const syncStore = useSyncStore()
     const ds = useDataStore()
     const userId = _getUserId()
@@ -890,7 +939,9 @@ export function useE2E() {
       for (const a of ds.customAttributes) { ds._markDirty(a.id); ds._newIds.add(a.id) }
       // 缺陷6：等 IDB 入队完成再 push，避免 op 未落盘即被 drain
       await enqueueDirtyAsOps()
-      const pushed = await withLock('linkvault-sync', () => pushFromQueue())
+      const pushed = opts.lockHeld
+        ? await pushFromQueue()
+        : await withLock('linkvault-sync', () => pushFromQueue())
       // pushed=false：失败 op 留 syncOps 队列下次 online 重试（幂等，无双重加密）
       // canary 在调用方（changeMasterPassword 步骤 9）无条件覆盖，避免本机 unlock 失败
       result = !!pushed

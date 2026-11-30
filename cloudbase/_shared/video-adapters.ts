@@ -1,7 +1,7 @@
 /**
  * video-adapters.ts — 视频平台适配器纯逻辑（无 Deno / 无网络依赖，可被 vitest 单测）。
  *
- * 被 supabase/functions/extract-video/index.ts 引用，真源唯一，勿在 index.ts 内联镜像
+ * 被 scripts/build-fn-assets.mjs 派生到 extract-video / jina-proxy（历史 Deno 入口 supabase/functions/extract-video/index.ts 亦引用），真源唯一，勿在 index.ts 内联镜像
  * （与 check-link/ssrf-guard.ts 同一可测性约定：本文件不 import 任何 Deno 或 fetch API，
  * 真源经 src/__tests__/lib/videoExtractAdapters.test.ts 覆盖）。
  *
@@ -9,7 +9,7 @@
  * 不做语音识别(ASR)、画面 OCR 或视频画面理解。
  */
 
-import { isPrivateHost, isTargetDnsSafeSyncResults } from '../check-link/ssrf-guard.ts'
+import { isPrivateHost, isTargetDnsSafeSyncResults } from './ssrf-guard.ts'
 
 /** 可识别的视频平台；generic = 非 B站/YouTube 的任意页面（走服务端 Jina 通用抓取） */
 export type VideoPlatform = 'bilibili' | 'youtube' | 'generic'
@@ -113,7 +113,7 @@ export async function isUrlDnsSafe(parsed: URL, resolver: DnsResolver): Promise<
 
 // 平台域名清单唯一真源（客户端 / 云函数 / worker 三端共用，经 scripts/build-fn-assets.mjs 派生）。
 // esbuild --bundle 会把这份 JSON 直接内联进云函数的 video-adapters.js，运行时无跨目录依赖。
-import platformManifest from '../../../src/config/videoPlatforms.json'
+import platformManifest from '../../src/config/videoPlatforms.json'
 
 /** 已知视频分享短链域：需先跟随重定向解析到 canonical 视频页，才能命中平台适配器；
  *  不解析直接抓只会拿到跳板页（generic 降级的答非所问根因） */

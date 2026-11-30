@@ -12,6 +12,7 @@
 import { fixUrl, domain, favicon } from '../utils.js'
 import { isThreePartCipher } from '../crypto.js'
 import type { Bookmark } from '../types.js'
+import { readParentId } from '../lib/legacyFields.js'
 
 /** bookmarkEntries computed 暴露给模板的预渲染条目结构 */
 export interface ShareEntry {
@@ -40,7 +41,7 @@ export function buildShareEntries(bookmarks: Bookmark[], childIds?: Set<string>)
     const safeUrl = cipherUrl ? '' : fixUrl(b.url)
     return {
       b,
-      isChild: childIds ? childIds.has(b.id) : !!(b.parentId || (b as any).parent_id),
+      isChild: childIds ? childIds.has(b.id) : !!readParentId(b),
       safeUrl,
       urlDomain: cipherUrl ? '' : domain(b.url),
       icon: safeUrl ? favicon(safeUrl) : '',

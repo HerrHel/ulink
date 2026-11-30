@@ -368,8 +368,10 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
     }
     return handleRdb(backend, route, target, url, device)
   })
-  // 同域 HTTP 云函数（元数据提取、favicon 等）：一律 404，保证零真实出站
-  await context.route((u) => u.hostname === 'ulink.ren' && !/\.(png|svg|ico|webp|jpg)$/.test(u.pathname), (route) =>
+  // 同域 HTTP 云函数（元数据提取、favicon 等）：一律 404，保证零真实出站。
+  // *.ulink.ren 覆盖 dev 形态的假基址 test.ulink.ren（playwright.config L1 注入的 VITE_CLOUDBASE_FN_BASE）。
+  // 需要具体响应的云函数（mimo-chat 等）由 spec 自己 page.route——page 级路由优先于 context 级。
+  await context.route((u) => (u.hostname === 'ulink.ren' || u.hostname.endsWith('.ulink.ren')) && !/\.(png|svg|ico|webp|jpg)$/.test(u.pathname), (route) =>
     route.request().method() === 'OPTIONS'
       ? route.fulfill({ status: 204, headers: CORS })
       : reply(route, 404, { ok: false, error: 'e2e_not_mocked' }),

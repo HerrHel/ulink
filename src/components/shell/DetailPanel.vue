@@ -38,36 +38,7 @@
       :dynamic-quick-hints="dynamicQuickHints"
       :copied-action-key="copiedActionKey"
       :loading-text="loadingText"
-      :format-reasoning-sec="formatReasoningSec"
-      :get-clean-copy-text="getCleanCopyText"
-      :get-turn-segments="getTurnSegments"
-      :get-turn-attached-cards="getTurnAttachedCards"
-      :get-attached-notes="getAttachedNotes"
-      :has-unadded-in-turn="hasUnaddedInTurn"
-      :get-card-candidate-list="getCardCandidateList"
-      :get-selected-candidate-count="getSelectedCandidateCount"
-      :is-all-candidates-selected="isAllCandidatesSelected"
-      :is-candidate-selected="isCandidateSelected"
-      :format-domain="formatDomain"
-      :get-action-card-nav-target="getActionCardNavTarget"
-      @quick-fill="quickFill"
-      @copy-message="copyMessage"
-      @revoke-user-message="revokeUserMessage"
-      @toggle-thinking-open="(turn) => (turn._thinkingOpen = !turn._thinkingOpen)"
-      @toggle-trace-open="(turn) => (turn._traceOpen = !turn._traceOpen)"
-      @add-all-in-turn="addAllInTurn"
-      @handle-append-to-note="handleAppendToNote"
-      @handle-replace-note="handleReplaceNote"
-      @handle-save-as-new-note="handleSaveAsNewNote"
-      @handle-locate-card="handleLocateCard"
-      @toggle-select-all-candidates="toggleSelectAllCandidates"
-      @toggle-candidate-selection="toggleCandidateSelection"
-      @handle-action-card-click="handleActionCardClick"
-      @navigate-to-action-target="navigateToActionTarget"
-      @toggle-diff-item-selection="toggleDiffItemSelection"
-      @toggle-select-all-diff-items="toggleSelectAllDiffItems"
-      @run-single-dag-step="runSingleDagStep"
-      @apply-suggested-reply="handleApplySuggestedReply"
+      :controller="streamController"
     />
 
     </div>
@@ -95,11 +66,11 @@ import { ref, watch, nextTick, computed } from 'vue'
 import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
 import { ambientHub } from '../../lib/ai/ambientInsights.js'
-import { classifyReply } from '../../lib/ai/suggestedReplies.js'
 import ChatInputDock from '../chat/ChatInputDock.vue'
 import ChatStream from '../chat/ChatStream.vue'
+import { createChatStreamController } from '../chat/chatStreamController.js'
 import ChatTopBar from '../chat/ChatTopBar.vue'
-import { useAiChat, type ChatTurn } from '../../composables/domain/useAiChat.js'
+import { useAiChat } from '../../composables/domain/useAiChat.js'
 import { useChatDisplay } from '../../composables/ui/useChatDisplay.js'
 import { useChatPanelDom } from '../../composables/ui/useChatPanelDom.js'
 import { useChatPanelShell } from '../../composables/ui/useChatPanelShell.js'
@@ -282,32 +253,42 @@ watch(
 
 // applySlashCommand（斜杠补全）已随调度逻辑迁至 useAiChat
 
-function handleApplySuggestedReply(reply: string, turn: ChatTurn) {
-  // 清理当前轮及历史预判小按钮，防止重复点击
-  turn.suggestedReplies = []
-  // 1. 若是执行/确认类预判，且当轮有待执行的行动卡片，直接一键执行
-  const intent = classifyReply(reply)
-  if (intent === 'confirm' && turn.actionCard && !turn.actionCard.completed) {
-    handleActionCardClick(turn.actionCard, turn)
-    return
-  }
-  // 2. 若是一键收藏全部，直接批量存入
-  if (intent === 'saveAll') {
-    addAllInTurn(turn)
-    return
-  }
-  // 3. 若是存为新笔记
-  if (intent === 'saveAsNote' && turn.content) {
-    handleSaveAsNewNote(turn.content)
-    return
-  }
-  // 4. 清洗前缀装饰符号后，直接作为新的一轮问答提交
-  const cleanText = reply.replace(/^[\p{Emoji}\p{Symbol}\s]+/u, '').trim() || reply
-  aiQuery.value = cleanText
-  nextTick(() => {
-    handleAiSubmit()
-  })
-}
+// ChatStream 契约：展示查询 + 交互命令一次组装，引用稳定（见 chat/chatStreamController.ts）
+const streamController = createChatStreamController({
+  formatReasoningSec,
+  getCleanCopyText,
+  getTurnSegments,
+  getTurnAttachedCards,
+  getAttachedNotes,
+  hasUnaddedInTurn,
+  getCardCandidateList,
+  getSelectedCandidateCount,
+  isAllCandidatesSelected,
+  isCandidateSelected,
+  formatDomain,
+  getActionCardNavTarget,
+  quickFill,
+  copyMessage,
+  revokeUserMessage,
+  addAllInTurn,
+  handleAppendToNote,
+  handleReplaceNote,
+  handleSaveAsNewNote,
+  handleLocateCard,
+  toggleSelectAllCandidates,
+  toggleCandidateSelection,
+  handleActionCardClick,
+  navigateToActionTarget,
+  toggleDiffItemSelection,
+  toggleSelectAllDiffItems,
+  runSingleDagStep,
+  resubmitQuery: (text) => {
+    aiQuery.value = text
+    nextTick(() => {
+      handleAiSubmit()
+    })
+  },
+})
 
 // ── 终端式命令历史回溯 (↑ / ↓) 状态由 useAiChat 提供（inputHistory / historyCursor / tempInput）──
 
