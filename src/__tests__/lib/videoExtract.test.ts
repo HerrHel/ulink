@@ -289,3 +289,55 @@ describe('videoExtract — 视频平台识别与结构化文本拼装', () => {
     ).toBe('')
   })
 })
+
+describe('videoExtract — 未登录带匿名 PoW 通行证（2026-11-30 P2）', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('服务端 428 pass_required → 领证解题 → 带 X-Ulink-Pass 重试成功；登录用户不带', async () => {
+    const { issuePassChallenge, readPassSecrets, redeemPass } = await import('../../../cloudbase/_shared/abuse-guard')
+    const { __resetAbuseGateForTest, PASS_HEADER } = await import('../../lib/abuseGate.js')
+    __resetAbuseGateForTest()
+    const secrets = readPassSecrets({ ABUSE_PASS_SECRET: 'v'.repeat(40) })!
+    const counts = new Map<string, number>()
+    const consume = async (k: string, limit: number) => {
+      const n = (counts.get(k) || 0) + 1
+      counts.set(k, n)
+      return n <= limit
+    }
+    const json = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+    const extractHeaders: Record<string, string>[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body || '{}'))
+      if (String(url).endsWith('/account')) {
+        if (body.action === 'pass_challenge') return json(200, { ok: true, pow: issuePassChallenge(secrets, body.scope, 8) })
+        const r = await redeemPass(secrets, body.scope, body.solution, consume)
+        return r.ok ? json(200, { ok: true, pass: r.pass, exp: r.exp, q: r.q }) : json(r.status, { error: r.error })
+      }
+      const h = init.headers as Record<string, string>
+      extractHeaders.push(h)
+      return h[PASS_HEADER]
+        ? json(200, { source: 'bilibili', title: 't', description: '', subtitles: '', comments: [], degraded: false })
+        : json(428, { error: 'pass_required' })
+    }))
+
+    _token.value = null
+    const r = await fetchVideoExtractServer('https://www.bilibili.com/video/BV1xx411c7mD')
+    expect(r?.title).toBe('t')
+    expect(extractHeaders).toHaveLength(2)
+    expect(extractHeaders[0][PASS_HEADER]).toBeUndefined()
+    expect(extractHeaders[1][PASS_HEADER]).toMatch(/^v1\./)
+    expect(extractHeaders[1].Authorization).toBeUndefined()
+
+    // 已登录：直接带 Authorization，不领通行证
+    extractHeaders.length = 0
+    _token.value = 'test-token'
+    await fetchVideoExtractServer('https://www.bilibili.com/video/BV1xx411c7mD')
+    expect(extractHeaders).toHaveLength(1)
+    expect(extractHeaders[0][PASS_HEADER]).toBeUndefined()
+    expect(extractHeaders[0].Authorization).toBe('Bearer test-token')
+    __resetAbuseGateForTest()
+  })
+})

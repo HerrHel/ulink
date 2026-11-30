@@ -373,3 +373,40 @@ describe('内网书签不参与检测（2026-11-30 P-1）', () => {
     expect(invokeMock).not.toHaveBeenCalled()
   })
 })
+
+describe('匿名调用带 PoW 通行证（2026-11-30 P2）', () => {
+  it('未登录：服务端 428 pass_required → 领证解题 → 带 X-Ulink-Pass 重试成功', async () => {
+    const { issuePassChallenge, readPassSecrets, redeemPass } = await import('../../../cloudbase/_shared/abuse-guard')
+    const { __resetAbuseGateForTest, PASS_HEADER } = await import('../../lib/abuseGate.js')
+    __resetAbuseGateForTest()
+    const secrets = readPassSecrets({ ABUSE_PASS_SECRET: 'p'.repeat(40) })!
+    const seen = new Map<string, number>()
+    const consume = async (k: string, limit: number) => {
+      const n = (seen.get(k) || 0) + 1
+      seen.set(k, n)
+      return n <= limit
+    }
+    const checkLinkHeaders: Record<string, string>[] = []
+    invokeMock.mockImplementation(async (name: string, body: Record<string, unknown>, _s: unknown, opts?: { headers?: Record<string, string> }) => {
+      if (name === 'account' && body.action === 'pass_challenge') {
+        return { error: null, data: { ok: true, pow: issuePassChallenge(secrets, 'check-link', 8) } }
+      }
+      if (name === 'account' && body.action === 'pass_redeem') {
+        const r = await redeemPass(secrets, body.scope, body.solution, consume)
+        return r.ok ? { error: null, data: { ok: true, pass: r.pass, exp: r.exp, q: r.q } } : { error: { message: 'x' }, data: r }
+      }
+      checkLinkHeaders.push(opts?.headers || {})
+      return opts?.headers?.[PASS_HEADER]
+        ? edge('ok', 200)
+        : { error: { message: 'http_428', code: '428' }, data: { error: 'pass_required' } }
+    })
+
+    const { checkUrl } = useDeadLinkChecker()
+    const r = await checkUrl('https://pass.example')
+    expect(r.verdict).toBe('alive')
+    expect(checkLinkHeaders).toHaveLength(2)
+    expect(checkLinkHeaders[0][PASS_HEADER]).toBeUndefined()
+    expect(checkLinkHeaders[1][PASS_HEADER]).toMatch(/^v1\./)
+    __resetAbuseGateForTest()
+  })
+})

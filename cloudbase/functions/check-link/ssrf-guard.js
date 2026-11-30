@@ -196,7 +196,7 @@ function buildCorsHeaders(origin, allowed) {
   const headers = { "Vary": "Origin" };
   if (isOriginAllowed(origin, allowed)) {
     headers["Access-Control-Allow-Origin"] = origin;
-    headers["Access-Control-Allow-Headers"] = "authorization, x-client-info, apikey, content-type";
+    headers["Access-Control-Allow-Headers"] = "authorization, x-client-info, apikey, content-type, x-ulink-pass";
   }
   return headers;
 }

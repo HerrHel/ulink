@@ -2,6 +2,7 @@ import { ref, reactive, computed } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { debouncedSaveAppData } from '../../stores/app.js'
 import { invokeCbFunction } from '../../lib/cloudbase.js'
+import { withAbusePass } from '../../lib/abuseGate.js'
 import { getApiToken } from '../../lib/authDriver.js'
 import { safeGetItem, safeSetItem, safeRemoveItem, safeJsonParse } from '../../lib/storageSafe.js'
 import { fetchMyEntitlement, type MyEntitlement } from './useRedeem.js'
@@ -423,7 +424,13 @@ async function callEdgeFunction(
 ): Promise<EdgeEvidence> {
   try {
     const token = await getApiToken().catch(() => null)
-    const res = await invokeCbFunction('check-link', { url, bookmark_id: bookmarkId, mode }, undefined, { token })
+    const payload = { url, bookmark_id: bookmarkId, mode }
+    // 已登录按 uid 计额；未登录带匿名 PoW 通行证（服务端要求时自动解题换证，见 lib/abuseGate.ts）
+    const res = token
+      ? await invokeCbFunction('check-link', payload, undefined, { token })
+      : await withAbusePass('check-link', (headers) =>
+        invokeCbFunction('check-link', payload, undefined, { headers }),
+      )
     // 遇到限流 429 时，退避 800ms 后自动重试 1 次，避免批量扫描瞬时打爆导致大面积未确认
     if (res.error?.code === '429' && retry429) {
       await new Promise(r => setTimeout(r, 800))

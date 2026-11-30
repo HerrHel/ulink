@@ -25,11 +25,13 @@ __export(abuse_guard_exports, {
   DIFFICULTY_CEILING: () => DIFFICULTY_CEILING,
   DIFFICULTY_TIERS: () => DIFFICULTY_TIERS,
   PASS_HEADER: () => PASS_HEADER,
+  admitAnonPass: () => admitAnonPass,
   consumePass: () => consumePass,
   isPassScope: () => isPassScope,
   issuePassChallenge: () => issuePassChallenge,
   mintPass: () => mintPass,
   pickDifficulty: () => pickDifficulty,
+  readAnonPassMode: () => readAnonPassMode,
   readPassSecrets: () => readPassSecrets,
   redeemPass: () => redeemPass,
   verifyPass: () => verifyPass
@@ -191,17 +193,43 @@ async function redeemPass(secrets, scope, solution, consume, nowMs = Date.now())
   const { pass, claims } = mintPass(secrets, scope, nowMs);
   return { ok: true, pass, exp: claims.exp, q: claims.q };
 }
+function readAnonPassMode(raw) {
+  const v = (raw || "").trim().toLowerCase();
+  return v === "off" || v === "required" ? v : "optional";
+}
+async function admitAnonPass(header, opts) {
+  if (opts.mode === "off") return { kind: "legacy" };
+  const token = Array.isArray(header) ? header[0] : header;
+  const present = typeof token === "string" && token.trim() !== "";
+  if (!opts.secrets) {
+    return opts.mode === "required" ? { kind: "reject", status: 503, error: "pass_unavailable" } : { kind: "legacy" };
+  }
+  if (!present) {
+    return opts.mode === "required" ? { kind: "reject", status: 428, error: "pass_required" } : { kind: "legacy" };
+  }
+  const v = verifyPass(opts.secrets, token.trim(), opts.scope, opts.nowMs);
+  if (!v.ok) return { kind: "reject", status: 428, error: "pass_invalid" };
+  try {
+    const allowed = await consumePass(opts.consume, v.claims, opts.nowMs);
+    if (!allowed) return { kind: "reject", status: 429, error: "pass_exhausted" };
+  } catch {
+    return { kind: "reject", status: 503, error: "quota_unavailable" };
+  }
+  return { kind: "pass", claims: v.claims };
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   ABUSE_POLICY,
   DIFFICULTY_CEILING,
   DIFFICULTY_TIERS,
   PASS_HEADER,
+  admitAnonPass,
   consumePass,
   isPassScope,
   issuePassChallenge,
   mintPass,
   pickDifficulty,
+  readAnonPassMode,
   readPassSecrets,
   redeemPass,
   verifyPass

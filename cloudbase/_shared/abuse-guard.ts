@@ -213,3 +213,69 @@ export async function redeemPass(
   const { pass, claims } = mintPass(secrets, scope, nowMs)
   return { ok: true, pass, exp: claims.exp, q: claims.q }
 }
+
+// ── 函数侧准入（匿名请求）────────────────────────────────────────────
+
+/**
+ * 匿名通行证开关（每个接入函数一个环境变量，如 CHECK_LINK_ANON_PASS）：
+ * - off：忽略通行证，沿用旧的「按 IP」匿名额度；
+ * - optional（默认）：带了通行证就按通行证计额，没带沿用旧路径——用于前端发版期间兼容旧缓存；
+ * - required：没带通行证一律 428，伪造 IP 头不再有任何用处。
+ */
+export type AnonPassMode = 'off' | 'optional' | 'required'
+
+export function readAnonPassMode(raw: string | undefined): AnonPassMode {
+  const v = (raw || '').trim().toLowerCase()
+  return v === 'off' || v === 'required' ? v : 'optional'
+}
+
+export type AnonPassDecision =
+  /** 通行证有效且已扣一次额度 */
+  | { kind: 'pass'; claims: PassClaims }
+  /** 未使用通行证：调用方走旧的按 IP 匿名额度 */
+  | { kind: 'legacy' }
+  | {
+      kind: 'reject'
+      status: 428 | 429 | 503
+      error: 'pass_required' | 'pass_invalid' | 'pass_exhausted' | 'pass_unavailable' | 'quota_unavailable'
+    }
+
+/**
+ * 匿名请求的通行证准入。带了通行证但无效（过期 / 篡改 / scope 不符）一律 428 pass_invalid，
+ * 即使在 optional 模式下也不静默降级——前端收到后会换一张新的重试。
+ */
+export async function admitAnonPass(
+  header: unknown,
+  opts: {
+    scope: string
+    mode: AnonPassMode
+    secrets: PassSecrets | null
+    consume: ConsumeFn
+    nowMs?: number
+  },
+): Promise<AnonPassDecision> {
+  if (opts.mode === 'off') return { kind: 'legacy' }
+  const token = Array.isArray(header) ? header[0] : header
+  const present = typeof token === 'string' && token.trim() !== ''
+
+  if (!opts.secrets) {
+    return opts.mode === 'required'
+      ? { kind: 'reject', status: 503, error: 'pass_unavailable' }
+      : { kind: 'legacy' }
+  }
+  if (!present) {
+    return opts.mode === 'required'
+      ? { kind: 'reject', status: 428, error: 'pass_required' }
+      : { kind: 'legacy' }
+  }
+
+  const v = verifyPass(opts.secrets, (token as string).trim(), opts.scope, opts.nowMs)
+  if (!v.ok) return { kind: 'reject', status: 428, error: 'pass_invalid' }
+  try {
+    const allowed = await consumePass(opts.consume, v.claims, opts.nowMs)
+    if (!allowed) return { kind: 'reject', status: 429, error: 'pass_exhausted' }
+  } catch {
+    return { kind: 'reject', status: 503, error: 'quota_unavailable' }
+  }
+  return { kind: 'pass', claims: v.claims }
+}

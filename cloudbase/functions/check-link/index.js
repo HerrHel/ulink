@@ -38,6 +38,11 @@ const {
 
 // 身份分层 + 分池全局桶（真源 cloudbase/_shared/tier-gate.ts，派生件勿手改）
 const { resolveIdentity, consumeBuckets, globalKey, rpcConsume } = require('./tier-gate.js')
+// 匿名 PoW 通行证（真源 cloudbase/_shared/abuse-guard.ts，派生件勿手改；签发在 account 云函数）
+const { PASS_HEADER, readPassSecrets, readAnonPassMode, admitAnonPass } = require('./abuse-guard.js')
+/** 匿名通行证开关：off / optional（默认，前端发版期兼容旧缓存）/ required（伪造 IP 头不再有用） */
+const ANON_PASS_MODE = readAnonPassMode(process.env.CHECK_LINK_ANON_PASS)
+const PASS_SECRETS = readPassSecrets(process.env)
 
 // 可选鉴权：仅用于「带 token 的登录用户」执行 linkcheck.daily，匿名调用不要求 token
 let verifyCbToken = null
@@ -192,7 +197,9 @@ async function checkDailyQuota(req, db, mode, identity) {
       return { ok: true }
     }
 
-    // 确属匿名（无令牌）：走独立匿名配额键，而非直接放行
+    // 确属匿名（无令牌）：走独立匿名配额键，而非直接放行。
+    // 有通行证时这里照样计——IP 日额度是给「不伪造请求头的正常用户」的产品限额，
+    // 通行证只额外叠加算力成本，不取代它（否则通行证自动续领会让匿名额度变成无限）。
     const ipHash = sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)
     const anon = await db.rpc('consume_rate_limit', {
       p_key: 'link-check:anon:' + ipHash + ':' + shanghaiDateKey(),
@@ -423,19 +430,41 @@ const server = http.createServer(async (req, res) => {
       return
     }
     const tier = identity.kind === 'authed' ? 'authed' : 'anon'
-    // 匿名个人桶仍是 IP 哈希（弱信号，可伪造）——匿名池全局上限才是硬闸；P1 改为 PoW 通行证
-    const personalKey = identity.kind === 'authed'
-      ? `check-link:uid:${identity.uid}`
-      : `check-link:ip:${sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)}`
     const gate = await consumeBuckets(consume, [
       { key: globalKey('check-link', tier), limit: tier === 'authed' ? RATE_LIMIT_GLOBAL_PER_MIN : RATE_LIMIT_ANON_GLOBAL_PER_MIN },
-      { key: personalKey, limit: RATE_LIMIT_PER_MIN },
+      ...(identity.kind === 'authed'
+        ? [{ key: `check-link:uid:${identity.uid}`, limit: RATE_LIMIT_PER_MIN }]
+        : []),
     ])
     if (!gate.ok) {
       if (gate.status === 503) console.error('[check-link] rate limit rpc failed (fail-closed)')
       sendJson(res, gate.status, { error: gate.status === 429 ? 'Rate limit exceeded' : 'Service temporarily unavailable' },
         gate.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
       return
+    }
+
+    // 匿名：先过通行证（伪造请求头的人每 q 次要解一道题），再过弱 IP 哈希分钟桶与日额度。
+    // 两层叠加而非二选一：正常用户不伪造 IP，IP 层照常限住他们；伪造者绕得过 IP 层，绕不过算力。
+    if (identity.kind !== 'authed') {
+      const ap = await admitAnonPass(req.headers[PASS_HEADER], {
+        scope: 'check-link',
+        mode: ANON_PASS_MODE,
+        secrets: PASS_SECRETS,
+        consume,
+      })
+      if (ap.kind === 'reject') {
+        if (ap.status === 503) console.error('[check-link] anon pass unavailable (fail-closed):', ap.error)
+        sendJson(res, ap.status, { error: ap.error }, cors)
+        return
+      }
+      const ipGate = await consumeBuckets(consume, [
+        { key: `check-link:ip:${sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)}`, limit: RATE_LIMIT_PER_MIN },
+      ])
+      if (!ipGate.ok) {
+        sendJson(res, ipGate.status, { error: ipGate.status === 429 ? 'Rate limit exceeded' : 'Service temporarily unavailable' },
+          ipGate.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
+        return
+      }
     }
 
     let body
