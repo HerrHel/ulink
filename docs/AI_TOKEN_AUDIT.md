@@ -135,6 +135,8 @@ HITL 判据 `noUngatedWrite` 与生产门槛同源（`isDestructiveToolCall` + `
 
 ## 云函数改动（第二批，2026-11-29）
 
+> 已上线（2026-11-30）：`mimo-chat`、`ai-api` 用 `deploy-cloudbase-fn.mjs` 部署。部署前核对线上代码 = HEAD，部署后 `tcb fn code download` 逐文件核对线上 = 本地。冒烟：线上 mimo-chat 对非法 `thinking` 回 400 `Invalid thinking`（新 guard 已生效），合法请求未登录回 401；ai-api 未登录回 401（函数在线）。登录态下的真实计次 / 预填没做线上冒烟。
+
 | 改动 | 位置 | 效果 / 风险 |
 |---|---|---|
 | mimo-guard 放行 `thinking`（只认 `{type: 'enabled' \| 'disabled'}`，其余 400） | `cloudbase/_shared/mimo-guard.ts` → `mimo-chat/mimo-guard.js` | 查询改写、整理未分类、预填可关掉思考。旧 guard 会静默丢掉这个字段，客户端先上线也不会出错 |
