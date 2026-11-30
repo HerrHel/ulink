@@ -1,6 +1,6 @@
 # CSP connect-src 收窄 × 「无可信 IP」防刷体系 统一设计（SEC-05 / D9）
 
-> **状态**：设计稿（2026-11-30）。**P0 代码已完成、未部署**（见 §7.1，PR #105）；**P1 代码已完成、未部署**（见 §7.2）；**P2 进行中**：check-link、extract-video 已接入（§7.3），其余函数未接；P3–P5 未开始。实施按 §7 分阶段推进，每阶段可独立回滚。
+> **状态**（2026-11-30 晚更新）：**P0、P1、P2（check-link / extract-video）已合并并上线**（PR #105–#107；account / ai-api / check-link / extract-video 四个函数已部署，`ABUSE_PASS_SECRET` 已配置，两个 `*_ANON_PASS` 均为默认 optional）。下一步：观察 1~2 天后把 `CHECK_LINK_ANON_PASS`、`EXTRACT_VIDEO_ANON_PASS` 切到 required；海外探针影子测量尚未开启。P2 其余函数与 P3–P5 未开始。实施按 §7 分阶段推进，每阶段可独立回滚。
 > **取代**：`vite.config.ts` SEC-05 注释里「死链改走 Edge 后收窄 connect-src」的 L1 待办；
 > `docs/VIDEO_GO_LIVE_CHECKLIST.md` D9-1「其它函数 XFF 加固」；`docs/AI_BACKEND_SPLIT.md` 中海外探针「浏览器直连」的形态。
 > **相关**：`docs/QUOTA_ENFORCEMENT.md`（额度口径）、`docs/VIDEO_DEEP_EXTRACT.md` §8（XFF 实测）、`probe-pages/README.md`（海外探针安全边界）。
@@ -476,6 +476,15 @@ P0 的三项互不依赖、风险最低，建议立即排期；P1→P5 严格顺
 4. 把 `CHECK_LINK_ANON_PASS`、`EXTRACT_VIDEO_ANON_PASS` 切到 `required`。回滚 = 切回 optional，无需重新部署。
 
 P2 余下：share-ssr 验密 → ai-api/mimo-chat（按 D-3）→ 其余函数，以及全局日预算（届时加 `consume_rate_limit_n` 迁移）。
+
+### 7.4 上线记录与事故（2026-11-30）
+
+- 23:27 合并 #105→#106→#107（merge commit），CI 发布前端 `2e2ea0c`。
+- 从 worktree 部署 account / ai-api / check-link / extract-video 后，**四个函数全部无法启动**（网关 `x-cloudbase-upstream-status-code: 443`），约半小时后修复。
+  原因：Windows `core.autocrlf=true` 让 worktree 里的 `scf_bootstrap` 是 CRLF，Linux 读到 `#!/bin/bash` 起不来；部署脚本只看 CLI 返回码，照常判定成功。
+  修复：转 LF 后重新部署；PR #108 加 `.gitattributes`（`scf_bootstrap` / `*.sh` 固定 LF）与部署脚本上传前自动转 LF。
+- 恢复后线上复测通过：领题（难度 14）→ 换证（q=20）→ 重放 409；check-link 无通行证 200（optional）、有效通行证 200、伪造通行证 428、伪造 Bearer 401；extract-video 伪造通行证 428；两函数 CORS 预检放行 `x-ulink-pass`；ai-api 正常。
+- **教训**：部署后必须检查响应头 `x-cloudbase-upstream-status-code`，CLI 成功 ≠ 函数能启动。
 
 ## 8. 待决策项
 
