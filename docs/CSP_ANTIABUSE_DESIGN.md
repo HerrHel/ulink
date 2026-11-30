@@ -1,6 +1,6 @@
 # CSP connect-src 收窄 × 「无可信 IP」防刷体系 统一设计（SEC-05 / D9）
 
-> **状态**：设计稿（2026-11-30）。**P0 代码已完成、未部署**（见 §7.1）；P1–P5 未开始。实施按 §7 分阶段推进，每阶段可独立回滚。
+> **状态**：设计稿（2026-11-30）。**P0 代码已完成、未部署**（见 §7.1，PR #105）；**P1 代码已完成、未部署**（见 §7.2）；P2–P5 未开始。实施按 §7 分阶段推进，每阶段可独立回滚。
 > **取代**：`vite.config.ts` SEC-05 注释里「死链改走 Edge 后收窄 connect-src」的 L1 待办；
 > `docs/VIDEO_GO_LIVE_CHECKLIST.md` D9-1「其它函数 XFF 加固」；`docs/AI_BACKEND_SPLIT.md` 中海外探针「浏览器直连」的形态。
 > **相关**：`docs/QUOTA_ENFORCEMENT.md`（额度口径）、`docs/VIDEO_DEEP_EXTRACT.md` §8（XFF 实测）、`probe-pages/README.md`（海外探针安全边界）。
@@ -435,6 +435,23 @@ P0 的三项互不依赖、风险最低，建议立即排期；P1→P5 严格顺
 测完把 `OVERSEAS_SHADOW_RATE` 置 0。
 
 ---
+
+### 7.2 P1 实施记录（2026-11-30，代码完成、未部署）
+
+| 项 | 改动 |
+|---|---|
+| PoW 原语真源 | `cloudbase/_shared/pow.ts`（自 `send-feedback/pow.js` 原样上移，逻辑不变）；`send-feedback/pow.js` 改为派生件，send-feedback 行为不变 |
+| 通行证真源 | `cloudbase/_shared/abuse-guard.ts`：`ABUSE_POLICY`（check-link q=20/30min、extract-video q=5/30min、share-pass q=10/10min）、动态难度 `pickDifficulty`（按每分钟签发量逐级 14→17→19→21，只用 `consume_rate_limit` 实现）、`issuePassChallenge` / `redeemPass`（jti 一次性）/ `mintPass` / `verifyPass` / `consumePass`。挑战与通行证用按 scope 派生的不同 HMAC 密钥，跨 scope 不可用 |
+| 签发端点 | `account` 云函数新增 `pass_challenge` / `pass_redeem`（无需登录）；未配置 `ABUSE_PASS_SECRET`（≥32 字符）→ 503 `pass_unavailable` |
+| 前端 | `src/lib/abuseGate.ts`：`acquirePass`（缓存 + 并发合并）、`withAbusePass`（428 / `pass_*` 时换新重试一次）、`clearAbusePasses`（auth store 在身份变化时调用）；`src/lib/pow.worker.ts` 解题 Worker（无 Worker 时回落主线程）；`invokeCbFunction` 新增 `headers` 选项 |
+| 测试 | `abuseGuard.test.ts`（兑换、防重放、scope 隔离、篡改、过期、密钥轮换、动态难度、fail-closed）、`abuseGate.test.ts`（桩接真实服务端逻辑的端到端：取证、并发合并、428 重试、额度用完换新） |
+
+**与原计划的差异**：
+- **还没有任何业务函数接入**——P1 只交付「能签发、能验、前端能取」的底座，行为零变化；第一个接入方（check-link）放 P2，同时做匿名个人桶从 IP 哈希换成通行证 sid。
+- send-feedback 仍是「每次提交解一题」，未改用通行证（scope `feedback` 推迟到 P2 评估，现状已足够）。
+- `consume_rate_limit_n` 迁移推迟到 P2 做全局日预算时再加（P1 用不到 cost>1）。
+
+**部署**：给 `account` 配环境变量 `ABUSE_PASS_SECRET`（随机 ≥32 字符，只放云函数环境变量），然后 `node scripts/deploy-cloudbase-fn.mjs account`；send-feedback 的 pow.js 内容未变，可随下次部署。P2 接入函数时，该函数也要配**同一个** `ABUSE_PASS_SECRET`，且 CORS 的 `Access-Control-Allow-Headers` 要加 `X-Ulink-Pass`（check-link 的 `buildCorsHeaders` 与 http-kit 默认头都还没有）。
 
 ## 8. 待决策项
 

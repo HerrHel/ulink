@@ -7,6 +7,7 @@ import { useE2EStore } from './e2e.js'
 import { useVaultStore } from './vault.js'
 import { safeGetItem, safeSetItem, safeRemoveItem } from '../lib/storageSafe.js'
 import type { AuthUser, AuthSession } from '../lib/authDriver.js'
+import { clearAbusePasses } from '../lib/abuseGate.js'
 
 export const K_CUSTOM_NICKNAME = 'lv_user_nickname'
 export const K_CUSTOM_AVATAR = 'lv_user_avatar'
@@ -250,6 +251,8 @@ export const useAuthStore = defineStore('auth', () => {
     const prevUser = user.value
     session.value = s
     user.value = s?.user ?? null
+    // 匿名通行证属于「匿名身份」：登录、登出、换号都作废，不跨身份复用
+    if ((prevUser?.id ?? null) !== (user.value?.id ?? null)) clearAbusePasses()
     if (prevUser && !s?.user) {
       // 会话过期或远端登出：立即锁定 E2E 与 Vault 敏感解密密钥
       try { useE2EStore().lock() } catch { /* ignore */ }

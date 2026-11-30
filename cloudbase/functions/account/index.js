@@ -17,11 +17,21 @@
  *   200 { ok, dataDeleted, imagesDeleted, accountPendingDeletion }
  *   401 未登录 / 令牌无效
  *   503 上游故障（fail-closed，不谎报成功）
+ *
+ * 2026-11-30 新增匿名 PoW 通行证（docs/CSP_ANTIABUSE_DESIGN.md §4.3，无需登录）：
+ *   POST / { "action": "pass_challenge", "scope": "check-link" }
+ *     200 { ok, scope, pow: { challenge, difficulty, exp, jti, signature } }
+ *   POST / { "action": "pass_redeem", "scope": "check-link", "solution": { ...pow, nonce } }
+ *     200 { ok, pass, exp, q }   400 pow_invalid / invalid_scope   409 pow_replayed
+ *   未配置 ABUSE_PASS_SECRET（≥32 字符）→ 503 pass_unavailable（fail-closed）
  */
 
 const http = require('http')
 const { verifyCbToken } = require('./cb-auth.js')
 const { parseAllowedOrigins, createCorsPolicy, sendJson, readJsonBody: readJsonBodyLimited } = require('./http-kit.js')
+// 匿名 PoW 通行证（真源 cloudbase/_shared/abuse-guard.ts / tier-gate.ts，派生件勿手改）
+const { readPassSecrets, isPassScope, pickDifficulty, issuePassChallenge, redeemPass } = require('./abuse-guard.js')
+const { rpcConsume } = require('./tier-gate.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
@@ -41,6 +51,44 @@ function getApp() {
   const cloudbase = require('@cloudbase/node-sdk')
   _app = cloudbase.init({ env: ENV_ID, accessKey: API_KEY })
   return _app
+}
+
+/**
+ * 匿名通行证：签发挑战 / 兑换通行证。不需要登录（它本身就是匿名身份的来源）。
+ * 防滥用靠 PoW 本身：签发挑战只写 3 个固定计数键（动态难度），兑换必须带有效解答，
+ * jti 一次性消费。
+ */
+async function handlePass(body, res, cors) {
+  const secrets = readPassSecrets(process.env)
+  if (!secrets) {
+    sendJson(res, 503, { error: 'pass_unavailable' }, cors)
+    return
+  }
+  if (!isPassScope(body.scope)) {
+    sendJson(res, 400, { error: 'invalid_scope' }, cors)
+    return
+  }
+  const consume = rpcConsume(getApp().rdb())
+
+  if (body.action === 'pass_challenge') {
+    let difficulty
+    try {
+      difficulty = await pickDifficulty(consume, body.scope)
+    } catch (e) {
+      console.error('[account] pickDifficulty failed (fail-closed):', e && e.message)
+      sendJson(res, 503, { error: 'quota_unavailable' }, cors)
+      return
+    }
+    sendJson(res, 200, { ok: true, scope: body.scope, pow: issuePassChallenge(secrets, body.scope, difficulty) }, cors)
+    return
+  }
+
+  const r = await redeemPass(secrets, body.scope, body.solution, consume)
+  if (!r.ok) {
+    sendJson(res, r.status, { error: r.error }, cors)
+    return
+  }
+  sendJson(res, 200, { ok: true, pass: r.pass, exp: r.exp, q: r.q }, cors)
 }
 
 const server = http.createServer(async (req, res) => {
@@ -71,6 +119,10 @@ const server = http.createServer(async (req, res) => {
       body = await readJsonBody(req)
     } catch (e) {
       sendJson(res, 400, { error: e.message === 'too_large' ? 'body_too_large' : 'invalid_json' }, cors)
+      return
+    }
+    if (body.action === 'pass_challenge' || body.action === 'pass_redeem') {
+      await handlePass(body, res, cors)
       return
     }
     if (body.action !== 'purge') {
