@@ -127,6 +127,20 @@ const JOBS = [
     from: 'cloudbase/_shared/tier-gate.ts',
     to: `cloudbase/functions/${fn}/tier-gate.js`,
   })),
+  // 2026-11-30 P1：PoW 原语上移为共享真源（send-feedback 原手写 pow.js 改为派生），
+  // 匿名通行证 abuse-guard 由 account 签发（pass_challenge / pass_redeem）
+  {
+    from: 'cloudbase/_shared/pow.ts',
+    to: 'cloudbase/functions/send-feedback/pow.js',
+  },
+  {
+    from: 'cloudbase/_shared/abuse-guard.ts',
+    to: 'cloudbase/functions/account/abuse-guard.js',
+  },
+  {
+    from: 'cloudbase/_shared/tier-gate.ts',
+    to: 'cloudbase/functions/account/tier-gate.js',
+  },
   // 支付请求/响应契约：前端 usePayment 直接 import 同一份 TS
   {
     from: 'src/contracts/pay.ts',

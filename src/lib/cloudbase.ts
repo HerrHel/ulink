@@ -187,7 +187,11 @@ export async function invokeCbFunction(
   name: string,
   body: unknown,
   signal?: AbortSignal,
-  options?: { token?: string | null },
+  options?: {
+    token?: string | null
+    /** 额外请求头（如匿名通行证 X-Ulink-Pass，见 lib/abuseGate.ts）；不会覆盖 content-type / Authorization */
+    headers?: Record<string, string>
+  },
 ): Promise<{ error: { message: string; code?: string } | null; data?: unknown }> {
   const base = getCbFnBase()
   if (!base) return { error: { message: 'CloudBase 函数未配置' } }
@@ -203,6 +207,7 @@ export async function invokeCbFunction(
     const res = await fetch(`${base}/${name}`, {
       method: 'POST',
       headers: {
+        ...(options?.headers || {}),
         'content-type': 'application/json',
         ...(options?.token ? { Authorization: `Bearer ${options.token}` } : {}),
       },
