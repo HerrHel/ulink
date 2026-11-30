@@ -14,7 +14,7 @@
 
 | 块 | 做什么 | 关键决定 |
 |---|---|---|
-| **A 死链全量服务端化** | 删掉 `checkDirect` / 基线探针 / 境外探测；海外复核改由 `check-link` 服务端调用 `ulink-probe` | 「被墙」改由**两地服务端证据**判定（上海不通 + 海外通），不再依赖用户本机是否开了代理；内网书签改为「不检测」 |
+| **A 死链全量服务端化** | 删掉 `checkDirect` / 基线探针 / 境外探测；海外复核改由 `check-link` 服务端调用 `ulink-probe` | 结论以**两地服务端证据**为主，但按用户的**检测视角**（境内 / 境外·代理）取舍，海外用户与开代理者以海外视角为准；本机只保留一个不占 connect-src 的「能打开」正面证据（`<img>` 加载 favicon）；内网书签改为「不检测」 |
 | **B 无可信 IP 防刷** | 统一 `abuse-guard` 真源：身份分层 → 全局桶**按身份分池** → 匿名用 **PoW 换短期通行证** → 全局日预算熔断 | IP 降级为只记日志的弱信号，**任何配额都不再以 IP 为唯一键**；匿名刷量最多耗尽匿名池，**打不到登录用户** |
 | **C CSP 收窄** | `connect-src 'self' https://ulink.ren <CloudBase SDK 实测主机>`，先网关 Report-Only 跑一周再切 | meta CSP 不支持 Report-Only/report-uri，灰度必须用网关头 + 页内 `securitypolicyviolation` 监听 |
 
@@ -45,9 +45,9 @@
 
 | 信号 | 来源 | 用途 | 去掉后的替代 |
 |---|---|---|---|
-| `localReachable` | `checkDirect`（no-cors，读不到状态码，RE-10 已注明只是弱信号） | ① 内网书签可达性 ② Edge 判死时「本机能通」→ 降为不确定 ③ Edge 通而本机不通 → 被墙 | ① 内网改「不检测」（§3.4）② 由**重试 + 历史软化**承担（已存在）③ 由**海外探针**承担（§3.3） |
+| `localReachable` | `checkDirect`（no-cors，读不到状态码，RE-10 已注明只是弱信号） | ① 内网书签可达性 ② Edge 判死时「本机能通」→ 降为不确定 ③ Edge 通而本机不通 → 被墙 | ① 内网改「不检测」（§3.4）② 由 **`<img>` favicon 正面证据**（§3.5.2）+ 重试 + 历史软化承担 ③ 由**海外探针**承担（§3.3），且只在「境内视角」下才判被墙 |
 | `localNetwork`（offline/slow/ok） | 基线探针耗时 | 本机离线时一切判 inconclusive | `navigator.onLine` + **云函数调用本身失败**即视为离线（调用 check-link 都失败，说明不是目标站的问题） |
-| `restrictedNetwork` | 能否直连 gstatic | 「被墙名单」只在墙内启用 | 被墙改为两地服务端证据，名单只在海外探针不可用时作为降级先验，且固定按「墙内」口径（服务在上海） |
+| `restrictedNetwork` | 能否直连 gstatic | 「被墙名单」只在墙内启用 | 由用户可改的**检测视角**设置取代（默认按时区 + 语言推断，§3.5.1）；被墙改为两地服务端证据，名单只在海外探针不可用且为境内视角时作为降级先验 |
 
 ### 1.3 核对中发现的现存问题（不论本设计是否实施都应知悉）
 
@@ -67,9 +67,10 @@
 
 **目标**
 1. 生产 CSP `connect-src` 去掉 `https:` 通配，只留同源与 CloudBase 必需主机。
-2. 死链检测结论**只由服务端证据**产生，浏览器只负责编排与展示。
-3. 所有云函数的配额/限流在「客户端 IP 完全可伪造」前提下仍然成立：**伪造任意请求头都拿不到新额度**；匿名滥用的爆炸半径只限于匿名池。
-4. 一套真源（`cloudbase/_shared/abuse-guard.ts` + `src/lib/abuseGate.ts`），新函数接入只需一行配置。
+2. 死链检测**不再需要浏览器直连任意 URL**：结论以服务端证据为主，浏览器只贡献一个走 `img-src` 的「本机能打开」正面证据，并按用户的检测视角取舍证据。
+3. **海外用户与开代理的用户不能比现在更不准**（2026-11-30 评审补充，见 §3.5）。
+4. 所有云函数的配额/限流在「客户端 IP 完全可伪造」前提下仍然成立：**伪造任意请求头都拿不到新额度**；匿名滥用的爆炸半径只限于匿名池。
+5. 一套真源（`cloudbase/_shared/abuse-guard.ts` + `src/lib/abuseGate.ts`），新函数接入只需一行配置。
 
 **非目标**
 - 不引入第三方 WAF / 人机验证服务（成本、合规与「无第三方」承诺；`docs/compliance/*` 已对外写明「无感工作量证明 + 图形验证码兜底」）。
@@ -96,7 +97,9 @@
           服务端 → ulink-probe（HMAC 签名请求，§3.3）→ overseas_outcome / overseas_status
      ⑤ 返回 { fetch_outcome, http_status, overseas?: {outcome, status}, details }
         ▼
-浏览器 decide(evidence, online)  → verdict（纯函数，规则表见 §3.5）
+浏览器（并行）<img> 加载 <origin>/favicon.ico → localAlive?（只认成功，§3.5.2）
+        ▼
+浏览器 decide(evidence, localAlive, perspective, online)  → verdict（纯函数，规则表见 §3.6）
 ```
 
 客户端 `Promise.all([measureNetworkBaseline, checkDirect, callEdgeFunction])` 收敛为单次调用；`detectRestrictedNetwork`、`measureNetworkBaseline`、`fetchNoCorsWithTimeout`、`probeOverseas`、`NETWORK_PROBE_URLS`、`OVERSEAS_ONLY_PROBE`、`lv_deadLinkBaseline` 本地键全部删除（`lv_deadLinkBaseline` 加入迁移清理）。
@@ -133,9 +136,35 @@ sig = HMAC-SHA256(PROBE_SHARED_SECRET, `${ts}\n${url}`)
 - `checkAll` 过滤阶段直接排除内网书签（与白名单同等对待），进度总数不含它们。
 - 这一项不依赖 B/C，**可作为 P0 独立修复先上**。
 
-### 3.5 决策规则表改造
+### 3.5 检测视角与本机正面证据（2026-11-30 评审补充）
 
-`DecisionContext` 去掉 `localReachable` / `localNetwork` / `restrictedNetwork`，加入 `overseas`。规则（自上而下首个命中）：
+**问题**：初版把检测视角默认成「境内」——删掉浏览器直连后只看「上海 + 海外探针」。对海外用户和在境内开代理的用户，这会带来两类退化：
+
+1. **标签对他们没意义**：google.com 这类站会被标成「境内无法直连」，而他们关心的是自己能不能打开，不是大陆网络能不能打开。
+2. **会出现误判**：现行规则里，上海探测失败时，只要本机能连上就救回「可用」；删掉直连后只剩海外探针一路补救。探针跑在 Cloudflare 边缘，不少站点会对 Cloudflare 出口的请求做挑战、拒绝或超时，此时会落到「连接失败 → 死链」（虽有重试与 7 天历史软化兜底，但仍比现在差）。
+
+根子在于：对海外与代理用户来说，**真正该参考的是他们自己的网络**。修正如下两条，都不需要 `connect-src` 放行任意主机。
+
+#### 3.5.1 检测视角设置（`perspective: 'cn' | 'global'`）
+
+- 设置 → 死链检测里新增「检测视角」：**境内**（默认用于大陆网络）/ **境外或使用代理**。
+- 默认值自动推断：`Intl.DateTimeFormat().resolvedOptions().timeZone` 属于 `Asia/Shanghai`、`Asia/Urumqi`（大陆时区）**且** `navigator.language` 以 `zh` 开头 → `cn`；否则 `global`。推断只是默认，用户可手动覆盖（例如在境内开全局代理的人选「境外」）。
+- **设备级**设置（取决于这台设备当前的网络），存 localStorage `lv_deadLinkPerspective`，**不进** `ACCOUNT_SCOPED_KEYS`、不同步。
+- 取代原 `detectRestrictedNetwork()`（直连 gstatic 推断墙内墙外）——那个探测本身就是一次浏览器直连第三方，且代理配置 / 抖动都会让它判错。
+- 视角只影响「上海失败时怎么取舍证据」，上海已拿到明确状态码的情况两种视角结论一致（见 §3.6）。
+
+#### 3.5.2 本机「能打开」正面证据：`<img>` 加载 favicon
+
+- 与 check-link 调用并行，浏览器 `new Image()` 加载 `<书签 origin>/favicon.ico`（`referrerPolicy = 'no-referrer'`，超时 4s，只对上海失败 / 判死的结果才等它）。
+- **只采信成功**：`onload` → `localAlive = true`（本机网络确实能连上该站点并拿到一张图）。`onerror` / 超时**不当作证据**——很多站点没有 `/favicon.ico` 或返回 HTML，失败什么也说明不了。
+- 走的是 `img-src https:`（本来就放行，用于 favicon 与组图），**不占 `connect-src`**，不影响 C 的收窄目标。
+- 它只能把「死链 / 不确定」救回「可用」，永远不能把任何结论推向「死链」，因此即使信号稀疏也不会引入新的误判。
+- 隐私口径与现在的 `checkDirect` 相同（目标站能看到用户 IP；不带 Referer）。
+- ⚠️ 约束：§5.5 将来若收窄 `img-src`，这条信号会随之失效，届时必须先有替代方案再动 `img-src`。
+
+### 3.6 决策规则表改造
+
+`DecisionContext` 去掉 `localReachable` / `localNetwork` / `restrictedNetwork`，加入 `overseas`、`localAlive`（只可能为 true / 未知）、`perspective`。规则（自上而下首个命中）：
 
 | id | 条件 | 结论 |
 |---|---|---|
@@ -146,17 +175,29 @@ sig = HMAC-SHA256(PROBE_SHARED_SECRET, `${ts}\n${url}`)
 | `edge.ok.alive` | 上海 ok + 2xx/3xx | alive |
 | `edge.ok.dead` | 上海 ok + 404/410 | dead（不变，仍过历史软化） |
 | `edge.ok.unknown` | 上海 ok + 401/403/429/5xx | inconclusive · edge_unknown |
-| `edge.fail.overseas_alive` | 上海失败 + 海外 2xx/3xx | **gfw** |
+| `edge.fail.local_alive` | 上海失败 + 本机 favicon 加载成功 | **alive**（两种视角都成立：用户自己能打开） |
+| `edge.fail.global.overseas_alive` | 上海失败 + **境外视角** + 海外 2xx/3xx | **alive** |
+| `edge.fail.cn.overseas_alive` | 上海失败 + **境内视角** + 海外 2xx/3xx | **gfw**（境内无法直连） |
 | `edge.fail.overseas_dead` | 上海失败 + 海外 dns_nxdomain | dead · dns_not_found |
-| `edge.fail.gfw_list` | 上海失败 + 海外不可用 + 命中被墙名单 | gfw（降级先验） |
-| `edge.fail` | 其余上海失败 | dead · connect_err / timeout（进重试，过历史软化） |
+| `edge.fail.global.unknown` | 上海失败 + **境外视角** + 海外 error/timeout/403/5xx | inconclusive · no_overseas（**不落死链标**：境外用户的主视角缺失时，上海失败不足以判死） |
+| `edge.fail.cn.gfw_list` | 上海失败 + **境内视角** + 海外不可用 + 命中被墙名单 | gfw（降级先验） |
+| `edge.fail` | 其余上海失败（境内视角） | dead · connect_err / timeout（进重试，过历史软化） |
 | `ssrf` | ssrf_reject / redirect_denied | inconclusive · ssrf（不变） |
 
 注意 `edge.fail.overseas_dead` 只认海外 **NXDOMAIN**，海外 404 仍不改判（沿用 `useDeadLinkChecker.ts:510` 的既有结论）。
 
-**行为变化需要在 UI/文档里如实说明**：开着代理的用户，过去「本机能通的被墙站」会被判 alive，现在判 **gfw**（被墙是对大陆网络的客观描述，与用户是否翻墙无关）；「被墙」标签文案改为「境内无法直连」以免误解为「打不开」。
+**行为与现状对照**（目标：海外 / 代理用户不比现在差）：
 
-### 3.6 成本
+| 场景 | 现在 | 境外视角（新） | 境内视角（新） |
+|---|---|---|---|
+| 被墙站（google.com），用户开代理 / 在海外 | alive（本机直连通） | alive（海外通，或 favicon 通） | gfw「境内无法直连」——此时用户应切到境外视角 |
+| 站点屏蔽 Cloudflare 出口，上海也连不上，用户能打开 | alive（本机直连通） | alive（favicon 通时）/ 否则 inconclusive，不落标 | alive（favicon 通时）/ 否则 dead 并进重试与软化 |
+| 站点真的没了（NXDOMAIN） | dead | dead | dead |
+| 站点 404 | dead（两端确认） | dead | dead |
+
+「境外视角 + 海外探针不可用」这一格刻意保守成 inconclusive：对境外用户，上海视角失败本就不说明问题。「被墙」标签文案改为「境内无法直连」，以免被理解为「打不开」。
+
+### 3.7 成本
 
 - 服务端外呼次数**不变**（现在每条也都调 check-link）；海外复核从浏览器挪到服务端，每次多一次云函数出网（约 1 KB），按现有 5~15% 触发率可忽略。
 - 云函数平均执行时长上升（串行等海外 ≤ 4.5s）：仅对上海失败那部分请求生效；若资源点吃紧，可把海外复核拆成 `check-link?action=overseas` 二次调用（仍是同源，不影响 CSP）。
@@ -346,7 +387,7 @@ meta CSP 不支持 Report-Only 与 report-uri（P-5），灰度分两条腿：
 
 - **不把 IP 换成「设备指纹」**：可伪造程度与 IP 相同，还引入隐私合规负担。
 - **不对 report-error 加 PoW**：错误上报失败无人知晓，摩擦的代价大于收益；它的成本已被 DB 熔断兜住。
-- **不保留「本机直连」作为可选增强**：只要浏览器里还有一处任意 URL 直连，connect-src 就收不了；而 P-1 说明它在生产里本就几乎不可用于内网，对公网的价值也已被海外复核覆盖。
+- **不保留 `fetch` 形式的「本机直连」**：只要浏览器里还有一处 `fetch` 任意 URL，connect-src 就收不了；P-1 也说明它在生产里本就几乎不可用于内网。它对公网的价值（证明「用户自己能打开」）**并没有被海外复核完全覆盖**——海外用户、代理用户、屏蔽 Cloudflare 出口的站点都依赖它——所以改由不占 connect-src 的 `<img>` favicon 正面证据加检测视角设置承接（§3.5），而不是直接删掉。
 
 ---
 
@@ -357,7 +398,7 @@ meta CSP 不支持 Report-Only 与 report-uri（P-5），灰度分两条腿：
 | **P0 独立修复** | ① 内网书签改「不检测」（P-1）② check-link / ai-api 全局桶挪到鉴权后并按 authed/anon 分池（P-2 最小修）③ 实测上海云函数 → `ulink-probe.pages.dev` 成功率/P95 | 单测（deadLinkChecker、check-link 分池）；云函数日志统计 1 天 | 单文件 revert；函数回滚上一版本 |
 | **P1 abuse-guard 真源** | `_shared/abuse-guard.ts` + `_shared/pow.ts` + `consume_rate_limit_n` 迁移 + `account` 的 `pass_challenge/pass_redeem` + 前端 `abuseGate` + PoW Worker；先接 send-feedback（行为不变）验证管线 | 真源单测；e2e 反馈提交；`cloudbaseSession` 登录用例不受影响 | 函数未接入即无影响 |
 | **P2 函数逐个接入** | 顺序：check-link → extract-video → share-ssr 验密 → ai-api/mimo-chat（按 D-3）→ jina-proxy / report-error / pay / redeem；每接一个删一个 `clientIp()` | 每个函数：伪造 XFF 不得到新额度（脚本化复测 VIDEO_DEEP_EXTRACT §8 的实测步骤）；匿名刷满匿名池时登录用户仍 200 | 函数级回滚 |
-| **P3 死链服务端化** | check-link 内聚海外复核（或票据降级）；探针改 HMAC 并保留 Origin 兼容 2 周；前端删除直连/基线/境外探测，新规则表 §3.5；「被墙」文案改「境内无法直连」 | `deadLinkDecision` 规则表单测全量重写；手测：境外可达站判 gfw、NXDOMAIN 判死、离线判 offline | 前端 revert；check-link 的 `overseas` 字段前端忽略即兼容 |
+| **P3 死链服务端化** | **上线前置条件**：P0 影子测量满足 §7.1 的两项阈值（可达率与探针失败率）。check-link 内聚海外复核（或票据降级）；探针改 HMAC 并保留 Origin 兼容 2 周；前端删除直连/基线/境外探测，**新增检测视角设置与 `<img>` favicon 正面证据（§3.5）**，新规则表 §3.6；「被墙」文案改「境内无法直连」 | `deadLinkDecision` 规则表单测全量重写，§3.6 对照表每一格一条用例；手测（境内直连 + 开代理 + 海外机器各一遍）：被墙站在境外视角判 alive、境内视角判 gfw；屏蔽 CF 的站 favicon 通时判 alive；NXDOMAIN 判死；离线判 offline | 前端 revert；check-link 的 `overseas` 字段前端忽略即兼容 |
 | **P4 CSP Report-Only** | `CSP_CONNECT_HOSTS` 真源 + e2e 收集 + 单测防回归；网关 Report-Only 头；页内 `securitypolicyviolation` 上报；report-error `kind=csp` | 观察 7 天 csp 日志 | 删网关头 |
 | **P5 CSP enforce** | 改 meta CSP + 三个静态页 + check:prod 断言 + 文档；探针删 Origin 通道 | `npm run check:prod`；e2e 全绿（CI `failOnFlakyTests`） | revert 一次构建 |
 
@@ -386,7 +427,12 @@ P0 的三项互不依赖、风险最低，建议立即排期；P1→P5 严格顺
 
 **部署与回滚**：`node scripts/deploy-cloudbase-fn.mjs check-link` / `ai-api`（cb-auth 节流随其他函数下次部署生效，无需专门发）；前端 ① 随 CI 发版。回滚 = 函数回滚上一版本 / revert 前端提交。部署后复测：伪造 XFF + 无 token 刷 check-link 到匿名池上限，同时带合法 token 的请求仍 200。
 
-**测量结论如何用**：日志 `reached=true` 占比 ≥ 98% 且 `ms` P95 < 3000 → D-1 选服务端；否则走 §3.3 的票据降级。测完把 `OVERSEAS_SHADOW_RATE` 置 0。
+**测量结论如何用**（两项阈值，P3 上线前必须都满足）：
+
+1. **可达性**：日志 `reached=true` 占比 ≥ 98% 且 `ms` P95 < 3000 → D-1 选服务端；否则走 §3.3 的票据降级。
+2. **探针有效率**：在 `reached=true` 的记录里，`outcome` 为 `error` / `timeout` 的占比（即探针对目标站点给不出明确结论，典型原因是站点屏蔽 Cloudflare 出口）≤ 15%。超过则说明海外视角不足以替代本机直连，P3 前要先评估 §3.5.2 favicon 信号的命中率（可在 P3 前单独加影子统计），或换 / 增加海外探针出口。
+
+测完把 `OVERSEAS_SHADOW_RATE` 置 0。
 
 ---
 
@@ -395,7 +441,7 @@ P0 的三项互不依赖、风险最低，建议立即排期；P1→P5 严格顺
 | 编号 | 问题 | 建议 |
 |---|---|---|
 | **D-1** | 海外复核放服务端（多一跳、需实测）还是浏览器持票直连（connect-src 多一个主机） | 先实测；P95 < 3s 且成功率 > 98% 则服务端 |
-| **D-2** | 开代理的用户，「被墙站」从 alive 变 gfw，是否接受 | 接受，并把标签改为「境内无法直连」 |
+| **D-2** | ~~开代理的用户，「被墙站」从 alive 变 gfw，是否接受~~ | **已定（2026-11-30）**：不接受这种退化。改为检测视角设置（默认按时区 + 语言推断，可手动改）+ `<img>` favicon 正面证据，见 §3.5；境外视角下被墙站仍判 alive |
 | **D-3** | mimo-chat / ai-api 是否彻底关闭匿名通道 | 关闭（AI 已是 PRO 专属 + uid 试用额度，匿名通道只剩被滥用的价值）；需先查 `ai_usage` 里匿名调用占比确认无正常流量 |
 | **D-4** | 匿名用户是否还能用死链检测 | 保留（通行证 q=20/30min），作为未登录体验的一部分 |
 | **D-5** | 各函数全局日预算阈值 | 取近 30 天日峰值 × 5，P2 接入时逐个定，写进 `ABUSE_POLICY` 并记入 `docs/QUOTA_ENFORCEMENT.md` |
@@ -410,6 +456,8 @@ P0 的三项互不依赖、风险最低，建议立即排期；P1→P5 严格顺
 - [ ] 伪造 `X-Forwarded-For` / `X-Real-IP` 对任一函数都拿不到新额度（脚本复测记录附在本文）
 - [ ] 匿名刷满匿名池期间，登录用户调用 check-link / extract-video 仍 200
 - [ ] 海外探针无签名请求一律 403
-- [ ] 内网书签不再被标死链；境外可达站判「境内无法直连」；NXDOMAIN 判死链
+- [ ] 内网书签不再被标死链；NXDOMAIN 判死链
+- [ ] 被墙站：境内视角判「境内无法直连」，境外视角判可用；检测视角默认值按时区 + 语言推断且可手动改
+- [ ] 海外 / 代理用户对比测试：§3.6 对照表各格结论不比现状差（境内直连、开代理、海外机器各测一遍）
 - [ ] 分享验密在 gid 桶耗尽后仍可通过（需解题），爆破脚本吞吐随失败次数下降
 - [ ] `CLAUDE.md` / `AGENTS.md` / `vite.config.ts` 注释中「connect-src 有意放宽、勿收紧」的旧口径全部更新
