@@ -115,6 +115,42 @@ async function shadowProbeOverseas(targetUrl, domesticOutcome) {
     clearTimeout(timer)
   }
   console.log('[check-link] overseas_shadow ' + JSON.stringify(line))
+  await recordShadowStats(line)
+}
+
+/**
+ * 影子测量结果按天计入 rate_limit_counters（只做计数，不存 URL）。
+ * 本环境的函数日志进不了可检索的日志服务（2026-12-01 实测 tcb logs search 恒为 0 条），
+ * 只写 console 结果拿不回来；借现成的计数表落盘，用一条 SQL 即可汇总（见设计文档 §7.1）。
+ * 键：shadow:<上海日期>:<维度>:<值>；窗口 8 天（日期在键里，计数按天自然分桶）。
+ * 计数失败不影响主流程。
+ */
+const SHADOW_STATS_WINDOW_SECS = 8 * 24 * 3600
+function shadowMsBucket(ms) {
+  if (ms < 1000) return 'lt1000'
+  if (ms < 2000) return 'lt2000'
+  if (ms < 3000) return 'lt3000'
+  return 'ge3000'
+}
+async function recordShadowStats(line) {
+  const day = shanghaiDateKey()
+  const keys = [
+    'total',
+    'reached:' + (line.reached ? '1' : '0'),
+    'outcome:' + (line.reached ? String(line.outcome || 'none') : 'err-' + String(line.err || 'error')),
+    'ms:' + shadowMsBucket(Number(line.ms) || 0),
+    'domestic:' + String(line.domestic || 'unknown'),
+  ]
+  try {
+    const db = getDb()
+    await Promise.all(keys.map((k) => db.rpc('consume_rate_limit', {
+      p_key: 'shadow:' + day + ':' + k.replace(/[^a-zA-Z0-9:_-]/g, '_').slice(0, 64),
+      p_limit: 1000000000,
+      p_window_secs: SHADOW_STATS_WINDOW_SECS,
+    })))
+  } catch (e) {
+    console.warn('[check-link] shadow stats failed:', e && e.message)
+  }
 }
 /** 匿名手动死链检查日额度：无令牌时按 IP 哈希走独立匿名配额键，避免「直接放行」变成无限外呼 */
 const ANON_DAILY_LIMIT = parseInt(process.env.CHECK_LINK_ANON_DAILY_LIMIT || '20', 10)

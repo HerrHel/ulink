@@ -435,6 +435,15 @@ P0 的三项互不依赖、风险最低，建议立即排期；P1→P5 严格顺
 
 测完把 `OVERSEAS_SHADOW_RATE` 置 0。
 
+**怎么取数（2026-12-01 起）**：本环境函数日志进不了可检索的日志服务（`tcb logs search` 恒为 0 条），所以 check-link 同时把每条样本按天计入 `private.rate_limit_counters`，键为 `shadow:<上海日期>:<维度>:<值>`（`total` / `reached:0|1` / `outcome:<alive|dead|error|timeout|err-*>` / `ms:<lt1000|lt2000|lt3000|ge3000>` / `domestic:<上海侧结果>`），保留 8 天，不存 URL。汇总：
+
+```sql
+select split_part(key, ':', 2) as day, split_part(key, ':', 3) as dim, split_part(key, ':', 4) as val, count
+  from private.rate_limit_counters where key like 'shadow:%' order by 1, 2, 3;
+```
+
+阈值 1 = `reached:1 / total`；阈值 2 = `(outcome:error + outcome:timeout) / reached:1`；耗时看 `ms:*` 分布（`ge3000` 占比即超过 3 秒的比例）。
+
 ---
 
 ### 7.2 P1 实施记录（2026-11-30，代码完成、未部署）
