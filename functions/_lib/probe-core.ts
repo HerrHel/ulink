@@ -19,6 +19,7 @@
  */
 
 import { cfCorsHeaders, guardCfRequest, cfPreflightResponse } from './cf-guard.js'
+import { verifyProbeSignature } from './probe-sign.js'
 // SSRF 纯逻辑真源（与 CloudBase check-link 同一份）
 import {
   isPrivateHost as isPrivateIpOrHost,
@@ -104,6 +105,13 @@ export interface ProbeOptions {
   /** 探测目标的总超时（毫秒）。默认 5000；Worker 建议略小于客户端 4500ms 的
    *  abort 阈值，避免「客户端先断、服务端白跑」。 */
   timeoutMs?: number
+  /**
+   * 签名模式（2026-12-01 起生产使用）：只接受 check-link 服务端带 HMAC 签名的 GET 请求
+   * （`?url=&ts=&sig=`，见 probe-sign.ts）。传入即启用——值为空 / 过短视为未配置，**全部拒绝**
+   * （fail-closed），不再接受任何 Origin 通道。签名模式下不走按 IP 的软限流：
+   * 调用方是 CloudBase 的少数出口 IP，软限流会误伤；签名本身就是准入门槛。
+   */
+  signatureSecret?: string | null
 }
 
 function jsonResponse(
@@ -132,6 +140,15 @@ export async function handleProbe(request: Request, opts: ProbeOptions = {}): Pr
     return cfPreflightResponse(request)
   }
 
+  // 签名模式：服务端对服务端，不需要 CORS；验签失败一律 403（不区分原因，不给探测提示）
+  if (opts.signatureSecret !== undefined) {
+    if (request.method !== 'GET') return jsonResponse({ error: 'method_not_allowed' }, 405, null)
+    const q = new URL(request.url).searchParams
+    const failure = await verifyProbeSignature(opts.signatureSecret, q.get('url') || '', q.get('ts'), q.get('sig'))
+    if (failure) return jsonResponse({ error: 'forbidden' }, 403, null)
+    return probeTarget(q.get('url') || '', null, opts)
+  }
+
   // Worker 形态：只服务浏览器，无 Origin 一律拒绝（先于限流，省一次计数）
   if (opts.requireOrigin && !request.headers.get('Origin')) {
     return jsonResponse({ error: 'origin_required' }, 403, null)
@@ -154,7 +171,15 @@ export async function handleProbe(request: Request, opts: ProbeOptions = {}): Pr
     const parsed = new URL(request.url)
     rawUrl = parsed.searchParams.get('url') || ''
   }
+  return probeTarget(rawUrl, cors, opts)
+}
 
+/** 校验目标 URL 并探测（Origin 通道与签名通道共用） */
+async function probeTarget(
+  rawUrl: string,
+  cors: Record<string, string> | null,
+  opts: ProbeOptions,
+): Promise<Response> {
   if (!rawUrl || !rawUrl.startsWith('http')) {
     return jsonResponse({ error: 'invalid_url', outcome: 'dead', status: 0 }, 400, cors)
   }

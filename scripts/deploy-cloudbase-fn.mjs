@@ -287,6 +287,15 @@ function abusePassEnv(optionalKeys = []) {
   return out
 }
 
+/** 各函数全局日预算的环境变量名（默认值写在函数代码里，见 docs/CSP_ANTIABUSE_DESIGN.md §7.6） */
+const FN_DAILY_BUDGET_KEYS = {
+  'check-link': 'CHECK_LINK_DAILY_BUDGET',
+  'extract-video': 'EXTRACT_VIDEO_DAILY_BUDGET',
+  'ai-api': 'AIAPI_DAILY_BUDGET',
+  'mimo-chat': 'MIMO_CHAT_DAILY_BUDGET',
+  'jina-proxy': 'JINA_PROXY_DAILY_BUDGET',
+}
+
 const FN_EXTRA_ENV = {
   'report-error': () => {
     const out = {
@@ -300,9 +309,10 @@ const FN_EXTRA_ENV = {
   'check-link': () => {
     const out = {
       IP_HASH_SALT: readEnvLocal('CHECK_LINK_IP_HASH_SALT') || 'ulink-check-link',
-      // 2026-12-01 起只对登录用户开放，不再需要匿名通行证密钥；只透传可选的限流 / 测量变量
+      // 2026-12-01 起只对登录用户开放，不再需要匿名通行证密钥。
+      // 海外复核：OVERSEAS_PROBE_URL + PROBE_SHARED_SECRET（与 CF Pages 探针 secret 同值）缺一则不复核。
       ...Object.fromEntries(
-        ['CHECK_LINK_GLOBAL_PER_MIN', 'CHECK_LINK_UNVERIFIED_PER_MIN', 'OVERSEAS_SHADOW_PROBE_URL', 'OVERSEAS_SHADOW_RATE']
+        ['CHECK_LINK_GLOBAL_PER_MIN', 'CHECK_LINK_UNVERIFIED_PER_MIN', 'OVERSEAS_PROBE_URL', 'PROBE_SHARED_SECRET']
           .map((k) => [k, readEnvLocal(k)])
           .filter(([, v]) => v),
       ),
@@ -539,6 +549,10 @@ if (apiKey) {
     ...sanitizeEnvSalts(
       typeof FN_EXTRA_ENV[fnName] === 'function' ? FN_EXTRA_ENV[fnName]() : {},
     ),
+    // 全局日预算（cloudbase/_shared/daily-budget.ts）：.env.local 配了才覆盖代码默认值
+    ...(FN_DAILY_BUDGET_KEYS[fnName] && readEnvLocal(FN_DAILY_BUDGET_KEYS[fnName])
+      ? { [FN_DAILY_BUDGET_KEYS[fnName]]: readEnvLocal(FN_DAILY_BUDGET_KEYS[fnName]) }
+      : {}),
   }
   // #48：写含密文件 / 注入之前先校验多行 PEM 首尾完整，残缺即报错退出，
   // 不把半截密钥推到线上（否则支付验签静默失败而脚本仍可能打印成功）。

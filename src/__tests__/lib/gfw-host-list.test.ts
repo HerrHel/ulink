@@ -100,66 +100,51 @@ describe('GFW 已知受限站点名单', () => {
 })
 
 /**
- * 名单是**地域性先验**：只在墙内成立。
- * 墙外用户（含开代理者）把 google.com 收进书签时，绝不能因为服务端在上海超时
- * 就被判成「被墙」。这一组用例锁住这条边界。
+ * 名单是**地域性先验**：只在境内视角下作为降级依据（2026-12-01 P3：视角由用户设置 / 时区推断决定，
+ * 不再靠浏览器直连 gstatic 推断墙内墙外）。境外 / 代理用户把 google.com 收进书签时，
+ * 绝不能因为服务端在上海连不上就被判成「境内无法直连」或「死链」。
  */
-describe('名单的地域边界（墙内 / 墙外）', () => {
+describe('名单的地域边界（境内 / 境外视角）', () => {
   const edge = (outcome: EdgeEvidence['fetch_outcome'], status = 0): EdgeEvidence => ({
     fetch_outcome: outcome,
     http_status: status,
   })
   const GOOGLE = 'https://www.google.com/'
   const NORMAL = 'https://example.com/'
+  const run = (e: EdgeEvidence, url: string, perspective: 'cn' | 'global', extra: { localAlive?: boolean; online?: boolean } = {}) =>
+    decide({ edge: e, url, perspective, localAlive: extra.localAlive ?? false, online: extra.online ?? true })
 
-  it('墙内 + 名单命中 + 双端都不可达 → 判被墙', () => {
-    const r = decide(edge('connect_error'), { reachable: false }, 'online', GOOGLE, true)
+  it('境内 + 名单命中 + 上海连不上（无海外结论）→ 判境内无法直连', () => {
+    const r = run(edge('connect_error'), GOOGLE, 'cn')
     expect(r.verdict).toBe('gfw')
     expect(r.persist).toBe(true)
   })
 
-  it('墙外 + 名单命中 + 双端都不可达 → 判死链而不是被墙', () => {
-    // 墙外用户遇到 google.com 连不上，是真的连不上，不该归因为「被墙」
-    const r = decide(edge('connect_error'), { reachable: false }, 'online', GOOGLE, false)
-    expect(r.verdict).toBe('dead')
-  })
-
-  it('墙外 + 名单命中 + 超时 + 本机也不可达 → 判不确定而非被墙', () => {
-    const r = decide(edge('timeout'), { reachable: false }, 'online', GOOGLE, false)
+  it('境外 + 名单命中 + 上海连不上 → 不确定（既不判被墙也不判死链）', () => {
+    // 旧版在这里判死链；境外视角下上海视角失败说明不了问题
+    const r = run(edge('connect_error'), GOOGLE, 'global')
     expect(r.verdict).toBe('inconclusive')
+    expect(r.persist).toBe(false)
   })
 
-  it('墙外 + Edge 无响应 + 本机不可达 → 判不确定', () => {
-    const r = decide(edge(null), { reachable: false }, 'online', GOOGLE, false)
-    expect(r.verdict).toBe('inconclusive')
+  it('境外 + 超时 / 无服务端视角 → 不确定', () => {
+    expect(run(edge('timeout'), GOOGLE, 'global').verdict).toBe('inconclusive')
+    expect(run(edge(null), GOOGLE, 'global').verdict).toBe('inconclusive')
   })
 
-  it('本机可达时，服务端超时不再判「不确定」，直接判活', () => {
-    // 服务端在上海访问境外站必然超时，但用户自己打得开 —— 告诉他「不确定」纯属干扰
-    const r = decide(edge('timeout'), { reachable: true }, 'online', NORMAL, true)
-    expect(r.verdict).toBe('alive')
-    expect(r.persist).toBe(true)
+  it('本机 favicon 能加载时，上海超时 / 连接失败都判活（两种视角）', () => {
+    for (const p of ['cn', 'global'] as const) {
+      expect(run(edge('timeout'), NORMAL, p, { localAlive: true }).verdict).toBe('alive')
+      expect(run(edge('connect_error'), NORMAL, p, { localAlive: true }).verdict).toBe('alive')
+    }
   })
 
-  it('本机可达时，服务端连接失败也判活', () => {
-    const r = decide(edge('connect_error'), { reachable: true }, 'online', NORMAL, true)
-    expect(r.verdict).toBe('alive')
-  })
-
-  it('名单不生效时，普通站点的原有判定不受影响', () => {
-    // 回归保护：非名单站点在墙外、双端不可达时仍然是 dead
-    const r = decide(edge('connect_error'), { reachable: false }, 'online', NORMAL, false)
-    expect(r.verdict).toBe('dead')
-  })
-
-  it('默认参数保持原有行为（向后兼容）', () => {
-    // 不传第 5 参 → restrictedNetwork 默认 true（墙内）
-    const r = decide(edge('connect_error'), { reachable: false }, 'online', GOOGLE)
-    expect(r.verdict).toBe('gfw')
+  it('名单不生效时，境内视角下普通站点连不上仍是死链（回归保护）', () => {
+    expect(run(edge('connect_error'), NORMAL, 'cn').verdict).toBe('dead')
   })
 
   it('本机离线时一切都不落标（不受名单影响）', () => {
-    const r = decide(edge('connect_error'), { reachable: false }, 'offline', GOOGLE, true)
+    const r = run(edge('connect_error'), GOOGLE, 'cn', { online: false })
     expect(r.verdict).toBe('inconclusive')
     expect(r.persist).toBe(false)
   })

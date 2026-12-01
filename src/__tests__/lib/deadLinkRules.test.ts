@@ -1,161 +1,204 @@
 /**
- * 死链判定规则表（RULES）的契约测试
+ * 死链判定规则表（RULES）的契约测试 —— 2026-12-01 P3 重写
  *
- * `decide()` 已从 20 多个嵌套 if/else 改成表驱动（见 deadLinkDecision.ts 的 RULES）。
- * 表驱动的收益是「加规则只需加一项、不会漏改别处」，代价是**优先级藏在数组顺序里**——
- * 顺序一乱，行为就变，而且不会有任何编译错误。
+ * 新判定输入：上海证据（含服务端海外复核）+ 本机 <img> favicon 正面证据 + 检测视角（cn / global）。
+ * 浏览器不再直连任意 URL（为收窄 CSP connect-src），旧的「本机直连 / 网络基线 / 墙内探测」信号全部移除。
  *
- * 本测试用 `decideWithRule()` 断言每个场景命中**哪条规则**，锁住：
+ * 本测试用 decideWithRule() 断言每个场景命中**哪条规则**，锁住：
  *   ① 每条规则都可达（没有死规则）；
- *   ② 规则之间的优先级边界（尤其 gfw 相关规则必须排在通用规则之前）。
+ *   ② 规则之间的优先级边界；
+ *   ③ 设计文档 §3.6 的对照表：海外 / 代理用户（global）不比旧版退化。
  */
 import { describe, it, expect } from 'vitest'
-import { decideWithRule, type EdgeEvidence, type LocalNetwork } from '../../lib/deadLinkDecision.js'
+import {
+  decideWithRule,
+  inferPerspective,
+  DECISION_RULE_IDS,
+  type DecisionInput,
+  type EdgeEvidence,
+  type OverseasEvidence,
+} from '../../lib/deadLinkDecision.js'
 
-const edge = (outcome: EdgeEvidence['fetch_outcome'], status = 0): EdgeEvidence => ({
-  fetch_outcome: outcome,
-  http_status: status,
-})
-
-const IN = true // 墙内网络
-const OUT = false // 墙外网络
-const GFW_URL = 'https://www.google.com/' // 命中名单
+const GFW_URL = 'https://www.google.com/' // 命中被墙名单
 const NORMAL_URL = 'https://example.com/' // 不在名单
 
-/** 断言命中指定规则，并返回结果便于继续断言 */
-function hit(
-  args: [EdgeEvidence, { reachable: boolean }, LocalNetwork, string, boolean],
-  expectedRuleId: string,
-) {
-  const { result, ruleId } = decideWithRule(...args)
+const edge = (
+  outcome: EdgeEvidence['fetch_outcome'],
+  status = 0,
+  extra: Partial<EdgeEvidence> = {},
+): EdgeEvidence => ({ fetch_outcome: outcome, http_status: status, ...extra })
+
+const ov = (outcome: OverseasEvidence['outcome'], status = 0, reason?: string): OverseasEvidence => ({
+  outcome,
+  status,
+  ...(reason ? { reason } : {}),
+})
+
+function input(p: Partial<DecisionInput> & { edge: EdgeEvidence }): DecisionInput {
+  return { url: NORMAL_URL, localAlive: false, perspective: 'cn', online: true, ...p }
+}
+
+const hit = (p: Partial<DecisionInput> & { edge: EdgeEvidence }, expectedRuleId: string) => {
+  const { result, ruleId } = decideWithRule(input(p))
   expect(ruleId).toBe(expectedRuleId)
   return result
 }
 
-describe('判定规则表：优先级与可达性', () => {
-  it('本机离线压过一切（即使名单命中、服务端超时）', () => {
-    const r = hit([edge('timeout'), { reachable: false }, 'offline', GFW_URL, IN], 'local.offline')
+const seen = new Set<string>()
+function track(p: Partial<DecisionInput> & { edge: EdgeEvidence }, id: string) {
+  seen.add(id)
+  return hit(p, id)
+}
+
+describe('优先级最高的几条：离线 / 繁忙 / 内网 / 安全拒绝 / 无视角', () => {
+  it('本机离线压过一切', () => {
+    const r = track({ edge: edge('ok', 200), online: false }, 'client.offline')
     expect(r.verdict).toBe('inconclusive')
     expect(r.persist).toBe(false)
   })
-
-  describe('Edge 无响应（fetch_outcome=null）', () => {
-    it('本机可达 → alive', () => {
-      hit([edge(null), { reachable: true }, 'online', NORMAL_URL, IN], 'edge.none.reachable')
-    })
-    it('本机不可达 + 墙内 + 名单命中 → gfw', () => {
-      hit([edge(null), { reachable: false }, 'online', GFW_URL, IN], 'edge.none.gfw')
-    })
-    it('本机不可达 + 墙外 + 名单命中 → 不判 gfw，退回不确定', () => {
-      const r = hit([edge(null), { reachable: false }, 'online', GFW_URL, OUT], 'edge.none.unknown')
-      expect(r.verdict).toBe('inconclusive')
-    })
+  it('调用 check-link 网络失败 → offline', () => {
+    track({ edge: edge(null, 0, { failure: 'network' }) }, 'client.offline')
   })
+  it('服务繁忙（429 / 503）→ service_busy，不落标', () => {
+    const r = track({ edge: edge(null, 0, { failure: 'busy' }) }, 'service.busy')
+    expect(r.reason).toBe('service_busy')
+    expect(r.persist).toBe(false)
+  })
+  it('内网地址 → intranet', () => {
+    track({ edge: edge('connect_error'), url: 'http://192.168.1.1/' }, 'intranet')
+  })
+  it('ssrf_reject / redirect_denied → inconclusive(ssrf)', () => {
+    track({ edge: edge('ssrf_reject') }, 'edge.security_reject')
+    hit({ edge: edge('redirect_denied') }, 'edge.security_reject')
+  })
+  it('无服务端视角（未登录 / 未知错误）→ no_edge', () => {
+    track({ edge: edge(null) }, 'edge.none')
+  })
+})
 
-  describe('Edge 状态码判活', () => {
-    it('本机可达 → alive（服务端优先拿状态码）', () => {
-      const r = hit([edge('ok', 200), { reachable: true }, 'online', NORMAL_URL, IN], 'edge.ok.alive.reachable')
-      expect(r.status).toBe(200)
-    })
-    it('本机不可达 + 墙内 → gfw（被墙典型特征）', () => {
-      hit([edge('ok', 200), { reachable: false }, 'online', GFW_URL, IN], 'edge.ok.alive.gfw')
-    })
-    it('本机不可达 + 墙外 → alive（本机网络问题，服务端证据更强）', () => {
-      const r = hit([edge('ok', 200), { reachable: false }, 'online', GFW_URL, OUT], 'edge.ok.alive.noLocal')
+describe('上海拿到确定结论', () => {
+  it('NXDOMAIN → dead(dns_not_found)', () => {
+    const r = track({ edge: edge('dns_not_found') }, 'edge.dns_not_found')
+    expect(r.verdict).toBe('dead')
+  })
+  it('2xx / 3xx / 软活状态码 → alive（两种视角一致）', () => {
+    expect(track({ edge: edge('ok', 200) }, 'edge.ok.alive').verdict).toBe('alive')
+    expect(hit({ edge: edge('ok', 403), perspective: 'global' }, 'edge.ok.alive').verdict).toBe('alive')
+  })
+  it('404 / 410 → dead；favicon 能加载也不救（它证明不了这个页面在）', () => {
+    expect(track({ edge: edge('ok', 404) }, 'edge.ok.dead').verdict).toBe('dead')
+    expect(hit({ edge: edge('ok', 410), localAlive: true }, 'edge.ok.dead').verdict).toBe('dead')
+  })
+  it('无法分类的状态码 → inconclusive(edge_unknown)', () => {
+    const r = track({ edge: edge('ok', 0) }, 'edge.ok.unknown')
+    expect(r.reason).toBe('edge_unknown')
+  })
+})
+
+describe('上海失败：正面证据与海外复核', () => {
+  it('favicon 加载成功 → alive（两种视角都成立）', () => {
+    expect(track({ edge: edge('connect_error'), localAlive: true }, 'edge.fail.local_alive').verdict).toBe('alive')
+    expect(hit({ edge: edge('timeout'), localAlive: true, perspective: 'global' }, 'edge.fail.local_alive').verdict).toBe('alive')
+  })
+  it('海外 2xx：境外视角判 alive，境内视角判 gfw', () => {
+    const e = edge('connect_error', 0, { overseas: ov('alive', 200) })
+    expect(track({ edge: e, perspective: 'global' }, 'edge.fail.global.overseas_alive').verdict).toBe('alive')
+    expect(track({ edge: e, perspective: 'cn' }, 'edge.fail.cn.overseas_alive').verdict).toBe('gfw')
+  })
+  it('海外 403 / 5xx 不算可达（反爬 / 故障页）', () => {
+    const e = edge('connect_error', 0, { overseas: ov('alive', 403) })
+    hit({ edge: e, perspective: 'global' }, 'edge.fail.global.unknown')
+  })
+  it('海外权威 NXDOMAIN → dead（两种视角）；海外 404 不算', () => {
+    const nx = edge('timeout', 0, { overseas: ov('dead', 0, 'dns_nxdomain') })
+    expect(track({ edge: nx, perspective: 'global' }, 'edge.fail.overseas_dead').reason).toBe('dns_not_found')
+    expect(hit({ edge: nx, perspective: 'cn' }, 'edge.fail.overseas_dead').verdict).toBe('dead')
+    const http404 = edge('connect_error', 0, { overseas: ov('dead', 404) })
+    expect(hit({ edge: http404, perspective: 'global' }, 'edge.fail.global.unknown').verdict).toBe('inconclusive')
+  })
+  it('境外视角 + 海外给不出结论 → inconclusive(no_overseas)，不落标', () => {
+    for (const o of [null, ov('error', 503), ov('timeout'), ov('unavailable')]) {
+      const r = hit({ edge: edge('connect_error', 0, { overseas: o }), perspective: 'global' }, 'edge.fail.global.unknown')
+      expect(r.reason).toBe('no_overseas')
+      expect(r.persist).toBe(false)
+    }
+    seen.add('edge.fail.global.unknown')
+  })
+  it('境内视角：名单命中或受限特征 → gfw', () => {
+    expect(track({ edge: edge('connect_error'), url: GFW_URL }, 'edge.fail.cn.gfw').verdict).toBe('gfw')
+    expect(hit({ edge: edge('gfw_blocked') }, 'edge.fail.cn.gfw').verdict).toBe('gfw')
+  })
+  it('境内视角：超时 → inconclusive（交给重试），连接失败 → dead(connect_err)', () => {
+    expect(track({ edge: edge('timeout') }, 'edge.fail.cn.timeout').reason).toBe('timeout')
+    const r = track({ edge: edge('connect_error') }, 'edge.fail.cn.dead')
+    expect(r.verdict).toBe('dead')
+    expect(r.reason).toBe('connect_err')
+  })
+})
+
+describe('兜底', () => {
+  it('非法 URL 不抛错，按非受限站点处理', () => {
+    const { ruleId } = decideWithRule(input({ edge: edge('connect_error'), url: 'not-a-url' }))
+    expect(ruleId).toBe('edge.fail.cn.dead')
+  })
+  it('未知 outcome → fallback.unresolved', () => {
+    track({ edge: edge('weird' as unknown as EdgeEvidence['fetch_outcome']) }, 'fallback.unresolved')
+  })
+})
+
+describe('设计文档 §3.6 对照表：海外 / 代理用户不比旧版退化', () => {
+  it('被墙站，用户在海外或开代理（global）：旧版 alive（本机直连通）→ 新版仍 alive', () => {
+    // 海外能通
+    expect(decideWithRule(input({ url: GFW_URL, perspective: 'global', edge: edge('connect_error', 0, { overseas: ov('alive', 200) }) })).result.verdict).toBe('alive')
+    // 海外探针失败，但 favicon 能加载
+    expect(decideWithRule(input({ url: GFW_URL, perspective: 'global', localAlive: true, edge: edge('connect_error', 0, { overseas: ov('unavailable') }) })).result.verdict).toBe('alive')
+  })
+  it('被墙站，境外视角下海外与 favicon 都不可用：不落标（绝不判死，也不判被墙）', () => {
+    const r = decideWithRule(input({ url: GFW_URL, perspective: 'global', edge: edge('connect_error', 0, { overseas: ov('unavailable') }) })).result
+    expect(r.verdict).toBe('inconclusive')
+    expect(r.persist).toBe(false)
+  })
+  it('屏蔽 Cloudflare 出口、上海也连不上、用户能打开：favicon 通时两种视角都 alive', () => {
+    for (const perspective of ['cn', 'global'] as const) {
+      const r = decideWithRule(input({ perspective, localAlive: true, edge: edge('connect_error', 0, { overseas: ov('error', 403) }) })).result
       expect(r.verdict).toBe('alive')
-    })
+    }
   })
-
-  describe('Edge 状态码判死', () => {
-    it('本机可达 → inconclusive（信号冲突，保守不定性）', () => {
-      const r = hit([edge('ok', 404), { reachable: true }, 'online', NORMAL_URL, IN], 'edge.ok.dead.reachable')
-      expect(r.verdict).toBe('inconclusive')
-      expect(r.reason).toBe('head_mismatch')
-    })
-    it('本机不可达 → dead（双端确认）', () => {
-      hit([edge('ok', 410), { reachable: false }, 'online', NORMAL_URL, IN], 'edge.ok.dead.confirmed')
-    })
-    it('死状态码不受名单影响（google.com 404 也不该判被墙）', () => {
-      const r = hit([edge('ok', 404), { reachable: false }, 'online', GFW_URL, IN], 'edge.ok.dead.confirmed')
-      expect(r.verdict).toBe('dead')
-    })
+  it('站点真的没了（NXDOMAIN）/ 404：两种视角都 dead', () => {
+    for (const perspective of ['cn', 'global'] as const) {
+      expect(decideWithRule(input({ perspective, edge: edge('dns_not_found') })).result.verdict).toBe('dead')
+      expect(decideWithRule(input({ perspective, edge: edge('ok', 404) })).result.verdict).toBe('dead')
+    }
   })
-
-  describe('Edge 状态码无法分类', () => {
-    it('本机可达 → alive', () => {
-      hit([edge('ok', 418), { reachable: true }, 'online', NORMAL_URL, IN], 'edge.ok.alive.reachable')
-    })
-    it('本机不可达 → inconclusive', () => {
-      const r = hit([edge('ok', 599), { reachable: false }, 'online', NORMAL_URL, IN], 'edge.ok.unknown')
-      expect(r.verdict).toBe('inconclusive')
-    })
+  it('「境内无法直连（gfw）」只在境内视角下产出', () => {
+    const cases: EdgeEvidence[] = [
+      edge('connect_error', 0, { overseas: ov('alive', 200) }),
+      edge('gfw_blocked'),
+      edge('timeout'),
+      edge('connect_error'),
+    ]
+    for (const e of cases) {
+      expect(decideWithRule(input({ url: GFW_URL, perspective: 'global', edge: e })).result.verdict).not.toBe('gfw')
+    }
   })
+})
 
-  describe('权威结论', () => {
-    it('NXDOMAIN → dead（不受本机可达性影响）', () => {
-      const r = hit([edge('dns_not_found'), { reachable: true }, 'online', NORMAL_URL, IN], 'edge.dns_not_found')
-      expect(r.verdict).toBe('dead')
-      expect(r.reason).toBe('dns_not_found')
-    })
-    it('云端捕获阻断特征 → gfw', () => {
-      hit([edge('gfw_blocked'), { reachable: false }, 'online', NORMAL_URL, IN], 'edge.gfw_blocked')
-    })
+describe('inferPerspective：默认视角推断', () => {
+  it('大陆时区 + 中文 → cn', () => {
+    expect(inferPerspective('Asia/Shanghai', 'zh-CN')).toBe('cn')
+    expect(inferPerspective('Asia/Urumqi', 'zh')).toBe('cn')
   })
-
-  describe('连接失败与超时', () => {
-    it('connect_error + 本机可达 → alive', () => {
-      hit([edge('connect_error'), { reachable: true }, 'online', NORMAL_URL, IN], 'edge.connect_error.reachable')
-    })
-    it('connect_error + 本机不可达 + 墙内名单 → gfw', () => {
-      hit([edge('connect_error'), { reachable: false }, 'online', GFW_URL, IN], 'edge.connect_error.gfw')
-    })
-    it('connect_error + 本机不可达 + 非名单 → dead', () => {
-      hit([edge('connect_error'), { reachable: false }, 'online', NORMAL_URL, IN], 'edge.connect_error.dead')
-    })
-    it('timeout + 本机可达 → alive', () => {
-      hit([edge('timeout'), { reachable: true }, 'online', NORMAL_URL, IN], 'edge.timeout.reachable')
-    })
-    it('timeout + 本机不可达 + 墙内名单 → gfw', () => {
-      hit([edge('timeout'), { reachable: false }, 'online', GFW_URL, IN], 'edge.timeout.gfw')
-    })
-    it('timeout + 本机不可达 + 非名单 → inconclusive（不落标）', () => {
-      const r = hit([edge('timeout'), { reachable: false }, 'online', NORMAL_URL, IN], 'edge.timeout')
-      expect(r.persist).toBe(false)
-    })
+  it('任一条件不满足 → global', () => {
+    expect(inferPerspective('Asia/Shanghai', 'en-US')).toBe('global')
+    expect(inferPerspective('Asia/Hong_Kong', 'zh-HK')).toBe('global')
+    expect(inferPerspective('America/Los_Angeles', 'zh-CN')).toBe('global')
+    expect(inferPerspective(undefined, undefined)).toBe('global')
   })
+})
 
-  describe('安全拒绝与兜底', () => {
-    it('ssrf_reject → inconclusive(ssrf)', () => {
-      const r = hit([edge('ssrf_reject'), { reachable: true }, 'online', NORMAL_URL, IN], 'edge.security_reject')
-      expect(r.reason).toBe('ssrf')
-    })
-    it('redirect_denied → 同样归入安全拒绝', () => {
-      hit([edge('redirect_denied'), { reachable: true }, 'online', NORMAL_URL, IN], 'edge.security_reject')
-    })
-    it('非法 URL 不抛错，按非受限站点处理', () => {
-      const { ruleId } = decideWithRule(edge('timeout'), { reachable: false }, 'online', 'not-a-url', IN)
-      expect(ruleId).toBe('edge.timeout')
-    })
-  })
-
-  describe('内网地址（P-1）', () => {
-    it('本机可达或不可达都命中 intranet → inconclusive，不落标', () => {
-      for (const reachable of [true, false]) {
-        const r = hit([edge(null), { reachable }, 'online', 'http://192.168.1.1/', IN], 'intranet')
-        expect(r.verdict).toBe('inconclusive')
-        expect(r.reason).toBe('intranet')
-        expect(r.persist).toBe(false)
-      }
-    })
-    it('Edge 判死也不落死链标（服务端探内网本就会被 SSRF 拒）', () => {
-      hit([edge('ok', 404), { reachable: false }, 'online', 'http://nas.local/', IN], 'intranet')
-    })
-  })
-
-  describe('离线判定优先级最高', () => {
-    it('离线 + Edge 拿到 200 → 仍不落标', () => {
-      const r = hit([edge('ok', 200), { reachable: true }, 'offline', NORMAL_URL, IN], 'local.offline')
-      expect(r.persist).toBe(false)
-    })
+describe('每条规则都可达', () => {
+  it('上面的用例覆盖了全部规则 id', () => {
+    const missing = DECISION_RULE_IDS.filter((id) => !seen.has(id))
+    expect(missing).toEqual([])
   })
 })

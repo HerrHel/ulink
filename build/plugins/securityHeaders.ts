@@ -1,4 +1,5 @@
 import type { Plugin } from 'vite';
+import { CSP_CONNECT_DIRECTIVE, CSP_CONNECT_DIRECTIVE_DEV } from '../../src/config/cspSources';
 
 /* ── 安全 & 缓存 HTTP 响应头 ── */
 export const securityHeaders: Record<string, string> = {
@@ -9,18 +10,13 @@ export const securityHeaders: Record<string, string> = {
   // PWA SW 注册走外部 /registerSW.js。style-src 仍保留 'unsafe-inline'（Vue 运行
   // 时注入的组件样式 + TipTap 编辑器内联 style 依赖，移除需更大改造，列入中期）。
   //
-  // SEC-05 / connect-src 权衡（有意放宽，勿在未改死链策略前收窄）：
-  // - 生产 `connect-src 'self' https:` 允许任意 https fetch。
-  //   （2026-11-30 Supabase 退役 D2：去掉了原先的 `wss://*.supabase.co`——Realtime 已删除，
-  //    前端不再有任何 WebSocket 连接；dev HMR 的同源 ws 由 'self' 覆盖。）
-  // - 原因：客户端死链检查 `checkDirect` 用 no-cors 直连用户书签 URL（任意域名），
-  //   以及 favicon/部分外部资源；若改为仅云函数代检，才可把 connect-src
-  //   收到 self + CloudBase 网关 / 海外探针主机。当前产品选择：弱外泄纵深换本地可达性探测。
-  // - XSS 主防线是 script-src 'self'（无 unsafe-inline）；connect 宽只在脚本已失陷时
-  //   放大数据外泄面。收紧前先统一死链走 Edge、去掉浏览器直连任意 URL。
-  // L1：已记录架构取舍，死链改走 Edge 后收窄 connect-src（去掉 https: 通配）。
-  // 勿在未改 checkDirect 前私自收紧，否则死链检测失效。
-  // 收窄路线（死链服务端化 → 无可信 IP 防刷 → Report-Only 灰度 → enforce）见 docs/CSP_ANTIABUSE_DESIGN.md。
+  // SEC-05 / connect-src（2026-12-01 收窄，docs/CSP_ANTIABUSE_DESIGN.md §5）：
+  // 死链检测全量改走服务端（check-link，海外探针由服务端签名调用），浏览器不再直连任意书签 URL，
+  // 原先的 `connect-src 'self' https:` 通配随之收窄为白名单——唯一真源 src/config/cspSources.ts
+  // （CloudBase SDK 网关 / 认证 / 存储直传 + 云函数基址）。新增浏览器直连第三方必须先改那里；
+  // 漏掉的主机会被拦截，并经页面内 securitypolicyviolation 遥测上报（src/lib/cspTelemetry.ts）。
+  // XSS 主防线仍是 script-src 'self'（无 unsafe-inline）；connect 收窄消除「任意 fetch 读响应」的外泄通道，
+  // img-src https:（favicon 正面证据与外链图片所需）与顶层导航仍是外泄面，见设计文档 §5.5。
   // worker-src 'self' blob:：Vite dev/preview client 断线重连时用 blob Worker 做
   // 心跳 ping（waitForSuccessfulPing），未显式声明 worker-src 时回退 script-src
   // （无 blob:）会拦截 → HMR 无法自动恢复。blob worker 脚本源自页面自身同源 JS，
@@ -32,7 +28,7 @@ export const securityHeaders: Record<string, string> = {
     "worker-src 'self' blob:",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
-    "connect-src 'self' https:",
+    CSP_CONNECT_DIRECTIVE,
     // 字体已自托管（public/fonts/gf/，scripts/selfhost-google-fonts.mjs），不再放行 Google Fonts
     "font-src 'self'",
     // 浏览器扩展侧边栏以 iframe 嵌入 /app?mode=panel（见 src/lib/extPanel.ts）。dev/preview 放行整个
@@ -93,7 +89,8 @@ export function headersPlugin(): Plugin {
           "worker-src 'self' blob:",
           "style-src 'self' 'unsafe-inline'",
           "img-src 'self' data: https:",
-          "connect-src 'self' ws: wss: https:",
+          // 与生产同一份白名单（另放行 HMR 的 ws），本地开发就能发现新增的第三方直连
+          CSP_CONNECT_DIRECTIVE_DEV,
           "font-src 'self' data:",
           "frame-ancestors 'self' chrome-extension: moz-extension:",
           "form-action 'self'",

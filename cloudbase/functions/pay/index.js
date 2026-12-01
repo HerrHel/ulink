@@ -71,15 +71,6 @@ function sendText(res, status, text, extra = {}) {
 /** 收集原始 body（微信回调验签必须用**原文**，不能先 parse 再 stringify） */
 const readRawBody = (req, limit = 128 * 1024) => readRawBodyLimited(req, limit)
 
-function clientIp(req) {
-  const real = req.headers['x-real-ip']
-  if (typeof real === 'string' && real.trim()) return real.trim()
-  const xff = String(req.headers['x-forwarded-for'] || '')
-  const hops = xff.split(',').map((s) => s.trim()).filter(Boolean)
-  if (hops.length) return hops[hops.length - 1]
-  return req.headers['cf-connecting-ip'] || req.socket?.remoteAddress || 'unknown'
-}
-
 function sha256Hex(s) {
   return crypto.createHash('sha256').update(s).digest('hex')
 }

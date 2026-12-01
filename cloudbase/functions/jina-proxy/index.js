@@ -18,6 +18,10 @@ const http = require('http')
 const dns = require('dns').promises
 const { validateInputUrl, isUrlDnsSafe } = require('./video-adapters.js')
 const { isOriginAllowed, buildCorsHeaders } = require('./ssrf-guard.js')
+// 全局日预算（真源 cloudbase/_shared/daily-budget.ts，派生件勿手改）
+const { readDailyBudget, consumeDailyBudget, BUDGET_EXHAUSTED_BODY } = require('./daily-budget.js')
+/** 全局日预算（转发次数）：触顶当天 503，0 = 关闭 */
+const DAILY_BUDGET = readDailyBudget(process.env.JINA_PROXY_DAILY_BUDGET, 3000)
 const { verifyCbToken } = require('./cb-auth.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
@@ -154,6 +158,13 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 429, { error: 'Rate limit exceeded' }, { ...cors, 'Retry-After': '60' })
         return
       }
+    }
+
+    // 全局日预算：与身份无关的最后一道闸
+    const budget = await consumeDailyBudget(db, 'jina-proxy', DAILY_BUDGET)
+    if (budget !== 'ok') {
+      sendJson(res, 503, budget === 'exhausted' ? BUDGET_EXHAUSTED_BODY : { error: 'Service temporarily unavailable' }, cors)
+      return
     }
 
     let body

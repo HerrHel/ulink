@@ -157,12 +157,13 @@ describe('Audit Fixes Batch 12', () => {
       expect(isPrivateOrLocalHost('192.168.1.1:8080')).toBe(true)
       expect(isPrivateOrLocalHost('localhost:3000')).toBe(true)
 
-      const result = decide(
-        { fetch_outcome: null, http_status: 0 },
-        { reachable: true },
-        'online',
-        '192.168.1.1:8080',
-      )
+      const result = decide({
+        edge: { fetch_outcome: null, http_status: 0 },
+        url: '192.168.1.1:8080',
+        localAlive: true,
+        perspective: 'cn',
+        online: true,
+      })
       // 2026-11-30 P-1：内网地址不参与检测（不论本机是否可达），不落标
       expect(result.verdict).toBe('inconclusive')
       expect(result.reason).toBe('intranet')

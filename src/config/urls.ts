@@ -14,13 +14,6 @@
  */
 export const FAVICON_PROVIDER_URL = 'https://api.xinac.net/icon/?url='
 
-/** 网络基线探活 URL 列表（死链检测用）。换环境 / 区域可在此统一调整，避免写死失效。 */
-export const NETWORK_PROBE_URLS: readonly string[] = [
-  'https://www.baidu.com/favicon.ico',
-  'https://www.gstatic.com/generate_204',
-  'https://cloudflare.com/favicon.ico',
-]
-
 /** 站点 canonical 基址。部署到别处时仅改此处，避免 SEO canonical 写死错误（TECH_DEBT C 类）。 */
 export const APP_CANONICAL_BASE = 'https://ulink.ren/'
 
@@ -37,26 +30,6 @@ export const SHARE_BASE = `${APP_CANONICAL_BASE.replace(/\/+$/, '')}/s`
  * 永久固定 ID：`epjlkfndeonlpjocdafoiaomdigopeeh`。
  */
 export const EDGE_ADDON_URL = 'https://microsoftedge.microsoft.com/addons/detail/%E4%B8%8E%E9%93%BE/epjlkfndeonlpjocdafoiaomdigopeeh'
-
-/**
- * 出海跳板（Cloudflare Pages Functions）基址。
- *
- * 2026-11-09：Cloudflare 部署已迁到国内 CloudBase，`ulink.pages.dev` 不再是本站端点
- * （线上实测该域返回无关静态页，/api/* 在 CloudBase 全部 404）。继续默认指向它，会让
- * 三条 /api/* 请求拿到 HTML 再 JSON.parse 抛错，白白浪费 18s 超时与用户流量。
- *
- * 因此改为「未配置即禁用」：CF_FN_BASE 为空时 cfApiUrl 返回空串、OVERSEAS_PROBE_URL
- * 为空，调用方在发请求前直接走本地兜底。若日后恢复出海跳板，只需在
- * .env.production 配 VITE_CF_FN_BASE=<可用域> 与 VITE_OVERSEAS_PROBE_URL。
- * dev 仍返回相对路径，由 Vite 中间件模拟，不消耗生产配额。
- */
-export const CF_FN_BASE =
-  ((import.meta.env.VITE_CF_FN_BASE as string | undefined) || '').replace(/\/+$/, '')
-
-/** 海外探活端点；未配置出海跳板时为空，probeOverseas 会直接跳过 */
-export const OVERSEAS_PROBE_URL =
-  (import.meta.env.VITE_OVERSEAS_PROBE_URL as string | undefined) ||
-  (CF_FN_BASE ? `${CF_FN_BASE}/api/check-link` : '')
 
 /**
  * AI 端点（CloudBase 云函数 ai-api，2026-11-09 从 CF Pages 迁入）。
