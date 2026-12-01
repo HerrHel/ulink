@@ -497,6 +497,7 @@ export const zh = {
     lockedToast: '已锁定',
     biometricRemovedToast: '已移除指纹解锁',
     checkDeadLinksStart: '开始检测死链…',
+    deadCheckLoginRequired: '登录后才能检测死链',
     deadCheckDoneMixed: '检测完成：{dead} 个失效，{blocked} 个被墙',
     deadCheckDoneDead: '检测完成：发现 {n} 个死链',
     deadCheckDoneBlocked: '检测完成：{n} 个链接被墙',

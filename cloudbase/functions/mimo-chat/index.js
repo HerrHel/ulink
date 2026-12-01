@@ -609,6 +609,13 @@ const server = http.createServer(async (req, res) => {
       return
     }
     uid = auth && auth.ok ? auth.uid : null
+    // AI 只对登录用户开放（2026-12-01 决策）：匿名请求在任何计数 / 读请求体之前就拒绝，
+    // 不再占用匿名 IP 桶与匿名全局桶（下面的匿名分支随之不可达，保留仅作纵深防御）
+    if (!uid) {
+      logEvent('warn', 'login_required', { status: 401, errorKind: 'login_required' })
+      sendJson(res, 401, { error: 'login_required', message: '登录后可使用 AI 功能（新用户赠送试用次数）' }, cors)
+      return
+    }
     db = getDb()
     // 每个长 await 后检查连接是否已关闭：断连则尽早收口，不再继续预扣/空耗上游
     if (await bailIfDisconnected()) return

@@ -17,6 +17,13 @@ vi.mock('../../lib/cloudbase.js', async (importOriginal) => {
   return { ...mod, invokeCbFunction: invokeMock }
 })
 
+// 死链检测只对登录用户开放：默认按已登录跑（令牌可在用例里置空验证未登录分支）
+const tokenState = vi.hoisted(() => ({ value: 'test-token' as string | null }))
+vi.mock('../../lib/authDriver.js', async (importOriginal) => {
+  const mod = await importOriginal<Record<string, unknown>>()
+  return { ...mod, getApiToken: async () => tokenState.value }
+})
+
 vi.mock('../../stores/app.js', () => ({
   saveAppData: vi.fn(),
   debouncedSaveAppData: vi.fn(),
@@ -70,6 +77,7 @@ function edge(fo: string, http_status = 0) {
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  tokenState.value = 'test-token'
   invokeMock.mockReset()
   // 基线：探针快返回；书签 no-cors 默认可达
   // Response status 须在 200–599，status:0 会 RangeError 导致 checkDirect 恒 false
@@ -374,39 +382,31 @@ describe('内网书签不参与检测（2026-11-30 P-1）', () => {
   })
 })
 
-describe('匿名调用带 PoW 通行证（2026-11-30 P2）', () => {
-  it('未登录：服务端 428 pass_required → 领证解题 → 带 X-Ulink-Pass 重试成功', async () => {
-    const { issuePassChallenge, readPassSecrets, redeemPass } = await import('../../../cloudbase/_shared/abuse-guard')
-    const { __resetAbuseGateForTest, PASS_HEADER } = await import('../../lib/abuseGate.js')
-    __resetAbuseGateForTest()
-    const secrets = readPassSecrets({ ABUSE_PASS_SECRET: 'p'.repeat(40) })!
-    const seen = new Map<string, number>()
-    const consume = async (k: string, limit: number) => {
-      const n = (seen.get(k) || 0) + 1
-      seen.set(k, n)
-      return n <= limit
-    }
-    const checkLinkHeaders: Record<string, string>[] = []
-    invokeMock.mockImplementation(async (name: string, body: Record<string, unknown>, _s: unknown, opts?: { headers?: Record<string, string> }) => {
-      if (name === 'account' && body.action === 'pass_challenge') {
-        return { error: null, data: { ok: true, pow: issuePassChallenge(secrets, 'check-link', 8) } }
-      }
-      if (name === 'account' && body.action === 'pass_redeem') {
-        const r = await redeemPass(secrets, body.scope, body.solution, consume)
-        return r.ok ? { error: null, data: { ok: true, pass: r.pass, exp: r.exp, q: r.q } } : { error: { message: 'x' }, data: r }
-      }
-      checkLinkHeaders.push(opts?.headers || {})
-      return opts?.headers?.[PASS_HEADER]
-        ? edge('ok', 200)
-        : { error: { message: 'http_428', code: '428' }, data: { error: 'pass_required' } }
-    })
-
+describe('死链检测只对登录用户开放（2026-12-01）', () => {
+  it('未登录：checkUrl 不调云函数', async () => {
+    tokenState.value = null
     const { checkUrl } = useDeadLinkChecker()
-    const r = await checkUrl('https://pass.example')
-    expect(r.verdict).toBe('alive')
-    expect(checkLinkHeaders).toHaveLength(2)
-    expect(checkLinkHeaders[0][PASS_HEADER]).toBeUndefined()
-    expect(checkLinkHeaders[1][PASS_HEADER]).toMatch(/^v1\./)
-    __resetAbuseGateForTest()
+    await checkUrl('https://anon.example')
+    expect(invokeMock).not.toHaveBeenCalled()
+  })
+
+  it('未登录：checkAll 直接返回，不检测也不改进度', async () => {
+    tokenState.value = null
+    const ds = useDataStore()
+    seedBm(ds, { id: 'x', url: 'https://a.com' })
+    const { checkAll, progress, checking } = useDeadLinkChecker()
+    // progress 是模块级单例，前面的用例会留下值：断言本次调用没有改动它
+    const before = { ...progress.value }
+    await checkAll(10, 0)
+    expect(invokeMock).not.toHaveBeenCalled()
+    expect(progress.value).toEqual(before)
+    expect(checking.value).toBe(false)
+  })
+
+  it('已登录：带 Authorization 令牌调用', async () => {
+    invokeMock.mockResolvedValue(edge('ok', 200))
+    const { checkUrl } = useDeadLinkChecker()
+    await checkUrl('https://login.example')
+    expect(invokeMock.mock.calls[0][3]).toEqual({ token: 'test-token' })
   })
 })
