@@ -435,6 +435,15 @@ P0 的三项互不依赖、风险最低，建议立即排期；P1→P5 严格顺
 
 测完把 `OVERSEAS_SHADOW_RATE` 置 0。
 
+**怎么取数（2026-12-01 起）**：本环境函数日志进不了可检索的日志服务（`tcb logs search` 恒为 0 条），所以 check-link 同时把每条样本按天计入 `private.rate_limit_counters`，键为 `shadow:<上海日期>:<维度>:<值>`（`total` / `reached:0|1` / `outcome:<alive|dead|error|timeout|err-*>` / `ms:<lt1000|lt2000|lt3000|ge3000>` / `domestic:<上海侧结果>`），保留 8 天，不存 URL。汇总：
+
+```sql
+select split_part(key, ':', 2) as day, split_part(key, ':', 3) as dim, split_part(key, ':', 4) as val, count
+  from private.rate_limit_counters where key like 'shadow:%' order by 1, 2, 3;
+```
+
+阈值 1 = `reached:1 / total`；阈值 2 = `(outcome:error + outcome:timeout) / reached:1`；耗时看 `ms:*` 分布（`ge3000` 占比即超过 3 秒的比例）。
+
 ---
 
 ### 7.2 P1 实施记录（2026-11-30，代码完成、未部署）
@@ -475,7 +484,7 @@ P0 的三项互不依赖、风险最低，建议立即排期；P1→P5 严格顺
 3. 复测：未登录检测正常；伪造 `X-Forwarded-For` 不再能拿到新额度（optional 下无通行证仍可，属预期）；
 4. 把 `CHECK_LINK_ANON_PASS`、`EXTRACT_VIDEO_ANON_PASS` 切到 `required`。回滚 = 切回 optional，无需重新部署。
 
-P2 余下：share-ssr 验密 → ai-api/mimo-chat（按 D-3）→ 其余函数，以及全局日预算（届时加 `consume_rate_limit_n` 迁移）。
+P2 余下：ai-api/mimo-chat（按 D-3）→ 其余函数，以及全局日预算（届时加 `consume_rate_limit_n` 迁移）。
 
 ### 7.4 上线记录与事故（2026-11-30）
 
@@ -485,6 +494,19 @@ P2 余下：share-ssr 验密 → ai-api/mimo-chat（按 D-3）→ 其余函数�
   修复：转 LF 后重新部署；PR #108 加 `.gitattributes`（`scf_bootstrap` / `*.sh` 固定 LF）与部署脚本上传前自动转 LF。
 - 恢复后线上复测通过：领题（难度 14）→ 换证（q=20）→ 重放 409；check-link 无通行证 200（optional）、有效通行证 200、伪造通行证 428、伪造 Bearer 401；extract-video 伪造通行证 428；两函数 CORS 预检放行 `x-ulink-pass`；ai-api 正常。
 - **教训**：部署后必须检查响应头 `x-cloudbase-upstream-status-code`，CLI 成功 ≠ 函数能启动。
+
+### 7.5 P2 实施记录：share-ssr 分享密码门（P-4，2026-12-01，代码完成、未部署）
+
+- **之前**：同一分享 30 次 / 10 分钟（与 IP 无关）用完后直接 429——攻击者用错误密码刷满就能让该分享 10 分钟内谁都打不开。
+- **之后**（三层，均 fail-closed）：
+  1. (gid, IP) 10 次 / 10 分钟：管住不伪造请求头的普通访客（不变）；
+  2. gid 免费额度 30 次 / 10 分钟：用完后**不锁门**，返回 428 + 带解题脚本的密码门，每次提交须附 `share-pass` 通行证（一张试 3 次，`ABUSE_POLICY` 由 10 改 3）；
+  3. gid 硬上限 300 次 / 10 分钟：只在通行证路径计数，兜底验密计算成本，达到才 429。
+  未配置 `ABUSE_PASS_SECRET` 时退回旧行为（第 2 层用完即 429）。
+- **页面端**：`functions/_lib/share-render-client.ts` 新增 `POW_SOLVER_JS`（ES5 SHA-256 + 前导零判定 + 分片解题）与 `PASS_GATE_JS`（提交时向同源 `/account` 领题 → 解题 → 换证 → 写入隐藏字段 `pass` → 原生提交），只随 428 密码门下发；文案在 `data-*` 属性里。分享页 CSP（`script-src 'self' 'unsafe-inline'`、`script-src-attr 'none'`、`connect-src 'self' …`）无需改动。无 JS 的访客在第 2 层用完时无法继续，页面文案会说明。
+- 顺带：密码门各响应改用 `Cache-Control`（原小写键与 sendHtml 默认值重复下发两份）。
+- **测试**：`views/share-pass-gate.test.ts`（ES5 SHA-256 与 node:crypto 对拍含中文 / emoji / 填充边界；解真实服务端挑战换证可验；两种密码门渲染）；`share-ssr-pass-gate.test.ts`（子进程真实启动：伪造 IP 刷满 30 次后 428、带通行证解锁、错 scope / 伪造 / 用满 3 次均 428）。
+- **部署**：share-ssr 需配与 account 相同的 `ABUSE_PASS_SECRET`（部署脚本已注入），`node scripts/deploy-cloudbase-fn.mjs share-ssr`，部署后核对 `x-cloudbase-upstream-status-code`。
 
 ## 8. 待决策项
 

@@ -22,7 +22,7 @@
  */
 
 import { CSS } from './share-render-styles.js'
-import { FALLBACK_JS } from './share-render-client.js'
+import { FALLBACK_JS, PASS_GATE_JS } from './share-render-client.js'
 
 export type ShareLocale = 'zh-CN' | 'en-US'
 
@@ -94,6 +94,9 @@ const T = {
     passPlaceholder: '访问密码',
     passSubmit: '查看内容',
     passError: '密码不正确，请重试',
+    passPowNote: '此分享近期尝试次数较多，提交时会在本机自动完成一次安全校验（通常几秒）。需要开启 JavaScript。',
+    passPowWorking: '正在进行安全校验，请稍候…',
+    passPowFailed: '安全校验未完成，请稍后重试',
   },
   'en-US': {
     lang: 'en-US',
@@ -166,6 +169,9 @@ const T = {
     passPlaceholder: 'Access password',
     passSubmit: 'View content',
     passError: 'Incorrect password, please try again',
+    passPowNote: 'This share has had many recent attempts. Submitting runs a quick security check in your browser (usually a few seconds). JavaScript is required.',
+    passPowWorking: 'Running security check, please wait…',
+    passPowFailed: 'Security check did not finish, please try again later',
   },
 } as const
 
@@ -1580,6 +1586,7 @@ const PASS_CSS = `
 .pw-submit{padding:11px 14px;font:inherit;font-size:14px;font-weight:500;color:#fff;background:var(--accent);border:0;border-radius:10px;cursor:pointer;transition:opacity .15s}
 .pw-submit:hover{opacity:.9}
 .pw-error{margin:0;font-size:13px;color:#C0392B;text-align:center}
+.pw-pow-note,.pw-pow{margin:0;font-size:12px;color:var(--muted,#888);text-align:center;line-height:1.5}
 `
 
 /** 锁图标（用 currentColor 之外的 accent，暗色下同样可读） */
@@ -1596,9 +1603,11 @@ const LOCK_SVG = `<svg viewBox="0 0 24 24" width="46" height="46" fill="none" st
  */
 export function renderPasswordGate(
   locale: ShareLocale = 'zh-CN',
-  opts: { error?: boolean } = {},
+  opts: { error?: boolean; needPass?: boolean } = {},
 ): string {
   const d = T[locale]
+  // needPass：该分享免费尝试次数已用完，提交须附带 PoW 通行证（隐藏字段 pass，由 PASS_GATE_JS 填写）
+  const pow = opts.needPass === true
   const origin = 'https://ulink.ren'
   return [
     `<!DOCTYPE html>`,
@@ -1622,14 +1631,20 @@ export function renderPasswordGate(
         `<div class="pw-icon">${LOCK_SVG}</div>`,
         `<h1 class="nf-title">${esc(d.passHeading)}</h1>`,
         `<p class="nf-body">${esc(d.passBody)}</p>`,
-        `<form class="pw-form" method="POST" autocomplete="off">`,
+        pow
+          ? `<form class="pw-form" method="POST" autocomplete="off" data-pow="1" data-pow-working="${esc(d.passPowWorking)}" data-pow-failed="${esc(d.passPowFailed)}">`
+          : `<form class="pw-form" method="POST" autocomplete="off">`,
+        pow ? `<input type="hidden" name="pass" value="">` : '',
         `<input class="pw-input" type="password" name="password" placeholder="${esc(d.passPlaceholder)}" aria-label="${esc(d.passLabel)}" required maxlength="128" autocomplete="current-password" autofocus>`,
         `<button class="pw-submit" type="submit">${esc(d.passSubmit)}</button>`,
         opts.error ? `<p class="pw-error" role="alert">${esc(d.passError)}</p>` : '',
+        pow ? `<p class="pw-pow-note">${esc(d.passPowNote)}</p>` : '',
+        pow ? `<p class="pw-pow" role="status" hidden></p>` : '',
         `</form>`,
         `</div>`,
       ].join("\n"),
     }),
+    pow ? `<script>${PASS_GATE_JS}</script>` : '',
     `</body>`,
     `</html>`,
   ].join("\n")

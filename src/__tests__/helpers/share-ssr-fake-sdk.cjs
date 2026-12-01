@@ -7,11 +7,15 @@
  *   畸形路径在查库前就已返回（不触达数据库）。
  * - 可选：环境变量 FAKE_RPC 为 JSON {"<函数名>": {"<第一个参数值>": <data>}}，命中则返回该 data
  *   （用于需要「分享存在 / 有密码」的用例；未配置时行为不变）。
+ * - 可选：FAKE_RATE_LIMIT=1 时 consume_rate_limit 用进程内计数实现（按 p_key 计、<= p_limit 返回 true），
+ *   用于密码门限流 / 通行证路径的用例；未配置时仍按上面的规则返回 null（即「被拒」）。
  */
 const Module = require('module')
 
 let FAKE_RPC = {}
 try { FAKE_RPC = JSON.parse(process.env.FAKE_RPC || '{}') } catch { FAKE_RPC = {} }
+
+const COUNTERS = new Map()
 
 const fakeSdk = {
   init() {
@@ -20,6 +24,11 @@ const fakeSdk = {
         return {
           async rpc(name, args) {
             process.stdout.write(`[fake-rpc] ${name}\n`)
+            if (name === 'consume_rate_limit' && process.env.FAKE_RATE_LIMIT === '1') {
+              const n = (COUNTERS.get(args.p_key) || 0) + 1
+              COUNTERS.set(args.p_key, n)
+              return { data: n <= args.p_limit, error: null }
+            }
             const preset = FAKE_RPC[name]
             const key = args ? String(Object.values(args)[0]) : ''
             if (preset && Object.prototype.hasOwnProperty.call(preset, key)) return { data: preset[key], error: null }

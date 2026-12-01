@@ -427,6 +427,8 @@ const FN_EXTRA_ENV = {
   'share-ssr': () => {
     const out = {
       APP_ORIGIN: readEnvLocal('APP_ORIGIN') || 'https://ulink.ren',
+      // 分享密码门免费尝试用完后要求 share-pass 通行证（P-4），密钥须与 account 相同
+      ...abusePassEnv(),
     }
     // 访问密码票据签名密钥：缺失时「带密码的分享」会 503（fail-closed，不降级放行）
     const lockSecret = readEnvLocal('SHARE_LOCK_SECRET')

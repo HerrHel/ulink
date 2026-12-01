@@ -41,7 +41,8 @@ export interface PassPolicy {
 export const ABUSE_POLICY: Readonly<Record<string, PassPolicy>> = Object.freeze({
   'check-link': { q: 20, ttlSec: 30 * 60 },
   'extract-video': { q: 5, ttlSec: 30 * 60 },
-  'share-pass': { q: 10, ttlSec: 10 * 60 },
+  // 分享密码门：免费尝试用完后每次提交都要带通行证；一张只能试 3 次，爆破成本随解题线性上升
+  'share-pass': { q: 3, ttlSec: 10 * 60 },
 })
 
 export function isPassScope(scope: unknown): scope is string {

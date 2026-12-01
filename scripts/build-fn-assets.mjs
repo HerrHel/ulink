@@ -147,6 +147,11 @@ const JOBS = [
     from: 'cloudbase/_shared/abuse-guard.ts',
     to: 'cloudbase/functions/extract-video/abuse-guard.js',
   },
+  // share-ssr：分享密码门免费尝试用完后改为要求 share-pass 通行证（P-4）
+  {
+    from: 'cloudbase/_shared/abuse-guard.ts',
+    to: 'cloudbase/functions/share-ssr/abuse-guard.js',
+  },
   {
     from: 'cloudbase/_shared/tier-gate.ts',
     to: 'cloudbase/functions/extract-video/tier-gate.js',
