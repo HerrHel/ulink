@@ -146,6 +146,22 @@ describe('useAiChat — 真 Agent 多步工具链循环', () => {
     expect(assistantTurn?.content).toBe('已体检并切换深色主题，全部完成')
   })
 
+  it('工具全被破坏性门槛拦下（只出确认卡）：不再发续轮，直接固定提示收束（省一次请求与一次 AI 次数）', async () => {
+    streamMock.mockResolvedValueOnce(
+      aiRes('', [{ id: 'c1', name: 'manage_settings', arguments: { action: 'empty_trash' } }]),
+    )
+    const ai = useAiChat()
+    ai.aiQuery.value = '清空回收站'
+    await ai.handleAiSubmit()
+
+    expect(streamMock).toHaveBeenCalledTimes(1)
+    const assistantTurn = ai.chatTurns.value.find((t) => t.role === 'assistant')
+    expect(assistantTurn?.actionCard?.actionName).toBe('confirm_destructive_tool')
+    expect(assistantTurn?.content).toContain('确认')
+    // 协议链照常持久化，下一轮对话回放不失忆
+    expect(assistantTurn?.toolResults?.[0]?.status).toBe('not_executed')
+  })
+
   it('续轮失败不覆盖首轮已执行的真实结果', async () => {
     streamMock
       .mockResolvedValueOnce(aiRes('', [{ id: 'c1', name: 'inbox_zero', arguments: {} }]))

@@ -13,8 +13,9 @@
  */
 
 const http = require('http')
-const crypto = require('crypto')
 const { verifyCbToken } = require('./cb-auth.js')
+// 身份分层 + 分池全局桶（真源 cloudbase/_shared/tier-gate.ts，派生件勿手改）
+const { resolveIdentity, consumeBuckets, globalKey, rpcConsume } = require('./tier-gate.js')
 
 // 2026-11-14 审计 #8：ai-api 直耗 MIMO_API_KEY，原先没有任何全局配额，
 // 且 cf-guard 的限流键取的是客户端可伪造的 CF-Connecting-IP（换头即绕过）。
@@ -29,47 +30,49 @@ function getDb() {
   return _db
 }
 
-/** 每 token（匿名共享桶）60s 窗口内的调用上限；DB 计数跨 isolate / 跨节点共享 */
+/** 每身份 60s 窗口内的调用上限；DB 计数跨实例共享。匿名个人桶是共享键（无可信身份可分） */
 const AIAPI_LIMIT_AUTHED = 30
-const AIAPI_LIMIT_ANON = 10
-// 真正的全局固定桶：checkGlobalQuota 跑在 requireAuth 之前，bucket 由**未验签**的
-// Bearer 字符串派生，随机 token 会无限新建计数行。固定桶先把总量卡死，避免
-// 「配额按 token 名存实亡 + rate_limit_counters 被无限灌入」。
+// 2026-11-30 P-2：全局桶按身份分池且挪到验签之后。原先固定桶在 requireAuth 之前扣减，
+// 匿名/伪造令牌刷满后登录用户也一起 429；且个人桶由**未验签**的 Bearer 派生，
+// 随机 token 会无限新建计数行。现在：离线验签通过才进登录池、按 uid 计；
+// 验不过的 Bearer 先进独立「未验证池」再走在线兜底。
 const AIAPI_LIMIT_GLOBAL = parseInt(process.env.AIAPI_GLOBAL_PER_MIN || '600', 10)
+const AIAPI_LIMIT_UNVERIFIED = parseInt(process.env.AIAPI_UNVERIFIED_PER_MIN || '120', 10)
 
-async function checkGlobalQuota(req, action) {
-  const auth = String(req.headers.authorization || '')
-  const token = /^Bearer\s+(\S+)/i.exec(auth)?.[1] || ''
-  const bucket = token
-    ? crypto.createHash('sha256').update(token).digest('hex').slice(0, 20)
-    : 'anon'
-  try {
-    if (AIAPI_LIMIT_GLOBAL > 0) {
-      const g = await getDb().rpc('consume_rate_limit', {
-        p_key: `ai-api:global:${action}`,
-        p_limit: AIAPI_LIMIT_GLOBAL,
-        p_window_secs: 60,
-      })
-      if (g.error) return { ok: false, status: 503, error: 'quota_unavailable' }
-      if (g.data !== true) return { ok: false, status: 429, error: 'rate_limited' }
-    }
-    const r = await getDb().rpc('consume_rate_limit', {
-      p_key: `ai-api:${action}:${bucket}`,
-      p_limit: token ? AIAPI_LIMIT_AUTHED : AIAPI_LIMIT_ANON,
-      p_window_secs: 60,
-    })
-    if (r.error) return { ok: false, status: 503, error: 'quota_unavailable' }
-    // consume_rate_limit 拒绝时返回 {} 而非 false，判定必须是 data !== true
-    if (r.data !== true) return { ok: false, status: 429, error: 'rate_limited' }
-    return { ok: true }
-  } catch (err) {
-    console.error('[ai-api] global quota rpc failed (fail-closed):', String(err))
-    return { ok: false, status: 503, error: 'quota_unavailable' }
+/**
+ * 准入：解析身份 + 扣分池全局桶与个人桶。返回 { ok, uid } 或 { ok:false, status, error }。
+ * 2026-12-01 决策（D-3）：ai-api 只对登录用户开放——匿名 401 login_required，无效令牌 401 invalid_token
+ * （包括不调模型的 extract noAi：它同样是代用户外呼的抓取器）。
+ */
+async function admit(req, action) {
+  const consume = rpcConsume(getDb())
+  const idr = await resolveIdentity(req.headers.authorization, {
+    fn: 'ai-api',
+    verify: (h, o) => verifyCbToken(h, { envId: ENV_ID, ...o }),
+    consume,
+    unverifiedPerMin: AIAPI_LIMIT_UNVERIFIED,
+  })
+  if (!idr.ok) {
+    if (idr.status === 503) console.error('[ai-api] identity/rate rpc failed (fail-closed)')
+    return idr
   }
+  if (idr.identity.kind === 'invalid') return { ok: false, status: 401, error: 'invalid_token' }
+  if (idr.identity.kind !== 'authed') return { ok: false, status: 401, error: 'login_required' }
+  const uid = idr.identity.uid
+  const tier = 'authed'
+  const gate = await consumeBuckets(consume, [
+    { key: globalKey('ai-api', tier, action), limit: AIAPI_LIMIT_GLOBAL },
+    { key: `ai-api:${action}:uid:${uid}`, limit: AIAPI_LIMIT_AUTHED },
+  ])
+  if (!gate.ok) {
+    if (gate.status === 503) console.error('[ai-api] rate limit rpc failed (fail-closed)')
+    return gate
+  }
+  return { ok: true, uid }
 }
 
 // AI 访问权判断与退还：见 ./ai-access.js（独立成模块以便单测）
-const { checkAiAccess, refundAiAccess } = require('./ai-access.js')
+const { checkAiAccess, refundAiAccess, extractSkipsAi } = require('./ai-access.js')
 
 // 派生产物（esbuild 从 functions/api/*.ts 生成，请勿手改）
 const candidates = require('./ai-candidates.js')
@@ -135,17 +138,48 @@ async function writeWebResponse(webRes, res) {
   res.end(buffer)
 }
 
-function sendJson(res, status, payload) {
+const DEFAULT_CORS_ORIGINS = new Set([
+  'https://ulink.ren',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5174',
+])
+
+function wrapperCorsHeaders(req) {
+  const origin = req && req.headers ? req.headers.origin : ''
+  if (!origin) return {}
+  let parsed
+  try {
+    parsed = new URL(origin).origin
+  } catch {
+    return {}
+  }
+  const envOrigins = (process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean)
+  const allowed = envOrigins.length ? envOrigins.includes(parsed) : DEFAULT_CORS_ORIGINS.has(parsed)
+  if (!allowed) return {}
+  return {
+    'access-control-allow-origin': origin,
+    vary: 'Origin',
+    'access-control-allow-headers': 'Content-Type, Authorization, X-Ulink-Trace-Id',
+  }
+}
+
+function sendJson(res, status, payload, req) {
   const body = Buffer.from(JSON.stringify(payload))
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'content-length': String(body.length),
+    ...(req ? wrapperCorsHeaders(req) : {}),
   })
   res.end(body)
 }
 
 const server = http.createServer(async (req, res) => {
+  let db = null
+  let uid = null
+  let access = null
   try {
     const url = new URL(req.url || '/', 'https://ulink.ren')
     const action = (url.searchParams.get('action') || '').toLowerCase()
@@ -159,38 +193,41 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (!process.env.MIMO_API_KEY) {
-      sendJson(res, 503, { success: false, error: 'mimo_key_not_configured' })
+      sendJson(res, 503, { success: false, error: 'mimo_key_not_configured' }, req)
       return
     }
 
     if (action !== 'candidates' && action !== 'extract') {
-      sendJson(res, 400, { success: false, error: 'invalid_action' })
+      sendJson(res, 400, { success: false, error: 'invalid_action' }, req)
       return
     }
 
-    // 全局硬闸：先于转发到 MIMO，避免匿名/伪造 IP 无限消耗上游额度
-    const quota = await checkGlobalQuota(req, action)
+    // 先读体校验上限，再扣全球限流与个人额度，避免 413 超大请求白扣次数
+    const bodyBuffer = req.method === 'POST' ? await readBody(req) : undefined
+
+    // 准入：验签取 uid → 分池全局桶 → 个人桶，先于转发到 MIMO（fail-closed）
+    // （handler 内的 cf-guard 也会再验一次 token 是否有效）
+    const quota = await admit(req, action)
     if (!quota.ok) {
-      sendJson(res, quota.status, { success: false, error: quota.error })
+      sendJson(res, quota.status, { success: false, error: quota.error }, req)
       return
     }
-
-    // 验签取 uid（handler 内的 cf-guard 也会再验一次 token 是否有效）
-    const auth = await verifyCbToken(req.headers.authorization, { envId: ENV_ID }).catch(() => null)
-    const uid = auth && auth.ok ? auth.uid : null
-    const db = getDb()
-    const access = await checkAiAccess(db, uid)
+    uid = quota.uid
+    db = getDb()
+    // 只读网页（noAi）不查也不扣 AI 次数；aiGate 为 null，前端不会误报「试用用完」
+    access = extractSkipsAi(action, bodyBuffer)
+      ? { allowed: false, consumed: null, reason: null }
+      : await checkAiAccess(db, uid)
 
     // candidates 是纯 AI 能力：无访问权直接拒绝（402 = 需付费 / 试用用完；401 = 需登录）
     if (action === 'candidates' && !access.allowed) {
       const status = access.reason === 'login_required' ? 401
         : access.reason === 'quota_unavailable' ? 503
-          : access.reason === 'daily_exhausted' ? 429 : 402
-      sendJson(res, status, { success: false, error: access.reason })
+          : access.reason === 'daily_exhausted' || access.reason === 'monthly_exhausted' ? 429 : 402
+      sendJson(res, status, { success: false, error: access.reason }, req)
       return
     }
 
-    const bodyBuffer = req.method === 'POST' ? await readBody(req) : undefined
     const webReq = toWebRequest(req, bodyBuffer)
     const context = {
       request: webReq,
@@ -203,8 +240,12 @@ const server = http.createServer(async (req, res) => {
         : await extract.onRequest(context)
 
     if (!webRes) {
-      if (access.consumed) await refundAiAccess(db, uid, access.consumed)
-      sendJson(res, 500, { success: false, error: 'internal_error' })
+      if (access.consumed) {
+        const c = access.consumed
+        access.consumed = null
+        await refundAiAccess(db, uid, c)
+      }
+      sendJson(res, 500, { success: false, error: 'internal_error' }, req)
       return
     }
 
@@ -213,7 +254,11 @@ const server = http.createServer(async (req, res) => {
       const text = await webRes.text()
       let data = null
       try { data = JSON.parse(text) } catch { /* 非 JSON 原样透传 */ }
-      if (access.consumed && (!data || data.ai !== 'used')) await refundAiAccess(db, uid, access.consumed)
+      if (access.consumed && (!data || data.ai !== 'used')) {
+        const c = access.consumed
+        access.consumed = null
+        await refundAiAccess(db, uid, c)
+      }
       if (data && typeof data === 'object') {
         data.aiGate = access.allowed ? null : access.reason
         const headers = {}
@@ -226,9 +271,16 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    if (access.consumed && webRes.status >= 400) await refundAiAccess(db, uid, access.consumed)
+    if (access.consumed && webRes.status >= 400) {
+      const c = access.consumed
+      access.consumed = null
+      await refundAiAccess(db, uid, c)
+    }
     await writeWebResponse(webRes, res)
   } catch (err) {
+    if (access && access.consumed && db) {
+      await refundAiAccess(db, uid, access.consumed).catch(() => {})
+    }
     const message = String((err && err.message) || err)
     console.error('[ai-api] error:', message)
     if (!res.headersSent) {
@@ -236,7 +288,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, status, {
         success: false,
         error: status === 413 ? 'body_too_large' : 'internal_error',
-      })
+      }, req)
     }
   }
 })

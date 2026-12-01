@@ -69,25 +69,6 @@ vi.mock('../../lib/withLock.js', () => ({
   withLock: _lock.withLockSpy,
 }))
 
-// ── supabase + storage import 副作用 stub（debouncedSync 不读这两者，但 useCloudSync 顶层 import 需）──
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    from: () => ({
-      insert: () => Promise.resolve({ data: null, error: null }),
-      update: () => ({ eq: () => Promise.resolve({ data: null, error: null }) }),
-      upsert: () => Promise.resolve({ data: null, error: null }),
-      select: () => ({ eq: () => Promise.resolve({ data: [], error: null }), data: null }),
-      delete: () => Promise.resolve({ data: null, error: null }),
-    }),
-    auth: {
-      getSession: () => Promise.resolve({ data: { session: null } }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-    },
-    channel: () => ({ on: () => ({ subscribe: () => ({ unsubscribe: () => {} }) }) }),
-    removeChannel: () => {},
-  },
-}))
-
 vi.mock('../../stores/storage.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../stores/storage.js')>()
   return {

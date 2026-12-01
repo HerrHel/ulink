@@ -10,7 +10,7 @@
  * publishable 级 APIKEY，没有管理密钥，无法调用账号删除接口。法律文档已按此口径表述。
  */
 import { getApiToken } from '../../lib/authDriver.js'
-import { edgeFnUrl, isCloudBaseBackend } from '../../lib/cloudbase.js'
+import { edgeFnUrl } from '../../lib/cloudbase.js'
 import { clearAllLocalData } from '../../stores/storage.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { useE2EStore } from '../../stores/e2e.js'
@@ -29,8 +29,6 @@ export interface AccountDeletionResult {
 }
 
 export async function purgeAccount(): Promise<AccountDeletionResult> {
-  if (!isCloudBaseBackend()) return { ok: false, error: 'not_configured' }
-
   const endpoint = edgeFnUrl('account')
   if (!endpoint) return { ok: false, error: 'not_configured' }
 

@@ -612,8 +612,6 @@ describe('模块 3 审计修复护栏测试集 (Sync Engine & Conflict Resolutio
   })
 
   it('17. subscribeRealtime 在 CloudBase 模式下重连时自动沿用前次有效 pullChanges 回调', async () => {
-    const cb = await import('../../lib/cloudbase.js')
-    vi.spyOn(cb, 'isCloudBaseBackend').mockReturnValue(true)
     const hist = await import('../../composables/domain/useSyncHistory.js')
     vi.spyOn(hist, '_getUserId').mockReturnValue('user-cb-test')
 
@@ -635,73 +633,6 @@ describe('模块 3 审计修复护栏测试集 (Sync Engine & Conflict Resolutio
     const store = useSyncStore()
     expect(store.realtimeStatus).toBe('connected')
     unsubscribeRealtime()
-  })
-
-  it('18. Realtime 跨空间隔离：当处于 vault 私密空间时短路远端 Realtime 变更，绝不污染私密内存数据', async () => {
-    const { _handleRealtimeChange } = await import('../../composables/domain/useSyncRealtime.js')
-    const { useUIStore } = await import('../../stores/ui.js')
-    const hist = await import('../../composables/domain/useSyncHistory.js')
-    vi.spyOn(hist, '_getUserId').mockReturnValue('user-rt-space-test')
-
-    const ui = useUIStore()
-    const ds = useDataStore()
-    ui.curSpace = 'vault'
-
-    // 私密空间中现有一张私密书签
-    ds.bookmarks = [
-      {
-        id: 'vault-bm-1',
-        title: 'Secret Vault Bookmark',
-        url: 'https://secret.local',
-        username: 'vault_user',
-        password: '',
-        notes: '',
-        icon: '',
-        categoryId: 'uncategorized',
-        parentId: null,
-        order: 0,
-        useCount: 0,
-        attributes: {},
-        isExpanded: false,
-        createdAt: 1000,
-        updatedAt: 1000,
-      },
-    ]
-    ds._syncMaps()
-
-    // 收到针对远端主页书签的 Realtime INSERT 事件
-    await _handleRealtimeChange({
-      eventType: 'INSERT',
-      new: {
-        id: 'cloud-bm-public',
-        user_id: 'user-rt-space-test',
-        title: 'Public Remote Bookmark',
-        url: 'https://public.example.com',
-        category_id: 'uncategorized',
-        created_at_num: 2000,
-        updated_at_num: 2000,
-      },
-    }, 'bookmark')
-
-    // 关键断言：私密空间数据完全未被污染，公共书签未被注入
-    expect(ds.bookmarks.length).toBe(1)
-    expect(ds.bookmarks[0].id).toBe('vault-bm-1')
-    expect(ds.bookmarkMap['cloud-bm-public']).toBeUndefined()
-
-    // 收到针对远端主页书签的 Realtime DELETE 事件（碰巧同 ID）
-    await _handleRealtimeChange({
-      eventType: 'DELETE',
-      old: {
-        id: 'vault-bm-1',
-        user_id: 'user-rt-space-test',
-      },
-    }, 'bookmark')
-
-    // 关键断言：私密卡片绝不被远端 DELETE 事件删除
-    expect(ds.bookmarks.length).toBe(1)
-    expect(ds.bookmarks[0].deletedAt).toBeUndefined()
-
-    ui.curSpace = 'main'
   })
 
   it('19. classifySyncError 覆盖 CloudBase、网络超时、配额耗尽等多种异常签名', async () => {
@@ -851,48 +782,6 @@ describe('模块 3 审计修复护栏测试集 (Sync Engine & Conflict Resolutio
     })
     expect(grp?.order).toBe(0)
     expect(grp?.useCount).toBe(0)
-  })
-
-  it('23. Realtime INSERT 事件保持远端 updatedAt 与 createdAt，避免本地 add* 逻辑将其重置为 Date.now()', async () => {
-    const { _handleRealtimeChange } = await import('../../composables/domain/useSyncRealtime.js')
-    const hist = await import('../../composables/domain/useSyncHistory.js')
-    vi.spyOn(hist, '_getUserId').mockReturnValue('user-rt-ts-test')
-    const ds = useDataStore()
-
-    // 收到书签 INSERT 事件，携带历史时间戳 1500 与 1000
-    await _handleRealtimeChange({
-      eventType: 'INSERT',
-      new: {
-        id: 'bm-rt-insert-ts',
-        user_id: 'user-rt-ts-test',
-        title: 'Remote Insert',
-        url: 'https://rt-insert.com',
-        category_id: 'c1',
-        created_at_num: 1000,
-        updated_at_num: 1500,
-      },
-    }, 'bookmark')
-
-    const bm = ds.bookmarkMap['bm-rt-insert-ts']
-    expect(bm).toBeDefined()
-    expect(bm.createdAt).toBe(1000)
-    expect(bm.updatedAt).toBe(1500)
-
-    // 收到组 INSERT 事件，携带历史时间戳 1800
-    await _handleRealtimeChange({
-      eventType: 'INSERT',
-      new: {
-        id: 'g-rt-insert-ts',
-        user_id: 'user-rt-ts-test',
-        name: 'Remote Group',
-        category_id: 'c1',
-        updated_at_num: 1800,
-      },
-    }, 'group')
-
-    const g = ds.groupMap['g-rt-insert-ts']
-    expect(g).toBeDefined()
-    expect(g.updatedAt).toBe(1800)
   })
 
   it('24. _mergeOps 在合并 delete 动作时正确保留最大 retries 次数，防止重试计数被清零', async () => {
@@ -1134,77 +1023,6 @@ describe('模块 3 审计修复护栏测试集 (Sync Engine & Conflict Resolutio
 
     const ok = await restoreFromHistory(999, 'bm-item', 'bookmark')
     expect(ok).toBe(false)
-  })
-
-  it('35. Realtime 远端变更合并时保留本地 isExpanded，防止折叠状态被冲掉', async () => {
-    const { _handleRealtimeChange } = await import('../../composables/domain/useSyncRealtime.js')
-    const authStore = (await import('../../stores/auth.js')).useAuthStore()
-    ;(authStore as any).user = { id: 'user-rt-exp' }
-
-    const ds = useDataStore()
-    ds.bookmarks = [{
-      id: 'bm-exp-1',
-      title: 'Local Bookmark Title',
-      url: 'https://example.com',
-      username: '',
-      password: '',
-      notes: '',
-      icon: '',
-      categoryId: 'uncategorized',
-      parentId: null,
-      order: 0,
-      useCount: 0,
-      attributes: {},
-      isExpanded: true, // 用户展开了
-      createdAt: 1000,
-      updatedAt: 1000,
-    }]
-    ds.siblingGroups = [{
-      id: 'grp-exp-1',
-      name: 'Local Group Name',
-      categoryId: 'uncategorized',
-      icon: '',
-      order: 0,
-      isExpanded: true, // 用户展开了
-      attributes: {},
-      bookmarkIds: [],
-      notes: '',
-      useCount: 0,
-      isPublic: false,
-      updatedAt: 1000,
-    }]
-    ds._syncMaps()
-
-    // 远端更新书签标题（远端无 is_expanded，默认为 false）
-    await _handleRealtimeChange({
-      eventType: 'UPDATE',
-      new: {
-        id: 'bm-exp-1',
-        user_id: 'user-rt-exp',
-        title: 'Remote Updated Title',
-        url: 'https://example.com',
-        category_id: 'uncategorized',
-        updated_at_num: 2000,
-      },
-    }, 'bookmark')
-
-    expect(ds.bookmarkMap['bm-exp-1'].title).toBe('Remote Updated Title')
-    expect(ds.bookmarkMap['bm-exp-1'].isExpanded).toBe(true) // 仍保持展开
-
-    // 远端更新组名称
-    await _handleRealtimeChange({
-      eventType: 'UPDATE',
-      new: {
-        id: 'grp-exp-1',
-        user_id: 'user-rt-exp',
-        name: 'Remote Updated Group Name',
-        category_id: 'uncategorized',
-        updated_at_num: 2000,
-      },
-    }, 'group')
-
-    expect(ds.groupMap['grp-exp-1'].name).toBe('Remote Updated Group Name')
-    expect(ds.groupMap['grp-exp-1'].isExpanded).toBe(true) // 仍保持展开
   })
 
   it('36. toRemoteRow 与 fromRemoteBookmark 边界校验：缺省 categoryId 归一化与 parentId 自环剥除', async () => {

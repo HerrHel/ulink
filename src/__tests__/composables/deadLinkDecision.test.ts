@@ -10,23 +10,10 @@
  * 逐分支锁死链判定决策表不变量——误判会让中文书签被误标
  * 存活/死链/GFW/inconclusive，直接影响用户可见标签与 attributes 落标。
  *
- * 同 useDeadLinkChecker.test.ts 既有的 mock 口径（vi.mock supabase + stores/app），
- * 因 import useDeadLinkChecker.ts 模块顶层拉 supabase 与 storageSafe 依赖。
+ * 只 mock stores/app（useDeadLinkChecker.ts 模块顶层会拉落盘依赖）；决策函数本身是纯函数。
  */
 
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
-
-const invokeMock = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    functions: { invoke: invokeMock },
-    from: vi.fn(),
-    auth: {
-      getSession: () => Promise.resolve({ data: { session: null } }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-    },
-  },
-}))
 
 vi.mock('../../stores/app.js', () => ({
   saveAppData: vi.fn(),

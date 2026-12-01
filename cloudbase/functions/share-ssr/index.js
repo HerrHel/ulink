@@ -27,6 +27,7 @@ const {
   renderPasswordGate,
 } = require('./share-render.js')
 const { getFresh, getStale, putShare } = require('./mem-cache.js')
+const { classifyAgent, resolveSource, resolveGoSource, goTarget } = require('./share-stats.js')
 const {
   verifyPassword,
   makeTicket,
@@ -49,6 +50,16 @@ const PASS_TRY_LIMIT = 10
  *  阈值高于单人正常输错次数，但把「无限次在线爆破」收敛到有界速率。 */
 const PASS_TRY_GID_LIMIT = 30
 const PASS_TRY_WINDOW_SEC = 600
+/**
+ * 免费尝试（PASS_TRY_GID_LIMIT）用完后不再直接 429——那会把真实访客一起锁在门外（P-4：
+ * 攻击者用错误密码刷满即可让分享 10 分钟不可访问）。改为每次提交须附 share-pass 通行证
+ * （PoW，一张试 3 次，难度随签发速率升高），爆破成本随算力线性上升。
+ * 硬上限兜底验密的计算成本；达到它说明有人在付出大量算力爆破，此时才 429。
+ */
+const PASS_TRY_GID_HARD_LIMIT = 300
+// 匿名 PoW 通行证（真源 cloudbase/_shared/abuse-guard.ts，派生件勿手改；签发在 account 云函数）
+const { readPassSecrets, verifyPass, consumePass } = require('./abuse-guard.js')
+const PASS_SECRETS = readPassSecrets(process.env)
 
 function clientIp(req) {
   const real = req.headers['x-real-ip']
@@ -68,7 +79,7 @@ function sha256Hex(s) {
   return crypto.createHash('sha256').update(String(s), 'utf8').digest('hex')
 }
 
-/** 读取表单体（只取 password 字段，硬上限 4KB 防滥用） */
+/** 读取表单体（只取 password 与 pass 两个字段，硬上限 4KB 防滥用） */
 function readPasswordForm(req, limit = 4096) {
   return new Promise((resolve) => {
     let size = 0
@@ -82,7 +93,7 @@ function readPasswordForm(req, limit = 4096) {
     req.on('data', (c) => {
       size += c.length
       if (size > limit) {
-        finish('')
+        finish({ password: '', pass: '' })
         req.destroy()
         return
       }
@@ -91,17 +102,17 @@ function readPasswordForm(req, limit = 4096) {
     req.on('end', () => {
       const ct = String(req.headers['content-type'] || '')
       if (!ct.includes('application/x-www-form-urlencoded')) {
-        finish('')
+        finish({ password: '', pass: '' })
         return
       }
       try {
         const p = new URLSearchParams(Buffer.concat(chunks).toString('utf8'))
-        finish(p.get('password') || '')
+        finish({ password: p.get('password') || '', pass: p.get('pass') || '' })
       } catch {
-        finish('')
+        finish({ password: '', pass: '' })
       }
     })
-    req.on('error', () => finish(''))
+    req.on('error', () => finish({ password: '', pass: '' }))
   })
 }
 
@@ -197,6 +208,40 @@ function getDb() {
   return _db
 }
 
+const APP_HOST = new URL(APP_ORIGIN).hostname.toLowerCase()
+
+/**
+ * 访问统计：计一次（best-effort，绝不阻断或拖慢页面）。
+ * 在响应发出之后调用、不 await；失败只打日志。
+ */
+function track(kind, id, event, source) {
+  try {
+    Promise.resolve(
+      getDb().rpc('record_share_event', {
+        p_kind: kind,
+        p_share_id: id,
+        p_event: event,
+        p_source: source,
+      }),
+    )
+      .then((r) => {
+        if (r && r.error) console.error('[share-ssr] record_share_event failed:', r.error)
+      })
+      .catch((e) => console.error('[share-ssr] record_share_event threw:', e))
+  } catch (e) {
+    console.error('[share-ssr] record_share_event threw:', e)
+  }
+}
+
+/** 内容页 / 密码门展示后的计数：HEAD 与脚本工具不计；链接预览抓取单独记 preview */
+function trackPageView(req, url, kind, id, event) {
+  if (req.method !== 'GET') return
+  const agent = classifyAgent(req.headers['user-agent'])
+  if (agent === 'ignore') return
+  const source = resolveSource(url, req.headers, APP_HOST)
+  track(kind, id, agent === 'preview' ? 'preview' : event, source)
+}
+
 const server = http.createServer(async (req, res) => {
   // POST 仅用于提交访问密码（组分享）；分类分享与其它方法一律拒绝
   const isPost = req.method === 'POST'
@@ -226,13 +271,125 @@ const server = http.createServer(async (req, res) => {
   // 过大，差异型扫描器会把「加一个引号就让状态码和响应体剧变」判成注入信号
   // （安全复查报告中的 SQL 注入高危即疑似此误报）。语义上也更准确：格式非法
   // 与不存在，对访客而言都是「没有这个分享」。此处仍提前 return，不写缓存。
+  //
+  // 允许的尾段只有两个：/go（分享页出站跳转计数，见 isGo 分支）与组分享的 /data（见 isData 分支）。
+  const baseLen = isCategory ? 3 : 2
+  const tail = pathParts.length === baseLen + 1 ? pathParts[baseLen] : null
+  const isGo = tail === 'go'
+  const isData = tail === 'data' && !isCategory
   if (
-    pathParts.length !== (isCategory ? 3 : 2) ||
+    (pathParts.length !== baseLen && !isGo && !isData) ||
     pathParts[0] !== 's' ||
     !isValidShareId(id) ||
     (isCategory && !id)
   ) {
     sendHtml(res, 404, renderNotFoundPage(locale), { 'x-share-cache': 'MISS' })
+    return
+  }
+
+  const kind = isCategory ? 'c' : 'g'
+
+  // ── 出站跳转 /s/<gid>/go?to=save|start、/s/c/<sid>/go?to=… ─────────────
+  // 先 302（目标白名单，见 goTarget），再异步确认分享真实存在后计数 ——
+  // 不确认的话，任何人可用随机 id 往统计表里灌行。
+  if (isGo) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendText(res, 405, 'method not allowed', { Allow: 'GET, HEAD' })
+      return
+    }
+    const target = goTarget(kind, id, url.searchParams.get('to'), APP_ORIGIN)
+    res.writeHead(302, {
+      Location: target.location,
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+      ...SHARE_SECURITY_HEADERS,
+    })
+    res.end()
+    if (req.method === 'GET' && classifyAgent(req.headers['user-agent']) === 'human') {
+      const source = resolveGoSource(req.headers)
+      const check = isCategory
+        ? getDb().rpc('get_public_category', { p_share_id: id }).then((r) => !r.error && r.data && r.data.category)
+        : getDb().rpc('get_share_secret', { p_gid: id }).then((r) => !r.error && r.data)
+      Promise.resolve(check)
+        .then((exists) => {
+          if (exists) track(kind, id, target.event, source)
+        })
+        .catch((e) => console.error('[share-ssr] go check threw:', e))
+    }
+    return
+  }
+
+  // ── 组分享数据 /s/<gid>/data（应用内只读态 / 「保存笔记」用）─────────────
+  // 应用平时走 get_public_group RPC，但该 RPC 一律排除设了访问密码的组 → 访客在分享页
+  // 输对密码后点「保存笔记」，进了应用却是「分享不存在」。这里按与分享页完全相同的规则把关：
+  //   - 不存在 / 未公开 / 已删除 → 404；
+  //   - 有密码 → 必须带有效的验密票据 cookie（分享页验密时下发，HttpOnly、Path=/、同源自动携带），
+  //     票据签名绑定当前密码摘要，改密码即失效；无票据 → 401，绝不返回内容；
+  //   - 通过后用 get_public_group_verified（仅 service_role 可调，列级白名单，不含账号密码）取数。
+  // 只允许同源：不发任何 CORS 头，跨站页面读不到响应体。
+  if (isData) {
+    const json = (status, body) => {
+      const s = JSON.stringify(body)
+      res.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(s),
+        'Cache-Control': 'private, no-store',
+        'X-Robots-Tag': 'noindex, nofollow',
+        ...SHARE_SECURITY_HEADERS,
+      })
+      res.end(s)
+    }
+    if (req.method !== 'GET') {
+      sendText(res, 405, 'method not allowed', { Allow: 'GET' })
+      return
+    }
+    const dbx = getDb()
+    let sec
+    try {
+      const r = await dbx.rpc('get_share_secret', { p_gid: id })
+      if (r.error) {
+        console.error('[share-ssr] data get_share_secret failed:', r.error)
+        json(503, { error: 'unavailable' })
+        return
+      }
+      sec = r.data
+    } catch (e) {
+      console.error('[share-ssr] data get_share_secret threw:', e)
+      json(503, { error: 'unavailable' })
+      return
+    }
+    if (!sec) {
+      json(404, { error: 'not_found' })
+      return
+    }
+    if (sec.has_password === true) {
+      if (!SHARE_LOCK_SECRET) {
+        json(503, { error: 'unavailable' })
+        return
+      }
+      const cookies = parseCookies(req.headers.cookie)
+      const ok = checkTicket(cookies[ticketCookieName(id)], id, SHARE_LOCK_SECRET, undefined, ticketVersion(sec.password_hash || null))
+      if (!ok) {
+        json(401, { error: 'locked' })
+        return
+      }
+    }
+    try {
+      const r = await dbx.rpc('get_public_group_verified', { p_gid: id })
+      if (r.error) {
+        console.error('[share-ssr] data rpc failed:', r.error)
+        json(503, { error: 'unavailable' })
+        return
+      }
+      if (!r.data || !r.data.group) {
+        json(404, { error: 'not_found' })
+        return
+      }
+      json(200, { group: r.data.group, bookmarks: r.data.bookmarks || [] })
+    } catch (e) {
+      console.error('[share-ssr] data rpc threw:', e)
+      json(503, { error: 'unavailable' })
+    }
     return
   }
 
@@ -283,50 +440,66 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      // 爆破防护双层（缺一不可）：
-      //  1) (gid, IP) 10 次 / 10 分钟 —— 限制单个客户端；
-      //  2) gid 全局 30 次 / 10 分钟 —— 与 IP 无关。网关不回填可信客户端 IP，
-      //     X-Real-IP / X-Forwarded-For 可伪造；只有第 1 层时，攻击者每次换头
-      //     就得到全新计数桶，可对分享密码做无限次在线爆破。
+      // 先读表单（4KB 上限）：是否需要通行证要看表单里有没有 pass
+      const form = await readPasswordForm(req)
+      const pw = form.password
+
+      // 爆破防护（三层，均 fail-closed）：
+      //  1) (gid, IP) 10 次 / 10 分钟 —— 管住不伪造请求头的普通客户端；
+      //  2) gid 免费额度 30 次 / 10 分钟 —— 与 IP 无关；用完后**不锁门**，改为每次提交须附 PoW 通行证；
+      //  3) gid 硬上限 300 次 / 10 分钟 —— 只在通行证路径计数，兜底验密计算成本。
+      // 网关不回填可信客户端 IP，X-Real-IP / X-Forwarded-For 可伪造，所以第 1 层只是弱约束。
       const ipHash = sha256Hex(clientIp(req) + '|' + IP_HASH_SALT)
+      const consumeWin = async (key, limit, windowSecs) => {
+        const rl = await db.rpc('consume_rate_limit', { p_key: key, p_limit: limit, p_window_secs: windowSecs })
+        if (rl.error) throw new Error('consume_rate_limit failed')
+        // 本仓已知坑：拒绝时 data 可能是 {} 而非 false —— 必须显式判 true
+        return rl.data === true
+      }
+      const consume = (key, limit) => consumeWin(key, limit, PASS_TRY_WINDOW_SEC)
+      const gate429 = () =>
+        sendHtml(res, 429, renderPasswordGate(locale, { error: true }), {
+          'Cache-Control': 'no-store',
+          'Retry-After': String(PASS_TRY_WINDOW_SEC),
+        })
+      // 428：需要（换一张）通行证。不带 error 提示——访客多半还没输错，只是该分享近期被刷过
+      const gateNeedPass = () =>
+        sendHtml(res, 428, renderPasswordGate(locale, { needPass: true }), {
+          'Cache-Control': 'no-store',
+        })
       try {
-        const buckets = [
-          { key: `share-pass:${id}:${ipHash}`, limit: PASS_TRY_LIMIT },
-          { key: `share-pass-gid:${id}`, limit: PASS_TRY_GID_LIMIT },
-        ]
-        for (const b of buckets) {
-          const rl = await db.rpc('consume_rate_limit', {
-            p_key: b.key,
-            p_limit: b.limit,
-            p_window_secs: PASS_TRY_WINDOW_SEC,
-          })
-          if (rl.error) {
-            console.error('[share-ssr] pass rate limit failed (fail-closed):', rl.error)
-            sendText(res, 503, 'temporarily unavailable', { 'cache-control': 'no-store' })
+        if (!(await consume(`share-pass:${id}:${ipHash}`, PASS_TRY_LIMIT))) {
+          gate429()
+          return
+        }
+        if (!(await consume(`share-pass-gid:${id}`, PASS_TRY_GID_LIMIT))) {
+          // 免费额度用完：要求通行证（未配置通行证密钥时退回旧行为 429）
+          if (!PASS_SECRETS) {
+            gate429()
             return
           }
-          // 本仓已知坑：拒绝时 data 可能是 {} 而非 false —— 必须显式判 true
-          if (rl.data !== true) {
-            sendHtml(res, 429, renderPasswordGate(locale, { error: true }), {
-              'cache-control': 'no-store',
-              'Retry-After': String(PASS_TRY_WINDOW_SEC),
-            })
+          const v = form.pass ? verifyPass(PASS_SECRETS, form.pass, 'share-pass') : { ok: false }
+          if (!v.ok || !(await consumePass(consumeWin, v.claims))) {
+            gateNeedPass()
+            return
+          }
+          if (!(await consume(`share-pass-gid-hard:${id}`, PASS_TRY_GID_HARD_LIMIT))) {
+            gate429()
             return
           }
         }
       } catch (e) {
-        console.error('[share-ssr] pass rate limit threw:', e)
+        console.error('[share-ssr] pass rate limit failed (fail-closed):', e && e.message)
         sendText(res, 503, 'temporarily unavailable', { 'cache-control': 'no-store' })
         return
       }
 
-      const pw = await readPasswordForm(req)
       // 验密不套用「新密码最短长度」：历史上允许 4 位，抬高下限后旧分享必须仍可解锁。
       // 表单体上限 4KB 已挡超长输入，verifyPassword 对畸形摘要/异常格式一律 fail-closed。
       const passed = verifyPassword(pw, passwordHash)
       if (!passed) {
         sendHtml(res, 401, renderPasswordGate(locale, { error: true }), {
-          'cache-control': 'no-store',
+          'Cache-Control': 'no-store',
         })
         return
       }
@@ -383,11 +556,13 @@ const server = http.createServer(async (req, res) => {
       const gateHit = getFresh(gateKey)
       if (gateHit) {
         sendHtml(res, 200, gateHit, { 'x-share-cache': 'HIT' })
+        trackPageView(req, url, kind, id, 'gate')
         return
       }
       const gateHtml = renderPasswordGate(locale)
       putShare(gateKey, gateHtml)
       sendHtml(res, 200, gateHtml, { 'x-share-cache': 'MISS' })
+      trackPageView(req, url, kind, id, 'gate')
       return
     }
   } else {
@@ -400,6 +575,7 @@ const server = http.createServer(async (req, res) => {
       const hit = getFresh(cacheKey)
       if (hit) {
         sendHtml(res, 200, hit, { 'x-share-cache': 'HIT' })
+        trackPageView(req, url, kind, id, 'view')
         return
       }
     }
@@ -479,6 +655,7 @@ const server = http.createServer(async (req, res) => {
       ? { 'x-share-cache': 'BYPASS', 'cache-control': 'private, no-store' }
       : { 'x-share-cache': 'MISS' },
   )
+  trackPageView(req, url, kind, id, 'view')
 })
 
 const PORT = Number(process.env.PORT) || 9000

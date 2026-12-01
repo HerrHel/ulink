@@ -16,6 +16,8 @@
  */
 import {
   fetchAllPages,
+  runPageQuery,
+  type PageableQuery,
   type SyncPortError,
   type SyncRemotePort,
   type SyncTable,
@@ -97,77 +99,59 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
     },
 
     async selectSince(table, userId, since) {
-      return fetchAllPages<unknown>(async (from, to) => {
-        let q: any = db.from(table).select('*').eq('user_id', userId).gt('updated_at_num', since)
-        if (typeof q.order === 'function') {
-          q = q.order('updated_at_num', { ascending: true }).order('id', { ascending: true })
-        }
-        const hasRange = typeof q.range === 'function'
-        if (hasRange) q = q.range(from, to)
-        const r = await q
-        return {
-          data: (r.data as unknown[]) || null,
-          error: toPortError(r.error),
-          hasRange,
-        }
-      })
+      return fetchAllPages<unknown>((from, to) =>
+        runPageQuery<unknown>(
+          db.from(table).select('*').eq('user_id', userId).gt('updated_at_num', since) as unknown as PageableQuery,
+          ['updated_at_num', 'id'],
+          from,
+          to,
+          toPortError,
+        ),
+      )
     },
 
     async selectSoftDeleted(table, userId, since) {
-      return fetchAllPages<{ id: string; updated_at_num?: number }>(async (from, to) => {
-        let q: any = db
-          .from(table)
-          .select('id, updated_at_num')
-          .eq('user_id', userId)
-          .not('deleted_at', 'is', null)
-          .gt('updated_at_num', since)
-        if (typeof q.order === 'function') {
-          q = q.order('updated_at_num', { ascending: true }).order('id', { ascending: true })
-        }
-        const hasRange = typeof q.range === 'function'
-        if (hasRange) q = q.range(from, to)
-        const r = await q
-        return {
-          data: (r.data as Array<{ id: string; updated_at_num?: number }>) || null,
-          error: toPortError(r.error),
-          hasRange,
-        }
-      })
+      return fetchAllPages<{ id: string; updated_at_num?: number }>((from, to) =>
+        runPageQuery<{ id: string; updated_at_num?: number }>(
+          db
+            .from(table)
+            .select('id, updated_at_num')
+            .eq('user_id', userId)
+            .not('deleted_at', 'is', null)
+            .gt('updated_at_num', since) as unknown as PageableQuery,
+          ['updated_at_num', 'id'],
+          from,
+          to,
+          toPortError,
+        ),
+      )
     },
 
     async selectAllIds(table, userId) {
-      return fetchAllPages<{ id: string }>(async (from, to) => {
-        let q: any = db.from(table).select('id').eq('user_id', userId)
-        if (typeof q.order === 'function') q = q.order('id', { ascending: true })
-        const hasRange = typeof q.range === 'function'
-        if (hasRange) q = q.range(from, to)
-        const r = await q
-        return {
-          data: (r.data as Array<{ id: string }>) || null,
-          error: toPortError(r.error),
-          hasRange,
-        }
-      })
+      return fetchAllPages<{ id: string }>((from, to) =>
+        runPageQuery<{ id: string }>(
+          db.from(table).select('id').eq('user_id', userId) as unknown as PageableQuery,
+          ['id'],
+          from,
+          to,
+          toPortError,
+        ),
+      )
     },
 
     async selectGraveyardIds(userId) {
-      return fetchAllPages<{ table_name: string; item_id: string }>(async (from, to) => {
-        let q: any = db
-          .from('deleted_item_graveyard')
-          .select('table_name, item_id')
-          .eq('user_id', userId)
-        if (typeof q.order === 'function') {
-          q = q.order('table_name', { ascending: true }).order('item_id', { ascending: true })
-        }
-        const hasRange = typeof q.range === 'function'
-        if (hasRange) q = q.range(from, to)
-        const r = await q
-        return {
-          data: (r.data as Array<{ table_name: string; item_id: string }>) || null,
-          error: toPortError(r.error),
-          hasRange,
-        }
-      })
+      return fetchAllPages<{ table_name: string; item_id: string }>((from, to) =>
+        runPageQuery<{ table_name: string; item_id: string }>(
+          db
+            .from('deleted_item_graveyard')
+            .select('table_name, item_id')
+            .eq('user_id', userId) as unknown as PageableQuery,
+          ['table_name', 'item_id'],
+          from,
+          to,
+          toPortError,
+        ),
+      )
     },
   }
 }

@@ -15,6 +15,10 @@
         <div class="pur-head-main">
           <h3 class="pur-title">{{ isUserPro ? t('purchase.renewTitle') : t('purchase.title') }}</h3>
           <p class="pur-subtitle">{{ t('purchase.subtitle') }}</p>
+          <!-- 已是 PRO：说明提前续费会从到期日起顺延（settle_paid_order 叠加有效期），剩余天数不浪费 -->
+          <p v-if="renewDaysLeft !== null" class="pur-renew-note" data-testid="purchase-renew-note">
+            {{ t('purchase.renewCarryOver', { n: renewDaysLeft }) }}
+          </p>
         </div>
 
         <div class="pur-head-actions">
@@ -217,7 +221,7 @@
         <div
           v-if="stage === 'paying' && activePlan"
           class="pur-checkout-overlay"
-          @mousedown.self="stage = 'select'"
+          @mousedown.self="backToSelect"
         >
           <div class="pur-checkout-dialog" @mousedown.stop>
             <!-- 左侧：选择支付方式与扫码区域 -->
@@ -351,7 +355,7 @@
 
               <!-- 操作按钮 -->
               <div class="pur-checkout-actions">
-                <button type="button" class="pur-btn-ghost" @click="stage = 'select'">
+                <button type="button" class="pur-btn-ghost" @click="backToSelect">
                   {{ t('purchase.backToPlans') }}
                 </button>
                 <button v-if="expired" type="button" class="pur-btn-ghost" @click="restart">
@@ -365,7 +369,7 @@
               <button
                 class="pur-co-close"
                 :aria-label="t('common.close')"
-                @click="stage = 'select'"
+                @click="backToSelect"
               >
                 &times;
               </button>
@@ -420,15 +424,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import QRCode from 'qrcode'
 import { usePayment, type PaymentChannel } from '../../composables/domain/usePayment.js'
+import { usePurchaseCheckout } from '../../composables/domain/usePurchaseCheckout.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 import { t, useI18n } from '../../i18n/index.js'
 import { fetchPurchasePlans, getCachedPlans, type PlanRow } from '../../composables/domain/usePurchasePlans.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { useEntitlement } from '../../composables/domain/useEntitlement.js'
 import { toast } from '../../lib/toast.js'
+import { useUIStore } from '../../stores/ui.js'
+import { daysUntilExpiry } from '../../lib/renewal.js'
 
 const props = defineProps<{ visible: boolean; currentPlanId?: string }>()
 const authStore = useAuthStore()
@@ -462,8 +469,13 @@ const isUserPro = computed(() => {
 
 const isCurrentFree = computed(() => !isUserPro.value)
 
+const ui = useUIStore()
+/** 当前 PRO 剩余天数（未付费 / 无到期日 / 已过期为 null），用于「续费顺延」说明 */
+const renewDaysLeft = computed(() =>
+  entService.isPaid.value ? daysUntilExpiry(entService.expiresAt.value) : null,
+)
+
 const pay = usePayment()
-const stage = ref<'select' | 'paying' | 'done'>('select')
 const initialPlans = getCachedPlans()
 const plans = ref<PlanRow[]>(initialPlans)
 const loadingPlans = ref(initialPlans.length === 0)
@@ -479,7 +491,11 @@ function applyPlanSelection(list: PlanRow[]) {
     const quarterly = list.find((p) => (p.periodDays || 0) >= 80 && (p.periodDays || 0) <= 120 && p.priceCents > 0)
     const yearly = list.find((p) => (p.periodDays || 0) >= 365 && p.priceCents > 0)
 
-    if (current) {
+    // 从续费提醒打开：优先选中年付（续费时刻是推荐年付最自然的时机）
+    if (ui.purchasePreferCycle === 'yearly' && yearly) {
+      selectedCycle.value = 'yearly'
+      selectedPlan.value = yearly.planId
+    } else if (current) {
       selectedPlan.value = current.planId
       if ((current.periodDays || 0) >= 365) selectedCycle.value = 'yearly'
       else if ((current.periodDays || 0) >= 80 && (current.periodDays || 0) <= 120) selectedCycle.value = 'quarterly'
@@ -493,10 +509,28 @@ function applyPlanSelection(list: PlanRow[]) {
 }
 applyPlanSelection(plans.value)
 
-const selectedChannel = ref<PaymentChannel>('wechat')
-const qrDataUrl = ref('')
-const countdown = ref('')
-let countdownTimer: ReturnType<typeof setInterval> | null = null
+// 结算状态机（下单竞态 / 倒计时过期 / 轮询终态）统一收在 usePurchaseCheckout
+const checkout = usePurchaseCheckout({
+  pay,
+  getPlanId: () => selectedPlan.value,
+  renderQr: (text) => QRCode.toDataURL(text, { width: 480, margin: 1 }),
+  onCreateFailed: (err) => {
+    if (err === 'channel_not_configured') {
+      toast(t('purchase.notOpen') || '该支付方式暂未开通', false)
+    } else if (err === 'unauthorized') {
+      toast(t('purchase.error.unauthorized') || '请先登录后再购买', false)
+      authStore.authModalOpen = true
+    } else {
+      toast(t(`purchase.error.${err}`) || '订单创建失败，请重试', false)
+    }
+  },
+  onPaid: () => emit('paid'),
+})
+const { stage, selectedChannel, qrDataUrl, countdown, expired } = checkout
+const submit = checkout.submit
+const restart = checkout.restart
+const backToSelect = checkout.backToSelect
+const onChangeChannelWhilePaying = (channel: PaymentChannel) => checkout.changeChannel(channel)
 
 const channels: { id: PaymentChannel; labelKey: string }[] = [
   { id: 'wechat', labelKey: 'purchase.channel.wechat' },
@@ -518,7 +552,6 @@ const PAY_BRANDS: Record<PaymentChannel, { color: string; path: string }> = {
 const order = computed(() => pay.order.value)
 const error = computed(() => pay.error.value)
 const creating = computed(() => pay.creating.value)
-const expired = computed(() => pay.expired.value)
 
 interface FeatureBullet {
   text: string
@@ -682,7 +715,12 @@ const displayCards = computed<TierCardView[]>(() => {
         highlight: true,
       },
       {
-        text: t('purchase.card.b3', { n: aiCharsNum }),
+        // n 按语言格式化：中文「600」（万字），英文「6M」（百万字，避免「6000k」）
+        // r：每月 AI 次数（plans.features 真源）。迁移上线前 plans 里还没有该键，
+        // 按旧口径展示每日次数，避免页面承诺与服务端实际执行的限额不一致
+        text: f['ai.requests.monthly']
+          ? t('purchase.card.b3', { n: isZh.value ? aiCharsNum : `${aiCharsNum / 100}M`, r: Number(f['ai.requests.monthly']) })
+          : t('purchase.card.b3Legacy', { n: isZh.value ? aiCharsNum : `${aiCharsNum / 100}M`, d: Number(f['ai.requests.daily']) || 100 }),
         sub: t('purchase.card.b3Sub'),
         highlight: true,
       },
@@ -810,8 +848,7 @@ function onCardClick(card: TierCardView) {
 async function onCardSubscribe(card: TierCardView) {
   if (card.isFree) return
   selectedPlan.value = card.planId
-  stage.value = 'paying'
-  await submit()
+  await checkout.subscribe()
 }
 
 /** 对比表列：免费 + 付费（按价格升序） */
@@ -892,78 +929,9 @@ async function loadPlans() {
   }
 }
 
-async function submit() {
-  qrDataUrl.value = ''
-  stopCountdown()
-  const o = await pay.create(selectedPlan.value, selectedChannel.value)
-  if (!o?.qrCode) {
-    if (pay.error.value) {
-      if (pay.error.value === 'channel_not_configured') {
-        toast(t('purchase.notOpen') || '该支付方式暂未开通', false)
-      } else if (pay.error.value === 'unauthorized') {
-        toast(t('purchase.error.unauthorized') || '请先登录后再购买', false)
-        authStore.authModalOpen = true
-      } else {
-        toast(t(`purchase.error.${pay.error.value}`) || '订单创建失败，请重试', false)
-      }
-    }
-    return
-  }
-  qrDataUrl.value = await QRCode.toDataURL(o.qrCode, { width: 480, margin: 1 })
-  startCountdown(o.expiresAt || '')
-  pay.startPolling(() => {
-    stage.value = 'done'
-    stopCountdown()
-    emit('paid')
-  })
-}
-
-// 切换渠道一律按新渠道重新下单。
-// 注：此前「出错后切渠道」与「体验演示支付」会渲染指向 /pay/test 的假二维码并带倒计时，
-// 线上用户可能误以为在付款（扫了不扣款、会员也不到账）。已移除，出错只给「重试」。
-async function onChangeChannelWhilePaying(channel: PaymentChannel) {
-  if (selectedChannel.value === channel) return
-  selectedChannel.value = channel
-  pay.stopPolling()
-  await submit()
-}
-
-function startCountdown(expiresAt: string) {
-  stopCountdown()
-  const parsed = expiresAt ? new Date(expiresAt).getTime() : NaN
-  const deadline = Number.isFinite(parsed) ? parsed : Date.now() + 30 * 60000
-  const tick = () => {
-    const left = deadline - Date.now()
-    if (left <= 0) {
-      countdown.value = '00:00'
-      stopCountdown()
-      return
-    }
-    const m = Math.floor(left / 60000)
-    const s = Math.floor((left % 60000) / 1000)
-    countdown.value = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-  }
-  tick()
-  countdownTimer = setInterval(tick, 1000)
-}
-
-function stopCountdown() {
-  if (countdownTimer !== null) {
-    clearInterval(countdownTimer)
-    countdownTimer = null
-  }
-}
-
-function restart() {
-  pay.reset()
-  qrDataUrl.value = ''
-  stage.value = 'select'
-  stopCountdown()
-}
-
 function close() {
-  pay.stopPolling()
-  stopCountdown()
+  checkout.dispose()
+  ui.purchasePreferCycle = null
   emit('close')
 }
 
@@ -971,14 +939,11 @@ watch(
   () => props.visible,
   (v) => {
     if (v) {
-      stage.value = 'select'
-      qrDataUrl.value = ''
-      pay.reset()
+      checkout.open()
       void loadPlans()
       void entService.refresh()
     } else {
-      pay.stopPolling()
-      stopCountdown()
+      checkout.dispose()
     }
   },
   // 组件由 App.vue 的 v-if 在打开瞬间创建，visible 在 setup 时已是 true，
@@ -993,10 +958,6 @@ watch(
   },
 )
 
-onBeforeUnmount(() => {
-  pay.stopPolling()
-  stopCountdown()
-})
 </script>
 
 <style scoped>
@@ -1055,6 +1016,11 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: var(--fs-xs, 0.75rem);
   color: var(--text-secondary);
+}
+.pur-renew-note {
+  margin: 6px 0 0;
+  font-size: var(--fs-xs, 0.75rem);
+  color: var(--accent);
 }
 
 .pur-head-actions {

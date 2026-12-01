@@ -32,7 +32,7 @@ test.describe('LinkVault 核心功能', () => {
     // 默认数据至少有一张卡
     await expect(page.locator('.bookmark-card, .group-card, .card').first()).toBeVisible({ timeout: 10000 })
     // 内容断言：默认种子书签确实渲染出标题（不是空壳卡片）；正则覆盖多张默认卡更抗数据微调
-    await expect(page.getByTestId('lv-card-grid')).toContainText(/Steam|抖音|DeepSeek|Gmail/)
+    await expect(page.getByTestId('lv-card-grid')).toContainText(/Steam|抖音|DeepSeek|QQ邮箱/)
   })
 
   test('分类导航工作', async ({ page }) => {
@@ -169,10 +169,10 @@ test.describe('LinkVault 核心功能', () => {
 
   // #57（审计 2026-11-14）：原两条空函数 test.skip 既不执行、也无原因，是「占位假绿」。
   // 已删除，不保留 skip 掩盖；相关链路的覆盖归属如下：
-  //   · 云同步成功路径 → e2e/l1-sync-mock.spec.ts「假 session + 手动同步 happy path」
-  //     （page.route mock REST，默认套件常跑）与 e2e/l2-sync-real.spec.ts
-  //     （真会话 fullSync，LV_E2E_L2=1 + 凭据时启用，自带明确 skip 原因）。
-  //   · 登录态 → 同上 L1（注入假会话）/ L2（导出真会话）覆盖；真 OTP 发送与验证码
+  //   · 云同步成功路径 → e2e/cloudbase-sync.spec.ts（双设备往返 / 不复活 / 离线 / 冲突 / 故障，
+  //     cloudbaseMock 内存云端，prod 构建常跑）；原 Supabase 形态的 l1-sync-mock / l2-sync-real
+  //     已于 2026-11-29 删除（Supabase 退役 P2-5）。
+  //   · 登录态 → cloudbaseMock + 真实 UI 密码登录（cloudbaseSession / cloudbaseDevice）覆盖；真 OTP 发送与验证码
   //     校验依赖真实短信/邮件通道，成本与 flake 高，e2e 有意不覆盖，
   //     相关逻辑由 src/__tests__ 的 auth 单测兜底。
   // 需要真 OTP 流时按 L2 §8 Track B 的手动 checklist 执行，不用空 test.skip 占位。

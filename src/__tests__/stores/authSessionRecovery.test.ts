@@ -13,15 +13,14 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
-import { __setAuthDriverForTest, type AuthDriver, type AuthErrorLike } from '../../lib/authDriver.js'
+import { __setAuthDriverForTest, type AuthDriver, type AuthErrorLike, type AuthSession } from '../../lib/authDriver.js'
 import { useAuthStore } from '../../stores/auth.js'
-import type { Session } from '@supabase/supabase-js'
 
-function fakeSession(id = 'u1'): Session {
-  return { accessToken: 'tok-new', user: { id, email: 'u@example.com' } } as unknown as Session
+function fakeSession(id = 'u1'): AuthSession {
+  return { accessToken: 'tok-new', user: { id, email: 'u@example.com' } } as unknown as AuthSession
 }
 
-type SessionResult = { session: Session | null; error: AuthErrorLike | null }
+type SessionResult = { session: AuthSession | null; error: AuthErrorLike | null }
 
 /** 假驱动：记录调用序列，可保存 onAuthStateChange 回调供测试触发 */
 function makeDriver(opts: {
@@ -29,7 +28,7 @@ function makeDriver(opts: {
   onRefresh?: () => Promise<SessionResult>
 } = {}) {
   const calls: string[] = []
-  let emit: ((s: Session | null) => void) | null = null
+  let emit: ((s: AuthSession | null) => void) | null = null
   const driver: AuthDriver = {
     async getSession() {
       calls.push('getSession')
@@ -71,7 +70,7 @@ function makeDriver(opts: {
       return { claimed: false, error: null }
     },
   }
-  return { driver, calls, emit: (s: Session | null) => emit?.(s) }
+  return { driver, calls, emit: (s: AuthSession | null) => emit?.(s) }
 }
 
 beforeEach(() => {

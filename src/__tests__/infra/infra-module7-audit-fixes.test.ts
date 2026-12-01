@@ -4,7 +4,7 @@
  * 覆盖范围：
  * 1. 法律合规文档公开性判定（isPublicLegalDoc）与内部审核/修订记录泄露防护
  * 2. 真实 docs/legal 目录的合规性过滤与索引页卡片数校验
- * 3. 站点备案信息（ICP 备案号、工信部跳转链接）一致性校验（site.ts / landing.js / index.html）
+ * 3. 站点备案信息（ICP 备案号、工信部跳转链接）一致性校验（site.ts / landing.js / about.html / app.html）
  * 4. PWA 与 Service Worker 离线更新策略（version.json 强穿透校验、workbox 配置）
  * 5. 安全响应头（CSP、XCTO、frame-ancestors）与 CloudBase 边缘代理配置规范
  */
@@ -18,7 +18,7 @@ import {
   parseLegalDoc,
   renderLegalIndexHtml,
 } from '../../lib/legal/renderLegalDoc'
-import { ICP_NUMBER, MIIT_URL } from '../../config/site'
+import { ICP_NUMBER, MIIT_URL, MPS_NUMBER, MPS_CODE, mpsQueryUrl } from '../../config/site'
 
 describe('模块 7 审计：法律文档公开性判定与泄露防护', () => {
   it('isPublicLegalDoc 仅放行正式对外法律协议，严格排除内部待办与修订记录', () => {
@@ -92,7 +92,7 @@ describe('模块 7 审计：法律文档公开性判定与泄露防护', () => {
 })
 
 describe('模块 7 审计：国家合规备案与工信部跳转一致性', () => {
-  it('site.ts、landing.js 与 index.html 中的 ICP 备案号严格一致', () => {
+  it('site.ts、landing.js、about.html 与 app.html（首页）中的 ICP 备案号严格一致', () => {
     expect(ICP_NUMBER).toBe('鄂ICP备2026061718号-1')
     expect(MIIT_URL).toBe('https://beian.miit.gov.cn/')
 
@@ -101,10 +101,44 @@ describe('模块 7 审计：国家合规备案与工信部跳转一致性', () =
     expect(landingJs).toContain(`ICP_NUMBER = '${ICP_NUMBER}'`)
     expect(landingJs).toContain('https://beian.miit.gov.cn/')
 
-    // 校验 index.html 静态 DOM
-    const indexHtml = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8')
-    expect(indexHtml).toContain(ICP_NUMBER)
-    expect(indexHtml).toContain('href="https://beian.miit.gov.cn/"')
+    // 校验宣传页 about.html 与应用 app.html 的静态 DOM。
+    // 2026-11-25 起首页 / 是 app.html 的构建副本：首页底部备案号必须静态写在 app.html 里
+    // （核查工具不一定执行 JS），不能只靠 Vue 渲染的侧栏。
+    for (const f of ['about.html', 'app.html']) {
+      const html = readFileSync(resolve(process.cwd(), f), 'utf8')
+      expect(html, f).toContain(ICP_NUMBER)
+      expect(html, f).toContain('href="https://beian.miit.gov.cn/"')
+    }
+    // 首页正文是 SPA：静态 DOM 里留一条指向宣传页的链接，供爬虫发现 /about
+    expect(readFileSync(resolve(process.cwd(), 'app.html'), 'utf8')).toContain('<a href="/about"')
+  })
+
+  // 2026-11-29 公安联网备案通过：备案号必须与 ICP 号同时出现在首页底部，并链接公安备案平台。
+  // 《计算机信息网络国际联网安全保护管理办法》第 12 条 + 平台要求「显著位置标明并链接」。
+  it('公安联网备案号在 site.ts / landing.js / about.html / app.html 一致，且链接到备案平台查询页', () => {
+    expect(MPS_NUMBER).toMatch(/^[\u4e00-\u9fa5]公网安备\d{14}号$/)
+    // 未单独下发「网站标识码」时自动取备案号数字，保证查询链接可定位到本站记录
+    expect(mpsQueryUrl()).toBe(
+      `https://beian.mps.gov.cn/#/query/webSearch?code=${MPS_CODE || MPS_NUMBER.replace(/\D/g, '')}`,
+    )
+    expect(mpsQueryUrl()).toContain('code=42011302001208')
+
+    const landingJs = readFileSync(resolve(process.cwd(), 'public/landing.js'), 'utf8')
+    expect(landingJs).toContain(`MPS_NUMBER = '${MPS_NUMBER}'`)
+    expect(landingJs).toContain('beian.mps.gov.cn')
+
+    for (const f of ['about.html', 'app.html']) {
+      const html = readFileSync(resolve(process.cwd(), f), 'utf8')
+      expect(html, f).toContain(MPS_NUMBER)
+      expect(html, f).toContain('https://beian.mps.gov.cn/#/query/webSearch?code=42011302001208')
+    }
+
+    // 构建期还有一份内联副本（vite.config.ts 的 legalDocsPlugin，rolldown 不能 import 项目源文件）。
+    // 只改 src 会让「线上生成的 /legal/*.html」漏掉备案号——2026-11-29 就这么漏过一次，故在此钉死。
+    const viteConfig = readFileSync(resolve(process.cwd(), 'vite.config.ts'), 'utf8')
+    expect(viteConfig).toContain(`const MPS_NUMBER = '${MPS_NUMBER}'`)
+    expect(viteConfig).toContain('beian.mps.gov.cn')
+    expect(viteConfig).toContain(`const ICP_NUMBER = '${ICP_NUMBER}'`)
   })
 })
 
@@ -144,6 +178,22 @@ describe('模块 7 审计：构建输出产物与离线 PWA 策略自检', () =>
     expect(edgeCode).toContain("'X-Frame-Options': 'SAMEORIGIN'")
     expect(edgeCode).toContain("'Strict-Transport-Security': 'max-age=31536000'")
     expect(edgeCode).toContain("frame-ancestors 'self'")
+  })
+
+  it('edge-headers 只放行商店扩展 ID 嵌入 /app（侧边栏模式），不放行整个扩展 scheme', () => {
+    const edgeCode = readFileSync(resolve(process.cwd(), 'cloudbase/functions/edge-headers/index.js'), 'utf8')
+    // Edge 商店扩展 ID 与 EDGE_ADDON_URL 一致
+    const urls = readFileSync(resolve(process.cwd(), 'src/config/urls.ts'), 'utf8')
+    const edgeId = urls.match(/EDGE_ADDON_URL = '[^']*\/([a-p]{32})'/)?.[1]
+    expect(edgeId).toBeTruthy()
+    expect(edgeCode).toContain(`'chrome-extension://${edgeId}'`)
+    expect(edgeCode).toContain("[\"frame-ancestors 'self'\", ...EXT_FRAME_ORIGINS].join(' ')")
+    // 生产绝不放行 scheme 通配（任意扩展可嵌入 = 点击劫持面）
+    expect(edgeCode).not.toMatch(/frame-ancestors[^\n]*(chrome|moz)-extension:['" ]/)
+    // 环境变量追加的来源必须是具体扩展 ID
+    expect(edgeCode).toContain('/^(chrome|moz)-extension:\\/\\/[a-z0-9-]+$/i')
+    // XFO 保留：老浏览器仍同源；现代浏览器以 frame-ancestors 为准
+    expect(edgeCode).toContain("'X-Frame-Options': 'SAMEORIGIN'")
   })
 
   it('edge-headers 放行静态资源扩展名（根路径反代后 logo/landing.js 不再 404）', () => {

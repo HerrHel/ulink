@@ -18,7 +18,8 @@ import { buildIntakeHabits, recordAiOutcome, correctedCategoryFor } from '../../
 import { fetchUrlMetadataAsync } from '../../lib/ai/smartIntake.js'
 import { isPrivateUrl } from '../../lib/ai/urlGuard.js'
 import { isAiEnabled } from '../../lib/ai/aiEnabled.js'
-import { useEntitlement } from './useEntitlement.js'
+import { useEntitlement, refreshAiAccessSoon } from './useEntitlement.js'
+import type { SmartIntakeResult } from '../../lib/ai/smartIntake.js'
 import { safeDecodePassword, safeBtoa, encrypt, decryptPasswordWithKey, isThreePartCipher } from '../../crypto.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import type { Bookmark, EncryptedPassword } from '../../types.js'
@@ -93,6 +94,8 @@ interface BmFormState {
   _fetchTimer: ReturnType<typeof setTimeout> | null
   isAiFetching: boolean
   aiFetchedSuccess: boolean
+  /** 当前网址的预填结果确实由 AI 提炼（用过 1 次 AI）；免费用户据此决定「AI 补全」按钮是否还可点 */
+  aiRefined: boolean
   candidateUsernames: string[]
   _autoTitle: string
   _autoNotes: string
@@ -141,6 +144,7 @@ export const bmForm = reactive<BmFormState>({
   _fetchTimer: null,
   isAiFetching: false,
   aiFetchedSuccess: false,
+  aiRefined: false,
   candidateUsernames: [],
   _autoTitle: '',
   _autoNotes: '',
@@ -246,6 +250,7 @@ export async function openBmModal(editId?: string) {
     bmForm._fetchTimer = null
     bmForm.isAiFetching = false
     bmForm.aiFetchedSuccess = false
+    bmForm.aiRefined = false
     bmForm.candidateUsernames = []
     bmForm._autoTitle = ''
     bmForm._autoNotes = ''
@@ -638,6 +643,24 @@ export function autoFetchFromUrl() {
 }
 
 let _aiFetchSeq = 0
+/**
+ * 本次会话里 AI 提炼过的网址结果：同一网址再触发（改回原网址、关掉弹窗重开、再点「AI 补全」）
+ * 直接复用，不再扣 AI 次数。只缓存真正用了 AI 的结果；最多保留 50 条。
+ */
+const _aiResultCache = new Map<string, SmartIntakeResult>()
+const AI_RESULT_CACHE_MAX = 50
+function _cacheAiResult(url: string, res: SmartIntakeResult): void {
+  _aiResultCache.delete(url)
+  _aiResultCache.set(url, res)
+  if (_aiResultCache.size > AI_RESULT_CACHE_MAX) {
+    const oldest = _aiResultCache.keys().next().value
+    if (oldest !== undefined) _aiResultCache.delete(oldest)
+  }
+}
+/** 测试用：清空 AI 结果缓存 */
+export function _resetAiResultCacheForTest(): void {
+  _aiResultCache.clear()
+}
 /** 自动预填遇到试用用完时只提示一次（每次会话），避免每收藏一次就弹一次 */
 let _trialExhaustedNotified = false
 
@@ -656,6 +679,8 @@ function _handleAiGate(gate: string | null | undefined, isManual: boolean): void
     toast(t('modal.bookmark.aiLoginRequired'), false)
   } else if (gate === 'daily_exhausted' && isManual) {
     toast(t('modal.bookmark.aiDailyExhausted'), false)
+  } else if (gate === 'monthly_exhausted' && isManual) {
+    toast(t('modal.bookmark.aiMonthlyExhausted'), false)
   }
 }
 export async function triggerAiFetch(targetUrl?: string, isManual = false) {
@@ -682,16 +707,34 @@ export async function triggerAiFetch(targetUrl?: string, isManual = false) {
 
   // 2026-11-21：不再在前端按次数拦截——网页原标题 / 描述的读取是免费能力，AI 提炼是否放行
   // 由服务端 consume_ai_access 裁决（PRO 不限次 / 免费终身试用）；结果里的 ai / aiGate 告诉我们实际情况。
+  // 2026-11-29：自动预填只有 PRO 才调 AI（每月次数充足）；免费 / 未登录 / 额度未知时只读网页（noAi，不扣次数），
+  // AI 提炼要用户点「AI 补全」（按钮上显示剩余试用次数）才发生，避免终身试用被悄悄用掉。
   const ent = useEntitlement()
+  const useAi = isManual || ent.aiQuotaView.value.kind === 'pro'
 
   const curSeq = ++_aiFetchSeq
   bmForm.isAiFetching = true
   bmForm.aiFetchedSuccess = false
+  bmForm.aiRefined = false
 
   try {
-    // 风格样本：用户自己写过的备注（排除正在编辑的这条，它的备注正要被重填）
-    const habits = buildIntakeHabits(ds.bookmarks.filter((b) => b.id !== bmForm.id), ds.categories)
-    const res = await fetchUrlMetadataAsync(url, ds.categories, ds.customAttributes, habits)
+    const cached = _aiResultCache.get(url)
+    let res: SmartIntakeResult
+    if (cached) {
+      res = { ...cached, aiGate: null }
+    } else {
+      // 风格样本：用户自己写过的备注（排除正在编辑的这条，它的备注正要被重填）
+      const habits = useAi
+        ? buildIntakeHabits(ds.bookmarks.filter((b) => b.id !== bmForm.id), ds.categories)
+        : {}
+      res = await fetchUrlMetadataAsync(url, ds.categories, ds.customAttributes, { ...habits, noAi: !useAi })
+      if (res.success && res.ai === 'used') {
+        _cacheAiResult(url, res)
+        // 扣了 1 次：本地镜像先减，再以服务端为准刷新（AI 助手额度标签、设置面板随之更新）
+        ent.consumeAiEnrichQuota()
+        refreshAiAccessSoon()
+      }
+    }
     if (curSeq !== _aiFetchSeq || !bmForm.isOpen || fixUrl(bmForm.url.trim()) !== url) {
       return
     }
@@ -700,8 +743,8 @@ export async function triggerAiFetch(targetUrl?: string, isManual = false) {
 
     if (res.success) {
       const aiUsed = res.ai === 'used'
+      bmForm.aiRefined = aiUsed
       if (aiUsed) {
-        ent.consumeAiEnrichQuota()
         // 记下 AI 给的备注：用户若原样保存，之后不会被当成「用户自己的写法」反过来教 AI
         rememberAiSuggestion(res.notes)
       }

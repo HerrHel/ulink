@@ -8,6 +8,7 @@ import { useUIStore } from './ui.js'
 import { searchBookmarkIds, searchGroupIds } from '../lib/search.js'
 import { _filterAttrs, _sortItems } from '../lib/dataQuery.js'
 import { _mergeShadow } from './dataShared.js'
+import { readParentId } from '../lib/legacyFields.js'
 import type { DataState } from './dataShared.js'
 import { shadowVersion, shadowData, shadowHasAny } from './shareShadow.js'
 import type { DataStoreThis } from './dataShared.js'
@@ -213,7 +214,7 @@ export const dataGetters = {
       if (shadowBms.length) {
         result = { ...result }
         for (const b of shadowBms) {
-          const pid = b.parentId || (b as any).parent_id
+          const pid = readParentId(b)
           if (pid && !b.deletedAt) {
             result[pid] = result[pid] ? [...result[pid], b] : [b]
           }

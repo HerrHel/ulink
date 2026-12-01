@@ -6,7 +6,7 @@
  * share-admin 云函数在服务端计算，并经 cb-auth 验签确认「这组属于你」后写库。
  */
 import { getApiToken } from '../../lib/authDriver.js'
-import { edgeFnUrl, isCloudBaseBackend } from '../../lib/cloudbase.js'
+import { edgeFnUrl } from '../../lib/cloudbase.js'
 
 export type SharePasswordError =
   | 'unauthorized'
@@ -40,7 +40,6 @@ async function currentToken(): Promise<string> {
 export async function getSharePasswordState(
   gid: string,
 ): Promise<{ ok: boolean; hasPassword?: boolean; error?: SharePasswordError }> {
-  if (!isCloudBaseBackend()) return { ok: false, error: 'not_configured' }
   const endpoint = edgeFnUrl('share-admin')
   if (!endpoint) return { ok: false, error: 'not_configured' }
 
@@ -77,8 +76,6 @@ export async function setSharePassword(
   gid: string,
   password: string | null,
 ): Promise<SetSharePasswordResult> {
-  if (!isCloudBaseBackend()) return { ok: false, error: 'not_configured' }
-
   const endpoint = edgeFnUrl('share-admin')
   if (!endpoint) return { ok: false, error: 'not_configured' }
 

@@ -1,4 +1,4 @@
-// 本文件由 scripts/build-fn-assets.mjs 从 supabase/functions/mimo-chat/mimo-guard.ts 生成，请勿手改
+// 本文件由 scripts/build-fn-assets.mjs 从 cloudbase/_shared/mimo-guard.ts 生成，请勿手改
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -18,7 +18,7 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// supabase/functions/mimo-chat/mimo-guard.ts
+// cloudbase/_shared/mimo-guard.ts
 var mimo_guard_exports = {};
 __export(mimo_guard_exports, {
   MAX_MESSAGES_DEFAULT: () => MAX_MESSAGES_DEFAULT,
@@ -202,6 +202,13 @@ function validateChatBody(body, opts) {
       return { ok: false, status: 400, error: "Invalid tool_choice" };
     }
     payload.tool_choice = b.tool_choice;
+  }
+  if (b.thinking !== void 0) {
+    const th = b.thinking;
+    if (!th || typeof th !== "object" || Array.isArray(th) || Object.keys(th).length !== 1 || th.type !== "enabled" && th.type !== "disabled") {
+      return { ok: false, status: 400, error: "Invalid thinking" };
+    }
+    payload.thinking = { type: th.type };
   }
   return { ok: true, value: payload };
 }

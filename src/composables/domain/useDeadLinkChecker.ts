@@ -1,8 +1,7 @@
 import { ref, reactive, computed } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { debouncedSaveAppData } from '../../stores/app.js'
-import { supabase } from '../../lib/supabase.js'
-import { isCloudBaseBackend, invokeCbFunction } from '../../lib/cloudbase.js'
+import { invokeCbFunction } from '../../lib/cloudbase.js'
 import { getApiToken } from '../../lib/authDriver.js'
 import { safeGetItem, safeSetItem, safeRemoveItem, safeJsonParse } from '../../lib/storageSafe.js'
 import { fetchMyEntitlement, type MyEntitlement } from './useRedeem.js'
@@ -190,6 +189,17 @@ function _clearDeadLinkHistory(bmId: string): void {
 const _history = _getHistCache()
 for (const [id, checks] of Object.entries(_history)) {
   if (checks.length > 0) results[id] = checks[0]  // 取最新一次记录覆盖 results
+}
+
+/** 书签 URL 是否指向内网/局域网主机（缺协议时按 http 补全再解析） */
+export function isIntranetUrl(url: string): boolean {
+  const raw = (url || '').trim()
+  if (!raw) return false
+  try {
+    return isPrivateOrLocalHost(new URL(/^https?:\/\//i.test(raw) ? raw : 'http://' + raw).hostname)
+  } catch {
+    return false
+  }
 }
 
 let _abort: AbortController | null = null
@@ -412,12 +422,10 @@ async function callEdgeFunction(
   mode: 'manual' | 'auto' = 'manual',
 ): Promise<EdgeEvidence> {
   try {
+    // 死链检测只对登录用户开放（2026-12-01：服务端匿名请求一律 401），未登录不发请求
     const token = await getApiToken().catch(() => null)
-    const res = isCloudBaseBackend()
-      ? await invokeCbFunction('check-link', { url, bookmark_id: bookmarkId, mode }, undefined, { token })
-      : await supabase.functions.invoke('check-link', {
-          body: { url, bookmark_id: bookmarkId, mode },
-        })
+    if (!token) return { fetch_outcome: null, http_status: 0 }
+    const res = await invokeCbFunction('check-link', { url, bookmark_id: bookmarkId, mode }, undefined, { token })
     // 遇到限流 429 时，退避 800ms 后自动重试 1 次，避免批量扫描瞬时打爆导致大面积未确认
     if (res.error?.code === '429' && retry429) {
       await new Promise(r => setTimeout(r, 800))
@@ -453,23 +461,10 @@ export function useDeadLinkChecker() {
       return makeCheckResult({ verdict: 'alive', finalUrl: url, reason: 'no_edge' })
     }
 
-    const targetUrl = /^https?:\/\//i.test((url || '').trim()) ? (url || '').trim() : 'http://' + (url || '').trim()
-    let isIntranet = false
-    try {
-      isIntranet = isPrivateOrLocalHost(new URL(targetUrl).hostname)
-    } catch { /* ignore */ }
-
-    // 本机明确离线：内网直连必然失败，不能据此落 dead 标（离线结论一律 inconclusive）
-    if (isIntranet) {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        return makeCheckResult({ verdict: 'inconclusive', reason: 'offline' })
-      }
-      const direct = await checkDirect(targetUrl, 3000)
-      if (direct.reachable) {
-        return makeCheckResult({ verdict: 'alive', finalUrl: url, reason: 'ssrf' })
-      } else {
-        return makeCheckResult({ verdict: 'dead', reason: 'connect_err' })
-      }
+    // 内网/局域网地址不参与检测（P-1，见 deadLinkDecision 的 intranet 规则）：
+    // https 页面无法探测 http 内网（CSP + 混合内容），服务端探测内网又是 SSRF。
+    if (isIntranetUrl(url)) {
+      return makeCheckResult({ verdict: 'inconclusive', reason: 'intranet' })
     }
 
     if (!url || !url.startsWith('http')) {
@@ -543,6 +538,7 @@ export function useDeadLinkChecker() {
     toCheck: Bookmark[],
     representativeMap: Map<string, { representative: Bookmark; others: Bookmark[] }>,
     intervalMs: number,
+    mode: 'manual' | 'auto' = 'manual',
   ): Promise<number> {
     /** 「没测通」类原因：重试很可能给出确定结论 */
     const RETRYABLE: ReadonlySet<string> = new Set([
@@ -554,7 +550,7 @@ export function useDeadLinkChecker() {
       'head_mismatch', // 两端信号冲突，复核可能收敛
     ])
     /** 与站点死活无关、重试无意义的原因 */
-    const NON_RETRYABLE: ReadonlySet<string> = new Set(['offline', 'ssrf'])
+    const NON_RETRYABLE: ReadonlySet<string> = new Set(['offline', 'ssrf', 'intranet'])
 
     const targets = toCheck.filter((bm) => {
       const r = results[bm.id]
@@ -576,7 +572,7 @@ export function useDeadLinkChecker() {
       for (let i = 0; i < capped.length; i += RETRY_CONCURRENCY) {
         if (_abort?.signal.aborted) break
         const batch = capped.slice(i, i + RETRY_CONCURRENCY)
-        const settled = await Promise.allSettled(batch.map((bm) => checkUrl(bm.url, bm.id, 'auto')))
+        const settled = await Promise.allSettled(batch.map((bm) => checkUrl(bm.url, bm.id, mode)))
         for (let j = 0; j < batch.length; j++) {
           const res = settled[j]
           if (res.status !== 'fulfilled') continue
@@ -612,12 +608,17 @@ export function useDeadLinkChecker() {
     return capped.length
   }
 
-  async function checkAll(batchSize = 5, intervalMs = 200, maxCount = 0): Promise<void> {
+  async function checkAll(batchSize = 5, intervalMs = 200, maxCount = 0, mode: 'manual' | 'auto' = 'manual'): Promise<void> {
     if (checking.value) return
+    // 未登录不跑全量检测：服务端只服务登录用户，跑下去每条都是「未确认」（入口另有登录引导）
+    if (!(await getApiToken().catch(() => null))) return
     const ds = useDataStore()
     // RE-11：排除软删与 ignored，避免污染回收站项
+    // 内网书签不参与检测；顺手清掉旧逻辑误落的死链/被墙标（P-1 存量修复）
+    _clearIntranetMarks()
     const all = ds.bookmarks.filter(
-      b => !b.deletedAt && b.url && b.url.startsWith('http') && !isUrlWhitelisted(b.url, b.attributes)
+      b => !b.deletedAt && b.url && b.url.startsWith('http') && !isUrlWhitelisted(b.url, b.attributes) &&
+        !isIntranetUrl(b.url)
     )
     // 规模上限：自动全量扫描的成本与书签数**成正比**（每个书签一次服务端外呼），
     // 超大书签库会让单次自动检测吃掉整个资源点套餐。
@@ -687,7 +688,7 @@ export function useDeadLinkChecker() {
 
       const batch = toCheck.slice(i, i + batchSize)
       const batchResults = await Promise.allSettled(
-        batch.map(b => checkUrl(b.url, b.id, 'auto'))
+        batch.map(b => checkUrl(b.url, b.id, mode))
       )
 
       for (let j = 0; j < batch.length; j++) {
@@ -722,7 +723,7 @@ export function useDeadLinkChecker() {
     }
 
     // 失败项复核：把「瞬时抖动」与「真的没了」区分开
-    await _retryTransientFailures(toCheck, representativeMap, intervalMs)
+    await _retryTransientFailures(toCheck, representativeMap, intervalMs, mode)
 
     _flushDeadLinkHistory()
     checking.value = false
@@ -739,6 +740,16 @@ export function useDeadLinkChecker() {
     const result = await checkUrl(bm.url, bookmarkId)
     results[bookmarkId] = result
     _appendDeadLinkHistory(bookmarkId, result)
+
+    // 内网：旧逻辑可能误落过死链标，这里明确抹掉（检测结论本身仍是「不检测」）
+    if (result.reason === 'intranet') {
+      const cleared = _nextDeadAttrs(bm.attributes || {}, 'clear')
+      if (cleared) {
+        ds.updateBookmark(bookmarkId, { attributes: cleared as Bookmark['attributes'] })
+        debouncedSaveAppData()
+      }
+      return result
+    }
 
     // inconclusive 不落标也不抹标（保留上次状态，避免抖动）
     if (!result.persist) return result
@@ -767,6 +778,18 @@ export function useDeadLinkChecker() {
 
       const mode = r.verdict === 'alive' ? 'alive' : (r.verdict === 'gfw' ? 'blocked' : 'dead')
       const next = _nextDeadAttrs(attrs, mode)
+      if (next) patches[bm.id] = next
+    }
+    if (Object.keys(patches).length) ds.batchPatchBookmarkAttributes(patches)
+  }
+
+  /** 清掉内网书签上的死链/被墙标（旧版直连判定在生产里必然误判，见 P-1） */
+  function _clearIntranetMarks() {
+    const ds = useDataStore()
+    const patches: Record<string, Record<string, unknown>> = {}
+    for (const bm of ds.bookmarks) {
+      if (bm.deletedAt || !bm.url || !isIntranetUrl(bm.url)) continue
+      const next = _nextDeadAttrs(bm.attributes || {}, 'clear')
       if (next) patches[bm.id] = next
     }
     if (Object.keys(patches).length) ds.batchPatchBookmarkAttributes(patches)
@@ -920,7 +943,7 @@ export function useDeadLinkChecker() {
     // 检查是否已到检测时间
     const last = parseInt(safeGetItem(AUTO_CHECK_KEY) || '0', 10)
     if (Date.now() - last > AUTO_INTERVAL_MS && !checking.value) {
-      checkAll(5, 200, autoScanLimit.value)
+      checkAll(5, 200, autoScanLimit.value, 'auto')
       // DLC-4：只在检测实际运行时更新时间戳。旧实现无条件更新——跳过本次检测时
       // 仍刷时间戳，导致「启动即检测」意图被破坏（需再等 7 天才触发）。
       safeSetItem(AUTO_CHECK_KEY, String(Date.now()))
@@ -930,7 +953,7 @@ export function useDeadLinkChecker() {
     _autoCheckTimer = setInterval(() => {
       const last2 = parseInt(safeGetItem(AUTO_CHECK_KEY) || '0', 10)
       if (Date.now() - last2 > AUTO_INTERVAL_MS && !checking.value) {
-        checkAll(5, 200, autoScanLimit.value)
+        checkAll(5, 200, autoScanLimit.value, 'auto')
         safeSetItem(AUTO_CHECK_KEY, String(Date.now()))
       }
     }, 6 * 60 * 60 * 1000)

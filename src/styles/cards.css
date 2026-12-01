@@ -166,7 +166,8 @@
   position:absolute;top:8px;right:10px;
   padding:4px;border-top:none;
   background:var(--surface);border:1px solid var(--border-light);border-radius:var(--radius-md);
-  display:none;grid-template-columns:repeat(3,32px);
+  /* 列数随实际按钮数走：删除按钮已收进详情模式，固定 3 列会在悬停框右侧空出一格 */
+  display:none;grid-auto-flow:column;grid-auto-columns:32px;
   gap:4px;z-index:5;
   opacity:0;
   box-shadow:var(--shadow-sm);
@@ -253,6 +254,8 @@
     height:40px;
     right:4px;
   }
+  /* 有「⋯」时操作统一走它唤出的抽屉，悬停不再浮出按钮框（否则窄窗口用鼠标时两者重叠） */
+  .list-view .card:has(> .card-menu-btn) .card-foot{display:none}
 }
 .list-view .card:has(.batch-chk) .list-expand-btn,
 .list-view .card:has(.batch-chk) .card-menu-btn{display:none}
@@ -777,6 +780,16 @@
   .focus-view .card-foot{opacity:0}
   .card:hover .card-foot,
   .card:focus-within .card-foot{opacity:1}
+  /* 宫格组卡片：底栏隐藏时不占位，正文一直铺到底边。
+     否则透明底栏仍占 ~34px，正文在其上方被硬切成半行，下面再空一截。 */
+  .grid-view .group-card .card-foot{
+    position:absolute;left:16px;right:16px;bottom:10px;z-index:3;
+    height:36px;box-sizing:border-box;
+  }
+  /* 底栏浮现时不盖正文，而是把正文区收短让出位置（被盖住的半行字会在底栏边线处露残影）。
+     收短量 = 底栏固定高度，正文底边正好贴着底栏边线，中间不留缝 */
+  .grid-view .group-card:hover .grp-scroll-body,
+  .grid-view .group-card:focus-within .grp-scroll-body{margin-bottom:36px}
 }
 .card-stat{
   display:flex;align-items:center;gap:3px;

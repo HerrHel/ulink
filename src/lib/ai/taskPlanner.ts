@@ -165,9 +165,9 @@ export async function executeDagStep(
       step.error = res.error
       plan.status = 'failed'
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     step.status = 'failed'
-    step.error = err?.message || String(err)
+    step.error = err instanceof Error ? err.message : String(err)
     plan.status = 'failed'
   }
 

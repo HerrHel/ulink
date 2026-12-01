@@ -1,21 +1,40 @@
 /**
- * authDriver — 登录驱动层
+ * authDriver — 登录驱动层（CloudBase 身份认证）
  *
- * 目的：让 `stores/auth.ts` 不再直接依赖 `supabase.auth.*`，改由驱动提供统一接口。
- * 默认仍是 Supabase（`VITE_BACKEND` 未设置），设成 `cloudbase` 才切到 CloudBase 身份认证。
+ * 目的：让 `stores/auth.ts` 不直接依赖身份 SDK，改由驱动提供统一接口。
  *
- * 为什么需要这一层：两边最大的差异是 **`verifyOtp` 的形态**。
- *  - Supabase：`auth.verifyOtp({ email, token, type: 'email' })`，独立调用，自带全部参数。
- *  - CloudBase：`signInWithOtp` 返回的 `data` 上挂一个闭包 `data.verifyOtp({ token })`，
- *    messageId 已绑在闭包里；直接调独立的 `auth.verifyOtp({ token })` 会报 `messageId is required`。
- * 所以驱动内部要**按邮箱暂存** sendOtp 拿到的那个闭包，verifyOtp 时再取出来用。
+ * 驱动内部要**按邮箱暂存** sendOtp 拿到的闭包：CloudBase 的 `signInWithOtp` 返回的 `data`
+ * 上挂一个 `data.verifyOtp({ token })` 闭包，messageId 已绑在里面；直接调独立的
+ * `auth.verifyOtp({ token })` 会报 `messageId is required`。
  *
- * 约束：Supabase 分支的调用形状必须与改造前逐字一致——`src/__tests__` 里十余个用例
- * 断言了这些调用的参数，任何改动都会连带破测。
+ * 2026-11-29（Supabase 退役 P3-d，docs/SUPABASE_RETIREMENT.md）：删除 createSupabaseAuthDriver
+ * 与 getApiToken 末尾的 supabase.auth 兜底；Session / User 改为本文件自有的 AuthSession / AuthUser，
+ * 不再依赖 @supabase/supabase-js 的类型。
  */
-import type { Session, User } from '@supabase/supabase-js'
-import { supabase } from './supabase.js'
-import { getCbAuth, getCbDb, isCloudBaseBackend } from './cloudbase.js'
+import { getCbAuth, getCbDb } from './cloudbase.js'
+
+/**
+ * 登录用户。字段沿用历史 supabase-js 形状（上层 displayName / avatar 读 user_metadata），
+ * CloudBase 用户资料经 mapSession 补齐 user_metadata 后在驱动边界内转成这个形状。
+ */
+export interface AuthUser {
+  id: string
+  email?: string
+  // 元数据由用户资料透传，键不固定（nickname / avatar_url / 历史 display_name 等）
+  user_metadata: Record<string, any>
+  created_at?: string
+  [key: string]: unknown
+}
+
+/** 登录会话。CloudBase 令牌字段是 accessToken，历史形状是 access_token，两种都可能出现。 */
+export interface AuthSession {
+  access_token?: string
+  refresh_token?: string
+  accessToken?: string
+  expires_at?: number
+  user: AuthUser
+  [key: string]: unknown
+}
 
 export interface AuthErrorLike {
   message: string
@@ -24,7 +43,7 @@ export interface AuthErrorLike {
 
 export interface AuthDriver {
   /** 读取当前会话；未登录时 session 为 null */
-  getSession(): Promise<{ session: Session | null; error: AuthErrorLike | null }>
+  getSession(): Promise<{ session: AuthSession | null; error: AuthErrorLike | null }>
   /**
    * 用本地 refresh_token 换一对新凭证。
    *
@@ -36,11 +55,11 @@ export interface AuthDriver {
    *
    * 失败（refresh_token 真过期 / 已被轮换）时返回 error，调用方按未登录处理。
    */
-  refreshSession(): Promise<{ session: Session | null; error: AuthErrorLike | null }>
+  refreshSession(): Promise<{ session: AuthSession | null; error: AuthErrorLike | null }>
   /** 订阅登录态变化；只回传 session，订阅/退订细节留在驱动内 */
-  onAuthStateChange(cb: (session: Session | null) => void): void
+  onAuthStateChange(cb: (session: AuthSession | null) => void): void
   /** 更新用户元数据（昵称/头像） */
-  updateUserMeta(data: Record<string, unknown>): Promise<{ user: User | null; error: AuthErrorLike | null }>
+  updateUserMeta(data: Record<string, unknown>): Promise<{ user: AuthUser | null; error: AuthErrorLike | null }>
   /** 发送邮箱验证码 */
   sendOtp(email: string, captchaToken?: string): Promise<{ error: AuthErrorLike | null }>
   /** 校验邮箱验证码 */
@@ -65,91 +84,6 @@ export interface AuthDriver {
     moved?: Record<string, number>
     error: AuthErrorLike | null
   }>
-}
-
-// ── Supabase 驱动：与改造前完全一致的调用形状 ──
-
-export function createSupabaseAuthDriver(): AuthDriver {
-  return {
-    async getSession() {
-      const { data, error } = await supabase.auth.getSession()
-      return { session: data.session, error: error ?? null }
-    },
-
-    async refreshSession() {
-      try {
-        const { data, error } = await supabase.auth.refreshSession()
-        return { session: data.session ?? null, error: error ?? null }
-      } catch (err: unknown) {
-        return { session: null, error: { message: (err as Error)?.message || '刷新会话失败' } }
-      }
-    },
-
-    onAuthStateChange(cb) {
-      supabase.auth.onAuthStateChange((_event, s) => cb(s))
-    },
-
-    async updateUserMeta(data) {
-      const { data: updated, error } = await supabase.auth.updateUser({ data })
-      return { user: updated?.user ?? null, error: error ?? null }
-    },
-
-    async sendOtp(email, captchaToken) {
-      const options = captchaToken ? { captchaToken } : undefined
-      const { error } = await supabase.auth.signInWithOtp({ email, options })
-      return { error: error ?? null }
-    },
-
-    async verifyOtp(email, token) {
-      const { error } = await supabase.auth.verifyOtp({
-        email,
-        token,
-        type: 'email',
-      })
-      return { error: error ?? null }
-    },
-
-    async signInWithPassword(email, password) {
-      const { error } = await supabase.auth.signInWithPassword({ email, password })
-      return { error: error ?? null }
-    },
-
-    async sendPasswordReset(email) {
-      const { error } = await supabase.auth.resetPasswordForEmail(email)
-      return { error: error ?? null }
-    },
-
-    async confirmPasswordReset(email, code, newPassword) {
-      // Supabase 走「验证码换 session」再改密，等价于 recovery 类型校验
-      const { error: verifyError } = await supabase.auth.verifyOtp({
-        email,
-        token: code,
-        type: 'recovery',
-      })
-      if (verifyError) return { error: verifyError }
-      const { error } = await supabase.auth.updateUser({ password: newPassword })
-      return { error: error ?? null }
-    },
-
-    async signOut() {
-      const { error } = await supabase.auth.signOut()
-      return { error: error ?? null }
-    },
-
-    async signInWithOAuth(provider, redirectTo) {
-      const { data, error } = await supabase.auth.signInWithOAuth({
-        // provider 由调用方限定为 'github' | 'google'
-        provider: provider as 'github' | 'google',
-        options: { redirectTo },
-      })
-      return { error: error ?? null, url: data?.url ?? undefined }
-    },
-
-    async claimLegacyIdentity() {
-      // Supabase 侧没有身份映射这回事，属于预期内的无操作
-      return { claimed: false, reason: 'not_applicable', error: null }
-    },
-  }
 }
 
 // ── CloudBase 驱动 ──
@@ -193,11 +127,11 @@ interface CbAuthLike {
 }
 
 /**
- * CloudBase 的 session/user 形状与 supabase 接近但字段不全（没有 user_metadata 等）。
+ * CloudBase 的 session/user 字段不全（没有 user_metadata 等）。
  * 这里补一个空的 user_metadata，让上层 `displayName` 等逻辑不因缺字段而崩。
  * 双重断言集中在驱动边界内，不向上层扩散。
  */
-function mapSession(raw: unknown): Session | null {
+function mapSession(raw: unknown): AuthSession | null {
   if (!raw || typeof raw !== 'object') return null
   const rec = raw as Record<string, unknown>
   // 情况 1：raw 是标准 session 对象，内部含有 user 字段
@@ -206,13 +140,13 @@ function mapSession(raw: unknown): Session | null {
     return {
       ...rec,
       user: { ...u, user_metadata: (u.user_metadata as Record<string, unknown>) ?? {} },
-    } as unknown as Session
+    } as unknown as AuthSession
   }
   // 情况 2：raw 直接是 user 对象（含有 id、sub 或 email）
   if (rec.id || rec.sub || rec.email) {
     return {
       user: { ...rec, user_metadata: (rec.user_metadata as Record<string, unknown>) ?? {} },
-    } as unknown as Session
+    } as unknown as AuthSession
   }
   return null
 }
@@ -365,7 +299,7 @@ export function createCloudBaseAuthDriver(
         }
         const u = updated?.user as Record<string, unknown> | undefined
         return {
-          user: u ? ({ ...u, user_metadata: u.user_metadata ?? {} } as unknown as User) : null,
+          user: u ? ({ ...u, user_metadata: u.user_metadata ?? {} } as unknown as AuthUser) : null,
           error: error ?? null,
         }
       } catch (err: unknown) {
@@ -502,10 +436,10 @@ export function createCloudBaseAuthDriver(
 
 let _driver: AuthDriver | null = null
 
-/** 按后端开关惰性创建：VITE_BACKEND=cloudbase 走 CloudBase，否则 Supabase */
+/** 惰性创建 CloudBase 驱动（测试可 __setAuthDriverForTest 注入） */
 export function getAuthDriver(): AuthDriver {
   if (!_driver) {
-    _driver = isCloudBaseBackend() ? createCloudBaseAuthDriver() : createSupabaseAuthDriver()
+    _driver = createCloudBaseAuthDriver()
   }
   return _driver
 }
@@ -516,23 +450,19 @@ export function __setAuthDriverForTest(driver: AuthDriver | null): void {
 }
 
 /**
- * 取 HTTP 直调用的 Bearer token（跨后端统一入口）。
- *
- * 为什么不能直接 `supabase.auth.getSession()`：CloudBase 后端下 supabase.ts 创建的是
- * **真 Supabase 客户端**（VITE_SUPABASE_URL 仍配着，作遗留/迁移用途），其 storageKey
- * `linkvault_auth` 里永远没有 session（用户全部走 CloudBase 登录）——
- * usePayment/useRedeem 曾因此静默拿不到 token，「暂无可购买的套餐」的最终根因。
- * 必须走 authDriver（CloudBase 分支读 js-sdk 登录态，session.accessToken）。
+ * 取 HTTP 直调用的 Bearer token（统一入口：读 CloudBase js-sdk 登录态 session.accessToken）。
+ * 历史教训：曾有调用方绕过驱动直接读旧 Supabase 客户端的会话，永远为空，
+ * usePayment/useRedeem 因此静默拿不到 token（「暂无可购买的套餐」的根因）——一律走这里。
  */
 // ── getApiToken 刷新节流 / 并发单飞（模块级，跨请求共享）──
 // AI 流式会在极短时间内并发多个请求；若各自发现「无会话」就各自 refreshSession，
 // 会用同一 refresh_token 并发轮换，互相把凭证挤掉。30s 节流 + 同一时刻只发一个请求。
 const API_TOKEN_REFRESH_THROTTLE_MS = 30_000
 let _lastApiTokenRefreshAt = 0
-let _apiTokenRefreshInFlight: Promise<Session | null> | null = null
+let _apiTokenRefreshInFlight: Promise<AuthSession | null> | null = null
 
 /** 节流 + 单飞地抢救一次会话；被节流时直接返回 null，不发请求。 */
-async function _refreshForApiToken(driver: AuthDriver): Promise<Session | null> {
+async function _refreshForApiToken(driver: AuthDriver): Promise<AuthSession | null> {
   if (_apiTokenRefreshInFlight) return _apiTokenRefreshInFlight
   if (Date.now() - _lastApiTokenRefreshAt < API_TOKEN_REFRESH_THROTTLE_MS) return null
   _lastApiTokenRefreshAt = Date.now()
@@ -564,8 +494,7 @@ export async function getApiToken(): Promise<string> {
       const tok = String(rec.accessToken ?? rec.access_token ?? '')
       if (tok) return tok
     }
-    const { data } = await supabase.auth.getSession();
-    return (data as { session?: { access_token?: string } } | null)?.session?.access_token || ''
+    return ''
   } catch {
     return ''
   }

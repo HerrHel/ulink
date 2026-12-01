@@ -1,7 +1,7 @@
 /**
  * errorReporter.ts — 客户端运行时错误上报
  *
- * 将未捕获的异常、Vue 渲染错误上报到 Supabase error_logs 表。
+ * 将未捕获的异常、Vue 渲染错误上报到 CloudBase error_logs 表。
  * 特性：
  * - 节流（同一错误消息 5s 内不再重复上报）
  * - 静默失败（不因上报错误影响主流程）
@@ -11,11 +11,10 @@
  * P1-4 方案 B（2026-09-02）：写入通道从「直插 error_logs 表」改为调
  * Edge Function report-error（迁移 030 已撤匿名直插策略，函数是唯一
  * 写入入口）。函数侧按 IP 计数限流（1min/30）+ 028 全局熔断兜底；
- * supabase.functions.invoke 自动携带 apikey 与登录态 Authorization，
- * 函数据此解析真实 user_id（客户端传入的一律忽略，防伪造）。
+ * 客户端传入的 user_id 一律忽略（防伪造）。
+ * 2026-11-29（Supabase 退役 P3-b）：只保留 CloudBase HTTP 云函数通道 invokeCbFunction。
  */
-import { supabase } from './supabase.js'
-import { isCloudBaseBackend, invokeCbFunction } from './cloudbase.js'
+import { invokeCbFunction } from './cloudbase.js'
 
 /** 节流 Map：最近 N 毫秒内已上报的错误消息 */
 const _throttled = new Map<string, number>()
@@ -90,10 +89,43 @@ interface ErrorPayload {
 }
 
 /**
- * 上报错误到 Supabase error_logs 表
+ * 本机开发 / 测试地址：这些地址上的报错不写入线上 error_logs。
+ * 2026-11-24 起：本机 dev 的 HMR 瞬态报错（如「xxx is not defined」）、E2E 生产预览（localhost）
+ * 都曾混进线上错误表，干扰上线后的排障判断。判定「本机」而不是写死生产域名，
+ * 这样默认域名（*.tcloudbaseapp.com）、扩展侧栏 iframe 等线上形态照常上报。
+ */
+export function isLocalDevHost(hostname: string): boolean {
+  const h = (hostname || '').toLowerCase()
+  return (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h === '[::1]' ||
+    h === '::1' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.test')
+  )
+}
+
+/** 仅测试用：强制开 / 关上报（null = 按真实环境判定） */
+let _reportingOverride: boolean | null = null
+export function _setReportingOverrideForTest(v: boolean | null): void {
+  _reportingOverride = v
+}
+
+/** 是否把错误上报到线上：开发构建或本机地址一律不报 */
+export function isErrorReportingEnabled(): boolean {
+  if (_reportingOverride !== null) return _reportingOverride
+  if (import.meta.env.DEV) return false
+  const host = typeof window !== 'undefined' ? window.location.hostname : ''
+  return !isLocalDevHost(host)
+}
+
+/**
+ * 上报错误到 CloudBase error_logs 表（经 report-error 云函数）
  * 非阻塞（fire-and-forget），静默失败
  */
 export function reportError(payload: ErrorPayload): void {
+  if (!isErrorReportingEnabled()) return
   if (_throttleKey(payload.message)) return
 
   // H9：含密模式不入库
@@ -104,9 +136,8 @@ export function reportError(payload: ErrorPayload): void {
     return
   }
 
-  // user_id 不在此组装：supabase.functions.invoke 自动携带登录态
-  // Authorization，report-error 函数据此解析真实 user_id（防伪造）。
-  // CloudBase 侧 v1 不解析 user_id（见函数头注释），仅靠 ip_hash 定位。
+  // user_id 不在此组装（防伪造）：CloudBase report-error v1 不解析 user_id（见函数头注释），
+  // 仅靠 ip_hash 定位。
   const href = typeof window !== 'undefined' ? window.location.href : ''
   const body = {
     message: rawMsg.slice(0, 1000),
@@ -122,16 +153,7 @@ export function reportError(payload: ErrorPayload): void {
   // 在 invokeP settle 后清理 timer，保留超时兜底语义同时消除孤儿 timer。
   let timer: ReturnType<typeof setTimeout> | undefined
   const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null
-  const invokeP = Promise.resolve(
-    isCloudBaseBackend()
-      ? // CloudBase：走 HTTP 云函数，返回形状与 supabase.functions.invoke 对齐
-        invokeCbFunction('report-error', body, abortController?.signal)
-      : supabase.functions.invoke('report-error', {
-          body,
-          // @ts-ignore
-          signal: abortController?.signal,
-        }),
-  )
+  const invokeP = Promise.resolve(invokeCbFunction('report-error', body, abortController?.signal))
   const timeoutP = new Promise<{ error: { message: string } }>((resolve) => {
     timer = setTimeout(() => {
       if (abortController) abortController.abort()

@@ -9,7 +9,8 @@ import { describe, it, expect, vi } from 'vitest'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
-const { checkAiAccess, refundAiAccess } = require('../../cloudbase/functions/ai-api/ai-access.js') as {
+const { checkAiAccess, refundAiAccess, extractSkipsAi } = require('../../cloudbase/functions/ai-api/ai-access.js') as {
+  extractSkipsAi: (action: string, body: Buffer | undefined) => boolean
   checkAiAccess: (db: unknown, uid: string | null) => Promise<{ allowed: boolean; consumed: 'trial' | 'daily' | null; reason: string | null }>
   refundAiAccess: (db: unknown, uid: string, consumed: 'trial' | 'daily' | null) => Promise<void>
 }
@@ -64,6 +65,14 @@ describe('checkAiAccess', () => {
     expect(await checkAiAccess(db, 'u2')).toMatchObject({ allowed: false, reason: 'daily_exhausted' })
   })
 
+  it('PRO 本月次数用完：不放行（monthly_exhausted），不占任何额度', async () => {
+    const db = fakeDb({
+      consume_ai_access: { data: { ok: true, tier: 'pro' } },
+      consume_daily_feature_quota: { data: { ok: false, limited: true, limit: 3000, scope: 'monthly' } },
+    })
+    expect(await checkAiAccess(db, 'u2')).toEqual({ allowed: false, consumed: null, reason: 'monthly_exhausted' })
+  })
+
   it.each([
     ['访问权 RPC 报错', { consume_ai_access: { error: { message: 'db down' } } }],
     ['访问权 RPC 抛异常', { consume_ai_access: () => { throw new Error('boom') } }],
@@ -89,5 +98,19 @@ describe('refundAiAccess', () => {
   it('退还失败不抛出（不影响已返回给用户的结果）', async () => {
     const db = { rpc: vi.fn(async () => { throw new Error('network') }) }
     await expect(refundAiAccess(db, 'u1', 'trial')).resolves.toBeUndefined()
+  })
+})
+
+describe('extractSkipsAi（只读网页不扣 AI 次数）', () => {
+  const body = (o: unknown) => Buffer.from(JSON.stringify(o))
+  it('extract 且 noAi:true 才跳过', () => {
+    expect(extractSkipsAi('extract', body({ url: 'https://a.example', noAi: true }))).toBe(true)
+    expect(extractSkipsAi('extract', body({ url: 'https://a.example' }))).toBe(false)
+    expect(extractSkipsAi('extract', body({ noAi: 'true' }))).toBe(false)
+  })
+  it('candidates 带 noAi 也不跳过（纯 AI 能力照常鉴权）；空体 / 非 JSON 不跳过', () => {
+    expect(extractSkipsAi('candidates', body({ noAi: true }))).toBe(false)
+    expect(extractSkipsAi('extract', undefined)).toBe(false)
+    expect(extractSkipsAi('extract', Buffer.from('{oops'))).toBe(false)
   })
 })

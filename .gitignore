@@ -31,10 +31,6 @@ task_plan.md
 !AGENTS.md
 !src/components/share/README.md
 !/extension/lib/README.md
-!/supabase/functions/check-link/README.md
-!/supabase/functions/share-html/README.md
-# supabase/ 是历史归档目录，这份 README 说明其现状与「不要再往这里加功能」的约束
-!/supabase/README.md
 !docs/sync-e2e-governance.md
 # 法律与计费文档必须入库留痕：合规文本需要可追溯的版本历史，
 # 否则发布过的条款可能被无声改动，事后无法举证"当时约定的是什么"。
@@ -48,6 +44,8 @@ __pycache__/
 /scripts/video-worker/cloudbaserc.json
 /test-results/
 /playwright-report/
+# 本机 Supabase CLI 的链接缓存（supabase/ 归档目录已于 2026-11-30 删除，见 docs/ARCHIVED_SUPABASE.md；
+# 若本机仍有这份缓存，继续忽略，不要入库）
 supabase/.temp/
 .dev.vars
 .wrangler/

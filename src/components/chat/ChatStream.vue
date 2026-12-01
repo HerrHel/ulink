@@ -16,7 +16,7 @@
                 :key="i"
                 type="button"
                 class="hint-text-btn"
-                @click="emit('quickFill', hint.query)"
+                @click="controller.quickFill(hint.query)"
               >
                 <span class="hint-pill-icon" aria-hidden="true">✦</span>{{ hint.label }}
               </button>
@@ -103,7 +103,7 @@
                 <button
                   class="chat-msg-act-btn"
                   :class="{ 'is-copied': copiedActionKey === `user-${turn.id}` }"
-                  @click="emit('copyMessage', turn.content, `user-${turn.id}`)"
+                  @click="controller.copyMessage(turn.content, `user-${turn.id}`)"
                   :title="copiedActionKey === `user-${turn.id}` ? t('ai.copied') : t('ai.copyContent')"
                   :aria-label="copiedActionKey === `user-${turn.id}` ? t('ai.copied') : t('ai.copyContent')"
                 >
@@ -117,7 +117,7 @@
                 </button>
                 <button
                   class="chat-msg-act-btn"
-                  @click="emit('revokeUserMessage', turn)"
+                  @click="controller.revokeUserMessage(turn)"
                   :title="t('ai.revokeEdit')"
                   :aria-label="t('ai.revokeEdit')"
                 >
@@ -145,7 +145,7 @@
                 <div v-if="turn.reasoning" class="chat-thinking-box" :class="{ 'is-thinking': turn.isThinking }">
                   <button
                     class="chat-thinking-header"
-                    @click="emit('toggleThinkingOpen', turn)"
+                    @click="controller.toggleThinkingOpen(turn)"
                     :title="turn._thinkingOpen ? t('ai.thinkingCollapse') : t('ai.thinkingExpand')"
                     :aria-expanded="!!turn._thinkingOpen"
                   >
@@ -172,7 +172,7 @@
                           {{ t('ai.thinkingActive') }}
                         </template>
                         <template v-else-if="turn.reasoningTimeMs">
-                          {{ t('ai.thinkingTime', { sec: formatReasoningSec(turn.reasoningTimeMs) }) }}
+                          {{ t('ai.thinkingTime', { sec: controller.formatReasoningSec(turn.reasoningTimeMs) }) }}
                         </template>
                         <template v-else>
                           {{ t('ai.thinkingComplete') }}
@@ -193,6 +193,7 @@
                         :ref="(el) => setThinkingBodyRef(turn.id, el as HTMLElement | null)"
                         class="chat-thinking-body"
                         @scroll="handleThinkingScroll(turn.id, $event)"
+                        @wheel.passive="handleThinkingWheel(turn.id, $event)"
                       >
                         <div class="chat-thinking-text">{{ turn.reasoning }}<span v-if="turn.isThinking" class="thinking-stream-cursor" aria-hidden="true"></span></div>
                       </div>
@@ -204,7 +205,7 @@
                 <div v-if="turn.steps?.length" class="chat-trace-wrap">
                   <button
                     class="chat-trace-toggle-btn"
-                    @click="emit('toggleTraceOpen', turn)"
+                    @click="controller.toggleTraceOpen(turn)"
                     :title="turn._traceOpen ? t('ai.traceCollapse') : t('ai.traceExpand')"
                     :aria-expanded="!!turn._traceOpen"
                   >
@@ -235,14 +236,14 @@
                 <!-- 核心回复流：正文与随文嵌入卡片图文交融 -->
                 <div v-if="turn.content || turn.candidates?.length" class="chat-reply-flow-wrap">
                   <div class="chat-flow-content">
-                    <template v-for="(seg, sIdx) in getTurnSegments(turn)" :key="sIdx">
+                    <template v-for="(seg, sIdx) in controller.getTurnSegments(turn)" :key="sIdx">
                       <div
                         v-if="seg.type === 'text'"
                         class="chat-flow-text"
                       >
                         <span v-html="seg.html"></span>
                         <span
-                          v-if="turn.loading && !turn.isThinking && sIdx === getTurnSegments(turn).length - 1"
+                          v-if="turn.loading && !turn.isThinking && sIdx === controller.getTurnSegments(turn).length - 1"
                           class="chat-typing-cursor"
                           aria-hidden="true"
                         ></span>
@@ -257,8 +258,8 @@
                   </div>
 
                   <!-- 消息尾部：当含有未存入的候选卡片时，在底部收敛呈现一键全部存入 -->
-                  <div v-if="hasUnaddedInTurn(turn) && !turn.loading" class="chat-flow-footer-actions">
-                    <button class="chat-batch-add-btn" @click="emit('addAllInTurn', turn)">
+                  <div v-if="controller.hasUnaddedInTurn(turn) && !turn.loading" class="chat-flow-footer-actions">
+                    <button class="chat-batch-add-btn" @click="controller.addAllInTurn(turn)">
                       <span class="batch-add-icon" aria-hidden="true" v-html="I.plus"></span>
                       <span>{{ t('ai.addAllDirect') }}</span>
                     </button>
@@ -268,23 +269,23 @@
                   <div v-if="!turn.loading && (turn.content || turn.candidates?.length)" class="chat-reply-footer">
                     <div class="chat-writeback-toolbar">
                       <!-- 若当轮包含关联笔记，展示追加到原笔记与替换原笔记 -->
-                      <template v-if="getAttachedNotes(turn).length > 0 && turn.content">
+                      <template v-if="controller.getAttachedNotes(turn).length > 0 && turn.content">
                         <button
-                          v-for="note in getAttachedNotes(turn)"
+                          v-for="note in controller.getAttachedNotes(turn)"
                           :key="'append-' + note.id"
                           class="writeback-btn writeback-append"
                           :title="t('ai.writebackAppend') + ': ' + displayText(note.title)"
-                          @click="emit('handleAppendToNote', note.id, turn.content)"
+                          @click="controller.handleAppendToNote(note.id, turn.content)"
                         >
                           <span class="writeback-btn-icon" aria-hidden="true" v-html="I.import"></span>
                           <span>{{ t('ai.writebackAppend') }}</span>
                         </button>
                         <button
-                          v-for="note in getAttachedNotes(turn)"
+                          v-for="note in controller.getAttachedNotes(turn)"
                           :key="'replace-' + note.id"
                           class="writeback-btn writeback-replace"
                           :title="t('ai.writebackReplace') + ': ' + displayText(note.title)"
-                          @click="emit('handleReplaceNote', note.id, turn.content)"
+                          @click="controller.handleReplaceNote(note.id, turn.content)"
                         >
                           <span class="writeback-btn-icon" aria-hidden="true" v-html="I.refresh"></span>
                           <span>{{ t('ai.writebackReplace') }}</span>
@@ -296,7 +297,7 @@
                         v-if="turn.content"
                         class="writeback-btn writeback-new"
                         :title="t('ai.writebackNew')"
-                        @click="emit('handleSaveAsNewNote', turn.content)"
+                        @click="controller.handleSaveAsNewNote(turn.content)"
                       >
                         <span class="writeback-btn-icon" aria-hidden="true" v-html="I.note"></span>
                         <span>{{ t('ai.writebackNew') }}</span>
@@ -304,11 +305,11 @@
 
                       <!-- 当轮有关联卡片或笔记时，提供在主网格高亮定位 -->
                       <button
-                        v-for="card in getTurnAttachedCards(turn)"
+                        v-for="card in controller.getTurnAttachedCards(turn)"
                         :key="'locate-' + card.id"
                         class="writeback-btn writeback-locate"
                         :title="t('ai.locateInVault') + ': ' + displayText(card.title)"
-                        @click="emit('handleLocateCard', card.id, card.type === 'group' ? 'group' : 'bookmark')"
+                        @click="controller.handleLocateCard(card.id, card.type === 'group' ? 'group' : 'bookmark')"
                       >
                         <span class="writeback-btn-icon" aria-hidden="true">
                           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -329,7 +330,7 @@
                       <button
                         class="chat-msg-act-btn"
                         :class="{ 'is-copied': copiedActionKey === `asst-${turn.id}` }"
-                        @click="emit('copyMessage', getCleanCopyText(turn.content), `asst-${turn.id}`)"
+                        @click="controller.copyMessage(controller.getCleanCopyText(turn.content), `asst-${turn.id}`)"
                         :title="copiedActionKey === `asst-${turn.id}` ? t('ai.copied') : t('ai.copyReply')"
                         :aria-label="copiedActionKey === `asst-${turn.id}` ? t('ai.copied') : t('ai.copyReply')"
                       >
@@ -355,15 +356,15 @@
                 <ChatDraftDiff
                   v-if="turn.actionCard && turn.actionCard.type === 'draft_diff'"
                   :card="turn.actionCard"
-                  @toggle-item-selection="(id) => emit('toggleDiffItemSelection', turn.actionCard!, id)"
-                  @toggle-select-all="() => emit('toggleSelectAllDiffItems', turn.actionCard!)"
-                  @apply-diff="() => emit('handleActionCardClick', turn.actionCard!, turn)"
+                  @toggle-item-selection="(id) => controller.toggleDiffItemSelection(turn.actionCard!, id)"
+                  @toggle-select-all="() => controller.toggleSelectAllDiffItems(turn.actionCard!)"
+                  @apply-diff="() => controller.handleActionCardClick(turn.actionCard!, turn)"
                 />
                 <ChatDagPlan
                   v-else-if="turn.actionCard && turn.actionCard.type === 'dag_plan'"
                   :card="turn.actionCard"
-                  @execute-all="() => emit('handleActionCardClick', turn.actionCard!, turn)"
-                  @execute-step="(stepId) => emit('runSingleDagStep', turn.actionCard!, stepId)"
+                  @execute-all="() => controller.handleActionCardClick(turn.actionCard!, turn)"
+                  @execute-step="(stepId) => controller.runSingleDagStep(turn.actionCard!, stepId)"
                 />
                 <div
                   v-else-if="turn.actionCard"
@@ -383,38 +384,38 @@
 
                   <!-- 候选微操过滤：多选框列表 (Micro-Curation Checkboxes) -->
                   <div
-                    v-if="turn.actionCard.actionName === 'create_topic_workspace' && getCardCandidateList(turn.actionCard).length > 0 && !turn.actionCard.completed"
+                    v-if="turn.actionCard.actionName === 'create_topic_workspace' && controller.getCardCandidateList(turn.actionCard).length > 0 && !turn.actionCard.completed"
                     class="action-card-curation"
                   >
                     <div class="action-card-curation-head">
                       <span class="action-card-curation-count">
-                        {{ t('ai.selectedCount', { n: getSelectedCandidateCount(turn.actionCard) }) }}
+                        {{ t('ai.selectedCount', { n: controller.getSelectedCandidateCount(turn.actionCard) }) }}
                       </span>
                       <button
                         type="button"
                         class="action-card-curation-toggle"
-                        @click="emit('toggleSelectAllCandidates', turn.actionCard)"
+                        @click="controller.toggleSelectAllCandidates(turn.actionCard)"
                       >
-                        {{ isAllCandidatesSelected(turn.actionCard) ? t('ai.unselectAll') : t('ai.selectAll') }}
+                        {{ controller.isAllCandidatesSelected(turn.actionCard) ? t('ai.unselectAll') : t('ai.selectAll') }}
                       </button>
                     </div>
                     <div class="action-card-candidate-list">
                       <label
-                        v-for="c in getCardCandidateList(turn.actionCard)"
+                        v-for="c in controller.getCardCandidateList(turn.actionCard)"
                         :key="c.url"
                         class="action-candidate-item"
-                        :class="{ 'is-checked': isCandidateSelected(turn.actionCard, c.url) }"
+                        :class="{ 'is-checked': controller.isCandidateSelected(turn.actionCard, c.url) }"
                       >
                         <input
                           type="checkbox"
                           class="action-candidate-checkbox"
-                          :checked="isCandidateSelected(turn.actionCard, c.url)"
+                          :checked="controller.isCandidateSelected(turn.actionCard, c.url)"
                           :disabled="turn.actionCard.executing"
-                          @change="emit('toggleCandidateSelection', turn.actionCard, c.url)"
+                          @change="controller.toggleCandidateSelection(turn.actionCard, c.url)"
                         />
                         <div class="action-candidate-info">
                           <span class="action-candidate-name">{{ c.title }}</span>
-                          <span class="action-candidate-domain">{{ formatDomain(c.url) }}</span>
+                          <span class="action-candidate-domain">{{ controller.formatDomain(c.url) }}</span>
                         </div>
                       </label>
                     </div>
@@ -425,8 +426,8 @@
                       v-if="!turn.actionCard.completed"
                       class="action-card-btn"
                       :class="{ 'is-executing': turn.actionCard.executing }"
-                      :disabled="turn.actionCard.executing || (turn.actionCard.actionName === 'create_topic_workspace' && getCardCandidateList(turn.actionCard).length > 0 && getSelectedCandidateCount(turn.actionCard) === 0)"
-                      @click="emit('handleActionCardClick', turn.actionCard, turn)"
+                      :disabled="turn.actionCard.executing || (turn.actionCard.actionName === 'create_topic_workspace' && controller.getCardCandidateList(turn.actionCard).length > 0 && controller.getSelectedCandidateCount(turn.actionCard) === 0)"
+                      @click="controller.handleActionCardClick(turn.actionCard, turn)"
                     >
                       <svg
                         v-if="turn.actionCard.executing"
@@ -453,9 +454,9 @@
                         {{ t('ai.actionDone') }}
                       </span>
                       <button
-                        v-if="getActionCardNavTarget(turn.actionCard)"
+                        v-if="controller.getActionCardNavTarget(turn.actionCard)"
                         class="action-card-nav-btn"
-                        @click="emit('navigateToActionTarget', turn.actionCard)"
+                        @click="controller.navigateToActionTarget(turn.actionCard)"
                         :title="t('ai.goToWorkspace')"
                       >
                         <span>{{ t('ai.goToWorkspace') }}</span>
@@ -478,7 +479,7 @@
                     type="button"
                     class="suggested-reply-pill"
                     :class="{ 'is-primary': rIdx === 0 && (reply.includes('执行') || reply.includes('确认') || reply.includes('加入收藏')) }"
-                    @click="emit('applySuggestedReply', reply, turn)"
+                    @click="controller.applySuggestedReply(reply, turn)"
                   >
                     {{ reply }}
                   </button>
@@ -491,10 +492,10 @@
 
 <script setup lang="ts">
 // 中部对话流：初始空态 + 对话轮次流（自 DetailPanel.vue 模板抽取，行为零变化）
-// 数据、展示函数与动作逻辑全部留在父组件 DetailPanel（vm 绑定测试依赖），本组件只做渲染与事件上抛
-import type { ChatTurn, ChatActionCard, AttachedCardMeta } from '../../lib/ai/chatSessions.js'
-import type { ChatContentSegment } from '../../lib/ai/chatStreamParser.js'
+// 纯渲染组件：数据走 props，展示查询与交互命令统一走 controller（契约见 chatStreamController.ts）
+import type { ChatTurn } from '../../lib/ai/chatSessions.js'
 import type { AiSendSummary } from '../../lib/ai/sendSummary.js'
+import type { ChatStreamController, QuickHint } from './chatStreamController.js'
 import { reactive, onUpdated, watch, nextTick } from 'vue'
 import { useI18n } from '../../i18n/index.js'
 import { I } from '../../config/icons.js'
@@ -505,21 +506,8 @@ import ChatDagPlan from './ChatDagPlan.vue'
 
 defineOptions({ name: 'ChatStream' })
 
-/** 空态快捷提示项（对齐 useAiChat 内部未导出的 QuickHint 形态） */
-interface QuickHint {
-  label: string
-  query: string
-}
-
-/** 行动卡片 payload 内候选条目（对齐 useAiActionCards 内部未导出的 ActionCardCandidate 形态，模板只读 title/url） */
-interface ActionCardCandidate {
-  title: string
-  url: string
-  [key: string]: unknown
-}
-
 const props = defineProps<{
-  /** 对话轮次列表（只读渲染；思考/轨迹折叠态翻转经 toggle* 事件上抛） */
+  /** 对话轮次列表（响应式代理；折叠态等字段由 controller 命令直接改写） */
   chatTurns: ChatTurn[]
   /** 空态快捷提示项 */
   dynamicQuickHints: QuickHint[]
@@ -527,41 +515,11 @@ const props = defineProps<{
   copiedActionKey: string | null
   /** 加载态提示文案（已由父侧 t() 渲染） */
   loadingText: string
-  // ── 展示类函数（签名照抄父侧 useChatDisplay / useAiChat / useAiActionCards 实际类型）──
-  formatReasoningSec: (ms?: number) => string
-  getCleanCopyText: (content?: string) => string
-  getTurnSegments: (turn: ChatTurn) => ChatContentSegment[]
-  getTurnAttachedCards: (turn: ChatTurn) => AttachedCardMeta[]
-  getAttachedNotes: (turn: ChatTurn) => AttachedCardMeta[]
-  hasUnaddedInTurn: (turn: ChatTurn) => boolean
-  getCardCandidateList: (card: ChatActionCard) => ActionCardCandidate[]
-  getSelectedCandidateCount: (card: ChatActionCard) => number
-  isAllCandidatesSelected: (card: ChatActionCard) => boolean
-  isCandidateSelected: (card: ChatActionCard, url: string) => boolean
-  formatDomain: (url: string) => string
-  getActionCardNavTarget: (card: ChatActionCard) => string | null
-}>()
-
-// 事件上抛：动作调用参数原样透传，父组件绑定原函数（折叠态翻转为等价内联表达式）
-const emit = defineEmits<{
-  quickFill: [query: string]
-  copyMessage: [text: string, actionKey?: string]
-  revokeUserMessage: [turn: ChatTurn]
-  toggleThinkingOpen: [turn: ChatTurn]
-  toggleTraceOpen: [turn: ChatTurn]
-  addAllInTurn: [turn: ChatTurn]
-  handleAppendToNote: [noteId: string, content: string]
-  handleReplaceNote: [noteId: string, content: string]
-  handleSaveAsNewNote: [content: string]
-  handleLocateCard: [id: string, type: 'bookmark' | 'group']
-  toggleSelectAllCandidates: [card: ChatActionCard]
-  toggleCandidateSelection: [card: ChatActionCard, url: string]
-  handleActionCardClick: [card: ChatActionCard, turn: ChatTurn]
-  navigateToActionTarget: [card: ChatActionCard]
-  toggleDiffItemSelection: [card: ChatActionCard, itemId: string]
-  toggleSelectAllDiffItems: [card: ChatActionCard]
-  runSingleDagStep: [card: ChatActionCard, stepId: string]
-  applySuggestedReply: [reply: string, turn: ChatTurn]
+  /**
+   * 展示查询 + 交互命令（稳定引用，宿主经 createChatStreamController 创建一次）。
+   * 模板里一律写 `controller.xxx(...)`，不要在 script 里解构缓存：查询函数的依赖靠渲染期调用收集。
+   */
+  controller: ChatStreamController
 }>()
 
 const { t } = useI18n()
@@ -585,6 +543,7 @@ function canShowSuggestedReplies(turn: ChatTurn, tIdx: number): boolean {
 // ── 深度思考体滚动跟随 (Reasoning Auto-scroll) ──
 const thinkingBodyEls = new Map<string, HTMLElement>()
 const userScrolledUpMap = new Map<string, boolean>()
+const lastThinkingScrollTopMap = new Map<string, number>()
 
 function setThinkingBodyRef(turnId: string, el: HTMLElement | null) {
   if (el) {
@@ -593,24 +552,36 @@ function setThinkingBodyRef(turnId: string, el: HTMLElement | null) {
     if (turn?.isThinking && !userScrolledUpMap.get(turnId) && el.scrollHeight > el.clientHeight) {
       el.scrollTop = el.scrollHeight
     }
+    lastThinkingScrollTopMap.set(turnId, el.scrollTop)
   } else {
     thinkingBodyEls.delete(turnId)
     userScrolledUpMap.delete(turnId)
+    lastThinkingScrollTopMap.delete(turnId)
+  }
+}
+
+function handleThinkingWheel(turnId: string, event: WheelEvent) {
+  const el = event.currentTarget as HTMLElement | null
+  if (!el || event.ctrlKey || event.deltaY >= 0) return
+  if (el.scrollHeight > el.clientHeight + 1 && el.scrollTop > 0) {
+    userScrolledUpMap.set(turnId, true)
   }
 }
 
 function handleThinkingScroll(turnId: string, event: Event) {
   const el = event.target as HTMLElement
   if (!el) return
+  const prevTop = lastThinkingScrollTopMap.get(turnId) ?? el.scrollTop
   // 计算距离底部的像素差
   const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-  // 若用户主动往上滑动超过 40px，暂停吸底，方便用户翻看前文
-  if (distanceToBottom > 40) {
+  // 向上滚动且脱离底部超过 6px，或距离底部超过 40px，立即暂停吸底，避免与用户抢控制权
+  if ((el.scrollTop < prevTop - 1 && distanceToBottom > 6) || distanceToBottom > 40) {
     userScrolledUpMap.set(turnId, true)
-  } else {
-    // 重新滑回底部区域，恢复自动滚动跟随
+  } else if (el.scrollTop >= prevTop - 1 && distanceToBottom <= 40) {
+    // 非向上滚动且重新滑回底部区域，恢复自动滚动跟随
     userScrolledUpMap.set(turnId, false)
   }
+  lastThinkingScrollTopMap.set(turnId, el.scrollTop)
 }
 
 function scrollThinkingBodyToBottom() {
@@ -621,6 +592,7 @@ function scrollThinkingBodyToBottom() {
     if (userScrolledUpMap.get(turn.id)) continue
     if (el.scrollHeight > el.clientHeight) {
       el.scrollTop = el.scrollHeight
+      lastThinkingScrollTopMap.set(turn.id, el.scrollTop)
     }
   }
 }

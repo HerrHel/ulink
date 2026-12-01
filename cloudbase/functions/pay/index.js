@@ -19,16 +19,16 @@ const http = require('node:http')
 const crypto = require('node:crypto')
 
 const { verifyCbToken } = require('./cb-auth.js')
+const { parseAllowedOrigins, createCorsPolicy, sendJson, readRawBody: readRawBodyLimited, consumeRateLimit } = require('./http-kit.js')
+// 请求/响应契约：真源 src/contracts/pay.ts（前端 usePayment 同源）
+const { isPayAction, parseCreateOrderRequest, parseStatusRequest } = require('./pay-contract.js')
 const wxpay = require('./lib/wxpay.js')
 const alipay = require('./lib/alipay.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || process.env.TCB_ENV || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
 const IP_HASH_SALT = process.env.IP_HASH_SALT || 'ulink-pay'
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
-  .split(',')
-  .map((s) => s.trim())
-  .filter(Boolean)
+const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS)
 
 /** 下单限流：每用户 10 次/10 分钟（防止刷单把渠道侧打爆） */
 const CREATE_LIMIT = Number(process.env.PAY_CREATE_LIMIT || 10)
@@ -50,33 +50,14 @@ function getDb() {
   return _db
 }
 
-function isOriginAllowed(origin) {
-  if (!origin) return true // 同源/服务端调用
-  if (ALLOWED_ORIGINS.length === 0) return false
-  return ALLOWED_ORIGINS.includes(origin)
-}
-
-function corsHeaders(origin) {
-  const h = {
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-    'Access-Control-Max-Age': '600',
-    Vary: 'Origin',
-  }
-  if (origin && isOriginAllowed(origin)) h['Access-Control-Allow-Origin'] = origin
-  return h
-}
-
-function sendJson(res, status, obj, extra = {}) {
-  const body = JSON.stringify(obj)
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'Content-Length': Buffer.byteLength(body),
-    ...extra,
-  })
-  res.end(body)
-}
+// CORS / JSON 响应：真源 cloudbase/_shared/http-kit.ts（build-fn-assets 派生）
+const corsPolicy = createCorsPolicy({
+  allowedOrigins: ALLOWED_ORIGINS,
+  allowHeaders: 'Authorization, Content-Type',
+  maxAgeSec: 600,
+})
+const isOriginAllowed = corsPolicy.isOriginAllowed
+const corsHeaders = corsPolicy.headersFor
 
 function sendText(res, status, text, extra = {}) {
   res.writeHead(status, {
@@ -88,23 +69,7 @@ function sendText(res, status, text, extra = {}) {
 }
 
 /** 收集原始 body（微信回调验签必须用**原文**，不能先 parse 再 stringify） */
-function readRawBody(req, limit = 128 * 1024) {
-  return new Promise((resolve, reject) => {
-    const chunks = []
-    let size = 0
-    req.on('data', (c) => {
-      size += c.length
-      if (size > limit) {
-        reject(new Error('too_large'))
-        req.destroy()
-        return
-      }
-      chunks.push(c)
-    })
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
-    req.on('error', reject)
-  })
-}
+const readRawBody = (req, limit = 128 * 1024) => readRawBodyLimited(req, limit)
 
 function clientIp(req) {
   const real = req.headers['x-real-ip']
@@ -156,12 +121,12 @@ async function handleAuthed(req, res, action, body, cors) {
   }
 
   if (action === 'create') {
-    const planId = typeof body.planId === 'string' ? body.planId.trim() : ''
-    const channel = typeof body.channel === 'string' ? body.channel.trim() : ''
-    if (!planId || !['wechat', 'alipay'].includes(channel)) {
-      sendJson(res, 400, { error: 'invalid_params' }, cors)
+    const parsed = parseCreateOrderRequest(body)
+    if (!parsed.ok) {
+      sendJson(res, 400, { error: parsed.error }, cors)
       return
     }
+    const { planId, channel } = parsed.value
 
     // 渠道未配置 → 明确告知「未开通」，不要建出永远付不了的订单
     if (channel === 'wechat' && !wxpay.isWxpayConfigured()) {
@@ -226,18 +191,15 @@ async function handleAuthed(req, res, action, body, cors) {
     // 2026-11-14 审计 #31：限流键只按 uid，不混入客户端可控 IP。
     // 旧实现把 clientIp(req)（优先信任 x-real-ip）哈希进 key，换一次请求头就换一个
     // 限流桶，10 次/10 分钟防刷单形同虚设。
-    const rl = await db.rpc('consume_rate_limit', {
-      p_key: `pay-create:${uid}`,
-      p_limit: CREATE_LIMIT,
-      p_window_secs: CREATE_WINDOW_SEC,
-    })
-    if (rl.error) {
-      console.error('[pay] rate limit failed (fail-closed):', rl.error)
+    const rl = await consumeRateLimit(db, `pay-create:${uid}`, CREATE_LIMIT, CREATE_WINDOW_SEC, (err) =>
+      console.error('[pay] rate limit failed (fail-closed):', err),
+    )
+    if (rl === 'error') {
       sendJson(res, 503, { error: 'temporarily_unavailable' }, cors)
       return
     }
-    // 已知坑：拒绝时 data 可能是 {} 而非 false —— 必须显式判 true
-    if (rl.data !== true) {
+    // consumeRateLimit 只认显式 true（拒绝时 data 可能是 {} 而非 false）
+    if (rl === 'limited') {
       sendJson(res, 429, { error: 'rate_limited' }, { ...cors, 'Retry-After': String(CREATE_WINDOW_SEC) })
       return
     }
@@ -271,14 +233,14 @@ async function handleAuthed(req, res, action, body, cors) {
           expireMinutes: ORDER_TTL_MIN,
         })
       } else {
-        const isMobile = Boolean(body.isMobile || /Mobile|Android|iPhone|iPad/i.test(req.headers['user-agent'] || ''))
+        const isMobile = parsed.value.isMobile || /Mobile|Android|iPhone|iPad/i.test(req.headers['user-agent'] || '')
         payResult = await alipay.createOrder({
           outTradeNo: order.order_id,
           subject: order.plan_name || 'ulink 订阅',
           totalCents: order.amount_cents,
           timeoutMinutes: ORDER_TTL_MIN,
           isMobile,
-          returnUrl: typeof body.returnUrl === 'string' ? body.returnUrl : undefined,
+          returnUrl: parsed.value.returnUrl,
         })
       }
     } catch (e) {
@@ -326,11 +288,12 @@ async function handleAuthed(req, res, action, body, cors) {
   }
 
   if (action === 'status') {
-    const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : ''
-    if (!orderId) {
-      sendJson(res, 400, { error: 'invalid_params' }, cors)
+    const parsedStatus = parseStatusRequest(body)
+    if (!parsedStatus.ok) {
+      sendJson(res, 400, { error: parsedStatus.error }, cors)
       return
     }
+    const { orderId } = parsedStatus.value
     const fetchOrder = async () => {
       const r = await db.rpc('get_payment_order', { p_order_id: orderId, p_uid: uid })
       if (r.error) {
@@ -353,11 +316,83 @@ async function handleAuthed(req, res, action, body, cors) {
     const row = first.order
 
     const expired = row.expiresAt ? new Date(row.expiresAt).getTime() < Date.now() : false
+    const isChannelOrder = row.channel === 'wechat' || row.channel === 'alipay'
+
+    /** 查渠道；已付足额则结算并返回最新订单（settledOrder），否则只返回渠道状态；查单异常直接抛出 */
+    const syncFromChannel = async () => {
+      const remote =
+        row.channel === 'wechat'
+          ? await wxpay.queryOrder(orderId)
+          : await alipay.queryOrder(orderId)
+      // 容忍两个渠道的字段命名差异；金额缺失时绝不发货（NULL 会跳过金额校验）
+      const paidCents = remote.paidCents ?? remote.totalCents ?? null
+      const channelOrderId = remote.channelOrderId || remote.transactionId || null
+      if (remote.tradeState === 'SUCCESS' && paidCents != null) {
+        const settled = await db.rpc('settle_paid_order', {
+          p_order_id: orderId,
+          p_channel: row.channel,
+          p_channel_order_id: channelOrderId,
+          p_paid_cents: paidCents,
+          p_raw: remote.raw || {},
+        })
+        if (settled.error || (settled.data && settled.data.ok !== true &&
+          settled.data.reason !== 'already_settled' && settled.data.reason !== 'not_pending')) {
+          console.error('[pay] settle via query rejected:', settled.error || JSON.stringify(settled.data))
+        }
+        const again = await fetchOrder()
+        if (again.ok === true) return { settledOrder: again.order, tradeState: remote.tradeState }
+      }
+      return { settledOrder: null, tradeState: remote.tradeState }
+    }
+
     if (expired && row.status === 'pending') {
+      // 2026-11-29 红队：本地过期 ≠ 渠道没收款。支付宝 timeout_express 比本地 TTL 长 5 分钟，
+      // 微信 time_expire 在渠道下单时才起算；用户卡在最后几十秒付款、回调又迟到时，
+      // 旧实现在这里直接把订单置 failed → 钱扣了权益没到。先查渠道：已付即结算发货；
+      // 查单失败（网络抖动）则本次不关单，返回 pending 让前端下次再查，绝不在不确定时关单。
+      if (isChannelOrder) {
+        let synced = null
+        try {
+          synced = await syncFromChannel()
+        } catch (e) {
+          // 微信 404 ORDER_NOT_EXIST：渠道根本没这笔单，必然未付款，照常关单；
+          // 其余错误（网络 / 5xx）不确定是否已付，本次保持 pending
+          if (!(e && (e.status === 404 || e.code === 'ORDER_NOT_EXIST'))) {
+            console.warn('[pay] queryOrder before expire failed, keep pending:', e.message)
+            sendJson(res, 200, { ok: true, order: row }, cors)
+            return
+          }
+          synced = { settledOrder: null, tradeState: 'NOT_EXIST' }
+        }
+        if (synced.settledOrder) {
+          sendJson(res, 200, { ok: true, order: synced.settledOrder }, cors)
+          return
+        }
+        // 用户正在输密码（USERPAYING）：渠道可能马上成功，本次不关单
+        if (synced.tradeState === 'USERPAYING') {
+          sendJson(res, 200, { ok: true, order: row }, cors)
+          return
+        }
+        // 微信侧顺手关单，避免过期后仍可扫码付款（支付宝靠 timeout_express 自然关闭；
+        // 即便之后仍有付款，settle_paid_order 也会对 failed 订单照常履约）
+        if (row.channel === 'wechat') {
+          wxpay.closeOrder(orderId).catch((e) => console.warn('[pay] wxpay closeOrder failed:', e.message))
+        }
+      }
       // 2026-11-14 审计 #32：原实现 `.catch(()=>{})` 后无条件把 row.status 改成
       // failed，RPC 失败也照报；若后续人工补发权益，前端见 failed 即停轮询。
       const failed = await db.rpc('fail_payment_order', { p_order_id: orderId, p_reason: 'expired' }).catch((e) => ({ error: e }))
-      if (failed.error || failed.data?.ok === false) {
+      if (failed.error) {
+        sendJson(res, 503, { error: 'temporarily_unavailable' }, cors)
+        return
+      }
+      if (failed.data?.ok === false) {
+        // 订单已不是 pending：多半是付款回调在查单与关单之间完成了结算 → 回读真实状态
+        const latest = await fetchOrder()
+        if (latest.ok === true) {
+          sendJson(res, 200, { ok: true, order: latest.order }, cors)
+          return
+        }
         sendJson(res, 503, { error: 'temporarily_unavailable' }, cors)
         return
       }
@@ -366,31 +401,16 @@ async function handleAuthed(req, res, action, body, cors) {
 
     // 主动查渠道（前端可选 sync=1，用于回调延迟时的兜底）
     // 仅微信/支付宝订单可查渠道；redeem/manual 等订单没有渠道单可查，避免无意义报错刷日志
-    const wantSync = body.sync === true
-    if (wantSync && row.status === 'pending' && !expired && (row.channel === 'wechat' || row.channel === 'alipay')) {
+    const wantSync = parsedStatus.value.sync
+    if (wantSync && row.status === 'pending' && !expired && isChannelOrder) {
       try {
-        const remote =
-          row.channel === 'wechat'
-            ? await wxpay.queryOrder(orderId)
-            : await alipay.queryOrder(orderId)
-        // 容忍两个渠道的字段命名差异；金额缺失时绝不发货（NULL 会跳过金额校验）
-        const paidCents = remote.paidCents ?? remote.totalCents ?? null
-        const channelOrderId = remote.channelOrderId || remote.transactionId || null
-        if (remote.tradeState === 'SUCCESS' && paidCents != null) {
-          await db.rpc('settle_paid_order', {
-            p_order_id: orderId,
-            p_channel: row.channel,
-            p_channel_order_id: channelOrderId,
-            p_paid_cents: paidCents,
-            p_raw: remote.raw || {},
-          })
-          const again = await fetchOrder()
-          if (again.ok === true) {
-            sendJson(res, 200, { ok: true, order: again.order }, cors)
-            return
-          }
-        } else if (remote.tradeState === 'CLOSED' || remote.tradeState === 'REVOKED') {
-          await db.rpc('fail_payment_order', { p_order_id: orderId, p_reason: remote.tradeState })
+        const synced = await syncFromChannel()
+        if (synced.settledOrder) {
+          sendJson(res, 200, { ok: true, order: synced.settledOrder }, cors)
+          return
+        }
+        if (synced.tradeState === 'CLOSED' || synced.tradeState === 'REVOKED') {
+          await db.rpc('fail_payment_order', { p_order_id: orderId, p_reason: synced.tradeState })
         }
       } catch (e) {
         // 查单失败不影响本地状态返回（前端继续轮询）
@@ -558,7 +578,9 @@ async function handleWxpayNotify(req, res) {
   // 2026-11-14 审计 #32：order_expired 也是「渠道已扣款但无法发货」，
   // 必须与 not_pending 一样触发 CRITICAL 人工退款告警，否则回调重推 8 次
   // 全部静默失败，钱扣了、货没发、没人知道。
-  const unfulfillable = data.reason === 'order_expired' ||
+  // 2026-11-29：settle_paid_order 已改为迟到付款照常履约（不再返回 order_expired、
+  // failed 订单可结算），这里仅剩「已退款」与「账号已注销（user_gone）」两类不可履约。
+  const unfulfillable = data.reason === 'order_expired' || data.reason === 'user_gone' ||
     (data.reason === 'not_pending' && data.status !== 'paid')
   const ok = data.ok === true || alreadyPaid
   if (unfulfillable) {
@@ -611,7 +633,9 @@ async function handleAlipayNotify(req, res) {
   // 2026-11-14 审计 #32：order_expired 也是「渠道已扣款但无法发货」，
   // 必须与 not_pending 一样触发 CRITICAL 人工退款告警，否则回调重推 8 次
   // 全部静默失败，钱扣了、货没发、没人知道。
-  const unfulfillable = data.reason === 'order_expired' ||
+  // 2026-11-29：settle_paid_order 已改为迟到付款照常履约（不再返回 order_expired、
+  // failed 订单可结算），这里仅剩「已退款」与「账号已注销（user_gone）」两类不可履约。
+  const unfulfillable = data.reason === 'order_expired' || data.reason === 'user_gone' ||
     (data.reason === 'not_pending' && data.status !== 'paid')
   const ok = data.ok === true || alreadyPaid
   if (unfulfillable) {
@@ -667,16 +691,15 @@ const server = http.createServer(async (req, res) => {
     if (rawBody) {
       try {
         body = JSON.parse(rawBody)
+        if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('not_object')
       } catch {
         sendJson(res, 400, { error: 'invalid_json' }, cors)
         return
       }
     }
-    const action = typeof body.action === 'string' ? body.action : ''
-    // 路由白名单必须与 handleAuthed 内实现保持一致（曾漏 transactions/orders，
-    // 导致「设置 → 交易明细」永远 400 unknown_action，见 TECH_DEBT §零）。
-    const ALLOWED_ACTIONS = new Set(['create', 'status', 'plans', 'transactions', 'orders'])
-    if (!ALLOWED_ACTIONS.has(action)) {
+    const action = body.action
+    // 路由白名单 = 契约 PAY_ACTIONS（曾漏 transactions/orders，导致「交易明细」永远 400 unknown_action）
+    if (!isPayAction(action)) {
       sendJson(res, 400, { error: 'unknown_action' }, cors)
       return
     }

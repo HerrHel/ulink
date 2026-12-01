@@ -135,6 +135,7 @@ import SearchSuggest from '../overlays/SearchSuggest.vue'
 const SettingsPanel = defineAsyncComponent(() => import('./SettingsPanel.vue'))
 import SyncStatusPopover from '../overlays/SyncStatusPopover.vue'
 import { displayText } from '../../utils.js'
+import { isUnnamedGroupName } from '../../composables/domain/useGroup.js'
 import { t, tN } from '../../i18n/index.js'
 
 const ui = useUIStore()
@@ -151,7 +152,9 @@ const shareMode = computed(() => ui.shareMode)
 const isCategoryShare = computed(() => share.isCategory)
 const forkLabel = computed(() => {
   if (share.forking) return t('share.saving')
-  return auth.isLoggedIn ? t('share.saveToLibrary') : t('share.loginThenSave')
+  // 未登录也能直接保存进本机（保存后再提示登录同步），按钮不再写「登录后…」。
+  // 组分享本质是一篇笔记（正文 + 收录书签）：按钮说「保存笔记」；分类分享是「保存到书签库」
+  return isCategoryShare.value ? t('share.saveToLibrary') : t('share.saveNote')
 })
 function onShareFork() { void share.fork() }
 
@@ -183,9 +186,9 @@ const focusedGroup = computed(() => {
     || null
 })
 const isFocusedGroupPublic = computed(() => Boolean(focusedGroup.value?.isPublic))
-/** 「未命名」同时兼容旧存量数据的中文占位值 */
+/** 「未命名」同时兼容旧存量数据的中文占位值与「未命名笔记」变体 */
 function isUnnamed(v: string): boolean {
-  return v === '未命名' || v === 'Untitled'
+  return isUnnamedGroupName(v)
 }
 const displayName = computed(() =>
   focusedGroup.value && focusedGroup.value.name && !isUnnamed(focusedGroup.value.name)

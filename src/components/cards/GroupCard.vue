@@ -121,7 +121,7 @@
         <span class="card-tag tag-custom" v-for="(tag, i) in tagNames" :key="tag + '-' + i" @click.stop="filterByTagName(tag)">{{ tag }}</span>
       </div>
       <!-- 上手指南：新手的导入入口（原欢迎弹窗的「从其他工具导入」移到这里） -->
-      <button v-if="isGuide && !ui.batchMode && !isShareReadonly" type="button" class="guide-import-btn" data-testid="lv-guide-import" @click.stop="openImport">{{ t('cards.importBookmarks') }}</button>
+      <button v-if="isGuide && !ui.batchMode && !isShareReadonly" type="button" class="guide-import-btn" data-testid="lv-guide-import" @click.stop="openImport" :title="t('cards.importBookmarks')">{{ t('cards.guideImport') }}</button>
       <div class="group-head-actions" v-if="!ui.batchMode && !isShareReadonly">
         <button class="btn-undo-group" :class="{ disabled: !hasUndo }" @click.stop="undo" :title="t('common.undo')" :aria-label="t('common.undo')" v-html="I.undo"></button>
         <button class="btn-redo-group" :class="{ disabled: !hasRedo }" @click.stop="redo" :title="t('common.redo')" :aria-label="t('common.redo')" v-html="I.redo"></button>
@@ -140,11 +140,11 @@
       </div>
     </div>
     <div class="card-foot">
-      <span class="card-stat">{{ tN('count.bookmarks', group.bookmarkIds?.length ?? (group as any).bookmark_ids?.length ?? 0) }}</span>
+      <span class="card-stat">{{ tN('count.bookmarks', memberCount) }}</span>
       <span class="card-actions" v-if="!isShareReadonly">
         <button class="btn-xs" @click.stop="addToGrp" :title="t('filter.addBookmarkOrGroup')" :aria-label="t('filter.addBookmarkOrGroup')" v-html="I.plus"></button>
         <button class="btn-xs" @click.stop="editGrp" :title="t('cards.editGroup')" :aria-label="t('cards.editGroup')" v-html="I.edit"></button>
-        <button class="btn-xs btn-danger" @click.stop="delGrp" :title="t('cards.deleteGroup')" :aria-label="t('cards.deleteGroup')" v-html="I.trash"></button>
+        <button v-if="detailMode" class="btn-xs btn-danger" @click.stop="delGrp" :title="t('cards.deleteGroup')" :aria-label="t('cards.deleteGroup')" v-html="I.trash"></button>
       </span>
     </div>
     <button v-if="hasBody && ui.layoutMode === 'list' && !detailMode && !ui.batchMode && !ui.isMobile" class="list-expand-btn" @click.stop="toggleExpand" :title="isExpanded ? t('cards.collapse') : t('cards.expand')" :aria-label="isExpanded ? t('cards.collapse') : t('cards.expand')" :aria-expanded="isExpanded" v-html="I.chevronDown"></button>
@@ -188,6 +188,7 @@ import { t, tN } from '../../i18n/index.js'
 import type { Bookmark, SiblingGroup } from '../../types.js'
 import { highlight } from './highlight.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
+import { readGroupBookmarkIds } from '../../lib/legacyFields.js'
 
 const props = defineProps({
   group: { type: Object as () => SiblingGroup, required: true },
@@ -201,10 +202,12 @@ const listNav = useListNav()
 
 const cardEl = ref<HTMLElement | null>(null)
 let _entranceCleanup: (() => void) | null = null
-function setCardEl(el: any) {
+function setCardEl(el: unknown) {
   if (_entranceCleanup) { _entranceCleanup(); _entranceCleanup = null }
-  cardEl.value = el as HTMLElement | null
-  if (el) _entranceCleanup = stripEntranceAnim(el as HTMLElement)
+  // 函数式 ref：挂载时是卡片根元素，卸载时是 null
+  const node = el instanceof HTMLElement ? el : null
+  cardEl.value = node
+  if (node) _entranceCleanup = stripEntranceAnim(node)
 }
 // useCardOverflow 副作用：给 .card-body 加 .card-overflow 类驱动淡出遮罩，返回值此处不消费
 useCardOverflow(cardEl)
@@ -239,7 +242,7 @@ const safeNotesHtml = computed(() => {
  */
 const fallbackBookmarks = computed(() => {
   if (!isShareReadonly.value) return []
-  const ids = props.group.bookmarkIds || (props.group as any).bookmark_ids || []
+  const ids = readGroupBookmarkIds(props.group)
   const result: Bookmark[] = []
   const visited = new Set<string>()
 
@@ -303,11 +306,11 @@ const previewText = computed(() => groupPreview(props.group))
 // 小宫格（图标启动器）：仅主网格非虚拟渲染时生效
 const tileLayout = useTileLayout()
 const isTile = computed(() => tileLayout.value && !props.detailMode && !isFocused.value)
-const memberCount = computed(() => props.group.bookmarkIds?.length ?? (props.group as any).bookmark_ids?.length ?? 0)
+const memberCount = computed(() => readGroupBookmarkIds(props.group).length)
 /** 文件夹预览：前 4 个成员（书签取 favicon，嵌套组取其图标；都没有时用首字母色块） */
 const tileMembers = computed(() => {
   if (!isTile.value) return []
-  const ids: string[] = props.group.bookmarkIds || (props.group as any).bookmark_ids || []
+  const ids: string[] = readGroupBookmarkIds(props.group)
   const out: { id: string; icon: string; initial: string; hue: number; invert?: boolean }[] = []
   const dark = ui.themeColor === 'dark'
   for (const id of ids) {

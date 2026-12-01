@@ -149,7 +149,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const diffPayload = computed<DraftDiffPayload | null>(() => {
-  return ((props.card.payload as any)?.diffPayload as DraftDiffPayload) || null
+  return ((props.card.payload as { diffPayload?: DraftDiffPayload } | undefined)?.diffPayload) || null
 })
 
 const selectedCount = computed(() => {

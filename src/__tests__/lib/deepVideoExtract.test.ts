@@ -8,16 +8,6 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-// 登录态桩：Supabase 分支需要会话 token；isSupabaseConfigured=true 才允许走网络
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    auth: {
-      getSession: vi.fn(async () => ({ data: { session: { access_token: 'test-token' } } })),
-    },
-  },
-  isSupabaseConfigured: true,
-}))
-
 import {
   submitDeepVideo,
   pollDeepVideo,

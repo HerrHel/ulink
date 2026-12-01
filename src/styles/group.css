@@ -65,6 +65,10 @@
   white-space:nowrap;cursor:pointer;transition:color .15s ease,border-color .15s ease;
 }
 @media (hover: hover) and (pointer: fine){.guide-import-btn:hover{color:var(--text);border-color:var(--border-hover)}}
+/* 移动端列表：右侧绝对定位的「⋯」（40px，right:4px）会压住靠右的导入按钮，给它让出位置 */
+@media(max-width:768px){
+  .list-view .group-card:has(> .card-menu-btn) .guide-import-btn{margin-right:40px}
+}
 
 .focus-view{
   display:flex;flex-direction:column;
@@ -579,8 +583,11 @@
   width:56px;height:56px;color:var(--text-muted);margin-bottom:16px;opacity:0.3;
 }
 .empty-icon svg{width:56px;height:56px}
-.empty h3{font-family:var(--font-display);font-size:var(--fs-lg);font-weight:600;margin-bottom:6px;color:var(--text-secondary)}
+.empty h3{font-family:var(--font-display);font-size:var(--fs-lg);font-weight:700;margin-bottom:6px;color:var(--text-secondary)}
 .empty p{font-size:var(--fs-sm);color:var(--text-muted);max-width:280px;line-height:1.6}
+.empty-actions{display:flex;gap:8px;margin-top:8px}
+.empty-ai-link{margin-top:6px;padding:4px 8px;border:0;background:none;color:var(--text-muted);font-size:var(--fs-sm);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.empty-ai-link:hover{color:var(--accent)}
 
 /* ==================== SHARE MODE FOCUS CARD ==================== */
 .share-mode-layout .focus-card-wrap{
@@ -630,12 +637,32 @@
   font-weight:800;
   letter-spacing:-0.5px;
   line-height:1.25;
+  /* 基类 .card-name 固定 height:20px（为宫格卡片小字号设计），大标题会被裁掉下半截 */
+  height:auto;
   color:var(--text);
 }
+.share-mode-layout .focus-view .group-card-focus .card-titlewrap,
+.share-mode-layout .focus-view .group-card-focus .card-titlewrap-text{
+  height:auto;
+}
 .share-mode-layout .focus-view .group-card-focus .grp-scroll-body,
-.share-mode-layout .focus-view .group-card-focus .card-scroll-wrap{
+.share-mode-layout .focus-view .group-card-focus .card-scroll-wrap,
+.share-mode-layout .focus-view .group-card-focus .card-body{
   overflow:visible !important;
   max-height:none !important;
+}
+/* 分享态是「读一篇笔记」：卡片随内容撑开、整页滚动，不在卡片里套一层被压扁的小滚动区
+   （聚焦态的 .card-body 是 flex:1 + overflow:auto，会被视口高度夹成一截） */
+.share-mode-layout .focus-view .group-card-focus .card-body{
+  flex:none !important;
+  height:auto !important;
+}
+.share-mode-layout .focus-view,
+.share-mode-layout .focus-view .focus-card-wrap,
+.share-mode-layout .focus-view .focus-card-wrap .group-card{
+  flex:none !important;
+  height:auto !important;
+  min-height:0 !important;
 }
 
 /* ── 收录的书签区 ── */

@@ -4,7 +4,7 @@
  * 从 supabase/functions/check-link/index.ts 迁移而来。**业务逻辑原样搬**：
  * SSRF 三层防御、手动 redirect 链逐跳校验、HEAD→GET 降级、S11 错误信息规范化——
  * 这些是踩过坑换来的，不重写。
- * SSRF 纯逻辑唯一真源是 `supabase/functions/check-link/ssrf-guard.ts`，
+ * SSRF 纯逻辑唯一真源是 `cloudbase/_shared/ssrf-guard.ts`（2026-11-29 自 supabase/functions/check-link/ 迁入），
  * 本目录的 `ssrf-guard.js` 由 esbuild 从真源生成（见 scripts/build-fn-assets.mjs），
  * 53 个单测覆盖的是真源，改逻辑只改一处。
  *
@@ -14,6 +14,8 @@
  *    本函数会代用户发起出站请求，是「无上限外呼放大器」的风险点，所以限流是
  *    fail-closed 的（consume_rate_limit RPC 失败直接 503，宁可不可用也不放行）。
  *    频次默认沿用原版量级（默认 1200/min/IP vs 原 1200/min/user），等接上 token 校验再评估收紧。
+ *    2026-11-30 更新：已接 token 校验，准入改为 tier-gate——廉价验签 → 分池全局桶
+ *    （authed / anon / unverified 三池互不挤占）→ 个人桶（登录按 uid，匿名仍是弱 IP 哈希）。
  * 2) **DNS 解析**：Deno.resolveDns → Node dns.promises.resolve4/resolve6，语义保持
  *    「解析失败 / 0 条记录 / 命中私网 全部拒绝」（H6 fail-closed）。
  *
@@ -34,6 +36,9 @@ const {
   validateUrlShape,
 } = require('./ssrf-guard.js')
 
+// 身份分层 + 分池全局桶（真源 cloudbase/_shared/tier-gate.ts，派生件勿手改）
+const { resolveIdentity, consumeBuckets, globalKey, rpcConsume } = require('./tier-gate.js')
+
 // 可选鉴权：仅用于「带 token 的登录用户」执行 linkcheck.daily，匿名调用不要求 token
 let verifyCbToken = null
 try {
@@ -53,11 +58,95 @@ const RATE_LIMIT_PER_MIN = parseInt(process.env.CHECK_LINK_RATE_LIMIT_PER_MIN ||
 // 与客户端 IP 无关的全局固定桶：X-Forwarded-For / X-Real-IP 可伪造，换一次请求头
 // 就是一个新的 1200/min 桶和新的匿名日额度桶。这一层保证出站请求总量有上限
 // （与 extract-video:1006 同口径），登录用户的 uid 额度不受影响。
+// 2026-11-30 P-2：全局桶按身份分池且挪到验签之后——原先一个桶在鉴权前扣减，
+// 匿名刷满 2400/min 后付费用户也一起 429。登录池沿用原变量与默认值；匿名池单独设小。
 const RATE_LIMIT_GLOBAL_PER_MIN = parseInt(process.env.CHECK_LINK_GLOBAL_PER_MIN || '2400', 10)
+/** 「带 Bearer 但离线验签失败」的独立池：伪造令牌既进不了登录池，也不能无限触发 userinfo 外呼 */
+const RATE_LIMIT_UNVERIFIED_PER_MIN = parseInt(process.env.CHECK_LINK_UNVERIFIED_PER_MIN || '300', 10)
 const MAX_REDIRECTS = 5
-/** 匿名手动死链检查日额度：无令牌时按 IP 哈希走独立匿名配额键，避免「直接放行」变成无限外呼 */
-const ANON_DAILY_LIMIT = parseInt(process.env.CHECK_LINK_ANON_DAILY_LIMIT || '20', 10)
-/** 窗口略大于 1 天；key 带日期 → 自然日固定桶（与 extract-video 匿名额度同口径） */
+
+/**
+ * 海外探针「影子测量」（2026-11-30 P0-③，默认关闭）
+ *
+ * 目的：决定海外复核能否从浏览器挪到服务端（docs/CSP_ANTIABUSE_DESIGN.md §3.3 / D-1），
+ * 先要知道上海云函数 → ulink-probe.pages.dev 的成功率与耗时。开启后，对「上海视角失败」的
+ * 请求按比例抽样调一次探针，**只打日志、不改返回结果**。
+ *   OVERSEAS_SHADOW_PROBE_URL  探针端点（如 https://ulink-probe.pages.dev/api/check-link）
+ *   OVERSEAS_SHADOW_RATE       抽样比例 0~1，默认 0 = 关闭
+ * 日志只记结果与耗时，**不记目标 URL**（用户书签属隐私）。
+ * 抽样请求会多等最多 OVERSEAS_SHADOW_TIMEOUT_MS；测量结束后把 RATE 置 0 即可。
+ */
+const OVERSEAS_SHADOW_PROBE_URL = process.env.OVERSEAS_SHADOW_PROBE_URL || ''
+const OVERSEAS_SHADOW_RATE = Math.min(1, Math.max(0, Number(process.env.OVERSEAS_SHADOW_RATE || 0) || 0))
+const OVERSEAS_SHADOW_TIMEOUT_MS = 4500
+/** 探针要求白名单 Origin；服务端调用固定带主站 Origin（P3 改为 HMAC 签名后移除） */
+const OVERSEAS_SHADOW_ORIGIN = 'https://ulink.ren'
+
+async function shadowProbeOverseas(targetUrl, domesticOutcome) {
+  if (!OVERSEAS_SHADOW_PROBE_URL || !(OVERSEAS_SHADOW_RATE > 0)) return
+  if (!['connect_error', 'timeout', 'gfw_blocked'].includes(domesticOutcome)) return
+  if (Math.random() >= OVERSEAS_SHADOW_RATE) return
+  const started = Date.now()
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), OVERSEAS_SHADOW_TIMEOUT_MS)
+  let line
+  try {
+    const r = await fetch(`${OVERSEAS_SHADOW_PROBE_URL}?url=${encodeURIComponent(targetUrl)}`, {
+      headers: { Origin: OVERSEAS_SHADOW_ORIGIN, Accept: 'application/json' },
+      signal: ac.signal,
+    })
+    let outcome = null
+    try { outcome = (await r.json()).outcome || null } catch { /* 非 JSON */ }
+    line = { reached: true, http: r.status, outcome, ms: Date.now() - started, domestic: domesticOutcome }
+  } catch (e) {
+    line = {
+      reached: false,
+      err: isAbortError(e) ? 'timeout' : String((e && e.code) || (e && e.name) || 'error'),
+      ms: Date.now() - started,
+      domestic: domesticOutcome,
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+  console.log('[check-link] overseas_shadow ' + JSON.stringify(line))
+  await recordShadowStats(line)
+}
+
+/**
+ * 影子测量结果按天计入 rate_limit_counters（只做计数，不存 URL）。
+ * 本环境的函数日志进不了可检索的日志服务（2026-12-01 实测 tcb logs search 恒为 0 条），
+ * 只写 console 结果拿不回来；借现成的计数表落盘，用一条 SQL 即可汇总（见设计文档 §7.1）。
+ * 键：shadow:<上海日期>:<维度>:<值>；窗口 8 天（日期在键里，计数按天自然分桶）。
+ * 计数失败不影响主流程。
+ */
+const SHADOW_STATS_WINDOW_SECS = 8 * 24 * 3600
+function shadowMsBucket(ms) {
+  if (ms < 1000) return 'lt1000'
+  if (ms < 2000) return 'lt2000'
+  if (ms < 3000) return 'lt3000'
+  return 'ge3000'
+}
+async function recordShadowStats(line) {
+  const day = shanghaiDateKey()
+  const keys = [
+    'total',
+    'reached:' + (line.reached ? '1' : '0'),
+    'outcome:' + (line.reached ? String(line.outcome || 'none') : 'err-' + String(line.err || 'error')),
+    'ms:' + shadowMsBucket(Number(line.ms) || 0),
+    'domestic:' + String(line.domestic || 'unknown'),
+  ]
+  try {
+    const db = getDb()
+    await Promise.all(keys.map((k) => db.rpc('consume_rate_limit', {
+      p_key: 'shadow:' + day + ':' + k.replace(/[^a-zA-Z0-9:_-]/g, '_').slice(0, 64),
+      p_limit: 1000000000,
+      p_window_secs: SHADOW_STATS_WINDOW_SECS,
+    })))
+  } catch (e) {
+    console.warn('[check-link] shadow stats failed:', e && e.message)
+  }
+}
+/** 窗口略大于 1 天；key 带日期 → 自然日固定桶（自动巡检日上限用） */
 const ANON_QUOTA_WINDOW_SECS = 90000
 
 /** 上海时区（UTC+8）自然日 key：与 extract-video 的日配额口径一致 */
@@ -73,20 +162,21 @@ function shanghaiDateKey() {
  * 返回 { ok:true } 放行；否则带 status：429 额度耗尽 / 401 令牌无效 / 503 配额服务不可用。
  * fail-closed：带无效 token 或任何异常都不再 return {ok:true} 静默跳过日配额（对齐 extract-video）。
  */
-async function checkDailyQuota(req, db, mode) {
+async function checkDailyQuota(req, db, mode, identity) {
   // cb-auth 缺失时无法验签，保持原放行（部署问题另行告警）
   if (!verifyCbToken) return { ok: true }
   try {
-    const auth = await verifyCbToken(req.headers.authorization, { envId: ENV_ID })
+    // 身份已在 resolveIdentity 里解析过（invalid 已在入口 401），这里不再重复验签
+    const auth = identity.kind === 'authed'
+      ? { ok: true, uid: identity.uid }
+      : { ok: false, reason: 'missing' }
 
     // ── 自动巡检（mode=auto）：PRO 专属，且受独立的每日调用上限保护 ──
     // 旧实现直接 return {ok:true}，任何人传 mode:'auto' 就能绕过手动额度，
     // 同时把按书签数量无界的自动扫描变成免费无限外呼。
     if (mode === 'auto') {
       if (!auth.ok) {
-        return auth.reason === 'missing'
-          ? { ok: false, status: 401, error: 'login_required' }
-          : { ok: false, status: 401, error: 'invalid_token' }
+        return { ok: false, status: 401, error: 'login_required' }
       }
       const ent = await db.rpc('resolve_entitlement', { p_uid: auth.uid })
       if (ent.error) {
@@ -127,39 +217,22 @@ async function checkDailyQuota(req, db, mode) {
         return { ok: false, status: 503, error: 'quota_unavailable' }
       }
       const d = daily.data || {}
-      return d.ok === false && d.limited === true
-        ? { ok: false, status: 429, limit: d.limit }
-        : { ok: true }
+      if (d.ok !== true) {
+        return d.limited === true
+          ? { ok: false, status: 429, limit: d.limit }
+          : { ok: false, status: 503, error: 'quota_unavailable' }
+      }
+      return { ok: true }
     }
 
-    // 带了令牌但验签失败：fail-closed 回 401，绝不静默降级成匿名额度（对齐 extract-video）
-    if (auth.reason !== 'missing') {
-      return { ok: false, status: 401, error: 'invalid_token' }
-    }
-
-    // 确属匿名（无令牌）：走独立匿名配额键，而非直接放行
-    const ipHash = sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)
-    const anon = await db.rpc('consume_rate_limit', {
-      p_key: 'link-check:anon:' + ipHash + ':' + shanghaiDateKey(),
-      p_limit: ANON_DAILY_LIMIT,
-      p_window_secs: ANON_QUOTA_WINDOW_SECS,
-    })
-    if (anon.error) {
-      console.error('[check-link] anon quota rpc failed (fail-closed):', anon.error)
-      return { ok: false, status: 503, error: 'quota_unavailable' }
-    }
-    return anon.data === true
-      ? { ok: true, scope: 'anonymous' }
-      : { ok: false, status: 429, scope: 'anonymous', limit: ANON_DAILY_LIMIT }
+    // 匿名请求已在入口 401，这里不会到达；保守起见仍拒绝
+    return { ok: false, status: 401, error: 'login_required' }
   } catch (e) {
     // 任何异常都 fail-closed，不再 return {ok:true} 静默跳过日配额
     console.error('[check-link] daily quota check failed (fail-closed):', e)
     return { ok: false, status: 503, error: 'quota_unavailable' }
   }
 }
-
-/** IP 哈希盐：独立于 report-error / send-feedback，防跨接口关联 */
-const IP_HASH_SALT = process.env.IP_HASH_SALT || 'ulink-check-link'
 
 /** HEAD 常被 CDN/WAF 拒或假报；这些状态应再试 GET */
 function shouldRetryAsGet(code) {
@@ -206,19 +279,6 @@ function readJsonBody(req) {
     })
     req.on('error', reject)
   })
-}
-
-function clientIp(req) {
-  const real = req.headers['x-real-ip']
-  if (typeof real === 'string' && real.trim()) return real.trim()
-  const xff = String(req.headers['x-forwarded-for'] || '')
-  const hops = xff.split(',').map((s) => s.trim()).filter(Boolean)
-  if (hops.length) return hops[hops.length - 1]
-  return req.headers['cf-connecting-ip'] || req.socket?.remoteAddress || 'unknown'
-}
-
-function sha256Hex(s) {
-  return crypto.createHash('sha256').update(s, 'utf8').digest('hex')
 }
 
 /**
@@ -343,38 +403,43 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    // ── 每 IP 限流（fail-closed：本函数会代用户发起出站请求，放行即外呼放大器）──
-    const ipHash = sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)
+    // ── 准入（fail-closed：本函数会代用户发起出站请求，放行即外呼放大器）──
+    // 顺序：廉价验签 → 分池全局桶 → 个人分钟桶。见 docs/CSP_ANTIABUSE_DESIGN.md §4.4。
     const db = getDb()
-    // 全局硬闸必须先于任何按 IP 的计数：否则伪造 IP 仍可逐个新建桶外呼
-    if (RATE_LIMIT_GLOBAL_PER_MIN > 0) {
-      const grl = await db.rpc('consume_rate_limit', {
-        p_key: 'check-link:global',
-        p_limit: RATE_LIMIT_GLOBAL_PER_MIN,
-        p_window_secs: 60,
-      })
-      if (grl.error) {
-        console.error('[check-link] global rate limit rpc failed (fail-closed):', grl.error)
-        sendJson(res, 503, { error: 'Service temporarily unavailable' }, cors)
-        return
-      }
-      if (grl.data !== true) {
-        sendJson(res, 429, { error: 'Rate limit exceeded' }, { ...cors, 'Retry-After': '60' })
-        return
-      }
-    }
-    const rl = await db.rpc('consume_rate_limit', {
-      p_key: `check-link:ip:${ipHash}`,
-      p_limit: RATE_LIMIT_PER_MIN,
-      p_window_secs: 60,
+    const consume = rpcConsume(db)
+    const idr = await resolveIdentity(req.headers.authorization, {
+      fn: 'check-link',
+      verify: verifyCbToken
+        ? (h, o) => verifyCbToken(h, { envId: ENV_ID, ...o })
+        : null,
+      consume,
+      unverifiedPerMin: RATE_LIMIT_UNVERIFIED_PER_MIN,
     })
-    if (rl.error) {
-      console.error('[check-link] rate limit rpc failed (fail-closed):', rl.error)
-      sendJson(res, 503, { error: 'Service temporarily unavailable' }, cors)
+    if (!idr.ok) {
+      if (idr.status === 503) console.error('[check-link] identity/rate rpc failed (fail-closed)')
+      sendJson(res, idr.status, { error: idr.status === 429 ? 'Rate limit exceeded' : 'Service temporarily unavailable' },
+        idr.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
       return
     }
-    if (rl.data !== true) {
-      sendJson(res, 429, { error: 'Rate limit exceeded' }, { ...cors, 'Retry-After': '60' })
+    const identity = idr.identity
+    // 带了令牌但验签失败：fail-closed 回 401，绝不静默降级成匿名额度（对齐 extract-video）
+    if (identity.kind === 'invalid') {
+      sendJson(res, 401, { error: 'unauthorized', message: '登录状态已失效，请重新登录后重试' }, cors)
+      return
+    }
+    // 死链检测只对登录用户开放（2026-12-01 决策）：匿名请求在任何计数之前就拒绝
+    if (identity.kind !== 'authed') {
+      sendJson(res, 401, { error: 'login_required', message: '登录后才能检测死链' }, cors)
+      return
+    }
+    const gate = await consumeBuckets(consume, [
+      { key: globalKey('check-link', 'authed'), limit: RATE_LIMIT_GLOBAL_PER_MIN },
+      { key: `check-link:uid:${identity.uid}`, limit: RATE_LIMIT_PER_MIN },
+    ])
+    if (!gate.ok) {
+      if (gate.status === 503) console.error('[check-link] rate limit rpc failed (fail-closed)')
+      sendJson(res, gate.status, { error: gate.status === 429 ? 'Rate limit exceeded' : 'Service temporarily unavailable' },
+        gate.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
       return
     }
 
@@ -389,7 +454,7 @@ const server = http.createServer(async (req, res) => {
     const { url, bookmark_id, mode } = body
 
     // ── 登录用户每日手动检查额度 / 匿名独立额度（fail-closed；自动巡检不消耗）──
-    const dailyQuota = await checkDailyQuota(req, db, mode)
+    const dailyQuota = await checkDailyQuota(req, db, mode, identity)
     if (!dailyQuota.ok) {
       const status = dailyQuota.status || 429
       const error = status === 401 ? 'unauthorized' : status === 503 ? 'quota_unavailable' : status === 403 ? 'auto_not_in_plan' : 'linkcheck_daily_exceeded'
@@ -478,6 +543,9 @@ const server = http.createServer(async (req, res) => {
         details = { response_time: responseTime, error: '请求失败' }
       }
     }
+
+    // 影子测量（默认关闭；只打日志，结果不影响本次返回）
+    try { await shadowProbeOverseas(parsedUrl.href, fetch_outcome) } catch { /* 测量失败不影响主流程 */ }
 
     // fetch_outcome 为 history 唯一契约列；user_id 暂落 NULL（见文件头）
     const ins = await db.from('link_check_history').insert({

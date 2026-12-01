@@ -29,7 +29,7 @@ export const cleanBlock: SiteCommandBlock = (
     const revertCatMap = new Map<string, string | undefined>()
 
     const validCatIds = new Set(
-      ds.categories.filter((c: any) => !c.deletedAt).map((c: any) => c.id),
+      ds.categories.filter((c) => !c.deletedAt).map((c) => c.id),
     )
 
     // 1. 检查组内的失效 bookmarkIds

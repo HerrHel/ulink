@@ -1,13 +1,13 @@
 /**
  * CloudBase 令牌校验单测（cb-auth）
  *
- * 目标：supabase/functions/_shared/cb-auth.ts（零第三方依赖，可直测）
+ * 目标：cloudbase/_shared/cb-auth.ts（零第三方依赖，可直测）
  *
  * 用本地生成的 RSA 密钥对扮演 CloudBase 网关的签名私钥，覆盖真实会遇到的
  * 全部失败形态：签名篡改、过期、算法混淆（alg=none / HS256）、kid 轮换、
  * 非 JWT 令牌（走 userinfo 兜底）。不依赖网络。
  */
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, vi } from 'vitest'
 import { generateKeyPairSync, sign as cryptoSign, type KeyObject } from 'node:crypto'
 import {
   extractBearer,
@@ -18,8 +18,9 @@ import {
   jwksUrl,
   userinfoUrl,
   clearJwksCache,
+  fetchJwks,
   type CbJwk,
-} from '../../supabase/functions/_shared/cb-auth'
+} from '../../cloudbase/_shared/cb-auth'
 
 const KID = 'test-kid-1'
 let privateKey: KeyObject
@@ -345,5 +346,24 @@ describe('端点拼装与缓存', () => {
   it('clearJwksCache 可按 env 前缀清理', () => {
     expect(() => clearJwksCache()).not.toThrow()
     expect(() => clearJwksCache('env-test')).not.toThrow()
+  })
+})
+
+describe('fetchJwks 强制刷新节流（伪造 kid 不能放大网关外呼）', () => {
+  it('60s 内多次 force 只真正拉取一次', async () => {
+    clearJwksCache()
+    const body = { keys: [{ kid: 'k1', kty: 'RSA', n: 'AQAB', e: 'AQAB' }] }
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify(body), { status: 200 }))
+    vi.stubGlobal('fetch', fetchSpy)
+    try {
+      await fetchJwks('env-throttle')            // 首次拉取
+      await fetchJwks('env-throttle', true)      // 首次强刷：放行
+      await fetchJwks('env-throttle', true)      // 60s 内再强刷：走缓存
+      await fetchJwks('env-throttle', true)
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+      clearJwksCache()
+    }
   })
 })

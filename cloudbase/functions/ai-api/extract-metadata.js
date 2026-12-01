@@ -32,9 +32,11 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var extract_metadata_exports = {};
 __export(extract_metadata_exports, {
   MAX_STYLE_SAMPLES: () => MAX_STYLE_SAMPLES,
+  buildIntakeChoiceClauses: () => buildIntakeChoiceClauses,
   buildIntakePrompt: () => buildIntakePrompt,
   onRequest: () => onRequest,
   onRequestOptions: () => onRequestOptions,
+  resolveIntakeChoices: () => resolveIntakeChoices,
   sanitizeIntakeHabits: () => sanitizeIntakeHabits,
   sanitizeStyleSamples: () => sanitizeStyleSamples,
   tidyOneLiner: () => tidyOneLiner
@@ -151,7 +153,7 @@ async function guardCfRequest(request, opts = {}) {
   return null;
 }
 
-// supabase/functions/check-link/ssrf-guard.ts
+// cloudbase/_shared/ssrf-guard.ts
 var PRIVATE_LITERAL_HOSTS = /* @__PURE__ */ new Set([
   "localhost",
   "127.0.0.1",
@@ -380,6 +382,37 @@ function sanitizeIntakeHabits(raw) {
   if (r.titleRule === "shorter") out.titleRule = "shorter";
   return out;
 }
+function buildIntakeChoiceClauses(categories, attributes) {
+  const cats = categories.slice(0, MAX_CATEGORY_NAMES).map((c) => ({ id: c.id, name: sanitizeNameForPrompt(c.name) }));
+  const attrs = attributes.slice(0, MAX_ATTR_NAMES).map((a) => ({ id: a.id, name: sanitizeNameForPrompt(a.name) }));
+  const list = (xs) => xs.map((x, i) => `${i + 1}.${x.name}`).join(" ");
+  return {
+    catClause: cats.length ? `
+\u53EF\u9009\u5206\u7C7B\uFF08\u7F16\u53F7.\u540D\u79F0\uFF09\uFF1A${list(cats)}` : "",
+    attrClause: attrs.length ? `
+\u53EF\u9009\u5C5E\u6027\u6807\u7B7E\uFF08\u7F16\u53F7.\u540D\u79F0\uFF09\uFF1A${list(attrs)}` : "",
+    catIds: cats.map((c) => c.id),
+    attrIds: attrs.map((a) => a.id)
+  };
+}
+function resolveIntakeChoices(parsed, catIds, attrIds) {
+  const pick = (v, ids) => {
+    if (typeof v === "number" || typeof v === "string" && /^\d+$/.test(v.trim())) {
+      const n = Number(v);
+      return Number.isInteger(n) && n >= 1 && n <= ids.length ? ids[n - 1] : void 0;
+    }
+    return typeof v === "string" && ids.includes(v) ? v : void 0;
+  };
+  const p = parsed || {};
+  const categoryId = pick(p.category ?? p.suggestedCategoryId, catIds);
+  const rawAttrs = Array.isArray(p.attrs) ? p.attrs : Array.isArray(p.suggestedAttrIds) ? p.suggestedAttrIds : [];
+  const out = [];
+  for (const v of rawAttrs.slice(0, 3)) {
+    const id = pick(v, attrIds);
+    if (id && !out.includes(id)) out.push(id);
+  }
+  return { categoryId, attrIds: out };
+}
 function buildIntakePrompt(input) {
   const samples = input.styleSamples ?? [];
   const h = input.habits;
@@ -411,12 +444,12 @@ ${input.attrClause ?? ""}${input.catClause ?? ""}${rulesClause}${styleClause}${t
    - \u4E0D\u8981\u590D\u8BFB\u6807\u9898\uFF0C\u4E0D\u8981\u7F57\u5217\u6E38\u620F\u540D\u3001\u5546\u54C1\u540D\u6216\u5173\u952E\u8BCD
    \u597D\u7684\u4F8B\u5B50\uFF1A\u300C\u67E5\u5FEB\u9012\u3001\u5BC4\u5FEB\u9012\u300D\u300C\u514D\u8D39\u53EF\u5546\u7528\u7684\u56FE\u6807\u5E93\u300D\u300C\u770B\u756A\u548C UP \u4E3B\u89C6\u9891\u300D\u300C\u5199\u4EE3\u7801\u9047\u5230\u62A5\u9519\u6765\u8FD9\u641C\u300D
    \u4E0D\u597D\u7684\u4F8B\u5B50\uFF1A\u300C\u54D4\u54E9\u54D4\u54E9\u662F\u4E2D\u56FD\u9886\u5148\u7684\u5E74\u8F7B\u4EBA\u6587\u5316\u793E\u533A\uFF0C\u81F4\u529B\u4E8E\u4E3A\u7528\u6237\u63D0\u4F9B\u6D77\u91CF\u4F18\u8D28\u5185\u5BB9\u300D
-3. "suggestedCategoryId": \u4ECE\u53EF\u9009\u5206\u7C7B\u5217\u8868\u4E2D\u9009\u6700\u5339\u914D\u7684\u5206\u7C7B ID\uFF08\u6CA1\u628A\u63E1\u586B null\uFF09
-4. "suggestedAttrIds": \u4ECE\u53EF\u9009\u5C5E\u6027\u6807\u7B7E\u4E2D\u6311 0-3 \u4E2A\u6700\u5339\u914D\u7684 ID \u6570\u7EC4
+3. "category": \u4ECE\u53EF\u9009\u5206\u7C7B\u91CC\u9009\u6700\u5339\u914D\u7684\u4E00\u4E2A\uFF0C\u586B\u7F16\u53F7\uFF08\u6CA1\u628A\u63E1\u586B 0\uFF09
+4. "attrs": \u4ECE\u53EF\u9009\u5C5E\u6027\u6807\u7B7E\u91CC\u6311 0-3 \u4E2A\u6700\u5339\u914D\u7684\u7F16\u53F7\u6570\u7EC4
 5. \u4E0D\u8981 Emoji\u3002
 
 \u76F4\u63A5\u8F93\u51FA\u5408\u6CD5\u7684 JSON\uFF0C\u4E0D\u8981 Markdown \u6216\u591A\u4F59\u6587\u672C\uFF1A
-{"title": "\u7AD9\u70B9\u540D\u79F0", "description": "\u4E00\u53E5\u8BDD\u5907\u6CE8", "suggestedCategoryId": "\u5206\u7C7BID\u6216null", "suggestedAttrIds": []}`;
+{"title": "\u7AD9\u70B9\u540D\u79F0", "description": "\u4E00\u53E5\u8BDD\u5907\u6CE8", "category": 0, "attrs": []}`;
 }
 function tidyOneLiner(s) {
   return String(s ?? "").trim().replace(/^["'「“]+|["'」”]+$/g, "").replace(/[。.]+$/, "").trim();
@@ -672,12 +705,7 @@ async function onRequest(context) {
     if (mimoKey && aiAllowed) {
       aiStatus = "failed";
       try {
-        const attrClause = availableAttributes.length > 0 ? `
-\u53EF\u9009\u5C5E\u6027\u6807\u7B7E\uFF08\u4E25\u683C\u4ECE\u4EE5\u4E0B\u6807\u7B7E\u4E2D\u6311\u90090-3\u4E2A\u6700\u5339\u914D\u7684ID\u6570\u7EC4\uFF0C\u6CA1\u6709\u5219\u586B[]\uFF09\uFF1A
-${JSON.stringify(availableAttributes.slice(0, MAX_ATTR_NAMES).map((a) => ({ id: a.id, name: sanitizeNameForPrompt(a.name) })))}` : "";
-        const catClause = availableCategories.length > 0 ? `
-\u53EF\u9009\u5206\u7C7B\u5217\u8868\uFF08\u4E25\u683C\u4ECE\u4EE5\u4E0B\u5206\u7C7B\u5217\u8868\u4E2D\u6311\u9009\u6700\u5339\u914D\u7684\u4E00\u4E2A\u5206\u7C7BID\uFF0C\u6CA1\u6709\u628A\u63E1\u586Bnull\uFF09\uFF1A
-${JSON.stringify(availableCategories.slice(0, MAX_CATEGORY_NAMES).map((c) => ({ id: c.id, name: sanitizeNameForPrompt(c.name) })))}` : "";
+        const { attrClause, catClause, catIds, attrIds } = buildIntakeChoiceClauses(availableCategories, availableAttributes);
         const llmPrompt = buildIntakePrompt({ url: cleanUrl, title, description, attrClause, catClause, styleSamples, habits });
         const mimoRes = await fetch("https://api.xiaomimimo.com/v1/chat/completions", {
           method: "POST",
@@ -690,7 +718,9 @@ ${JSON.stringify(availableCategories.slice(0, MAX_CATEGORY_NAMES).map((c) => ({ 
             messages: [{ role: "user", content: llmPrompt }],
             // 略高于 0.1：一句话备注需要自然口语，过低温度容易千篇一律的模板腔
             temperature: 0.4,
-            max_tokens: 300
+            max_tokens: 300,
+            // 只出一小段 JSON，不需要思考：关掉省首包时间，也不让思考 token 挤占 300 的输出上限
+            thinking: { type: "disabled" }
           }),
           signal: upstreamSignal(1e4)
         });
@@ -703,12 +733,9 @@ ${JSON.stringify(availableCategories.slice(0, MAX_CATEGORY_NAMES).map((c) => ({ 
             aiStatus = "used";
             title = parsed.title;
             if (parsed.description) description = tidyOneLiner(parsed.description);
-            if (parsed.suggestedCategoryId && typeof parsed.suggestedCategoryId === "string" && parsed.suggestedCategoryId !== "null") {
-              llmSuggestedCatId = parsed.suggestedCategoryId;
-            }
-            if (Array.isArray(parsed.suggestedAttrIds)) {
-              llmSuggestedAttrs = parsed.suggestedAttrIds.filter((id) => typeof id === "string");
-            }
+            const choice = resolveIntakeChoices(parsed, catIds, attrIds);
+            llmSuggestedCatId = choice.categoryId;
+            llmSuggestedAttrs = choice.attrIds;
           }
         }
       } catch {
@@ -743,9 +770,11 @@ ${JSON.stringify(availableCategories.slice(0, MAX_CATEGORY_NAMES).map((c) => ({ 
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   MAX_STYLE_SAMPLES,
+  buildIntakeChoiceClauses,
   buildIntakePrompt,
   onRequest,
   onRequestOptions,
+  resolveIntakeChoices,
   sanitizeIntakeHabits,
   sanitizeStyleSamples,
   tidyOneLiner

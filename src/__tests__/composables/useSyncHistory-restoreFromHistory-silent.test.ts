@@ -48,14 +48,6 @@ vi.mock('../../composables/domain/useE2E.js', () => ({
   }),
 }))
 
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    from: vi.fn(() => ({
-      select: vi.fn(() => ({ eq: vi.fn().mockReturnThis(), order: vi.fn(() => ({ limit: vi.fn() })) })),
-    })),
-  },
-}))
-
 vi.mock('../../stores/app.js', () => ({ saveAppData: vi.fn() }))
 
 // ── 忠实复刻 editor.ts 的 silent 语义 + 伪 editor 模拟 TipTap setContent→onUpdate 同步触发 ──

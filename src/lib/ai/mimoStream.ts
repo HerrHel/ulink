@@ -9,10 +9,9 @@ import type { Category, CustomAttribute } from '../../types.js'
 import type { AiCandidateBookmark } from '../../types/ai.js'
 import { t } from '../../i18n/index.js'
 import { ULINK_AGENT_TOOLS } from './tools.js'
-import { isSupabaseConfigured } from '../supabase.js'
-import { isCloudBaseBackend, edgeFnUrl } from '../cloudbase.js'
+import { edgeFnUrl } from '../cloudbase.js'
 import { getApiToken } from '../authDriver.js'
-import { buildUlinkSystemPrompt, wrapUntrustedData, type DynamicContextSlice } from './mimoPrompt.js'
+import { buildUlinkSystemPrompt, fitSystemPromptBudget, wrapUntrustedData, type DynamicContextSlice } from './mimoPrompt.js'
 import { parseMiMoReply } from './mimoReply.js'
 import { isAiEnabled } from './aiEnabled.js'
 
@@ -217,53 +216,42 @@ function mergeToolCallDelta(
   }
 }
 
-/**
- * 向小米 MiMo 发起专家级流式对话请求（支持 SSE 深度思考流动、打字机正文与 Function Calling）。
- * 统一经 Edge Function `mimo-chat` 服务端转发（API 密钥仅存于 Supabase Function secrets，
- * 不出后端、不入前端），需登录态；无客户端直连通道，也无 BYOK。
- * userQuery 传空字符串表示 Agent 循环续轮（history 中已含 assistant.tool_calls 与 tool 结果）。
- */
-export async function askMiMoStream(
-  userQuery: string,
-  context: {
-    categories: Category[]
-    customAttributes: CustomAttribute[]
-    isZh?: boolean
-    signal?: AbortSignal
-    history?: Array<MiMoChatMessage>
-    enableTools?: boolean
-    contextSlice?: DynamicContextSlice
-    /** 个人记忆小节（aiProfile.buildProfilePrompt 生成） */
-    profilePrompt?: string
-    /** 当前轮用户图片（data URL；只发压缩缩略图，最多 4 张） */
-    images?: string[]
-    /** 音视频多模态块（video_url / input_audio），由 unifiedMedia 构造 */
-    mediaParts?: Array<Record<string, unknown>>
-    /** 链路追踪 ID：透传到 X-Ulink-Trace-Id 请求头（云函数回写响应头） */
-    traceId?: string
-  },
-  callbacks?: MiMoStreamCallbacks
-): Promise<{
-  reply: string
-  reasoning: string
-  cleanText: string
-  candidates: AiCandidateBookmark[]
-  suggestedReplies?: string[]
-  rawText: string
-  model: string
-  toolCalls?: AgentToolCall[]
-}> {
-  const config = getMiMoConfig()
-  if (!config.enabled) {
-    throw new Error(t('ai.errDisabled'))
-  }
+/** askMiMoStream 请求体组装所需上下文（与 askMiMoStream 的 context 同构的子集） */
+export interface MiMoChatRequestContext {
+  categories: Category[]
+  customAttributes: CustomAttribute[]
+  isZh?: boolean
+  history?: Array<MiMoChatMessage>
+  enableTools?: boolean
+  contextSlice?: DynamicContextSlice
+  profilePrompt?: string
+  images?: string[]
+  mediaParts?: Array<Record<string, unknown>>
+}
 
-  const systemPrompt = buildUlinkSystemPrompt({
+/**
+ * 对话请求体组装（纯函数，唯一真源）：askMiMoStream 与真模型 golden 评测共用，
+ * 保证评测打出去的 system / history / tools 与生产逐字一致。
+ */
+export function buildMiMoChatRequestBody(
+  userQuery: string,
+  context: MiMoChatRequestContext,
+  model: string,
+): Record<string, any> {
+  // 先把动态情境压进 mimo-guard 单条 4000 字上限（超了整轮 413），再组装
+  const fitted = fitSystemPromptBudget({
     categories: context.categories,
     customAttributes: context.customAttributes,
     isZh: context.isZh,
     contextSlice: context.contextSlice,
     profilePrompt: context.profilePrompt,
+  })
+  const systemPrompt = buildUlinkSystemPrompt({
+    categories: context.categories,
+    customAttributes: context.customAttributes,
+    isZh: context.isZh,
+    contextSlice: fitted.contextSlice,
+    profilePrompt: fitted.profilePrompt,
   })
 
   const messages: MiMoChatMessage[] = [{ role: 'system', content: systemPrompt }]
@@ -294,7 +282,7 @@ export async function askMiMoStream(
           { type: 'text', text: userQuery },
           ...imageUrls.map((url) => ({ type: 'image_url', image_url: { url } })),
           ...mediaParts,
-        ] as any,
+        ] as Array<Record<string, unknown>>,
       })
     } else {
       messages.push({ role: 'user', content: userQuery })
@@ -302,7 +290,7 @@ export async function askMiMoStream(
   }
 
   const requestBody: Record<string, any> = {
-    model: config.model,
+    model,
     messages,
     temperature: 0.3,
     stream: true,
@@ -312,32 +300,64 @@ export async function askMiMoStream(
   // 当本轮不需要模型触发新工具时，通过 tool_choice: 'none' 优雅放行问答并禁止新工具调用
   requestBody.tools = ULINK_AGENT_TOOLS
   requestBody.tool_choice = context.enableTools === false ? 'none' : 'auto'
+  return requestBody
+}
 
-  // 官方统一鉴权通道：AI 功能为会员服务，请求严格经由 Supabase Edge Function 服务端转发校验
-    // 会话令牌：CloudBase 模式同样携带 —— 服务端据此按 uid 计量与限流（收费的前提）；
+/**
+ * 向小米 MiMo 发起专家级流式对话请求（支持 SSE 深度思考流动、打字机正文与 Function Calling）。
+ * 统一经 Edge Function `mimo-chat` 服务端转发（API 密钥仅存于 Supabase Function secrets，
+ * 不出后端、不入前端），需登录态；无客户端直连通道，也无 BYOK。
+ * userQuery 传空字符串表示 Agent 循环续轮（history 中已含 assistant.tool_calls 与 tool 结果）。
+ */
+export async function askMiMoStream(
+  userQuery: string,
+  context: {
+    categories: Category[]
+    customAttributes: CustomAttribute[]
+    isZh?: boolean
+    signal?: AbortSignal
+    history?: Array<MiMoChatMessage>
+    enableTools?: boolean
+    contextSlice?: DynamicContextSlice
+    /** 个人记忆小节（aiProfile.buildProfilePrompt 生成） */
+    profilePrompt?: string
+    /** 当前轮用户图片（data URL；只发压缩缩略图，最多 4 张） */
+    images?: string[]
+    /** 音视频多模态块（video_url / input_audio），由 unifiedMedia 构造 */
+    mediaParts?: Array<Record<string, unknown>>
+    /** 链路追踪 ID：透传到 X-Ulink-Trace-Id 请求头（云函数回写响应头） */
+    traceId?: string
+    /** 同一次用户提问的标识（X-Ulink-Turn-Id）：服务端按它计次，改写 / 主对话 / 续轮只扣一次 */
+    turnId?: string
+  },
+  callbacks?: MiMoStreamCallbacks
+): Promise<{
+  reply: string
+  reasoning: string
+  cleanText: string
+  candidates: AiCandidateBookmark[]
+  suggestedReplies?: string[]
+  rawText: string
+  model: string
+  toolCalls?: AgentToolCall[]
+}> {
+  const config = getMiMoConfig()
+  if (!config.enabled) {
+    throw new Error(t('ai.errDisabled'))
+  }
+
+  const requestBody = buildMiMoChatRequestBody(userQuery, context, config.model)
+
+  // 官方统一鉴权通道：AI 功能为会员服务，请求严格经由 CloudBase 云函数 mimo-chat 服务端转发校验
+  // 会话令牌：CloudBase 模式同样携带 —— 服务端据此按 uid 计量与限流（收费的前提）；
   // 未登录 / 令牌缺失时服务端回退 IP 哈希限流，功能不受影响。
-  const cbMode = isCloudBaseBackend()
-  let authHeaders: Record<string, string> = {}
   let token = ''
   try {
     token = await getApiToken()
   } catch {
     token = ''
   }
-  if (!cbMode) {
-    if (!isSupabaseConfigured) {
-      throw new Error(t('ai.errNotConfigured'))
-    }
-    if (!token) {
-      throw new Error(t('ai.errNeedLogin'))
-    }
-    authHeaders = {
-      Authorization: `Bearer ${token}`,
-      apikey: (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) || '',
-    }
-  } else if (token) {
-    authHeaders = { Authorization: `Bearer ${token}` }
-  }
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
   const endpoint = edgeFnUrl('mimo-chat')
   if (!endpoint) {
     throw new Error(t('ai.errNotConfigured'))
@@ -348,6 +368,7 @@ export async function askMiMoStream(
       'Content-Type': 'application/json',
       ...authHeaders,
       'X-Ulink-Trace-Id': resolveTraceId(context.traceId),
+      ...(context.turnId ? { 'X-Ulink-Turn-Id': context.turnId } : {}),
     },
     body: JSON.stringify(requestBody),
     signal: context.signal,
@@ -357,12 +378,21 @@ export async function askMiMoStream(
     const errText = await response.text().catch(() => '')
     // 云函数返回的中文业务文案（如额度超限）优先透出，比 JSON 原文可读
     let friendly = ''
+    let errCode = ''
     try {
-      friendly = (JSON.parse(errText) as { message?: string }).message || ''
+      const parsed = JSON.parse(errText) as { message?: string; error?: string }
+      friendly = parsed.message || ''
+      errCode = parsed.error || ''
     } catch {
       /* 非 JSON 保持原文 */
     }
-    throw new Error(friendly || `MiMo API request failed (${response.status}): ${errText || response.statusText}`)
+    const err = new Error(friendly || `MiMo API request failed (${response.status}): ${errText || response.statusText}`) as Error & {
+      status?: number
+      code?: string
+    }
+    err.status = response.status
+    if (errCode) err.code = errCode
+    throw err
   }
 
   let accumulatedReasoning = ''
@@ -601,36 +631,29 @@ export async function askMiMoStream(
  */
 export async function askMiMoRaw(
   messages: MiMoChatMessage[],
-  opts?: { signal?: AbortSignal; temperature?: number; traceId?: string }
+  opts?: {
+    signal?: AbortSignal
+    temperature?: number
+    traceId?: string
+    /** 结构化小任务传 false 关掉思考（mimo-guard 2026-11-29 起放行 thinking；旧 guard 静默忽略） */
+    thinking?: boolean
+    /** 同一次用户提问的标识：服务端按它计次（改写 / 主对话 / 续轮只扣一次） */
+    turnId?: string
+  }
 ): Promise<string> {
   const config = getMiMoConfig()
   if (!config.enabled) {
     throw new Error(t('ai.errDisabled'))
   }
-    // 会话令牌：CloudBase 模式同样携带 —— 服务端据此按 uid 计量与限流（收费的前提）；
+  // 会话令牌：CloudBase 模式同样携带 —— 服务端据此按 uid 计量与限流（收费的前提）；
   // 未登录 / 令牌缺失时服务端回退 IP 哈希限流，功能不受影响。
-  const cbMode = isCloudBaseBackend()
-  let authHeaders: Record<string, string> = {}
   let token = ''
   try {
     token = await getApiToken()
   } catch {
     token = ''
   }
-  if (!cbMode) {
-    if (!isSupabaseConfigured) {
-      throw new Error(t('ai.errNotConfigured'))
-    }
-    if (!token) {
-      throw new Error(t('ai.errNeedLogin'))
-    }
-    authHeaders = {
-      Authorization: `Bearer ${token}`,
-      apikey: (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) || '',
-    }
-  } else if (token) {
-    authHeaders = { Authorization: `Bearer ${token}` }
-  }
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
   const endpoint = edgeFnUrl('mimo-chat')
   if (!endpoint) {
     throw new Error(t('ai.errNotConfigured'))
@@ -641,12 +664,14 @@ export async function askMiMoRaw(
       'Content-Type': 'application/json',
       ...authHeaders,
       'X-Ulink-Trace-Id': resolveTraceId(opts?.traceId),
+      ...(opts?.turnId ? { 'X-Ulink-Turn-Id': opts.turnId } : {}),
     },
     body: JSON.stringify({
       model: config.model,
       messages,
       temperature: opts?.temperature ?? 0.3,
       stream: false,
+      ...(opts?.thinking === false ? { thinking: { type: 'disabled' } } : {}),
     }),
     signal: opts?.signal,
   }, opts?.signal)
@@ -655,12 +680,21 @@ export async function askMiMoRaw(
     const errText = await response.text().catch(() => '')
     // 云函数返回的中文业务文案（如额度超限）优先透出，比 JSON 原文可读
     let friendly = ''
+    let errCode = ''
     try {
-      friendly = (JSON.parse(errText) as { message?: string }).message || ''
+      const parsed = JSON.parse(errText) as { message?: string; error?: string }
+      friendly = parsed.message || ''
+      errCode = parsed.error || ''
     } catch {
       /* 非 JSON 保持原文 */
     }
-    throw new Error(friendly || `MiMo API request failed (${response.status}): ${errText || response.statusText}`)
+    const err = new Error(friendly || `MiMo API request failed (${response.status}): ${errText || response.statusText}`) as Error & {
+      status?: number
+      code?: string
+    }
+    err.status = response.status
+    if (errCode) err.code = errCode
+    throw err
   }
 
   const data = await response.json().catch(() => ({}))

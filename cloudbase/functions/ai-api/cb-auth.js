@@ -1,4 +1,4 @@
-// 本文件由 scripts/build-fn-assets.mjs 从 supabase/functions/_shared/cb-auth.ts 生成，请勿手改
+// 本文件由 scripts/build-fn-assets.mjs 从 cloudbase/_shared/cb-auth.ts 生成，请勿手改
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -18,7 +18,7 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// supabase/functions/_shared/cb-auth.ts
+// cloudbase/_shared/cb-auth.ts
 var cb_auth_exports = {};
 __export(cb_auth_exports, {
   clearJwksCache: () => clearJwksCache,
@@ -120,11 +120,18 @@ function verifyJwtWithJwks(token, jwks, opts = {}) {
 }
 var JWKS_CACHE = /* @__PURE__ */ new Map();
 var JWKS_TTL_MS = 60 * 60 * 1e3;
+var JWKS_FORCE_MIN_INTERVAL_MS = 60 * 1e3;
+var JWKS_LAST_FORCED = /* @__PURE__ */ new Map();
 function clearJwksCache(envIdPrefix) {
-  if (!envIdPrefix) JWKS_CACHE.clear();
-  else {
+  if (!envIdPrefix) {
+    JWKS_CACHE.clear();
+    JWKS_LAST_FORCED.clear();
+  } else {
     for (const k of JWKS_CACHE.keys()) {
       if (k.startsWith(envIdPrefix)) JWKS_CACHE.delete(k);
+    }
+    for (const k of JWKS_LAST_FORCED.keys()) {
+      if (k.startsWith(envIdPrefix)) JWKS_LAST_FORCED.delete(k);
     }
   }
 }
@@ -139,6 +146,11 @@ async function fetchJwks(envId, force = false) {
   const now = Date.now();
   const hit = JWKS_CACHE.get(key);
   if (!force && hit && hit.expiresAt > now) return hit.keys;
+  if (force && hit && hit.expiresAt > now) {
+    const last = JWKS_LAST_FORCED.get(key) || 0;
+    if (now - last < JWKS_FORCE_MIN_INTERVAL_MS) return hit.keys;
+  }
+  if (force) JWKS_LAST_FORCED.set(key, now);
   const res = await fetch(jwksUrl(envId), {
     headers: { accept: "application/json" }
   });

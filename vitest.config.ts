@@ -32,21 +32,16 @@ export default defineConfig({
     environment: 'jsdom',
     environmentOptions: { jsdom: { url: 'http://localhost:3000' } },
     setupFiles: ['./src/__tests__/setup.js'],
-    // 后端开关必须在测试里钉死：`VITE_BACKEND=cloudbase` 是开发/线上用的运行时开关，
-    // 一旦写进 .env.local 就会被 vitest 一起读进来，导致单测默认走 CloudBase 驱动、
-    // 与既有的 supabase mock 全部对不上（实测 16 个用例瞬间转红）。
-    // 默认空 = 走 Supabase 分支；要测 CloudBase 分支的用例直接 createCloudBaseAuthDriver 注入。
-    //
-    // Supabase 假凭证同理必须钉死：`edgeFnUrl()` 读 VITE_SUPABASE_URL 拼 functions/v1/<fn>，
-    // 本地 .env 有真值、CI 无 .env → 本地拼得出 endpoint、CI 返回 '' 抛「服务未就绪」，
-    // 导致 mimoClient / jinaReader / videoExtract 三处集成断言「只在本地绿」。
-    // 给假值而非留空，是为了与本地长期语义（isSupabaseConfigured === true）保持一致；
-    // 测试全部 mock 网络，不会真的连这个域名。
+    // CloudBase 配置必须在测试里钉死，不能随开发机 .env.local 漂移（本地 .env 有真值、CI 无 .env，
+    // 不钉会出现「只在本地绿」的集成断言）。测试全部 mock 网络，不会真的连这些域名。
+    // VITE_PUBLISHABLE_KEY 给假值使 isCloudBaseConfigured=true：@cloudbase/js-sdk 在相关用例里被
+    // mock 成 fake，init 不会真连网络，但要能走到「getCbDb() 返回 rdb builder」这条完整链路。
+    // （2026-11-29 Supabase 退役后，VITE_BACKEND 开关与 VITE_SUPABASE_* 假凭证均已删除，
+    //  原第二套 Supabase 形态配置 vitest.supabase.config.ts 也已删除，见 docs/SUPABASE_RETIREMENT.md。）
     env: {
-      VITE_BACKEND: '',
-      VITE_SUPABASE_URL: 'https://test.supabase.co',
-      VITE_SUPABASE_ANON_KEY: 'test-anon-key',
       VITE_CLOUDBASE_FN_BASE: 'https://test.ulink.ren',
+      VITE_CLOUDBASE_ENV_ID: 'test-env',
+      VITE_PUBLISHABLE_KEY: 'test-publishable-key',
     },
     // 默认 5s 对真实 PBKDF2（600K 迭代）× 多次派生的重测试过紧：低核/高负载机器上
     // 4s 级用例（useVault resetVaultWithRecoveryKey / forkPublicGroup 等）偶发超时红，

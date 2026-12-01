@@ -75,6 +75,15 @@ describe('expandQueryTerms 请求与隐私', () => {
     expect(payload).not.toMatch(/https?:\/\//i)
   })
 
+  it('关掉思考并带上同一次提问的 turnId（服务端据此不重复扣次数）', async () => {
+    const { expandQueryTerms } = await freshModule()
+    askMiMoRawMock.mockResolvedValue('["行程"]')
+    await expandQueryTerms('找个能做攻略的网站', { isZh: true, turnId: 'turn-uuid-1234' })
+    const opts = askMiMoRawMock.mock.calls[0][1] as { thinking?: boolean; turnId?: string }
+    expect(opts.thinking).toBe(false)
+    expect(opts.turnId).toBe('turn-uuid-1234')
+  })
+
   it('缓存命中不重复请求（断言调用次数）', async () => {
     const { expandQueryTerms } = await freshModule()
     askMiMoRawMock.mockResolvedValue('["行程","地图"]')
@@ -146,5 +155,30 @@ describe('expandQueryTerms 请求与隐私', () => {
     askMiMoRawMock.mockResolvedValue('["行程"]')
     await expect(expandQueryTerms('旅行攻略')).resolves.toEqual(['行程'])
     expect(askMiMoRawMock).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('shouldExpandQuery：只为「找自己库里的东西」多花一次串行请求', () => {
+  it('站内操作 / 外部推荐 / 能力询问 / 带网址 / 过短：跳过改写', async () => {
+    const { shouldExpandQuery } = await freshModule()
+    for (const q of [
+      '帮我把书签数据导出备份。',
+      '我库里好像有不少重复书签，帮我清理合并一下。',
+      '清空回收站',
+      '把「游戏」这个分类删了',
+      '推荐 3 个开源免费的密码管理工具。',
+      '你都能帮我做什么？',
+      '帮我收藏 https://www.zcool.com.cn ，放到合适的分类里',
+      '你好',
+    ]) {
+      expect(shouldExpandQuery(q), q).toBe(false)
+    }
+  })
+
+  it('模糊的找东西说法：照常改写', async () => {
+    const { shouldExpandQuery } = await freshModule()
+    for (const q of ['找个能做旅行攻略的地方', '我之前存的那个画流程图的网站叫什么', '我收藏过哪些设计相关的网站？', '有没有能查快递的']) {
+      expect(shouldExpandQuery(q), q).toBe(true)
+    }
   })
 })

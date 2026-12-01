@@ -127,8 +127,11 @@
             </div>
           </div>
 
+          <!-- AI 额度标签（免费试用剩余 / 未登录引导；PRO 不显示） -->
+          <AiQuotaChip />
+
           <!-- 最近对话轻量单行底座（严格单行不换行，保持极简呼吸感） -->
-          <div v-if="sessions.length > 0" class="ai-hero-recent-shelf">
+          <div v-if="historySessions.length > 0" class="ai-hero-recent-shelf">
             <span class="recent-shelf-label">
               <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="10" />
@@ -152,7 +155,7 @@
                 :title="isZh ? '查看全部历史会话' : 'View all history'"
               >
                 <span>{{ isZh ? '全部' : 'All' }}</span>
-                <span class="shelf-count-tag">{{ sessions.length }}</span>
+                <span class="shelf-count-tag">{{ historySessions.length }}</span>
                 <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
                   <path d="M9 18l6-6-6-6" />
                 </svg>
@@ -170,36 +173,7 @@
           :dynamic-quick-hints="dynamicQuickHints"
           :copied-action-key="copiedActionKey"
           :loading-text="loadingText"
-          :format-reasoning-sec="formatReasoningSec"
-          :get-clean-copy-text="getCleanCopyText"
-          :get-turn-segments="getTurnSegments"
-          :get-turn-attached-cards="getTurnAttachedCards"
-          :get-attached-notes="getAttachedNotes"
-          :has-unadded-in-turn="hasUnaddedInTurn"
-          :get-card-candidate-list="getCardCandidateList"
-          :get-selected-candidate-count="getSelectedCandidateCount"
-          :is-all-candidates-selected="isAllCandidatesSelected"
-          :is-candidate-selected="isCandidateSelected"
-          :format-domain="formatDomain"
-          :get-action-card-nav-target="getActionCardNavTarget"
-          @quick-fill="quickFill"
-          @copy-message="copyMessage"
-          @revoke-user-message="revokeUserMessage"
-          @toggle-thinking-open="(turn) => (turn._thinkingOpen = !turn._thinkingOpen)"
-          @toggle-trace-open="(turn) => (turn._traceOpen = !turn._traceOpen)"
-          @add-all-in-turn="addAllInTurn"
-          @handle-append-to-note="handleAppendToNote"
-          @handle-replace-note="handleReplaceNote"
-          @handle-save-as-new-note="handleSaveAsNewNote"
-          @handle-locate-card="handleLocateCard"
-          @toggle-select-all-candidates="toggleSelectAllCandidates"
-          @toggle-candidate-selection="toggleCandidateSelection"
-          @handle-action-card-click="handleActionCardClick"
-          @navigate-to-action-target="navigateToActionTarget"
-          @toggle-diff-item-selection="toggleDiffItemSelection"
-          @toggle-select-all-diff-items="toggleSelectAllDiffItems"
-          @run-single-dag-step="runSingleDagStep"
-          @apply-suggested-reply="handleApplySuggestedReply"
+          :controller="streamController"
         />
       </div>
     </div>
@@ -210,7 +184,7 @@
         v-if="!isCurrentSessionEmpty"
         :title="convHeaderTitle"
         :session-id="currentSessionId"
-        :session-count="sessions.length"
+        :session-count="historySessions.length"
         @open-history="openHistoryDrawer"
         @new-chat="onNewConversation"
         @rename="onRenameSession"
@@ -289,6 +263,7 @@
           </button>
         </div>
       </div>
+      <AiQuotaChip dock />
     </div>
 
     <!-- 历史会话滑动抽屉（Raycast / Perplexity 级滑出抽屉） -->
@@ -304,7 +279,7 @@
             <div class="history-drawer-header">
               <div class="header-title-row">
                 <span class="drawer-title">{{ isZh ? '历史会话' : 'Chat History' }}</span>
-                <span class="drawer-count-badge">{{ sessions.length }}</span>
+                <span class="drawer-count-badge">{{ historySessions.length }}</span>
               </div>
               <div class="header-action-row">
                 <button
@@ -387,7 +362,7 @@
             </div>
 
             <!-- 抽屉底部 -->
-            <div v-if="sessions.length > 1" class="history-drawer-footer">
+            <div v-if="historySessions.length > 1" class="history-drawer-footer">
               <button class="drawer-clear-all-btn" @click="clearAllFromDrawer">
                 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                   <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
@@ -408,15 +383,18 @@ import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
 import { t, isZh } from '../../i18n/index.js'
 import ChatStream from './ChatStream.vue'
+import { createChatStreamController } from './chatStreamController.js'
 import ChatConvHeader from './ChatConvHeader.vue'
 import ChatTurnRail from './ChatTurnRail.vue'
+import AiQuotaChip from './AiQuotaChip.vue'
 import { buildTurnAnchors } from '../../lib/ai/turnAnchors.js'
 import { extractSessionTitle, isDefaultSessionTitle } from '../../lib/ai/chatSessions.js'
 import { matchesSessionQuery } from '../../lib/ai/sessionSearch.js'
-import { useAiChat, type ChatTurn } from '../../composables/domain/useAiChat.js'
+import { useAiChat } from '../../composables/domain/useAiChat.js'
 import { useChatDisplay } from '../../composables/ui/useChatDisplay.js'
 import { useChatInputInteraction } from '../../composables/ui/useChatInputInteraction.js'
 import { useChatPanelShell } from '../../composables/ui/useChatPanelShell.js'
+import { useChatAutoScroll } from '../../composables/ui/useChatAutoScroll.js'
 import { attachFilesToAi } from '../../lib/ai/attachFiles.js'
 import { toast } from '../../lib/toast.js'
 import { useRotatingPlaceholder } from '../../composables/ui/useRotatingPlaceholder.js'
@@ -451,13 +429,13 @@ const { currentPlaceholder: rotatingHeroPlaceholder } = useRotatingPlaceholder({
   hasContent: hasHeroInputContent,
 })
 
-function scrollToBottom() {
-  nextTick(() => {
-    if (scrollContainerRef.value) {
-      scrollContainerRef.value.scrollTop = scrollContainerRef.value.scrollHeight
-    }
-  })
-}
+const {
+  scrollToBottom,
+  notifyManualScroll,
+  resetAutoScroll,
+} = useChatAutoScroll({
+  scrollRef: scrollContainerRef,
+})
 
 function focusTextarea() {
   const ta = activeTa.value
@@ -481,6 +459,7 @@ function adjustTextareaHeight() {
 
 const {
   sessions,
+  historySessions,
   currentSessionId,
   chatTurns,
   isCurrentSessionEmpty,
@@ -517,7 +496,9 @@ const {
   historyCursor,
   tempInput,
 } = useAiChat({
-  onTurnsChanged: () => scrollToBottom(),
+  onTurnsChanged: (reason) => scrollToBottom({
+    force: reason === 'submit' || reason === 'session' || reason === 'revoke',
+  }),
   onQueryChanged: () => adjustTextareaHeight(),
   focusInput: () => nextTick(() => activeTa.value?.focus()),
 })
@@ -633,7 +614,7 @@ const hasSubmittableContent = computed(() => !!aiQuery.value.trim() || hasAttach
 
 // 最近历史会话（最多取前 5 条，方便一键续聊）
 const recentSessionsList = computed(() => {
-  return sessions.value.slice(0, 5)
+  return historySessions.value.slice(0, 5)
 })
 
 /**
@@ -650,7 +631,7 @@ const convHeaderTitle = computed(() => {
 function onSelectRecentSession(sid: string) {
   switchSession(sid)
   nextTick(() => {
-    scrollToBottom()
+    scrollToBottom({ force: true })
   })
 }
 
@@ -661,10 +642,10 @@ const historySearchQuery = ref('')
 
 const filteredHistorySessions = computed(() => {
   const q = historySearchQuery.value
-  if (!q.trim()) return sessions.value
+  if (!q.trim()) return historySessions.value
   // 匹配逻辑抽到 lib/ai/sessionSearch（类型收窄 + 可单测，审计 #17）：
   // 坏数据里的非字符串 content/title 不再让整个抽屉列表渲染中断。
-  return sessions.value.filter((s) => matchesSessionQuery(s, q))
+  return historySessions.value.filter((s) => matchesSessionQuery(s, q))
 })
 
 function openHistoryDrawer() {
@@ -675,7 +656,7 @@ function openHistoryDrawer() {
 function selectSessionFromDrawer(id: string) {
   switchSession(id)
   isHistoryDrawerOpen.value = false
-  scrollToBottom()
+  scrollToBottom({ force: true })
 }
 
 function createSessionFromDrawer() {
@@ -747,6 +728,7 @@ function jumpToTurn(id: string) {
   // 用户实测「定位一条消息却把整个页面上移」（左侧导航与标题一起跑掉）。
   const delta = el.getBoundingClientRect().top - container.getBoundingClientRect().top
   const target = Math.max(0, container.scrollTop + delta - 56) // 让出常驻会话顶栏（46px）
+  notifyManualScroll(target)
   if (typeof container.scrollTo === 'function') {
     container.scrollTo({ top: target, behavior: 'smooth' })
   } else {
@@ -871,7 +853,7 @@ function submitQuery() {
   const heroRect = findCapsule(aiTextareaRef.value)?.getBoundingClientRect() ?? null
   handleAiSubmit()
   void morphCapsule(heroRect, () => findCapsule(aiTextareaDockRef.value))
-  scrollToBottom()
+  scrollToBottom({ force: true })
 }
 
 function onNewConversation() {
@@ -972,33 +954,42 @@ function onWorkspaceDrop(e: DragEvent) {
   }
 }
 
-function handleApplySuggestedReply(reply: string, turn: ChatTurn) {
-  turn.suggestedReplies = []
-  const isConfirmAction =
-    reply.includes('执行') ||
-    reply.includes('确认') ||
-    reply.includes('合并') ||
-    reply.includes('应用') ||
-    reply.includes('方案A') ||
-    reply.includes('方案 A')
-  if (isConfirmAction && turn.actionCard && !turn.actionCard.completed) {
-    handleActionCardClick(turn.actionCard, turn)
-    return
-  }
-  if (reply.includes('全部一键加入收藏') || reply.includes('加入收藏')) {
-    addAllInTurn(turn)
-    return
-  }
-  if (reply.includes('存为卡片笔记') && turn.content) {
-    handleSaveAsNewNote(turn.content)
-    return
-  }
-  const cleanText = reply.replace(/^[\p{Emoji}\p{Symbol}\s]+/u, '').trim() || reply
-  aiQuery.value = cleanText
-  nextTick(() => {
-    submitQuery()
-  })
-}
+// ChatStream 契约：展示查询 + 交互命令一次组装，引用稳定（见 chatStreamController.ts）
+const streamController = createChatStreamController({
+  formatReasoningSec,
+  getCleanCopyText,
+  getTurnSegments,
+  getTurnAttachedCards,
+  getAttachedNotes,
+  hasUnaddedInTurn,
+  getCardCandidateList,
+  getSelectedCandidateCount,
+  isAllCandidatesSelected,
+  isCandidateSelected,
+  formatDomain,
+  getActionCardNavTarget,
+  quickFill,
+  copyMessage,
+  revokeUserMessage,
+  addAllInTurn,
+  handleAppendToNote,
+  handleReplaceNote,
+  handleSaveAsNewNote,
+  handleLocateCard,
+  toggleSelectAllCandidates,
+  toggleCandidateSelection,
+  handleActionCardClick,
+  navigateToActionTarget,
+  toggleDiffItemSelection,
+  toggleSelectAllDiffItems,
+  runSingleDagStep,
+  resubmitQuery: (text) => {
+    aiQuery.value = text
+    nextTick(() => {
+      submitQuery()
+    })
+  },
+})
 
 watch(
   () => ui.activeView,
@@ -1021,6 +1012,10 @@ watch(
     }
   },
 )
+
+watch(currentSessionId, () => {
+  resetAutoScroll()
+})
 
 watch(aiQuery, () => {
   nextTick(adjustTextareaHeight)
@@ -1096,7 +1091,7 @@ watch(aiQuery, () => {
 
 .ai-hero-headline {
   font-size:var(--fs-3xl);
-  font-weight: 500;
+  font-weight: 700;
   letter-spacing: -0.025em;
   color: var(--text);
   margin: 0;

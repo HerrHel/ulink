@@ -2,8 +2,8 @@
  * syncAllFixesVerification.test.ts
  *
  * 验证同步系统 5 大缺陷修复与 1 项批处理优化的行为契约：
- * 1. PostgREST 1000 行限制分页（fetchAllPages）
- * 2. Realtime DELETE 物理清除（_permanentDeleteWithoutEcho，不进回收站）
+ * 1. PostgREST 1000 行限制分页（已移至 syncRemotePort.cloudbase.test.ts，见下方说明）
+ * 2. （已删除：Realtime DELETE 物理清除只经 Supabase Realtime 触发，随 Supabase 退役 P3-c 移除）
  * 3. 客户端时钟偏差防护（sanitizeRemoteTimestamp 截断未来时钟 + 本地 updatedAt 防倒退）
  * 4. SiblingGroup bookmarkIds 联合合并（并发加书签无损保留）
  * 5. 冲突解决保留本地（更新时间戳 > 远端 + 标记 dirty + 入队回推）
@@ -14,7 +14,6 @@ import { setActivePinia, createPinia } from 'pinia'
 import { useDataStore } from '../../stores/data.js'
 import { useSyncStore } from '../../stores/sync.js'
 import {
-  createSupabaseSyncPort,
   createMemorySyncPort,
   setSyncRemotePort,
 } from '../../composables/domain/syncRemotePort.js'
@@ -24,7 +23,6 @@ import {
   MAX_FUTURE_CLOCK_SKEW_MS,
 } from '../../composables/domain/syncMergeCore.js'
 import { _mergeIntoLocal } from '../../composables/domain/syncLocalMerge.js'
-import { _handleRealtimeChange } from '../../composables/domain/useSyncRealtime.js'
 import { resolveConflict } from '../../composables/domain/useSyncConflict.js'
 import { pushFromQueue } from '../../composables/domain/syncPush.js'
 import { enqueueSyncOps } from '../../stores/storage.js'
@@ -98,24 +96,6 @@ vi.mock('../../stores/storage.js', async (importOriginal) => {
   }
 })
 
-// Mock Supabase
-vi.mock('../../lib/supabase.js', () => {
-  return {
-    supabase: {
-      from: vi.fn(),
-      channel: vi.fn().mockReturnValue({
-        on: vi.fn().mockReturnThis(),
-        subscribe: vi.fn().mockReturnThis(),
-      }),
-      removeChannel: vi.fn(),
-      auth: {
-        getSession: () => Promise.resolve({ data: { session: null } }),
-        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-      },
-    },
-  }
-})
-
 // Mock history & user
 vi.mock('../../composables/domain/useSyncHistory.js', () => ({
   _getUserId: () => 'test-user-id',
@@ -128,7 +108,6 @@ vi.mock('../../stores/app.js', () => ({
   debouncedSaveAppData: vi.fn(),
 }))
 
-import { supabase } from '../../lib/supabase.js'
 
 describe('同步系统 5 大缺陷与批量优化综合契约测试', () => {
   beforeEach(() => {
@@ -139,88 +118,8 @@ describe('同步系统 5 大缺陷与批量优化综合契约测试', () => {
     setSyncRemotePort(null)
   })
 
-  // ─────────────────────────────────────────────────────────────
-  // 1. PostgREST 分页测试
-  // ─────────────────────────────────────────────────────────────
-  describe('缺陷 1：PostgREST 1000 行限制分页遍历', () => {
-    it('selectAllIds 超过 1000 行时跨页拉取全部数据', async () => {
-      const page1 = Array.from({ length: 1000 }, (_, i) => ({ id: `id-${i}` }))
-      const page2 = Array.from({ length: 1000 }, (_, i) => ({ id: `id-${1000 + i}` }))
-      const page3 = Array.from({ length: 500 }, (_, i) => ({ id: `id-${2000 + i}` }))
-
-      const mockQueryBuilder = {
-        select: vi.fn().mockReturnThis(),
-        eq: vi.fn().mockReturnThis(),
-        order: vi.fn().mockReturnThis(),
-        range: vi.fn().mockImplementation((from: number, _to: number) => {
-          if (from === 0) return Promise.resolve({ data: page1, error: null })
-          if (from === 1000) return Promise.resolve({ data: page2, error: null })
-          if (from === 2000) return Promise.resolve({ data: page3, error: null })
-          return Promise.resolve({ data: [], error: null })
-        }),
-      }
-
-      vi.mocked(supabase.from).mockReturnValue(mockQueryBuilder as any)
-
-      const port = createSupabaseSyncPort()
-      const result = await port.selectAllIds('bookmarks', 'test-user-id')
-
-      expect(result.error).toBeNull()
-      expect(result.data).toHaveLength(2500)
-      expect(result.data?.[0]).toEqual({ id: 'id-0' })
-      expect(result.data?.[2499]).toEqual({ id: 'id-2499' })
-      expect(mockQueryBuilder.range).toHaveBeenCalledTimes(3)
-      expect(mockQueryBuilder.range).toHaveBeenNthCalledWith(1, 0, 999)
-      expect(mockQueryBuilder.range).toHaveBeenNthCalledWith(2, 1000, 1999)
-      expect(mockQueryBuilder.range).toHaveBeenNthCalledWith(3, 2000, 2999)
-    })
-
-    it('分页拉取中途遇到 error 时立即返回错误，不丢失 error 信息', async () => {
-      const page1 = Array.from({ length: 1000 }, (_, i) => ({ id: `id-${i}` }))
-      const mockQueryBuilder = {
-        select: vi.fn().mockReturnThis(),
-        eq: vi.fn().mockReturnThis(),
-        order: vi.fn().mockReturnThis(),
-        range: vi.fn().mockImplementation((from: number) => {
-          if (from === 0) return Promise.resolve({ data: page1, error: null })
-          return Promise.resolve({ data: null, error: { message: 'Network timeout', code: '57014' } })
-        }),
-      }
-
-      vi.mocked(supabase.from).mockReturnValue(mockQueryBuilder as any)
-
-      const port = createSupabaseSyncPort()
-      const result = await port.selectAllIds('bookmarks', 'test-user-id')
-
-      expect(result.error).toEqual({ message: 'Network timeout', code: '57014' })
-      expect(result.data).toBeNull()
-    })
-  })
-
-  // ─────────────────────────────────────────────────────────────
-  // 2. Realtime DELETE 物理清除测试
-  // ─────────────────────────────────────────────────────────────
-  describe('缺陷 2：Realtime DELETE 物理清除（严禁转软删进回收站）', () => {
-    it('收到远端 DELETE 事件时，彻底从本地物理抹除该条目，而不是留在回收站', async () => {
-      const ds = useDataStore()
-      const bm = makeBm({
-        id: 'bm-remote-del',
-        title: 'Bookmark To Delete',
-        deletedAt: 1000,
-      })
-      ds.bookmarks = [bm]
-      ds._bmMap[bm.id] = bm
-
-      await _handleRealtimeChange({
-        eventType: 'DELETE',
-        old: { id: 'bm-remote-del', user_id: 'test-user-id' },
-      }, 'bookmark')
-
-      expect(ds.bookmarks.find(b => b.id === 'bm-remote-del')).toBeUndefined()
-      expect(ds.bookmarkMap['bm-remote-del']).toBeUndefined()
-      expect(ds._deletedIds.has('bm-remote-del')).toBe(false)
-    })
-  })
+  // 缺陷 1（PostgREST 1000 行分页）原用 createSupabaseSyncPort 验证，Supabase 退役 P3-c（2026-11-29）删除；
+  // 生产 CloudBase 端口的同等契约（跨页累加 / 中途出错整体返回 error）见 syncRemotePort.cloudbase.test.ts「分页」。
 
   // ─────────────────────────────────────────────────────────────
   // 3. 时钟偏差保护测试

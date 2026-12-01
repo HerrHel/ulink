@@ -1,4 +1,4 @@
-// 本文件由 scripts/build-fn-assets.mjs 从 supabase/functions/extract-video/video-adapters.ts 生成，请勿手改
+// 本文件由 scripts/build-fn-assets.mjs 从 cloudbase/_shared/video-adapters.ts 生成，请勿手改
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -18,7 +18,7 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// supabase/functions/extract-video/video-adapters.ts
+// cloudbase/_shared/video-adapters.ts
 var video_adapters_exports = {};
 __export(video_adapters_exports, {
   detectPlatform: () => detectPlatform,
@@ -36,7 +36,7 @@ __export(video_adapters_exports, {
 });
 module.exports = __toCommonJS(video_adapters_exports);
 
-// supabase/functions/check-link/ssrf-guard.ts
+// cloudbase/_shared/ssrf-guard.ts
 var PRIVATE_LITERAL_HOSTS = /* @__PURE__ */ new Set([
   "localhost",
   "127.0.0.1",
@@ -213,7 +213,7 @@ var videoPlatforms_default = {
   ]
 };
 
-// supabase/functions/extract-video/video-adapters.ts
+// cloudbase/_shared/video-adapters.ts
 var PRIVATE_LITERAL_HOSTS2 = /* @__PURE__ */ new Set([
   "localhost",
   "127.0.0.1",

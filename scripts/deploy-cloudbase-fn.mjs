@@ -205,6 +205,21 @@ try {
   process.exit(1)
 }
 
+// ── 0.5) scf_bootstrap 必须是 LF ──
+// Windows 检出（core.autocrlf=true，或 .gitattributes 生效前的旧 worktree）会把它变成 CRLF，
+// Linux 读到 `#!/bin/bash<CR>` 直接起不来，网关回 x-cloudbase-upstream-status-code: 443，
+// 而部署本身照常「成功」（2026-11-30 实际发生过，四个函数宕机约半小时）。上传前就地转成 LF。
+if (!isEventFn) {
+  const bootstrap = resolve(FN_DIR, 'scf_bootstrap')
+  if (existsSync(bootstrap)) {
+    const raw = readFileSync(bootstrap, 'utf8')
+    if (raw.includes('\r')) {
+      writeFileSync(bootstrap, raw.replace(/\r\n?/g, '\n'))
+      console.log('⚠ scf_bootstrap 含 CRLF，已转换为 LF 后再上传（否则线上函数无法启动）')
+    }
+  }
+}
+
 // ── 1) 部署（cwd = 函数目录，scf_bootstrap 才能被识别）──
 if (!envOnly) {
   console.log(`部署 ${fnName} → ${httpPath}`)
@@ -252,6 +267,26 @@ function sanitizeEnvSalts(env) {
   return out
 }
 
+/**
+ * 匿名 PoW 通行证（docs/CSP_ANTIABUSE_DESIGN.md §4.3 / §7.2–7.3）与分池限流的可选变量。
+ * ABUSE_PASS_SECRET 必须在 account（签发）与所有接入函数（验签）间**完全一致**，
+ * 所以只能写在 .env.local 里共享，**不能**像 IP_HASH_SALT 那样部署期随机生成。
+ * 未配置时只告警：函数会按旧的 IP 计额运行（optional 模式），account 回 503 pass_unavailable。
+ */
+function abusePassEnv(optionalKeys = []) {
+  const out = {}
+  const secret = readEnvLocal('ABUSE_PASS_SECRET')
+  if (secret && secret.length >= 32) out.ABUSE_PASS_SECRET = secret
+  else console.warn('⚠ .env.local 未配置 ABUSE_PASS_SECRET（≥32 字符）：匿名通行证不可用，函数按旧的 IP 计额运行')
+  const prev = readEnvLocal('ABUSE_PASS_SECRET_PREV')
+  if (prev && prev.length >= 32) out.ABUSE_PASS_SECRET_PREV = prev
+  for (const k of optionalKeys) {
+    const v = readEnvLocal(k)
+    if (v) out[k] = v
+  }
+  return out
+}
+
 const FN_EXTRA_ENV = {
   'report-error': () => {
     const out = {
@@ -265,6 +300,12 @@ const FN_EXTRA_ENV = {
   'check-link': () => {
     const out = {
       IP_HASH_SALT: readEnvLocal('CHECK_LINK_IP_HASH_SALT') || 'ulink-check-link',
+      // 2026-12-01 起只对登录用户开放，不再需要匿名通行证密钥；只透传可选的限流 / 测量变量
+      ...Object.fromEntries(
+        ['CHECK_LINK_GLOBAL_PER_MIN', 'CHECK_LINK_UNVERIFIED_PER_MIN', 'OVERSEAS_SHADOW_PROBE_URL', 'OVERSEAS_SHADOW_RATE']
+          .map((k) => [k, readEnvLocal(k)])
+          .filter(([, v]) => v),
+      ),
     }
     // ⚠️ 必须注入：isOriginAllowed 的判据是 `allowed.length > 0 && includes(origin)`，
     // 缺失该变量会解析成空数组 → 所有带 Origin 的请求一律 403（死链检测曾长期不可用）
@@ -314,6 +355,11 @@ const FN_EXTRA_ENV = {
     const out = {}
     const key = readEnvLocal('MIMO_API_KEY')
     if (key) out.MIMO_API_KEY = key
+    // 分池全局桶（P-2）：未配置用代码默认值
+    for (const k of ['AIAPI_GLOBAL_PER_MIN', 'AIAPI_UNVERIFIED_PER_MIN']) {
+      const v = readEnvLocal(k)
+      if (v) out[k] = v
+    }
     return out
   },
   'mimo-chat': () => {
@@ -338,6 +384,11 @@ const FN_EXTRA_ENV = {
   'extract-video': () => {
     const out = {
       IP_HASH_SALT: readEnvLocal('EXTRACT_VIDEO_IP_HASH_SALT') || 'ulink-extract-video',
+      ...abusePassEnv([
+        'EXTRACT_VIDEO_ANON_PASS',
+        'EXTRACT_VIDEO_ANON_GLOBAL_PER_MIN',
+        'EXTRACT_VIDEO_UNVERIFIED_PER_MIN',
+      ]),
     }
     const origins = readEnvLocal('ALLOWED_ORIGINS')
     if (origins) out.ALLOWED_ORIGINS = origins
@@ -374,6 +425,8 @@ const FN_EXTRA_ENV = {
   'share-ssr': () => {
     const out = {
       APP_ORIGIN: readEnvLocal('APP_ORIGIN') || 'https://ulink.ren',
+      // 分享密码门免费尝试用完后要求 share-pass 通行证（P-4），密钥须与 account 相同
+      ...abusePassEnv(),
     }
     // 访问密码票据签名密钥：缺失时「带密码的分享」会 503（fail-closed，不降级放行）
     const lockSecret = readEnvLocal('SHARE_LOCK_SECRET')
@@ -393,6 +446,8 @@ const FN_EXTRA_ENV = {
   'account': () => {
     const out = {
       IP_HASH_SALT: readEnvLocal('ACCOUNT_IP_HASH_SALT') || 'ulink-account',
+      // 通行证签发方：密钥须与 check-link / extract-video 相同
+      ...abusePassEnv(),
     }
     const origins = readEnvLocal('ALLOWED_ORIGINS')
     if (origins) out.ALLOWED_ORIGINS = origins

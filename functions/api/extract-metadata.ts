@@ -16,7 +16,7 @@ import {
   isPrivateHost as isPrivateIpOrHost,
   parseIPv4Hostname,
   parseIPv6Hostname,
-} from '../../supabase/functions/check-link/ssrf-guard.js'
+} from '../../cloudbase/_shared/ssrf-guard.js'
 
 interface Env {}
 
@@ -180,6 +180,55 @@ export function sanitizeIntakeHabits(raw: unknown): IntakeHabits {
 }
 
 /**
+ * 分类 / 标签选项清单（2026-11-29 token 审计）：旧实现发 [{"id","name"}] JSON，每个 ID 约 15 字符，
+ * 模型还得把 ID 原样抄回（多耗输出、偶尔抄错）。改为「编号.名称」清单，模型只回编号，
+ * 由服务端按编号映射回 ID。只读数据限量 + 单条消毒与 mimoPrompt 的 MAX_* 对齐。
+ */
+export function buildIntakeChoiceClauses(
+  categories: Array<{ id: string; name: string }>,
+  attributes: Array<{ id: string; name: string }>,
+): {
+  catClause: string
+  attrClause: string
+  catIds: string[]
+  attrIds: string[]
+} {
+  const cats = categories.slice(0, MAX_CATEGORY_NAMES).map((c) => ({ id: c.id, name: sanitizeNameForPrompt(c.name) }))
+  const attrs = attributes.slice(0, MAX_ATTR_NAMES).map((a) => ({ id: a.id, name: sanitizeNameForPrompt(a.name) }))
+  const list = (xs: Array<{ name: string }>) => xs.map((x, i) => `${i + 1}.${x.name}`).join(' ')
+  return {
+    catClause: cats.length ? `\n可选分类（编号.名称）：${list(cats)}` : '',
+    attrClause: attrs.length ? `\n可选属性标签（编号.名称）：${list(attrs)}` : '',
+    catIds: cats.map((c) => c.id),
+    attrIds: attrs.map((a) => a.id),
+  }
+}
+
+/** 编号（1 起）→ ID；兼容旧口径直接回 ID 字符串。越界 / 非法一律丢弃 */
+export function resolveIntakeChoices(
+  parsed: Record<string, unknown> | null | undefined,
+  catIds: string[],
+  attrIds: string[],
+): { categoryId?: string; attrIds: string[] } {
+  const pick = (v: unknown, ids: string[]): string | undefined => {
+    if (typeof v === 'number' || (typeof v === 'string' && /^\d+$/.test(v.trim()))) {
+      const n = Number(v)
+      return Number.isInteger(n) && n >= 1 && n <= ids.length ? ids[n - 1] : undefined
+    }
+    return typeof v === 'string' && ids.includes(v) ? v : undefined
+  }
+  const p = parsed || {}
+  const categoryId = pick(p.category ?? p.suggestedCategoryId, catIds)
+  const rawAttrs = Array.isArray(p.attrs) ? p.attrs : Array.isArray(p.suggestedAttrIds) ? p.suggestedAttrIds : []
+  const out: string[] = []
+  for (const v of rawAttrs.slice(0, 3)) {
+    const id = pick(v, attrIds)
+    if (id && !out.includes(id)) out.push(id)
+  }
+  return { categoryId, attrIds: out }
+}
+
+/**
  * 收藏预填提示词（2026-11-21 改写）：备注要像用户自己随手记的一句话，而非宣传腔简介；
  * 有用户自己写过的备注时，优先模仿其长度、语气与格式。
  */
@@ -224,12 +273,12 @@ ${input.attrClause ?? ''}${input.catClause ?? ''}${rulesClause}${styleClause}${t
    - 不要复读标题，不要罗列游戏名、商品名或关键词
    好的例子：「查快递、寄快递」「免费可商用的图标库」「看番和 UP 主视频」「写代码遇到报错来这搜」
    不好的例子：「哔哩哔哩是中国领先的年轻人文化社区，致力于为用户提供海量优质内容」
-3. "suggestedCategoryId": 从可选分类列表中选最匹配的分类 ID（没把握填 null）
-4. "suggestedAttrIds": 从可选属性标签中挑 0-3 个最匹配的 ID 数组
+3. "category": 从可选分类里选最匹配的一个，填编号（没把握填 0）
+4. "attrs": 从可选属性标签里挑 0-3 个最匹配的编号数组
 5. 不要 Emoji。
 
 直接输出合法的 JSON，不要 Markdown 或多余文本：
-{"title": "站点名称", "description": "一句话备注", "suggestedCategoryId": "分类ID或null", "suggestedAttrIds": []}`
+{"title": "站点名称", "description": "一句话备注", "category": 0, "attrs": []}`
 }
 
 /** 一句话备注的兜底清洗：去掉模型偶尔加上的句末句号与首尾引号 */
@@ -572,12 +621,7 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
       try {
         // 只读数据限量 + 单条消毒：与 mimoPrompt 的 MAX_* / sanitizeForPrompt 对齐，
         // 防大库全量拼接撑爆请求、防 name 里控制字符/反引号注入提示词
-        const attrClause = availableAttributes.length > 0
-          ? `\n可选属性标签（严格从以下标签中挑选0-3个最匹配的ID数组，没有则填[]）：\n${JSON.stringify(availableAttributes.slice(0, MAX_ATTR_NAMES).map(a => ({ id: a.id, name: sanitizeNameForPrompt(a.name) })))}`
-          : ''
-        const catClause = availableCategories.length > 0
-          ? `\n可选分类列表（严格从以下分类列表中挑选最匹配的一个分类ID，没有把握填null）：\n${JSON.stringify(availableCategories.slice(0, MAX_CATEGORY_NAMES).map(c => ({ id: c.id, name: sanitizeNameForPrompt(c.name) })))}`
-          : ''
+        const { attrClause, catClause, catIds, attrIds } = buildIntakeChoiceClauses(availableCategories, availableAttributes)
 
         const llmPrompt = buildIntakePrompt({ url: cleanUrl, title, description, attrClause, catClause, styleSamples, habits })
 
@@ -593,6 +637,8 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
             // 略高于 0.1：一句话备注需要自然口语，过低温度容易千篇一律的模板腔
             temperature: 0.4,
             max_tokens: 300,
+            // 只出一小段 JSON，不需要思考：关掉省首包时间，也不让思考 token 挤占 300 的输出上限
+            thinking: { type: 'disabled' },
           }),
           signal: upstreamSignal(10000),
         })
@@ -606,12 +652,9 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
             aiStatus = 'used'
             title = parsed.title
             if (parsed.description) description = tidyOneLiner(parsed.description)
-            if (parsed.suggestedCategoryId && typeof parsed.suggestedCategoryId === 'string' && parsed.suggestedCategoryId !== 'null') {
-              llmSuggestedCatId = parsed.suggestedCategoryId
-            }
-            if (Array.isArray(parsed.suggestedAttrIds)) {
-              llmSuggestedAttrs = parsed.suggestedAttrIds.filter((id: any) => typeof id === 'string')
-            }
+            const choice = resolveIntakeChoices(parsed, catIds, attrIds)
+            llmSuggestedCatId = choice.categoryId
+            llmSuggestedAttrs = choice.attrIds
           }
         }
       } catch {}

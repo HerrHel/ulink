@@ -9,22 +9,19 @@ import { setActivePinia, createPinia } from 'pinia'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 
 const invokeMock = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    functions: { invoke: invokeMock },
-    from: vi.fn(),
-    auth: {
-      getSession: () => Promise.resolve({ data: { session: null } }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-    },
-  },
-}))
 
 // #20 双形态：CloudBase 形态下 SUT 走 invokeCbFunction（返回同构的 { data, error }），
 // 这里让它也指向同一个 invokeMock —— 两种后端都命中同一份桩，判定用例在两边同样成立。
 vi.mock('../../lib/cloudbase.js', async (importOriginal) => {
   const mod = await importOriginal<Record<string, any>>()
   return { ...mod, invokeCbFunction: invokeMock }
+})
+
+// 死链检测只对登录用户开放：默认按已登录跑（令牌可在用例里置空验证未登录分支）
+const tokenState = vi.hoisted(() => ({ value: 'test-token' as string | null }))
+vi.mock('../../lib/authDriver.js', async (importOriginal) => {
+  const mod = await importOriginal<Record<string, unknown>>()
+  return { ...mod, getApiToken: async () => tokenState.value }
 })
 
 vi.mock('../../stores/app.js', () => ({
@@ -80,6 +77,7 @@ function edge(fo: string, http_status = 0) {
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  tokenState.value = 'test-token'
   invokeMock.mockReset()
   // 基线：探针快返回；书签 no-cors 默认可达
   // Response status 须在 200–599，status:0 会 RangeError 导致 checkDirect 恒 false
@@ -338,5 +336,77 @@ describe('checkAll / isDead（RE-11 + attributes）', () => {
       // _retryTransientFailures 里是「永不重试」，真实 404/临时故障会被永久误标。
       expect(r.reason).not.toBe('dns_not_found')
     })
+  })
+})
+
+describe('内网书签不参与检测（2026-11-30 P-1）', () => {
+  it('checkUrl：内网地址直接 inconclusive(intranet)，不调云函数也不发直连', async () => {
+    const fetchSpy = vi.fn(async () => new Response(null, { status: 200 }))
+    vi.stubGlobal('fetch', fetchSpy)
+    const { checkUrl } = useDeadLinkChecker()
+    for (const u of ['http://192.168.1.1', 'http://nas.local:5000/', '10.0.0.8:8080', 'http://localhost:3000']) {
+      const r = await checkUrl(u)
+      expect(r.verdict).toBe('inconclusive')
+      expect(r.reason).toBe('intranet')
+      expect(r.persist).toBe(false)
+    }
+    expect(invokeMock).not.toHaveBeenCalled()
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('checkAll：内网书签不计入总数，且清掉旧逻辑误落的死链/被墙标', async () => {
+    const ds = useDataStore()
+    seedBm(ds, { id: 'pub', url: 'https://a.com' })
+    seedBm(ds, { id: 'router', url: 'http://192.168.1.1', attributes: { 'dead-link': true } })
+    seedBm(ds, { id: 'nas', url: 'http://nas.local', attributes: { 'gfw-blocked': true, keep: true } })
+
+    invokeMock.mockResolvedValue(edge('ok', 200))
+    const { checkAll, progress } = useDeadLinkChecker()
+    await checkAll(10, 0)
+
+    expect(progress.value.total).toBe(1)
+    expect(ds.bookmarkMap['router']?.attributes?.['dead-link']).toBeUndefined()
+    expect(ds.bookmarkMap['nas']?.attributes?.['gfw-blocked']).toBeUndefined()
+    expect(ds.bookmarkMap['nas']?.attributes?.keep).toBe(true)
+  })
+
+  it('checkOne：内网书签抹掉旧死链标', async () => {
+    const ds = useDataStore()
+    seedBm(ds, { id: 'router', url: 'http://192.168.1.1', attributes: { 'dead-link': true } })
+    const { checkOne, isDead } = useDeadLinkChecker()
+    const r = await checkOne('router')
+    expect(r?.reason).toBe('intranet')
+    expect(ds.bookmarkMap['router']?.attributes?.['dead-link']).toBeUndefined()
+    expect(isDead('router')).toBe(false)
+    expect(invokeMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('死链检测只对登录用户开放（2026-12-01）', () => {
+  it('未登录：checkUrl 不调云函数', async () => {
+    tokenState.value = null
+    const { checkUrl } = useDeadLinkChecker()
+    await checkUrl('https://anon.example')
+    expect(invokeMock).not.toHaveBeenCalled()
+  })
+
+  it('未登录：checkAll 直接返回，不检测也不改进度', async () => {
+    tokenState.value = null
+    const ds = useDataStore()
+    seedBm(ds, { id: 'x', url: 'https://a.com' })
+    const { checkAll, progress, checking } = useDeadLinkChecker()
+    // progress 是模块级单例，前面的用例会留下值：断言本次调用没有改动它
+    const before = { ...progress.value }
+    await checkAll(10, 0)
+    expect(invokeMock).not.toHaveBeenCalled()
+    expect(progress.value).toEqual(before)
+    expect(checking.value).toBe(false)
+  })
+
+  it('已登录：带 Authorization 令牌调用', async () => {
+    invokeMock.mockResolvedValue(edge('ok', 200))
+    const { checkUrl } = useDeadLinkChecker()
+    await checkUrl('https://login.example')
+    expect(invokeMock.mock.calls[0][3]).toEqual({ token: 'test-token' })
   })
 })

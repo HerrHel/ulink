@@ -98,6 +98,13 @@ const mockUI = {
   },
 }
 
+// 预填扣次后会合并刷新服务端额度：测试里桩掉，避免定时器真去拉接口
+const refreshSoonMock = vi.hoisted(() => vi.fn())
+vi.mock('../../composables/domain/useEntitlement.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../composables/domain/useEntitlement.js')>()
+  return { ...actual, refreshAiAccessSoon: refreshSoonMock }
+})
+
 vi.mock('../../stores/app.js', () => ({
   useAppStore: vi.fn(),
   saveAppData: vi.fn(),
@@ -187,7 +194,8 @@ const mockE2E = {
 }
 
 
-import { bmForm, openBmModal, closeBmModal, saveBm, addSub, deleteBookmarkWithUndo, previewLogo, applyAiCategory, applyAiAttributes, dismissAiSuggestions, autoFetchFromUrl, openBookmark, visit, saveFromExtension, triggerAiFetch } from '../../composables/domain/useBookmark.js'
+import { bmForm, openBmModal, closeBmModal, saveBm, addSub, deleteBookmarkWithUndo, previewLogo, applyAiCategory, applyAiAttributes, dismissAiSuggestions, autoFetchFromUrl, openBookmark, visit, saveFromExtension, triggerAiFetch, _resetAiResultCacheForTest } from '../../composables/domain/useBookmark.js'
+import { useEntitlement } from '../../composables/domain/useEntitlement.js'
 // d1-93：openBmModal 的 A2-011 opening push 编排需直断 pushNavState 被调。
 // pushNavState 已被上方 vi.mock('../interaction/useKeyboardOps.js') 桩成 vi.fn()，
 // 该工厂路径相对被测源 useBookmark.ts（src/composables/domain/）解析到 src/composables/interaction/，
@@ -2308,6 +2316,7 @@ describe('saveFromExtension 扩展端一键静默保存书签编排', () => {
     async function runFetch(res: Record<string, unknown>) {
       const smartIntake = await import('../../lib/ai/smartIntake.js')
       const spy = vi.spyOn(smartIntake, 'fetchUrlMetadataAsync').mockResolvedValueOnce(res as never)
+      _resetAiResultCacheForTest()
       const { useUIStore } = await import('../../stores/ui.js')
       useUIStore().smartFillEnabled = true
       bmForm.isOpen = true
@@ -2337,6 +2346,64 @@ describe('saveFromExtension 扩展端一键静默保存书签编排', () => {
       await runFetch({ success: true, title: '网页原标题', notes: '网页描述', ai: 'skipped' })
       expect(bmForm.title).toBe('网页原标题')
       expect(bmForm._aiOrigin).toEqual({})
+    })
+  })
+
+  describe('预填的 AI 次数：免费自动不调 AI、同网址不重复扣', () => {
+    const URL = 'https://quota-case.example/'
+    async function setup(tier: 'trial' | 'pro') {
+      _resetAiResultCacheForTest()
+      refreshSoonMock.mockClear()
+      const ent = useEntitlement()
+      ent.aiAccess.value = tier === 'pro'
+        ? { tier: 'pro', used: 0, limit: 0, remaining: 0 }
+        : { tier: 'trial', used: 5, limit: 30, remaining: 25 }
+      const { useUIStore } = await import('../../stores/ui.js')
+      useUIStore().smartFillEnabled = true
+      bmForm.isOpen = true
+      bmForm.isEdit = false
+      bmForm.url = URL
+      bmForm.title = ''
+      bmForm._userEditedTitle = false
+      const smartIntake = await import('../../lib/ai/smartIntake.js')
+      return { ent, spy: vi.spyOn(smartIntake, 'fetchUrlMetadataAsync') }
+    }
+
+    it('免费试用的自动预填只读网页（noAi），不扣次数、按钮仍可点 AI 补全', async () => {
+      const { ent, spy } = await setup('trial')
+      spy.mockResolvedValueOnce({ success: true, title: '网页原标题', ai: 'skipped', aiGate: null })
+      await triggerAiFetch(URL, false)
+      expect(spy.mock.calls[0][3]).toMatchObject({ noAi: true })
+      expect(bmForm.title).toBe('网页原标题')
+      expect(bmForm.aiRefined).toBe(false)
+      expect(ent.aiAccess.value.remaining).toBe(25)
+      expect(refreshSoonMock).not.toHaveBeenCalled()
+      spy.mockRestore()
+    })
+
+    it('免费用户点「AI 补全」才调 AI：扣 1 次并刷新额度；同网址再点复用结果不再请求', async () => {
+      const { ent, spy } = await setup('trial')
+      spy.mockResolvedValueOnce({ success: true, title: 'AI 标题', ai: 'used', aiGate: null })
+      await triggerAiFetch(URL, true)
+      expect(spy.mock.calls[0][3]).toMatchObject({ noAi: false })
+      expect(bmForm.aiRefined).toBe(true)
+      expect(ent.aiAccess.value.remaining).toBe(24)
+      expect(refreshSoonMock).toHaveBeenCalledTimes(1)
+
+      await triggerAiFetch(URL, true)
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(bmForm.aiRefined).toBe(true)
+      expect(ent.aiAccess.value.remaining).toBe(24)
+      spy.mockRestore()
+    })
+
+    it('PRO 的自动预填照常调 AI', async () => {
+      const { spy } = await setup('pro')
+      spy.mockResolvedValueOnce({ success: true, title: 'AI 标题', ai: 'used', aiGate: null })
+      await triggerAiFetch(URL, false)
+      expect(spy.mock.calls[0][3]).toMatchObject({ noAi: false })
+      expect(bmForm.aiRefined).toBe(true)
+      spy.mockRestore()
     })
   })
 

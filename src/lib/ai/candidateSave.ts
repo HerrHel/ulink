@@ -55,7 +55,7 @@ export function candidateToBookmark(
     order:
       typeof ds?.nextBookmarkOrder === 'function'
         ? ds.nextBookmarkOrder()
-        : (ds?.bookmarks?.reduce((m: number, b: any) => (b.order > m ? b.order : m), 0) ?? 0) + 1,
+        : (ds?.bookmarks?.reduce((m: number, b: { order?: number }) => ((b.order ?? 0) > m ? (b.order ?? 0) : m), 0) ?? 0) + 1,
     useCount: 0,
     attributes,
     isExpanded: false,

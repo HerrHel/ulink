@@ -115,7 +115,6 @@ describe('Audit Fixes Batch 12', () => {
   // 5. usePayment.ts
   describe('5. usePayment checkStatus race guard', () => {
     it('当 order.value 已切换为不同订单时，旧订单 checkStatus 不覆盖新订单', async () => {
-      vi.spyOn(cb, 'isCloudBaseBackend').mockReturnValue(true)
       vi.spyOn(cb, 'edgeFnUrl').mockReturnValue('https://test.ulink.ren/pay')
       vi.spyOn(auth, 'getApiToken').mockResolvedValue('tok-123')
 
@@ -164,8 +163,10 @@ describe('Audit Fixes Batch 12', () => {
         'online',
         '192.168.1.1:8080',
       )
-      expect(result.verdict).toBe('alive')
-      expect(result.reason).toBe('ssrf')
+      // 2026-11-30 P-1：内网地址不参与检测（不论本机是否可达），不落标
+      expect(result.verdict).toBe('inconclusive')
+      expect(result.reason).toBe('intranet')
+      expect(result.persist).toBe(false)
     })
   })
 

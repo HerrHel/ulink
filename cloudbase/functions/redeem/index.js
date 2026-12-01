@@ -19,67 +19,22 @@
 const http = require('http')
 const crypto = require('crypto')
 const { verifyCbToken } = require('./cb-auth.js')
+const { parseAllowedOrigins, createCorsPolicy, sendJson, readJsonBody: readJsonBodyLimited, consumeRateLimit } = require('./http-kit.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean)
+const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS)
 const IP_HASH_SALT = process.env.IP_HASH_SALT || 'ulink-redeem'
 /** 核销频率：同一用户 10 次 / 10 分钟（防暴力猜码；码本身是 8 位随机，熵足够） */
 const REDEEM_LIMIT = 10
 const REDEEM_WINDOW_SEC = 600
 const BODY_LIMIT = 2048
 
-function isOriginAllowed(origin) {
-  if (!origin) return true // 无 Origin 的服务端/同源调用放行
-  // 未配置白名单即拒绝跨域（fail-closed），与 ssrf-guard.js / pay/index.js 口径一致
-  if (ALLOWED_ORIGINS.length === 0) return false
-  return ALLOWED_ORIGINS.includes(origin)
-}
-
-function corsHeaders(origin) {
-  const h = {
-    'Access-Control-Allow-Headers': 'authorization, content-type, apikey, x-client-info',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    Vary: 'Origin',
-  }
-  if (origin && isOriginAllowed(origin)) h['Access-Control-Allow-Origin'] = origin
-  return h
-}
-
-function sendJson(res, status, obj, extra) {
-  const body = JSON.stringify(obj)
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
-    'Cache-Control': 'no-store',
-    ...extra,
-  })
-  res.end(body)
-}
-
-function readJsonBody(req) {
-  return new Promise((resolve, reject) => {
-    let size = 0
-    const chunks = []
-    req.on('data', (c) => {
-      size += c.length
-      if (size > BODY_LIMIT) {
-        reject(new Error('too_large'))
-        req.destroy()
-        return
-      }
-      chunks.push(c)
-    })
-    req.on('end', () => {
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'))
-      } catch {
-        reject(new Error('invalid_json'))
-      }
-    })
-    req.on('error', reject)
-  })
-}
+// CORS / JSON 响应 / 读 body：真源 cloudbase/_shared/http-kit.ts（build-fn-assets 派生）
+const corsPolicy = createCorsPolicy({ allowedOrigins: ALLOWED_ORIGINS })
+const isOriginAllowed = corsPolicy.isOriginAllowed
+const corsHeaders = corsPolicy.headersFor
+const readJsonBody = (req) => readJsonBodyLimited(req, BODY_LIMIT)
 
 function clientIp(req) {
   const real = req.headers['x-real-ip']
@@ -151,23 +106,28 @@ const server = http.createServer(async (req, res) => {
     // 限流 fail-closed
     // 2026-11-14 审计 #31：限流键只按 uid（IP 可伪造，换头即绕过猜码闸门）。
     // 另加一个全局共享桶兜底，防止攻击者轮换账号批量试 8 位兑换码。
-    const rl = await db.rpc('consume_rate_limit', {
-      p_key: `redeem:${uid}`,
-      p_limit: REDEEM_LIMIT,
-      p_window_secs: REDEEM_WINDOW_SEC,
-    })
-    const globalRl = await db.rpc('consume_rate_limit', {
-      p_key: 'redeem:global',
-      p_limit: REDEEM_LIMIT * 20,
-      p_window_secs: REDEEM_WINDOW_SEC,
-    })
-    if (rl.error || globalRl.error) {
-      console.error('[redeem] rate limit failed (fail-closed):', rl.error || globalRl.error)
+    // 2026-11-29 红队：先过「每用户」桶，通过后才消费「全局」桶。
+    // 旧实现两只桶无条件都扣：单个账号即使已被每用户限流拒绝，仍可持续刷请求把
+    // 全局桶（REDEEM_LIMIT*20）耗尽，让所有人在窗口期内兑换失败（廉价的定向 DoS）。
+    const rl = await consumeRateLimit(db, `redeem:${uid}`, REDEEM_LIMIT, REDEEM_WINDOW_SEC, (err) =>
+      console.error('[redeem] rate limit failed (fail-closed):', err),
+    )
+    if (rl === 'error') {
       sendJson(res, 503, { error: 'temporarily_unavailable' }, cors)
       return
     }
-    // 已知坑：拒绝时 data 可能是 {} 而非 false —— 必须显式判 true
-    if (rl.data !== true || globalRl.data !== true) {
+    if (rl === 'limited') {
+      sendJson(res, 429, { error: 'rate_limited' }, { ...cors, 'Retry-After': String(REDEEM_WINDOW_SEC) })
+      return
+    }
+    const globalRl = await consumeRateLimit(db, 'redeem:global', REDEEM_LIMIT * 20, REDEEM_WINDOW_SEC, (err) =>
+      console.error('[redeem] global rate limit failed (fail-closed):', err),
+    )
+    if (globalRl === 'error') {
+      sendJson(res, 503, { error: 'temporarily_unavailable' }, cors)
+      return
+    }
+    if (globalRl === 'limited') {
       sendJson(res, 429, { error: 'rate_limited' }, { ...cors, 'Retry-After': String(REDEEM_WINDOW_SEC) })
       return
     }

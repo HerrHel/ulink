@@ -46,6 +46,39 @@ export interface SyncRemotePort {
 }
 
 /**
+ * 可分页查询构建器的最小公共形态：Supabase PostgREST builder、CloudBase rdb builder
+ * 与单测桩都满足。order / range 可能缺失（部分测试桩、旧 SDK），按特性探测降级。
+ */
+export interface PageableQuery extends PromiseLike<{ data: unknown; error: unknown }> {
+  order?: (column: string, opts: { ascending: boolean }) => PageableQuery
+  range?: (from: number, to: number) => PageableQuery
+}
+
+/**
+ * 执行一页查询（selectSince / selectSoftDeleted / selectAllIds / selectGraveyardIds 共用）：
+ * 按 orderBy 依次升序排序（保证分页稳定），支持 range 时取 [from, to]，
+ * 不支持 range 时 hasRange=false，fetchAllPages 只取一页即停。
+ * 收口前两种端口里同一段逻辑各复制 4 份且都用 `let q: any`。
+ */
+export async function runPageQuery<T>(
+  query: PageableQuery,
+  orderBy: readonly string[],
+  from: number,
+  to: number,
+  toError: (err: { message: string; code?: string } | null) => SyncPortError,
+): Promise<{ data: T[] | null; error: SyncPortError; hasRange: boolean }> {
+  let q = query
+  if (typeof q.order === 'function') {
+    for (const column of orderBy) q = q.order ? q.order(column, { ascending: true }) : q
+  }
+  const hasRange = typeof q.range === 'function'
+  if (hasRange && q.range) q = q.range(from, to)
+  const r = await q
+  // 两种 SDK 的 error 都是 { message, code? } | null（PostgREST 错误形态）
+  return { data: (r.data as T[]) || null, error: toError(r.error as { message: string; code?: string } | null), hasRange }
+}
+
+/**
  * PostgREST 默认每页最多 1000 行限制；全量 ID 探测、软删查询与墓园对账必须分页遍历，
  * 否则超过 1000 条后数据被静默截断，导致全量对账（reconcile）把本地未返回的存活/已删条目误判误删。
  */

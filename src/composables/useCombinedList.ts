@@ -9,6 +9,7 @@ import { useDataStore } from '../stores/data.js'
 import { useUIStore } from '../stores/ui.js'
 import { shadowData, shadowVersion } from '../stores/shareShadow.js'
 import { displayText } from '../utils.js'
+import { readParentId } from '../lib/legacyFields.js'
 import type { CardItem, Bookmark, SiblingGroup } from '../types.js'
 
 export type CombinedMode = 'focus' | 'custom' | 'normal' | 'share-category'
@@ -47,7 +48,7 @@ export function useCombinedList(): { combinedList: ComputedRef<CardItem[]>; mode
         const sh = shadowData()
         const groups = Object.values(sh.groups).filter((g) => !g.deletedAt)
         const topLevel = Object.values(sh.bookmarks).filter(
-          (b) => !b.deletedAt && !b.parentId && !(b as any).parent_id,
+          (b) => !b.deletedAt && !readParentId(b),
         )
         const combined: CardItem[] = []
         for (const g of groups) combined.push({ type: 'group', data: g })
