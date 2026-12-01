@@ -44,6 +44,8 @@
 > AI 提炼改为用户点弹窗里的「AI 补全 · 剩 N 次」才发生。同一网址本会话内 AI 结果缓存复用（`useBookmark` `_aiResultCache`，50 条），
 > 重复触发不再扣次；用了 AI 后 `refreshAiAccessSoon` 以服务端为准刷新各处剩余次数。
 
+> ⚠️ **2026-12-01 发现：日 / 月额度在线上约每 10 分钟被清零**（自 2026-10-22 起）。`consume_rate_limit` 的 5% 概率清理按**调用方**窗口删**全表**（`20261022000037`），60 秒窗口的分钟限流一命中就删掉所有超过 10 分钟的计数行。受影响：`linkcheck.daily`、`video.extract.daily`、PRO AI 日次数与月 token、匿名日额度、下单频率限制、匿名通行证额度。**不受影响**：AI 终身试用（`public.ai_trial_usage` 单独计）。修复迁移 `20261201000001_rate_limit_per_row_window.sql`（每行记录自身窗口，只删超过两倍自身窗口的行），回归守卫 `src/__tests__/infra/rate-limit-cleanup.test.ts`。下文「已强制」的各项，在修复迁移执行前实际只在约 10 分钟窗口内生效。
+
 ## 一、总览
 
 | 额度键 | 是否强制 | 强制点 | 备注 |
