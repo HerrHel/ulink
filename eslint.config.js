@@ -142,6 +142,8 @@ export default [
       'playwright.config.ts',
       'vitest*.config.ts',
       'eslint.config.js',
+      'vite.config.ts',
+      'build/**/*.ts',
     ],
     languageOptions: {
       parser: tsParser,

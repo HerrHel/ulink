@@ -49,7 +49,7 @@ describe('2026-11-09 回归护栏', () => {
       expect((html.match(/http-equiv=["']Content-Security-Policy/gi) || []).length,
         `${f} 不应再手写 CSP meta，避免多条策略取交集抵消 worker-src`).toBe(0)
     }
-    expect(read('vite.config.ts')).toContain("tag: 'meta'")
+    expect(read('build/plugins/securityHeaders.ts')).toContain("tag: 'meta'")
   })
 
   it('微信查单返回 paidCents/channelOrderId，且回调校验商户身份', () => {
@@ -80,7 +80,8 @@ describe('2026-11-09 回归护栏', () => {
   })
 
   it('CSP 副本同步放行 WASM，但绝不引入 unsafe-eval', () => {
-    const vite = read('vite.config.ts')
+    // 2026-12-01 起 CSP 定义迁到 build/plugins/securityHeaders.ts（vite.config.ts 只做装配）
+    const vite = read('build/plugins/securityHeaders.ts')
     for (const [name, src] of [
       ['vite', vite],
       ['edge-headers', read('cloudbase/functions/edge-headers/index.js')],

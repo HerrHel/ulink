@@ -133,12 +133,12 @@ describe('模块 7 审计：国家合规备案与工信部跳转一致性', () =
       expect(html, f).toContain('https://beian.mps.gov.cn/#/query/webSearch?code=42011302001208')
     }
 
-    // 构建期还有一份内联副本（vite.config.ts 的 legalDocsPlugin，rolldown 不能 import 项目源文件）。
+    // 构建期还有一份内联副本（build/plugins/legal/renderer.ts，2026-12-01 前在 vite.config.ts 内）。
     // 只改 src 会让「线上生成的 /legal/*.html」漏掉备案号——2026-11-29 就这么漏过一次，故在此钉死。
-    const viteConfig = readFileSync(resolve(process.cwd(), 'vite.config.ts'), 'utf8')
-    expect(viteConfig).toContain(`const MPS_NUMBER = '${MPS_NUMBER}'`)
+    const viteConfig = readFileSync(resolve(process.cwd(), 'build/plugins/legal/renderer.ts'), 'utf8')
+    expect(viteConfig).toContain(`export const MPS_NUMBER = '${MPS_NUMBER}'`)
     expect(viteConfig).toContain('beian.mps.gov.cn')
-    expect(viteConfig).toContain(`const ICP_NUMBER = '${ICP_NUMBER}'`)
+    expect(viteConfig).toContain(`export const ICP_NUMBER = '${ICP_NUMBER}'`)
   })
 })
 
@@ -159,8 +159,8 @@ describe('模块 7 审计：构建输出产物与离线 PWA 策略自检', () =>
     expect(cardMatches.length).toBe(LEGAL_DOC_SEQUENCE.length)
   })
 
-  it('vite.config.ts 保证 version.json 不进入 precache，且导航请求走 NetworkFirst', () => {
-    const viteConfig = readFileSync(resolve(process.cwd(), 'vite.config.ts'), 'utf8')
+  it('PWA 配置（build/pwa.ts）保证 version.json 不进入 precache，且导航请求走 NetworkFirst', () => {
+    const viteConfig = readFileSync(resolve(process.cwd(), 'build/pwa.ts'), 'utf8')
 
     // globPatterns 只抓取特定静态后缀，保证 version.json（.json）不被 precache 死锁
     expect(viteConfig).toContain("globPatterns: ['**/*.{js,css,svg,woff2}']")

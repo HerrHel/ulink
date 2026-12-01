@@ -61,8 +61,20 @@ jobs:
           node scripts/build-probe-pages.mjs
           git diff --exit-code -- cloudbase/functions scripts/video-worker/video-platforms.json probe-pages/functions
       # 生产构建进入门禁验证（提前捕获构建期错误），产物供 deploy 复用，避免重复构建
+      # ULINK_BUILD_STRICT=1：包体超预算（build/bundle-budget.json）或 PurgeCSS 疑似误杀即构建失败；
+      # 本地默认只告警。报告在 node_modules/.cache/ulink-build/，失败时随下方 artifact 一起上传。
       - name: Build
         run: npm run build
+        env:
+          ULINK_BUILD_STRICT: '1'
+      - name: Upload build reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports
+          path: node_modules/.cache/ulink-build/
+          if-no-files-found: ignore
+          retention-days: 7
       # Supabase 退役护栏（docs/SUPABASE_RETIREMENT.md P0-1）：生产包里的 Supabase 遗留指纹
       # 只降不升，比 scripts/bundle-legacy-baseline.json 多即红，防止退役过程中有人新加 Supabase 分支。
       - name: Bundle legacy fingerprints (no regrowth)
