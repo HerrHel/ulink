@@ -98,7 +98,8 @@ var PASS_HEADER = "x-ulink-pass";
 var ABUSE_POLICY = Object.freeze({
   "check-link": { q: 20, ttlSec: 30 * 60 },
   "extract-video": { q: 5, ttlSec: 30 * 60 },
-  "share-pass": { q: 10, ttlSec: 10 * 60 }
+  // 分享密码门：免费尝试用完后每次提交都要带通行证；一张只能试 3 次，爆破成本随解题线性上升
+  "share-pass": { q: 3, ttlSec: 10 * 60 }
 });
 function isPassScope(scope) {
   return typeof scope === "string" && Object.prototype.hasOwnProperty.call(ABUSE_POLICY, scope);
