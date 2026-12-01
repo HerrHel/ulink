@@ -9,7 +9,10 @@
   "include": [
     "e2e/**/*.ts",
     "playwright.config.ts",
-    "vitest*.config.ts"
+    "vitest*.config.ts",
+    // 2026-12-01：构建配置与 build/ 插件目录纳入 tsc 门禁（此前 vite.config.ts 不受类型检查）
+    "vite.config.ts",
+    "build/**/*.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

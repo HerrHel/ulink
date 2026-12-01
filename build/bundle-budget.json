@@ -1,0 +1,20 @@
+{
+  "_note": "包体硬预算（gzip 字节），由 build/plugins/bundleBudget.ts 在 vite build 末尾判定；CI（ULINK_BUILD_STRICT=1）超预算即构建失败，用到 97% 起告警。2026-12-01 按实测 +5% 定基线（首屏 JS 464.1KB / CSS 33.7KB / 29 个请求，JS 总量 1029.8KB）。调高任何一项都要在 PR 里写明原因；功能做了瘦身后请顺手把预算往下调。entries 的 key 对应 vite.config.ts rollupOptions.input（landing 宣传页无打包 JS，不设首屏预算）；chunkGzipOverrides 的 key 是去 hash 的 chunk 名，默认上限 chunkGzipMax 放不下的大 chunk 才单列。",
+  "entries": {
+    "app": {
+      "jsGzip": 499712,
+      "cssGzip": 36864,
+      "requests": 31
+    }
+  },
+  "chunkGzipMax": 61440,
+  "chunkGzipOverrides": {
+    "pinyin-pro": 151552,
+    "cloudbase": 135168,
+    "app": 104448,
+    "data": 84992,
+    "prosemirror": 69632,
+    "useRotatingPlaceholder": 64512
+  },
+  "totalJsGzip": 1107968
+}

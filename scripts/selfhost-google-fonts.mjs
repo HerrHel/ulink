@@ -14,7 +14,7 @@
  *   - 下载优先用 aria2（环境变量 ARIA2C 或 PATH 中的 aria2c，Windows 默认路径兜底）；
  *     不可用时退回 Node fetch 逐个下载。
  *   - 产物：public/fonts/gf/*.woff2 + public/fonts/gf.css（生成文件，勿手改；改字体/字重改下方常量后重跑）。
- *   - workbox 预缓存已排除 fonts/gf/**（vite.config.ts globIgnores），由运行时 CacheFirst 按需缓存。
+ *   - workbox 预缓存已排除 fonts/gf/**（build/pwa.ts globIgnores），由运行时 CacheFirst 按需缓存。
  */
 import { mkdir, writeFile, readdir, rm, stat } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'

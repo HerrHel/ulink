@@ -290,7 +290,7 @@ async function main() {
     }
     if (missing.length > 0) {
       console.log(`\n✗ 安全防护不完整：缺失 ${missing.join('、')}`)
-      console.log('  CSP/Referrer-Policy 的仓库内兜底是构建期 <meta>（见 vite.config.ts securityMetaPlugin），')
+      console.log('  CSP/Referrer-Policy 的仓库内兜底是构建期 <meta>（见 build/plugins/securityHeaders.ts securityMetaPlugin），')
       console.log('  推新构建后才会生效；X-Content-Type-Options 与 frame-ancestors 需平台侧支持（docs/TECH_DEBT.md §零 #1）。')
       return 4
     }

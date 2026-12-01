@@ -82,7 +82,7 @@ npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 
 ### 构建 / 扩展 / 样式
 
-- 别名 `@/*` → `src/*`；`vite.config.ts` 手动分包 + PurgeCSS（safelist `/^card-/`、`/^modal-/`、`/^ctx-/` 等前缀）+ PWA（workbox）+ 安全头（dev/preview）；**生产部署 = CloudBase 静态托管**（CI `tcb hosting deploy ./dist --entry …`，入口最后上传），GitHub Pages / spa404Plugin 均已停用，Cloudflare Pages 已全面退役（原 `/api/*` 迁入 `ai-api` 云函数，不要用 `pages:deploy`）
+- 别名 `@/*` → `src/*`；`vite.config.ts` 只做装配，实现拆在 `build/`（`plugins/` 各插件、`pwa.ts` workbox、`manualChunks.ts` 分包、PurgeCSS safelist `/^card-/`、`/^modal-/`、`/^ctx-/` 等前缀在 `plugins/purgeCss.ts`）；**包体硬预算** `build/bundle-budget.json`（gzip，首屏 JS/CSS/请求数 + 单 chunk + 总量），CI 设 `ULINK_BUILD_STRICT=1` 超预算或 PurgeCSS 疑似误杀即构建失败，合理增长改预算并在 PR 写原因；⚠️ 生产 CSS 目前实际未被 PurgeCSS 净化（所有产物都混有 scoped 规则被整份跳过，详见 AGENTS.md「构建配置」）；**生产部署 = CloudBase 静态托管**（CI `tcb hosting deploy ./dist --entry …`，入口最后上传），GitHub Pages / spa404Plugin 均已停用，Cloudflare Pages 已全面退役（原 `/api/*` 迁入 `ai-api` 云函数，不要用 `pages:deploy`）
 - `cli/` — **已归档（2026-10-31 移除）**：无分发渠道且仍指向 Supabase，代码留存 git 历史 `6cf8783`，见 `docs/ARCHIVED_CLI.md`
 - `extension/` — Manifest V3 扩展（v2.0.0）：**侧边栏 = 主站 iframe 壳**（`sidepanel.js` 嵌入 `/app?mode=panel`，`panel-bridge.js` 协议与主站 `src/lib/extPanel.ts` 同构），扩展不再直连数据库；Ctrl+Shift+S / 右键在侧边栏内原地保存（复用主站新增书签弹窗含 AI 预填），侧边栏打不开时退回 `ext_save` 新标签保存；权限仅 sidePanel/activeTab/contextMenus/scripting + host `ulink.ren`。主站侧 `lib/crossInstance.ts` 多实例落盘广播防互相覆盖；线上 `/app` 为静态托管直连、安全头由网关域名层注入，网关已加 `Content-Security-Policy: frame-ancestors 'self' chrome-extension://<Edge 商店 ID>`，**动作必须是「仅不存在时添加」**（选「覆盖」会抹掉 share-ssr 分享页自带的严格 CSP；只改 edge-headers 不生效）。详见 AGENTS.md「浏览器扩展」
 - `src/styles/` — tokens/reset/layout/cards/group/editor/modals/overlays/header/nav/filter/batch/drag/settings/toast/responsive/utility.css，由 main.css 统一导入
@@ -93,7 +93,7 @@ npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 
 ## 安全与运维
 
-- CSP / 安全头：规则定义在 `vite.config.ts`（script-src `'self'`、无 unsafe-inline；connect-src 有意放宽 `'self' https:`——死链 checkDirect 直连任意 URL 所需，**勿私自收紧**；收窄路线见 `docs/CSP_ANTIABUSE_DESIGN.md`（设计稿未实施））。生产形态（2026-11-12 起）：`/`、`/app`、`/legal/*` 均为静态托管直连，XCTO / XFO / HSTS / Referrer 由**网关「自定义域名 → Headers 设置」统一注入**，CSP 只在构建期注入的页面 `<meta>`（`securityMetaPlugin`）；`edge-headers` 云函数仍保留但已不在入口路径上；分享页由 `share-ssr` 下发 XCTO/XFO。`npm run check:prod` 探测 `/app`、`/legal` 与分享页 `/s/*`（校验 share-ssr 严格 CSP 特征指令 + XFO/XCTO/noindex，防网关覆盖），缺失退出码 4
+- CSP / 安全头：规则定义在 `build/plugins/securityHeaders.ts`（script-src `'self'`、无 unsafe-inline；connect-src 有意放宽 `'self' https:`——死链 checkDirect 直连任意 URL 所需，**勿私自收紧**；收窄路线见 `docs/CSP_ANTIABUSE_DESIGN.md`（设计稿未实施））。生产形态（2026-11-12 起）：`/`、`/app`、`/legal/*` 均为静态托管直连，XCTO / XFO / HSTS / Referrer 由**网关「自定义域名 → Headers 设置」统一注入**，CSP 只在构建期注入的页面 `<meta>`（`securityMetaPlugin`）；`edge-headers` 云函数仍保留但已不在入口路径上；分享页由 `share-ssr` 下发 XCTO/XFO。`npm run check:prod` 探测 `/app`、`/legal` 与分享页 `/s/*`（校验 share-ssr 严格 CSP 特征指令 + XFO/XCTO/noindex，防网关覆盖），缺失退出码 4
 - 云函数 check-link（生产 `cloudbase/functions/check-link/`）：私有 IP 黑名单防 SSRF；CORS/超时/限流由云函数环境变量控制
 - 错误追踪：errorHandler → `src/lib/errorReporter.ts` → `report-error` 云函数 → CloudBase `error_logs`（5s 节流）
 - 公开分享：RLS 允许匿名 SELECT `is_public = true` 的组及其书签；分享页由 `share-ssr` 云函数渲染（渲染核拆为 `functions/_lib/share-render.ts` + `-styles.ts` + `-client.ts`）。**访问统计**（2026-11-25）：`private.share_stats_daily` 按「分享×天×事件×来源」聚合计数、不存 IP/UA（迁移 `20261125000001_share_stats.sql`）；事件 view/gate/preview 由 share-ssr 计，cta/start 经 `/s/<gid>/go`、`/s/c/<sid>/go` 白名单 302 计，fork 由 `stores/share.ts` 调 `record_share_fork`；分享者查询用 `get_my_share_stats`
