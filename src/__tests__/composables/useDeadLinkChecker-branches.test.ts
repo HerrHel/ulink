@@ -25,6 +25,12 @@ import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 
 const invokeMock = vi.hoisted(() => vi.fn())
 
+// 死链检测只对登录用户开放（2026-12-01）：本文件的契约都按已登录跑
+vi.mock('../../lib/authDriver.js', async (importOriginal) => {
+  const mod = await importOriginal<Record<string, unknown>>()
+  return { ...mod, getApiToken: async () => 'test-token' }
+})
+
 vi.mock('../../stores/app.js', () => ({
   saveAppData: vi.fn(),
   debouncedSaveAppData: vi.fn(),

@@ -505,6 +505,7 @@ export const en = {
     lockedToast: 'Locked',
     biometricRemovedToast: 'Fingerprint unlock removed',
     checkDeadLinksStart: 'Checking dead links…',
+    deadCheckLoginRequired: 'Sign in to check for dead links',
     deadCheckDoneMixed: 'Done: {dead} dead, {blocked} blocked',
     deadCheckDoneDead: 'Done: found {n} dead links',
     deadCheckDoneDead_one: 'Done: found {n} dead link',

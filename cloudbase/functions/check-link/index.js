@@ -38,11 +38,6 @@ const {
 
 // 身份分层 + 分池全局桶（真源 cloudbase/_shared/tier-gate.ts，派生件勿手改）
 const { resolveIdentity, consumeBuckets, globalKey, rpcConsume } = require('./tier-gate.js')
-// 匿名 PoW 通行证（真源 cloudbase/_shared/abuse-guard.ts，派生件勿手改；签发在 account 云函数）
-const { PASS_HEADER, readPassSecrets, readAnonPassMode, admitAnonPass } = require('./abuse-guard.js')
-/** 匿名通行证开关：off / optional（默认，前端发版期兼容旧缓存）/ required（伪造 IP 头不再有用） */
-const ANON_PASS_MODE = readAnonPassMode(process.env.CHECK_LINK_ANON_PASS)
-const PASS_SECRETS = readPassSecrets(process.env)
 
 // 可选鉴权：仅用于「带 token 的登录用户」执行 linkcheck.daily，匿名调用不要求 token
 let verifyCbToken = null
@@ -66,7 +61,6 @@ const RATE_LIMIT_PER_MIN = parseInt(process.env.CHECK_LINK_RATE_LIMIT_PER_MIN ||
 // 2026-11-30 P-2：全局桶按身份分池且挪到验签之后——原先一个桶在鉴权前扣减，
 // 匿名刷满 2400/min 后付费用户也一起 429。登录池沿用原变量与默认值；匿名池单独设小。
 const RATE_LIMIT_GLOBAL_PER_MIN = parseInt(process.env.CHECK_LINK_GLOBAL_PER_MIN || '2400', 10)
-const RATE_LIMIT_ANON_GLOBAL_PER_MIN = parseInt(process.env.CHECK_LINK_ANON_GLOBAL_PER_MIN || '600', 10)
 /** 「带 Bearer 但离线验签失败」的独立池：伪造令牌既进不了登录池，也不能无限触发 userinfo 外呼 */
 const RATE_LIMIT_UNVERIFIED_PER_MIN = parseInt(process.env.CHECK_LINK_UNVERIFIED_PER_MIN || '300', 10)
 const MAX_REDIRECTS = 5
@@ -152,9 +146,7 @@ async function recordShadowStats(line) {
     console.warn('[check-link] shadow stats failed:', e && e.message)
   }
 }
-/** 匿名手动死链检查日额度：无令牌时按 IP 哈希走独立匿名配额键，避免「直接放行」变成无限外呼 */
-const ANON_DAILY_LIMIT = parseInt(process.env.CHECK_LINK_ANON_DAILY_LIMIT || '20', 10)
-/** 窗口略大于 1 天；key 带日期 → 自然日固定桶（与 extract-video 匿名额度同口径） */
+/** 窗口略大于 1 天；key 带日期 → 自然日固定桶（自动巡检日上限用） */
 const ANON_QUOTA_WINDOW_SECS = 90000
 
 /** 上海时区（UTC+8）自然日 key：与 extract-video 的日配额口径一致 */
@@ -233,31 +225,14 @@ async function checkDailyQuota(req, db, mode, identity) {
       return { ok: true }
     }
 
-    // 确属匿名（无令牌）：走独立匿名配额键，而非直接放行。
-    // 有通行证时这里照样计——IP 日额度是给「不伪造请求头的正常用户」的产品限额，
-    // 通行证只额外叠加算力成本，不取代它（否则通行证自动续领会让匿名额度变成无限）。
-    const ipHash = sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)
-    const anon = await db.rpc('consume_rate_limit', {
-      p_key: 'link-check:anon:' + ipHash + ':' + shanghaiDateKey(),
-      p_limit: ANON_DAILY_LIMIT,
-      p_window_secs: ANON_QUOTA_WINDOW_SECS,
-    })
-    if (anon.error) {
-      console.error('[check-link] anon quota rpc failed (fail-closed):', anon.error)
-      return { ok: false, status: 503, error: 'quota_unavailable' }
-    }
-    return anon.data === true
-      ? { ok: true, scope: 'anonymous' }
-      : { ok: false, status: 429, scope: 'anonymous', limit: ANON_DAILY_LIMIT }
+    // 匿名请求已在入口 401，这里不会到达；保守起见仍拒绝
+    return { ok: false, status: 401, error: 'login_required' }
   } catch (e) {
     // 任何异常都 fail-closed，不再 return {ok:true} 静默跳过日配额
     console.error('[check-link] daily quota check failed (fail-closed):', e)
     return { ok: false, status: 503, error: 'quota_unavailable' }
   }
 }
-
-/** IP 哈希盐：独立于 report-error / send-feedback，防跨接口关联 */
-const IP_HASH_SALT = process.env.IP_HASH_SALT || 'ulink-check-link'
 
 /** HEAD 常被 CDN/WAF 拒或假报；这些状态应再试 GET */
 function shouldRetryAsGet(code) {
@@ -304,19 +279,6 @@ function readJsonBody(req) {
     })
     req.on('error', reject)
   })
-}
-
-function clientIp(req) {
-  const real = req.headers['x-real-ip']
-  if (typeof real === 'string' && real.trim()) return real.trim()
-  const xff = String(req.headers['x-forwarded-for'] || '')
-  const hops = xff.split(',').map((s) => s.trim()).filter(Boolean)
-  if (hops.length) return hops[hops.length - 1]
-  return req.headers['cf-connecting-ip'] || req.socket?.remoteAddress || 'unknown'
-}
-
-function sha256Hex(s) {
-  return crypto.createHash('sha256').update(s, 'utf8').digest('hex')
 }
 
 /**
@@ -465,42 +427,20 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 401, { error: 'unauthorized', message: '登录状态已失效，请重新登录后重试' }, cors)
       return
     }
-    const tier = identity.kind === 'authed' ? 'authed' : 'anon'
+    // 死链检测只对登录用户开放（2026-12-01 决策）：匿名请求在任何计数之前就拒绝
+    if (identity.kind !== 'authed') {
+      sendJson(res, 401, { error: 'login_required', message: '登录后才能检测死链' }, cors)
+      return
+    }
     const gate = await consumeBuckets(consume, [
-      { key: globalKey('check-link', tier), limit: tier === 'authed' ? RATE_LIMIT_GLOBAL_PER_MIN : RATE_LIMIT_ANON_GLOBAL_PER_MIN },
-      ...(identity.kind === 'authed'
-        ? [{ key: `check-link:uid:${identity.uid}`, limit: RATE_LIMIT_PER_MIN }]
-        : []),
+      { key: globalKey('check-link', 'authed'), limit: RATE_LIMIT_GLOBAL_PER_MIN },
+      { key: `check-link:uid:${identity.uid}`, limit: RATE_LIMIT_PER_MIN },
     ])
     if (!gate.ok) {
       if (gate.status === 503) console.error('[check-link] rate limit rpc failed (fail-closed)')
       sendJson(res, gate.status, { error: gate.status === 429 ? 'Rate limit exceeded' : 'Service temporarily unavailable' },
         gate.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
       return
-    }
-
-    // 匿名：先过通行证（伪造请求头的人每 q 次要解一道题），再过弱 IP 哈希分钟桶与日额度。
-    // 两层叠加而非二选一：正常用户不伪造 IP，IP 层照常限住他们；伪造者绕得过 IP 层，绕不过算力。
-    if (identity.kind !== 'authed') {
-      const ap = await admitAnonPass(req.headers[PASS_HEADER], {
-        scope: 'check-link',
-        mode: ANON_PASS_MODE,
-        secrets: PASS_SECRETS,
-        consume,
-      })
-      if (ap.kind === 'reject') {
-        if (ap.status === 503) console.error('[check-link] anon pass unavailable (fail-closed):', ap.error)
-        sendJson(res, ap.status, { error: ap.error }, cors)
-        return
-      }
-      const ipGate = await consumeBuckets(consume, [
-        { key: `check-link:ip:${sha256Hex(`${clientIp(req)}|${IP_HASH_SALT}`)}`, limit: RATE_LIMIT_PER_MIN },
-      ])
-      if (!ipGate.ok) {
-        sendJson(res, ipGate.status, { error: ipGate.status === 429 ? 'Rate limit exceeded' : 'Service temporarily unavailable' },
-          ipGate.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
-        return
-      }
     }
 
     let body

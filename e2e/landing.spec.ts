@@ -12,6 +12,7 @@
  * 依赖 dev server（playwright.config.ts 自动启动）。
  */
 import { test, expect } from '@playwright/test'
+import { stubExternalImages } from './helpers/stubExternalImages'
 
 // 与 app.spec.ts 同款测试侧硬化：CI 无头浏览器 navigator.language 默认 en-US，
 // 落地页会按设计渲染英文。锁定 lv_locale=zh-CN 使断言以中文静态默认文案为准。
@@ -19,6 +20,9 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('lv_locale', 'zh-CN')
   })
+  // 首页卡片的第三方图标会拖住 load 事件（goto 默认等 load），外部图源慢时 goto 偶发超时；
+  // 一律桩成本地 1×1 图，load 只取决于本地产物（原因与证据见 helper 注释）
+  await stubExternalImages(page)
 })
 
 test.describe('宣传落地页', () => {
