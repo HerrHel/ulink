@@ -13,6 +13,14 @@ import * as sharePw from '../../composables/domain/useSharePassword.js'
 import * as toastLib from '../../lib/toast.js'
 import * as utils from '../../utils.js'
 
+// 开启分享前组件会 fire-and-forget 调 syncImmediate()（不 await）。不桩掉的话它走默认
+// CloudBase 同步端口：IDB 入队 → 加锁 → 推送失败 → console.warn，整条链会拖到本文件
+// 跑完之后才打日志，撞上 vitest 清理 worker RPC（EnvironmentTeardownError，exit 1）。
+// 本文件只验证弹窗交互，同步行为由 syncPushPull 等用内存端口专测。
+vi.mock('../../composables/domain/useCloudSync.js', () => ({
+  useCloudSync: () => ({ syncImmediate: vi.fn(async () => true) }),
+}))
+
 describe('ShareModal.vue — 分享管理弹窗', () => {
   let pinia: ReturnType<typeof createPinia>
   let ui: ReturnType<typeof useUIStore>

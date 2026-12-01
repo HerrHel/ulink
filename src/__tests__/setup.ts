@@ -43,6 +43,27 @@ beforeEach(async () => {
 
 export { localStorageMock }
 
+// ── 单测禁止真实外呼（2026-11-30 CI unit (2) 偶发 exit 1 的根因）──
+// 未 mock 的代码路径（如 syncPush 里 fire-and-forget 的 _saveHistory、my_entitlement、
+// CloudBase SDK 启动时探测 metadata.tencentyun.com）会拿假 envId 真去请求腾讯云网关。
+// 响应何时回来取决于 CI 到腾讯云的网络延迟；若落在测试文件跑完之后，回调里的
+// console.warn 会在 vitest 清理 worker RPC 时仍挂着 → 「EnvironmentTeardownError:
+// Closing rpc while "onUserConsoleLog" was pending」被计为未处理错误，用例全绿却 exit 1。
+// 这里把非回环地址的 fetch 一律立即按「网络不可达」拒绝：失败路径在当前用例的
+// 微任务内收尾，不再有跨越文件边界的真实 I/O。回环地址放行（share-ssr 等用例自起本地服务）。
+// 需要网络行为的用例照旧 vi.stubGlobal('fetch', …) 覆盖；unstubAllGlobals 后恢复为本闸门。
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
+const _realFetch = globalThis.fetch
+globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+  let host = ''
+  try { host = new URL(raw).hostname } catch { /* 相对地址等：交给原生 fetch 按原样报错 */ }
+  if (host && !LOOPBACK_HOSTS.has(host)) {
+    return Promise.reject(new TypeError(`fetch failed: 单测禁止真实外呼（${host}），请 mock 该请求`))
+  }
+  return _realFetch(input, init)
+}) as typeof fetch
+
 // 英文包改为按需动态加载（首屏瘦身）：测试里大量同步 setLocale('en-US') 后立即断言 t()，
 // 这里预载一次，保持「切语言即生效」的同步语义。
 // ⚠️ 必须动态 import 且放在上面钉 lv_locale=zh-CN 之后：静态 import 会被提升到文件顶部，
