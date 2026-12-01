@@ -2,7 +2,6 @@ import { ref, reactive, computed } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { debouncedSaveAppData } from '../../stores/app.js'
 import { invokeCbFunction } from '../../lib/cloudbase.js'
-import { withAbusePass } from '../../lib/abuseGate.js'
 import { getApiToken } from '../../lib/authDriver.js'
 import { safeGetItem, safeSetItem, safeRemoveItem, safeJsonParse } from '../../lib/storageSafe.js'
 import { fetchMyEntitlement, type MyEntitlement } from './useRedeem.js'
@@ -423,14 +422,10 @@ async function callEdgeFunction(
   mode: 'manual' | 'auto' = 'manual',
 ): Promise<EdgeEvidence> {
   try {
+    // 死链检测只对登录用户开放（2026-12-01：服务端匿名请求一律 401），未登录不发请求
     const token = await getApiToken().catch(() => null)
-    const payload = { url, bookmark_id: bookmarkId, mode }
-    // 已登录按 uid 计额；未登录带匿名 PoW 通行证（服务端要求时自动解题换证，见 lib/abuseGate.ts）
-    const res = token
-      ? await invokeCbFunction('check-link', payload, undefined, { token })
-      : await withAbusePass('check-link', (headers) =>
-        invokeCbFunction('check-link', payload, undefined, { headers }),
-      )
+    if (!token) return { fetch_outcome: null, http_status: 0 }
+    const res = await invokeCbFunction('check-link', { url, bookmark_id: bookmarkId, mode }, undefined, { token })
     // 遇到限流 429 时，退避 800ms 后自动重试 1 次，避免批量扫描瞬时打爆导致大面积未确认
     if (res.error?.code === '429' && retry429) {
       await new Promise(r => setTimeout(r, 800))
@@ -615,6 +610,8 @@ export function useDeadLinkChecker() {
 
   async function checkAll(batchSize = 5, intervalMs = 200, maxCount = 0, mode: 'manual' | 'auto' = 'manual'): Promise<void> {
     if (checking.value) return
+    // 未登录不跑全量检测：服务端只服务登录用户，跑下去每条都是「未确认」（入口另有登录引导）
+    if (!(await getApiToken().catch(() => null))) return
     const ds = useDataStore()
     // RE-11：排除软删与 ignored，避免污染回收站项
     // 内网书签不参与检测；顺手清掉旧逻辑误落的死链/被墙标（P-1 存量修复）

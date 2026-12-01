@@ -32,18 +32,17 @@ function getDb() {
 
 /** 每身份 60s 窗口内的调用上限；DB 计数跨实例共享。匿名个人桶是共享键（无可信身份可分） */
 const AIAPI_LIMIT_AUTHED = 30
-const AIAPI_LIMIT_ANON = 10
 // 2026-11-30 P-2：全局桶按身份分池且挪到验签之后。原先固定桶在 requireAuth 之前扣减，
 // 匿名/伪造令牌刷满后登录用户也一起 429；且个人桶由**未验签**的 Bearer 派生，
 // 随机 token 会无限新建计数行。现在：离线验签通过才进登录池、按 uid 计；
 // 验不过的 Bearer 先进独立「未验证池」再走在线兜底。
 const AIAPI_LIMIT_GLOBAL = parseInt(process.env.AIAPI_GLOBAL_PER_MIN || '600', 10)
-const AIAPI_LIMIT_ANON_GLOBAL = parseInt(process.env.AIAPI_ANON_GLOBAL_PER_MIN || '120', 10)
 const AIAPI_LIMIT_UNVERIFIED = parseInt(process.env.AIAPI_UNVERIFIED_PER_MIN || '120', 10)
 
 /**
  * 准入：解析身份 + 扣分池全局桶与个人桶。返回 { ok, uid } 或 { ok:false, status, error }。
- * 无效令牌沿用原语义按匿名处理（是否改 401 见设计文档待决策 D-3）。
+ * 2026-12-01 决策（D-3）：ai-api 只对登录用户开放——匿名 401 login_required，无效令牌 401 invalid_token
+ * （包括不调模型的 extract noAi：它同样是代用户外呼的抓取器）。
  */
 async function admit(req, action) {
   const consume = rpcConsume(getDb())
@@ -57,11 +56,13 @@ async function admit(req, action) {
     if (idr.status === 503) console.error('[ai-api] identity/rate rpc failed (fail-closed)')
     return idr
   }
-  const uid = idr.identity.kind === 'authed' ? idr.identity.uid : null
-  const tier = uid ? 'authed' : 'anon'
+  if (idr.identity.kind === 'invalid') return { ok: false, status: 401, error: 'invalid_token' }
+  if (idr.identity.kind !== 'authed') return { ok: false, status: 401, error: 'login_required' }
+  const uid = idr.identity.uid
+  const tier = 'authed'
   const gate = await consumeBuckets(consume, [
-    { key: globalKey('ai-api', tier, action), limit: uid ? AIAPI_LIMIT_GLOBAL : AIAPI_LIMIT_ANON_GLOBAL },
-    { key: uid ? `ai-api:${action}:uid:${uid}` : `ai-api:${action}:anon`, limit: uid ? AIAPI_LIMIT_AUTHED : AIAPI_LIMIT_ANON },
+    { key: globalKey('ai-api', tier, action), limit: AIAPI_LIMIT_GLOBAL },
+    { key: `ai-api:${action}:uid:${uid}`, limit: AIAPI_LIMIT_AUTHED },
   ])
   if (!gate.ok) {
     if (gate.status === 503) console.error('[ai-api] rate limit rpc failed (fail-closed)')

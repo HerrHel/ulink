@@ -178,6 +178,8 @@ export async function fetchUrlMetadataAsync(
       }),
       signal: AbortSignal.timeout(18000),
     })
+    // 服务端只对登录用户开放（2026-12-01）：未登录如实标记 login_required，手动触发 AI 时据此提示登录
+    if (apiRes.status === 401) aiGate = 'login_required'
     if (apiRes.ok) {
       const data = (await apiRes.json()) as { success?: boolean; title?: string; description?: string; categoryId?: string; suggestedAttrIds?: string[]; ai?: SmartIntakeResult['ai']; aiGate?: string | null }
       if (data) {

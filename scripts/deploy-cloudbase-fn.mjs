@@ -300,14 +300,12 @@ const FN_EXTRA_ENV = {
   'check-link': () => {
     const out = {
       IP_HASH_SALT: readEnvLocal('CHECK_LINK_IP_HASH_SALT') || 'ulink-check-link',
-      ...abusePassEnv([
-        'CHECK_LINK_ANON_PASS',
-        'CHECK_LINK_GLOBAL_PER_MIN',
-        'CHECK_LINK_ANON_GLOBAL_PER_MIN',
-        'CHECK_LINK_UNVERIFIED_PER_MIN',
-        'OVERSEAS_SHADOW_PROBE_URL',
-        'OVERSEAS_SHADOW_RATE',
-      ]),
+      // 2026-12-01 起只对登录用户开放，不再需要匿名通行证密钥；只透传可选的限流 / 测量变量
+      ...Object.fromEntries(
+        ['CHECK_LINK_GLOBAL_PER_MIN', 'CHECK_LINK_UNVERIFIED_PER_MIN', 'OVERSEAS_SHADOW_PROBE_URL', 'OVERSEAS_SHADOW_RATE']
+          .map((k) => [k, readEnvLocal(k)])
+          .filter(([, v]) => v),
+      ),
     }
     // ⚠️ 必须注入：isOriginAllowed 的判据是 `allowed.length > 0 && includes(origin)`，
     // 缺失该变量会解析成空数组 → 所有带 Origin 的请求一律 403（死链检测曾长期不可用）
@@ -358,7 +356,7 @@ const FN_EXTRA_ENV = {
     const key = readEnvLocal('MIMO_API_KEY')
     if (key) out.MIMO_API_KEY = key
     // 分池全局桶（P-2）：未配置用代码默认值
-    for (const k of ['AIAPI_GLOBAL_PER_MIN', 'AIAPI_ANON_GLOBAL_PER_MIN', 'AIAPI_UNVERIFIED_PER_MIN']) {
+    for (const k of ['AIAPI_GLOBAL_PER_MIN', 'AIAPI_UNVERIFIED_PER_MIN']) {
       const v = readEnvLocal(k)
       if (v) out[k] = v
     }

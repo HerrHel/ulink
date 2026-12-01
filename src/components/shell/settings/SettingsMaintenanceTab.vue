@@ -158,6 +158,12 @@ const dlAutoAllowed = computed(() => dl.autoCheckAllowed.value)
 
 function onCheckDeadLinks() {
   if (dl.checking.value) return
+  // 死链检测只对登录用户开放（2026-12-01：服务端匿名请求一律 401），未登录直接引导登录
+  if (!auth.isLoggedIn) {
+    toast(t('settings.deadCheckLoginRequired'), false)
+    auth.authModalOpen = true
+    return
+  }
   toast(t('settings.checkDeadLinksStart'))
   dl.checkAll(5, 200).then(() => {
     const ds = dataStore
