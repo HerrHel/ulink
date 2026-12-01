@@ -68,7 +68,7 @@ jobs:
       - name: Bundle legacy fingerprints (no regrowth)
         run: node scripts/check-bundle-legacy.mjs
       - name: Upload build dist
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dist-artifacts
           path: dist/
@@ -98,7 +98,7 @@ jobs:
         run: npx vitest run --coverage --shard=${{ matrix.shard }}/3 --reporter=dot --reporter=blob
       # if: always()：分片失败时也上传 blob，便于下载后 `npx vitest --merge-reports` 本地复盘
       # （此前失败分片的产物恰恰缺失）。coverage job 仍因 needs 失败而不运行，不影响门禁。
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: vitest-blob-${{ matrix.shard }}
