@@ -651,6 +651,9 @@
     border-radius:0;
     border:none;
     box-shadow:none;
+    /* 抽屉过渡的终态；起止态见下方 .modal-enter-from / .drawer-leave-to 等（选择器更具体，不受顺序影响） */
+    transform:translateX(0);
+    transition:transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
   }
   .settings-dialog-body,
   .settings-drawer-body{
@@ -665,11 +668,6 @@
   .drawer-leave-to .settings-drawer{
     transform:translateX(100%);
     opacity:1;
-  }
-  .settings-dialog,
-  .settings-drawer{
-    transform:translateX(0);
-    transition:transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .settings-dialog-head,
