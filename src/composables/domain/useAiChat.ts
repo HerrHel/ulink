@@ -18,34 +18,21 @@ import { toast } from '../../lib/toast.js'
 import { candidateToBookmark } from '../../lib/ai/candidateSave.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { saveAppData } from '../../stores/app.js'
-import { updateSession, type ChatTurn } from '../../lib/ai/chatSessions.js'
+import { updateSession, resetSessionToDraft, type ChatTurn } from '../../lib/ai/chatSessions.js'
 export type { ChatTurn } from '../../lib/ai/chatSessions.js'
-import type { AiSearchPreference } from '../../types/ai.js'
+import type { AiSearchPreference, AiQuickHint } from '../../types/ai.js'
 import { useAiChatSessions } from './useAiChatSessions.js'
+import type { AiChatUiHooks } from './aiChatContract.js'
+export type { ChatTurnsChangeReason } from './useAiChatSessions.js'
 import { useAiChatSubmit } from './useAiChatSubmit.js'
 import { useAiActionCards } from './useAiActionCards.js'
 import { SLASH_COMMAND_KEYS as SLASH_COMMANDS } from '../../lib/ai/slashCommands.js'
 export type { SlashCommandItem } from '../../lib/ai/slashCommands.js'
 
-/** 空态快捷提示项 */
-interface QuickHint {
-  label: string
-  query: string
-}
+type QuickHint = AiQuickHint
 
-/** useAiChat 可选回调：全部为 UI 侧（DetailPanel）注入的副作用钩子，composable 不碰 DOM */
-export interface UseAiChatOptions {
-  /** 对话轮次变化后需要滚动到底部时回调（handleAiSubmit / handleActionCardClick / handleStopGenerating / switchSession 收尾处） */
-  onTurnsChanged?: () => void
-  /** aiQuery 被代码改写后回调（供调用方重置输入框高度） */
-  onQueryChanged?: () => void
-  /** 需要聚焦输入框时回调（新建/切换会话、撤回消息、斜杠补全后） */
-  focusInput?: () => void
-  /** 收起会话历史下拉菜单时回调 */
-  closeSessionMenu?: () => void
-  /** 提交对话需切回「对话」tab 时回调 */
-  showAiTab?: () => void
-}
+/** useAiChat 可选回调：全部为宿主组件注入的 DOM 副作用钩子（真源 aiChatContract.AiChatUiHooks） */
+export type UseAiChatOptions = AiChatUiHooks
 
 export function useAiChat(options: UseAiChatOptions = {}) {
   const { onTurnsChanged, onQueryChanged, focusInput, closeSessionMenu, showAiTab } = options
@@ -68,6 +55,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
   // ── 多会话管理层（useAiChatSessions）──
   const {
     sessions,
+    historySessions,
     currentSessionId,
     chatTurns,
     isCurrentSessionEmpty,
@@ -104,20 +92,20 @@ export function useAiChat(options: UseAiChatOptions = {}) {
       const group = ds.groupMap[ui.focusedGroupId]
       const gName = group.name.length > 8 ? group.name.slice(0, 8) + '…' : group.name
       hints.push({
-        label: isZh.value ? `📦 扩展「${gName}」工具` : `📦 Tools for ${gName}`,
+        label: isZh.value ? `扩展「${gName}」工具` : `Tools for ${gName}`,
         query: isZh.value ? `帮我找找适合「${group.name}」的优质工具网站` : `Recommend tools for ${group.name}`,
       })
       hints.push({
-        label: isZh.value ? '🔍 查重清理' : '🔍 Deduplicate',
+        label: isZh.value ? '查重清理' : 'Deduplicate',
         query: isZh.value ? '检查库内是否有重复书签并清理' : 'Check for duplicate bookmarks in my vault',
       })
     } else if (ui.curCat && ui.curCat !== CAT_ALL && ui.curCat !== CAT_UNCATEGORIZED) {
       // 2. 情境感知：若当前选定了特定分类
-      const cat = ds.categories.find((c: any) => !c.deletedAt && c.id === ui.curCat)
+      const cat = ds.categories.find((c) => !c.deletedAt && c.id === ui.curCat)
       if (cat?.name) {
         const cName = cat.name.length > 8 ? cat.name.slice(0, 8) + '…' : cat.name
         hints.push({
-          label: isZh.value ? `📁 探索「${cName}」精选` : `📁 ${cName} tools`,
+          label: isZh.value ? `探索「${cName}」精选` : `${cName} tools`,
           query: isZh.value ? `帮我找找「${cat.name}」分类下的优质网站` : `Recommend websites for ${cat.name}`,
         })
       }
@@ -129,7 +117,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
     ).length
     if (uncatCount > 0 && hints.length < 4) {
       hints.push({
-        label: isZh.value ? `🧹 整理未分类 (${uncatCount})` : `🧹 Triage Inbox (${uncatCount})`,
+        label: isZh.value ? `整理未分类 (${uncatCount})` : `Triage Inbox (${uncatCount})`,
         query: isZh.value ? '帮我整理一下未分类书签' : 'Please triage my uncategorized bookmarks',
       })
     }
@@ -137,7 +125,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
     // 4. 查重合并
     if (hints.length < 4) {
       hints.push({
-        label: isZh.value ? '🔍 查重合并' : '🔍 Deduplicate',
+        label: isZh.value ? '查重合并' : 'Deduplicate',
         query: isZh.value ? '检查库内是否有重复书签并清理' : 'Check for duplicate bookmarks in my vault',
       })
     }
@@ -145,7 +133,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
     // 5. 发现好站
     if (hints.length < 4) {
       hints.push({
-        label: isZh.value ? '🌐 发现好站' : '🌐 Discover Sites',
+        label: isZh.value ? '发现好站' : 'Discover Sites',
         query: isZh.value ? '推荐几个好用的效率工具网站' : 'Recommend some useful productivity websites',
       })
     }
@@ -153,7 +141,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
     // 6. 书签库体检
     if (hints.length < 4) {
       hints.push({
-        label: isZh.value ? '🩺 资产体检' : '🩺 Vault Health',
+        label: isZh.value ? '资产体检' : 'Library health',
         query: isZh.value ? '帮我给书签库做一次健康体检' : 'Audit my bookmark vault health',
       })
     }
@@ -223,16 +211,26 @@ export function useAiChat(options: UseAiChatOptions = {}) {
 
     // 1. 将原输入内容填回输入框
     aiQuery.value = turn.content
+    // 恢复原消息附加的卡片与文件附件
+    if (turn.attachedCards?.length) {
+      ui.aiAttachedCards = turn.attachedCards.map((c) => ({ type: c.type, id: c.id }))
+    }
+    if (turn.attachedFiles?.length) {
+      ui.aiAttachedFiles = [...turn.attachedFiles]
+    }
     onQueryChanged?.()
 
     // 2. 从对话流中截断移除该条消息及其后续所有消息（因果链回滚到该轮发起前，对齐主流 Agent 标准行为）
     chatTurns.value.splice(idx)
 
-    // 3. 持久化当前会话
-    sessions.value = updateSession(currentSessionId.value, chatTurns.value)
+    // 3. 持久化当前会话；撤回到空时清掉由旧首问提炼的标题，
+    //    否则会话退回草稿后仍挂着旧标题，重新提问也不会按新首问命名
+    sessions.value = chatTurns.value.length === 0
+      ? resetSessionToDraft(currentSessionId.value)
+      : updateSession(currentSessionId.value, chatTurns.value)
 
     // 4. 通知对话流变化
-    onTurnsChanged?.()
+    onTurnsChanged?.('revoke')
 
     // 5. 聚焦输入框便于修改重发（视觉状态已清晰直达，无需全局弹窗阻断）
     focusInput?.()
@@ -243,7 +241,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
   }
 
   function addAllInTurn(turn: ChatTurn) {
-    if (!turn.candidates) return
+    if (!turn.candidates || !turn.candidates.length) return
     let count = 0
     for (const c of turn.candidates) {
       if (!c.isAdded) {
@@ -252,8 +250,10 @@ export function useAiChat(options: UseAiChatOptions = {}) {
         count++
       }
     }
-    if (count) saveAppData()
-    toast(t('ai.addedBatchSuccess', { n: count }), true)
+    if (count > 0) {
+      saveAppData()
+      toast(t('ai.addedBatchSuccess', { n: count }), true)
+    }
   }
 
   function applySlashCommand(cmd: string) {
@@ -265,6 +265,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
   return {
     // 会话状态与管理
     sessions,
+    historySessions,
     currentSessionId,
     chatTurns,
     isCurrentSessionEmpty,

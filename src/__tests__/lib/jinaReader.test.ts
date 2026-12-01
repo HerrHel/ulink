@@ -15,9 +15,15 @@ const h = vi.hoisted(() => ({
   getSession: vi.fn(),
 }))
 
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: { auth: { getSession: h.getSession } },
-  isSupabaseConfigured: true,
+// 登录令牌经 authDriver.getApiToken（生产 = CloudBase 会话）。Supabase 退役 P3 前这里 mock 的是
+// lib/supabase.js 的 auth.getSession（经 getApiToken 末尾兜底生效），兜底删除后改在驱动层提供。
+// 由用例可控的 h.getSession 决定有无会话（与原 Supabase 桩同一开关）。
+vi.mock('../../lib/authDriver.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getApiToken: async () => {
+    const r = (await h.getSession()) as { data?: { session?: { access_token?: string } | null } } | undefined
+    return r?.data?.session?.access_token || ''
+  },
 }))
 
 import { fetchPageContentViaJina } from '../../lib/ai/jinaReader.js'
@@ -45,7 +51,8 @@ describe('jinaReader — 隐私披露与护栏', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1)
       const [endpoint, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
       // 请求只发往自家 jina-proxy Edge Function
-      expect(String(endpoint)).toContain('/functions/v1/jina-proxy')
+      // 双形态：只断言函数名尾段（Supabase /functions/v1/jina-proxy vs CloudBase /jina-proxy）
+      expect(String(endpoint)).toMatch(/\/jina-proxy$/)
       expect(String(endpoint)).not.toContain('r.jina.ai')
       // 目标 URL 走请求体交给服务端转发
       expect(String(init.body)).toContain('https://example.com/page')

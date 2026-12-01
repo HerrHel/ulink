@@ -6,12 +6,12 @@
 
 import type { Category, CustomAttribute, Bookmark } from '../../types.js'
 import type { AiEnrichDiff } from '../../types/ai.js'
-import { domain } from '../../utils.js'
+import { domain, displayText } from '../../utils.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { isPrivateUrl } from './urlGuard.js'
 import { t } from '../../i18n/index.js'
 import { getSmartPrefill } from './smartPrefill.js'
-import { fetchUrlMetadataAsync } from './smartIntake.js'
+import { fetchUrlMetadataAsync, type FetchMetadataOptions } from './smartIntake.js'
 
 /**
  * 4. 存量旧网站主动补齐：生成真实对比 Diff（基于实时网页提炼与大模型分析）
@@ -19,14 +19,15 @@ import { fetchUrlMetadataAsync } from './smartIntake.js'
 export async function enrichBookmarkMetadata(
   bookmark: Bookmark,
   categories: Category[] = [],
-  attributes: CustomAttribute[] = []
+  attributes: CustomAttribute[] = [],
+  opts: FetchMetadataOptions = {},
 ): Promise<AiEnrichDiff> {
   const rawUrl = bookmark.url ? bookmark.url.trim() : ''
   if (!rawUrl || isThreePartCipher(rawUrl)) {
     return {
       bookmarkId: bookmark.id,
-      currentTitle: bookmark.title || '',
-      currentNotes: bookmark.notes || '',
+      currentTitle: displayText(bookmark.title) || '',
+      currentNotes: displayText(bookmark.notes) || '',
       currentCategoryId: bookmark.categoryId || '',
       suggestedNotes: '',
       suggestedAttrIds: [],
@@ -36,8 +37,8 @@ export async function enrichBookmarkMetadata(
   if (isPrivateUrl(validUrl)) {
     return {
       bookmarkId: bookmark.id,
-      currentTitle: bookmark.title || '',
-      currentNotes: bookmark.notes || '',
+      currentTitle: displayText(bookmark.title) || '',
+      currentNotes: displayText(bookmark.notes) || '',
       currentCategoryId: bookmark.categoryId || '',
       suggestedNotes: '',
       suggestedAttrIds: [],
@@ -51,10 +52,14 @@ export async function enrichBookmarkMetadata(
   let realCategoryId: string | undefined = undefined
   let realAttrIds: string[] = []
   let isRealtime = false
+  let aiStatus: AiEnrichDiff['ai']
+  let aiGate: string | null | undefined
 
   if (validUrl) {
     try {
-      const res = await fetchUrlMetadataAsync(validUrl, categories, attributes)
+      const res = await fetchUrlMetadataAsync(validUrl, categories, attributes, opts)
+      aiStatus = res.ai
+      aiGate = res.aiGate
       if (res.success) {
         if (res.title) realTitle = res.title
         if (res.notes) realDescription = res.notes
@@ -86,10 +91,12 @@ export async function enrichBookmarkMetadata(
     ? candidateNotes.trim()
     : ''
 
-  // 3. 建议分类（如果找到了合适分类且与当前分类不同）
+  // 3. 建议分类（严格从已有未删除分类中选取，若与当前分类不同则建议）
+  const activeCats = categories.filter(c => !c.deletedAt && c.id !== 'all' && c.id !== 'uncategorized')
+  const validCatIds = new Set(activeCats.map(c => c.id))
   const candidateCatId = realCategoryId || prefill.categoryId
   let suggestedCategoryId: string | undefined = undefined
-  if (candidateCatId && candidateCatId !== bookmark.categoryId && candidateCatId !== 'all') {
+  if (candidateCatId && candidateCatId !== bookmark.categoryId && validCatIds.has(candidateCatId)) {
     suggestedCategoryId = candidateCatId
   }
 
@@ -100,13 +107,15 @@ export async function enrichBookmarkMetadata(
 
   return {
     bookmarkId: bookmark.id,
-    currentTitle: bookmark.title || '',
+    currentTitle: displayText(bookmark.title) || '',
     suggestedTitle,
-    currentNotes: bookmark.notes || '',
+    currentNotes: displayText(bookmark.notes) || '',
     suggestedNotes,
     currentCategoryId: bookmark.categoryId,
     suggestedCategoryId,
     suggestedAttrIds,
     reason: isRealtime ? t('ai.enrichReasonRealtime') : t('ai.enrichReasonSuggest'),
+    ai: aiStatus,
+    aiGate,
   }
 }

@@ -1,7 +1,7 @@
 /**
  * 分享访问密码单测（share-lock）
  *
- * 目标：supabase/functions/_shared/share-lock.ts
+ * 目标：cloudbase/_shared/share-lock.ts
  *
  * 覆盖点（每一项都对应一个真实攻击面）：
  * - 摘要不可逆、salt 随机、错误密码不通过、台账格式异常一律 fail-closed
@@ -21,7 +21,7 @@ import {
   buildTicketCookie,
   clearTicketCookie,
   TICKET_TTL_SEC,
-} from '../../supabase/functions/_shared/share-lock'
+} from '../../cloudbase/_shared/share-lock'
 
 const SECRET = 'test-secret-please-change'
 
@@ -158,5 +158,21 @@ describe('cookie 工具', () => {
 
   it('清除用 Max-Age=0', () => {
     expect(clearTicketCookie('g-abc')).toContain('Max-Age=0')
+  })
+})
+
+describe('票据绑定密码版本（改密码即撤销旧访问）', () => {
+  it('同一 gid 改了密码摘要后，旧票据立即失效', () => {
+    const v1 = 'hash-of-old-password'
+    const v2 = 'hash-of-new-password'
+    const ticket = makeTicket('g-abc', SECRET, undefined, undefined, v1)
+
+    expect(checkTicket(ticket, 'g-abc', SECRET, undefined, v1)).toBe(true)
+    expect(checkTicket(ticket, 'g-abc', SECRET, undefined, v2)).toBe(false)
+  })
+
+  it('无密码分享（pwVersion 为空）仍可正常签发与校验', () => {
+    const ticket = makeTicket('g-open', SECRET)
+    expect(checkTicket(ticket, 'g-open', SECRET)).toBe(true)
   })
 })

@@ -27,26 +27,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
-// ── supabase + storage minimal stub：useCloudSync 顶层 import 链挂 supabase/storage，但 syncLabel computed
-//   本身不读这两者（只读 syncStore + dataStore），仅装 stub 让 import 不抛 ──
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    from: () => ({
-      insert: () => Promise.resolve({ data: null, error: null }),
-      update: () => ({ eq: () => Promise.resolve({ data: null, error: null }) }),
-      upsert: () => Promise.resolve({ data: null, error: null }),
-      select: () => ({ eq: () => Promise.resolve({ data: [], error: null }), data: null }),
-      delete: () => Promise.resolve({ data: null, error: null }),
-    }),
-    auth: {
-      getSession: () => Promise.resolve({ data: { session: null } }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-    },
-    channel: () => ({ on: () => ({ subscribe: () => ({ unsubscribe: () => {} }) }) }),
-    removeChannel: () => {},
-  },
-}))
-
 let _ops = 0
 vi.mock('../../stores/storage.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../stores/storage.js')>()

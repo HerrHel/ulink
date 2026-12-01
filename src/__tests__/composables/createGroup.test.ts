@@ -3,16 +3,23 @@ import { setActivePinia, createPinia } from 'pinia'
 
 // ---- 模块级可改 mock store / gid 桩（沿用 d1-64/d1-66 已验证的 vi.mock 闭包 mock 范本）----
 // createGroup 读 dataStore.bookmarks/siblingGroups（算 max order）+ 调 addGroup；
-// 读 uiStore.curCat（算 categoryId 兜底）；调 saveAppData + toast；调 utils.gid() 拼 id。
+// 读 uiStore.curCat（算 categoryId 兜底）；调 saveAppData（不再 toast）；调 utils.gid() 拼 id。
 // 不读 EditorManager（无编辑器交互），但 useGroup.ts 顶层 import 了 editor.js 故仍需 mock 档位。
 const mockData = {
   bookmarks: [] as any[],
   siblingGroups: [] as any[],
+  groupMap: {} as Record<string, any>,
   addGroup: vi.fn(),
 }
 
 const mockUI = {
   curCat: 'all' as string,
+  activeView: 'bookmarks' as string,
+  switchToBookmarksView: vi.fn(),
+  focusedGroupId: null as string | null,
+  _prevLayoutMode: null as any,
+  layoutMode: 'grid',
+  searchQuery: '',
 }
 
 // 用单调递增计数器让 gid() 可断言：每次调用返回序列的第 N 个固定串
@@ -70,7 +77,7 @@ vi.mock('../../utils.js', () => ({
   }),
 }))
 
-import { createGroup } from '../../composables/domain/useGroup.js'
+import { createGroup, createNoteAndFocus } from '../../composables/domain/useGroup.js'
 import { saveAppData } from '../../stores/app.js'
 import { toast } from '../../lib/toast.js'
 import { gid } from '../../utils.js'
@@ -201,12 +208,11 @@ describe('createGroup — 新建组的三路 categoryId 解析 + order 公式 + 
     expect(added.order).toBe(9)
   })
 
-  it('⑨副作用链：调 ds.addGroup(新组对象) + saveAppData + toast("笔记已创建") 各一次', () => {
+  it('⑨副作用链：调 ds.addGroup(新组对象) + saveAppData 各一次，不弹「已创建」提示（新建后直接进入编辑即反馈）', () => {
     const id = createGroup()
     expect(mockData.addGroup).toHaveBeenCalledTimes(1)
     expect(saveAppData).toHaveBeenCalledTimes(1)
-    expect(toast).toHaveBeenCalledTimes(1)
-    expect(toast).toHaveBeenCalledWith('笔记已创建')
+    expect(toast).not.toHaveBeenCalled()
     // addGroup 入参是一个完整 SiblingGroup 对象
     const added = mockData.addGroup.mock.calls[0][0]
     expect(added).toEqual(expect.objectContaining({
@@ -259,5 +265,24 @@ describe('createGroup — 新建组的三路 categoryId 解析 + order 公式 + 
     const added = mockData.addGroup.mock.calls[0][0]
     // parentId=0 是 falsy → b.parentId ? m : ... 走 else 分支，order=999 参与计算 → maxBmOrder=999 → 1000
     expect(added.order).toBe(1000)
+  })
+})
+
+describe('createNoteAndFocus — 新建笔记并直接进入专注编辑', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    mockData.bookmarks = []
+    mockData.siblingGroups = []
+    mockData.addGroup.mockClear()
+    mockUI.activeView = 'bookmarks'
+    mockUI.switchToBookmarksView.mockClear()
+    mockUI.focusedGroupId = null
+  })
+
+  it('在 AI 视图下调用应自动切回 bookmarks 主视图并进入笔记聚焦', () => {
+    mockUI.activeView = 'ai'
+    const id = createNoteAndFocus('cat-test')
+    expect(mockUI.switchToBookmarksView).toHaveBeenCalledWith('cat-test')
+    expect(mockUI.focusedGroupId).toBe(id)
   })
 })

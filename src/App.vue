@@ -2,7 +2,7 @@
 <!-- E2-001：Auth/Toast/Confirm 常驻在 MainLayout 父级。分享态不再是独立页面，
      而是主应用内的只读状态（见 stores/share.ts），与常规模式共用同一套覆盖层。 -->
 <ErrorBoundary name="MainLayout">
-<div class="lv-panel" :class="{ 'share-mode-layout': !!uiStore.shareMode }">
+<div class="lv-panel" :class="{ 'share-mode-layout': !!uiStore.shareMode, 'ext-panel-mode': extPanelActive }">
   <AppNav v-if="!uiStore.shareMode" />
   <input type="file" id="importFile" accept=".json,.html,.htm,.csv" style="display:none" @change="handlers.onImportFile">
   <div v-if="!uiStore.shareMode" class="resize-handle" id="resizeLeft"></div>
@@ -10,7 +10,7 @@
     <div class="panel-main-inner">
       <AppHeader @toggle-rail="toggleRail" @exit-focus="handlers.onExitGroupFocus" @focus-title-change="handlers.onFocusTitleChange" @toggle-detail="toggleDetailPanel" @search="handlers.onSearch" @focus-edit-group="handlers.onFocusEditGroup" @focus-share-group="handlers.onFocusShareGroup" />
       <div v-if="!uiStore.shareMode && uiStore.activeView !== 'ai'" class="filter-bar-wrap">
-        <FilterBar @exit-focus="handlers.onExitGroupFocus" @focus-add-bm="handlers.onFocusAddBm" @focus-edit-group="handlers.onFocusEditGroup" @focus-undo="handlers.onFocusUndo" @focus-redo="handlers.onFocusRedo" @toggle-attr-filter="handlers.onToggleAttrFilter" @add-bookmark="handlers.onAddBookmark" @add-group="handlers.onAddGroup" />
+        <FilterBar @exit-focus="handlers.onExitGroupFocus" @focus-add-bm="handlers.onFocusAddBm" @focus-edit-group="handlers.onFocusEditGroup" @focus-undo="handlers.onFocusUndo" @focus-redo="handlers.onFocusRedo" @toggle-attr-filter="handlers.onToggleAttrFilter" @add-bookmark="handlers.onAddBookmark" />
         <BatchBar @batch-move="handlers.onBatchMove" @batch-delete="handlers.onBatchDelete" />
       </div>
       <BatchBottom v-if="!uiStore.shareMode && uiStore.activeView !== 'ai'" @batch-move="handlers.onBatchMove" @batch-delete="handlers.onBatchDelete" />
@@ -29,7 +29,9 @@
               <button class="btn btn-ghost btn-sm" @click="share.retry()">{{ t('common.retry') }}</button>
             </div>
             <ErrorBoundary name="CardGrid" v-else>
+              <ExtPanelCurrentPage v-if="extPanelActive && !uiStore.shareMode" />
               <CardGrid />
+              <SiteBeian v-if="!uiStore.shareMode && !extPanelActive" />
               <footer v-if="uiStore.shareMode" class="share-footer">
                 <div class="share-footer-inner">
                   <div class="share-footer-brand">
@@ -47,6 +49,8 @@
       </div>
       <BatchPopover v-if="!uiStore.shareMode" />
       <EdgeStagingSidebar v-if="!uiStore.shareMode" />
+      <!-- 分享只读态没有暂存架，速览卡片单独挂载：笔记里点「详」照样能看完整卡片 -->
+      <CornerInspectorCard v-if="uiStore.shareMode" :is-dock-visible="false" :dock-panel-style="{ top: '72px', bottom: 'auto' }" />
     </div>
     <div v-if="!uiStore.shareMode && uiStore.activeView !== 'ai'" class="resize-handle" id="resizeRight"></div>
     <DetailPanel v-if="!uiStore.shareMode && uiStore.activeView !== 'ai'" />
@@ -83,7 +87,6 @@
 <E2ECanaryConflictModal :open="store.modals.e2eCanaryConflict" @close="store.modals.e2eCanaryConflict = false" />
 <VaultSetupModal :open="store.modals.vaultSetup" @close="store.modals.vaultSetup = false" />
 <VaultUnlockModal :open="store.modals.vaultUnlock" @close="onVaultClose" @unlocked="onVaultUnlocked" />
-<SetupGuide />
 </ErrorBoundary>
 
 <ErrorBoundary name="Overlays">
@@ -91,6 +94,7 @@
 <AddPopover />
 <DeadLinksPopover />
 <SyncConflictBanner />
+<RenewalReminderBanner />
 <CommandPalette />
 <ShortcutHelpPanel />
 <UserPopover />
@@ -100,6 +104,7 @@
 <div class="overlay" id="railOverlay" :class="{ show: store.panels.rail }" @click="closeRail"></div>
 </ErrorBoundary>
 <!-- 全局覆盖层：分享态与主布局共用 -->
+<FileDropOverlay />
 <ConfirmModal />
 <ChoiceModal />
 <AuthModal />
@@ -112,6 +117,8 @@ import { useAppStore } from './stores/app.js'
 import { isMobile } from './utils.js'
 import { toggleDetailPanel, toggleRail, closeRail } from './composables/ui/useUI.js'
 import { useApp } from './composables/useApp.js'
+// 文件拖放分流需在首屏即挂监听（否则拖入文件会被浏览器直接打开），故同步引入；分享页也挂（拒收文件）
+import FileDropOverlay from './components/overlays/FileDropOverlay.vue'
 import { useAppHandlers } from './composables/useAppHandlers.js'
 import { useAppLifecycle, onShareRoute, whenDataReady } from './composables/useAppLifecycle.js'
 import { useE2E } from './composables/domain/useE2E.js'
@@ -132,15 +139,25 @@ import FilterBar from './components/shell/FilterBar.vue'
 import BatchBar from './components/shell/BatchBar.vue'
 import BatchBottom from './components/shell/BatchBottom.vue'
 import CardGrid from './components/cards/CardGrid.vue'
+import SiteBeian from './components/shell/SiteBeian.vue'
 import AppNav from './components/shell/AppNav.vue'
 import ErrorBoundary from './components/ui/ErrorBoundary.vue'
-import DetailPanel from './components/shell/DetailPanel.vue'
-import EdgeStagingSidebar from './components/shell/EdgeStagingSidebar.vue'
+import { useExtPanel } from './composables/useExtPanel.js'
+// AI 对话侧栏 / 边缘暂存栏：常驻挂载语义不变，但整条 AI 对话链路（ChatStream / useAiChat /
+// universalAgent 等，约占首屏 app 包一半）改为首屏渲染后再拉取。侧栏默认收起（宽 0），无布局跳动；
+// useResize 以 MutationObserver 等待 #detailPanel 出现，对异步渲染安全。
+const DetailPanel = defineAsyncComponent(() => import('./components/shell/DetailPanel.vue'))
+const EdgeStagingSidebar = defineAsyncComponent(() => import('./components/shell/EdgeStagingSidebar.vue'))
+const CornerInspectorCard = defineAsyncComponent(() => import('./components/shell/CornerInspectorCard.vue'))
 
 const { t, locale: curLocale } = useI18n()
 const isZh = computed(() => curLocale.value === 'zh-CN')
 const currentYear = new Date().getUTCFullYear()
 // PERF-5：非首屏 overlay / modal 全部 async，切断启动链
+// 浏览器扩展侧边栏模式（/app?mode=panel，被扩展 iframe 嵌入）：尽早判定，后续 ext_save 会清掉 URL 参数
+const extPanelActive = useExtPanel()
+const ExtPanelCurrentPage = defineAsyncComponent(() => import('./components/shell/ExtPanelCurrentPage.vue'))
+
 const AiWorkspace = defineAsyncComponent(() => import('./components/chat/AiWorkspace.vue'))
 const AddPopover = defineAsyncComponent(() => import('./components/overlays/AddPopover.vue'))
 const DeadLinksPopover = defineAsyncComponent(() => import('./components/overlays/DeadLinksPopover.vue'))
@@ -151,6 +168,8 @@ const BatchPopover = defineAsyncComponent(() => import('./components/overlays/Ba
 const FormatToolbar = defineAsyncComponent(() => import('./components/editor/FormatToolbar.vue'))
 const MentionDropdown = defineAsyncComponent(() => import('./components/overlays/MentionDropdown.vue'))
 const SyncConflictBanner = defineAsyncComponent(() => import('./components/overlays/SyncConflictBanner.vue'))
+// 到期前续费提醒（仅 PRO 且到期前 7 天内才渲染内容；异步加载不进首屏）
+const RenewalReminderBanner = defineAsyncComponent(() => import('./components/overlays/RenewalReminderBanner.vue'))
 const CommandPalette = defineAsyncComponent(() => import('./components/overlays/CommandPalette.vue'))
 const ShortcutHelpPanel = defineAsyncComponent(() => import('./components/overlays/ShortcutHelpPanel.vue'))
 const UserPopover = defineAsyncComponent(() => import('./components/overlays/UserPopover.vue'))
@@ -165,7 +184,8 @@ const CategoryModal = defineAsyncComponent(() => import('./components/modals/Cat
 const AttributeModal = defineAsyncComponent(() => import('./components/modals/AttributeModal.vue'))
 const GroupEditModal = defineAsyncComponent(() => import('./components/modals/GroupEditModal.vue'))
 const ShareModal = defineAsyncComponent(() => import('./components/modals/ShareModal.vue'))
-import PurchaseModal from './components/modals/PurchaseModal.vue'
+// 异步组件：常驻挂载语义不变，但代码在首屏渲染后再拉取，不进首屏包
+const PurchaseModal = defineAsyncComponent(() => import('./components/modals/PurchaseModal.vue'))
 const AiEnrichModal = defineAsyncComponent(() => import('./components/modals/AiEnrichModal.vue'))
 const TrashPanel = defineAsyncComponent(() => import('./components/modals/TrashPanel.vue'))
 const HistoryPanel = defineAsyncComponent(() => import('./components/modals/HistoryPanel.vue'))
@@ -224,7 +244,6 @@ const E2EUnlockModal = defineAsyncComponent({
 })
 const VaultSetupModal = defineAsyncComponent(() => import('./components/modals/VaultSetupModal.vue'))
 const VaultUnlockModal = defineAsyncComponent(() => import('./components/modals/VaultUnlockModal.vue'))
-const SetupGuide = defineAsyncComponent(() => import('./components/modals/SetupGuide.vue'))
 
 // 分享只读态（主应用内）：见 stores/share.ts。
 const share = useShareStore()
@@ -261,6 +280,11 @@ onMounted(async () => {
   if (params.get('login') === '1') {
     window.history.replaceState(null, '', window.location.origin + window.location.pathname)
     useAuthStore().authModalOpen = true
+  }
+  // 宣传页定价区「查看价格并升级」经 /app?upgrade=1 直开购买弹窗（价格与额度由弹窗从 plans 表实时读取；未登录时弹窗自带登录引导）
+  if (params.get('upgrade') === '1') {
+    window.history.replaceState(null, '', window.location.origin + window.location.pathname)
+    useUIStore().openPurchase()
   }
   // ext_save 优先，share_target 次之
   const incomingUrl = extSaveUrl || shareUrl

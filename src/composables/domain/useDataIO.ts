@@ -412,22 +412,60 @@ export function _mergeAttributes(ds: DataStore, customAttributes: AppData['custo
   return { imported, skipped }
 }
 
-/** 合并书签（去重：同 ID 或同 URL 跳过） */
-export function _mergeBookmarks(ds: DataStore, bookmarks: AppData['bookmarks']): MergeStats {
+/** 合并书签（去重：同 ID 或同 URL 跳过，并维护 idMap 供组和子书签解析） */
+export function _mergeBookmarks(
+  ds: DataStore,
+  bookmarks: AppData['bookmarks'],
+  idMap: Map<string, string> = new Map(),
+): MergeStats {
   let imported = 0, skipped = 0
   // 缺陷11：与同步去重（syncDedup.normalizeSyncUrl）共用同一 URL 内容键，
   // 避免导入按 toLowerCase、同步按 URL 归一化去尾斜杠导致同一内容两套判据。
-  const existingUrls = new Set(ds.bookmarks.filter(b => !b.deletedAt).map(b => normalizeSyncUrl(b.url || '')).filter(Boolean))
+  const existingUrlToBm = new Map<string, Bookmark>()
+  for (const b of ds.bookmarks) {
+    if (!b.deletedAt && b.url) {
+      const key = normalizeSyncUrl(b.url)
+      if (key) existingUrlToBm.set(key, b)
+    }
+  }
+
+  // 记录已知存活及本次待导入的合法 ID，用于校验 parentId
+  const knownBmIds = new Set<string>(ds.bookmarks.filter(b => !b.deletedAt).map(b => b.id))
+  for (const b of bookmarks) {
+    if (b.id) knownBmIds.add(b.id)
+  }
+
   // order 基线用现存最大 order+1（而非 bookmarks.length），避免永久删缩短后新值与现存项重复
   const orderBase = ds.nextBookmarkOrder()
+  const pendingChildParents = new Map<string, string>()
+
   for (const b of bookmarks) {
     if (!b.title || !b.url) continue
-    if (ds.bookmarks.some(existing => existing.id === b.id)) continue
+    const targetId = b.id || newBookmarkId(imported)
+    if (b.parentId) {
+      pendingChildParents.set(targetId, b.parentId)
+    }
+    if (ds.bookmarks.some(existing => existing.id === b.id)) {
+      if (b.id) idMap.set(b.id, b.id)
+      continue
+    }
     const urlKey = normalizeSyncUrl(b.url)
-    if (existingUrls.has(urlKey)) continue
+    const existingBm = urlKey ? existingUrlToBm.get(urlKey) : undefined
+    if (existingBm) {
+      if (b.id) idMap.set(b.id, existingBm.id)
+      continue
+    }
+
+    // 处理 parentId：若父书签命中已有本地书签，用 idMap 映射
+    let parentId = b.parentId ? (idMap.get(b.parentId) || b.parentId) : null
+    // 若 parentId 指向自身，或指向既不存在于本地也不存在于本次导入集合中的幽灵 ID，置 null 避免成为不可见孤儿
+    if (parentId && (parentId === targetId || !knownBmIds.has(parentId))) {
+      parentId = null
+    }
+
     const now = Date.now()
     const parsed = BookmarkSchema.safeParse({
-      id: b.id || newBookmarkId(imported),
+      id: targetId,
       title: b.title,
       url: b.url,
       username: b.username || '',
@@ -435,7 +473,7 @@ export function _mergeBookmarks(ds: DataStore, bookmarks: AppData['bookmarks']):
       notes: b.notes || '',
       icon: b.icon || '',
       categoryId: b.categoryId && ds.categoryMap[b.categoryId] ? b.categoryId : CAT_UNCATEGORIZED,
-      parentId: b.parentId || null,
+      parentId,
       order: orderBase + imported,
       useCount: b.useCount || 0,
       attributes: b.attributes || {},
@@ -445,23 +483,50 @@ export function _mergeBookmarks(ds: DataStore, bookmarks: AppData['bookmarks']):
     })
     if (!parsed.success) { skipped++; continue }
     ds.addBookmark(parsed.data)
-    existingUrls.add(urlKey)
+    if (b.id) idMap.set(b.id, targetId)
+    if (urlKey) existingUrlToBm.set(urlKey, parsed.data)
+    knownBmIds.add(targetId)
     imported++
   }
+
+  // 二次对账：若有子书签的 parentId 指向被去重重映射的父 ID 或导入时父书签尚未入库，刷新其 parentId 为映射后的真实本地 ID
+  let reconciled = false
+  for (const [childId, rawParentId] of pendingChildParents) {
+    const childBm = ds.bookmarkMap[childId]
+    if (!childBm || childBm.deletedAt) continue
+    const mappedParentId = idMap.get(rawParentId) || rawParentId
+    const parentBm = ds.bookmarkMap[mappedParentId]
+    if (parentBm && !parentBm.deletedAt && mappedParentId !== childId) {
+      if (childBm.parentId !== mappedParentId) {
+        childBm.parentId = mappedParentId
+        ds._markDirty(childBm.id)
+        reconciled = true
+      }
+    }
+  }
+  if (reconciled) {
+    ds._syncMaps()
+  }
+
   return { imported, skipped }
 }
 
 /**
  * 合并组（去重：同 ID 跳过）。
  * bookmarkIds 过滤未存活书签：导入源 id 可能指向被去重/Zod 跳过/缺 title·url 的项，
- * 原样保留会让组引用悬空 id（bookmarkMap 查不到 → 组内空卡位，推云后远端同样悬空）。
+ * 经 idMap 解析至本地去重对应 ID，避免组丢失已有本地项。
  */
-export function _mergeGroups(ds: DataStore, siblingGroups: AppData['siblingGroups']): MergeStats {
+export function _mergeGroups(
+  ds: DataStore,
+  siblingGroups: AppData['siblingGroups'],
+  idMap?: Map<string, string>,
+): MergeStats {
   let imported = 0, skipped = 0
   for (const g of siblingGroups) {
     if (!g.id || !g.name) continue
     if (ds.siblingGroups.some(existing => existing.id === g.id)) continue
-    const liveBookmarkIds = (g.bookmarkIds || []).filter(bid => {
+    const remappedIds = (g.bookmarkIds || []).map(bid => idMap?.get(bid) || bid)
+    const liveBookmarkIds = Array.from(new Set(remappedIds)).filter(bid => {
       const bm = ds.bookmarkMap[bid]
       return !!bm && !bm.deletedAt
     })
@@ -517,6 +582,15 @@ export function importFromDataInternal(data: Partial<AppData>, source: string) {
   }
   runMigrations(effective, result)
 
+  // 迁移会把全部默认分类补进 result.categories（为旧版备份兜底）。导入只带入文件自带的分类，
+  // 以及被导入书签/组实际引用到的默认分类；否则每次导入浏览器书签都会把默认分类（含用户已删的）
+  // 作为空分类塞回库里，提示里还多出「N 个分类」。
+  const sourceCatIds = new Set((effective.categories || []).map(c => c && c.id))
+  const referencedCatIds = new Set<string>()
+  for (const b of result.bookmarks) if (b && b.categoryId) referencedCatIds.add(b.categoryId)
+  for (const g of result.siblingGroups) if (g && g.categoryId) referencedCatIds.add(g.categoryId)
+  result.categories = result.categories.filter(c => c && (sourceCatIds.has(c.id) || referencedCatIds.has(c.id)))
+
   const { categories, bookmarks, customAttributes, siblingGroups } = result
 
   try { persist.saveToLocalStorage(ds._dataSnapshot(), useUIStore().curSpace) } catch (e) { console.warn('[import] backup before import failed:', e) }
@@ -524,7 +598,8 @@ export function importFromDataInternal(data: Partial<AppData>, source: string) {
   // 顺序固定：先 cat/attr，再 bm，最后 group（group 依赖 bm 已入库做悬空过滤）
   const cats = _mergeCategories(ds, categories)
   const attrs = _mergeAttributes(ds, customAttributes)
-  const bms = _mergeBookmarks(ds, bookmarks)
+  const idMap = new Map<string, string>()
+  const bms = _mergeBookmarks(ds, bookmarks, idMap)
   const groups = _mergeGroups(ds, siblingGroups)
 
   saveAppData()

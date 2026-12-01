@@ -52,8 +52,20 @@ vi.mock('../../composables/domain/useAuth.js', () => ({
 const _supabaseStub = vi.hoisted(() => ({
   upsertResHandler: vi.fn().mockResolvedValue({ error: null }),
 }))
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
+// #20 双形态：SUT 的数据访问统一走 lib/dbApi（dbFrom/dbRpc）。把这一层指向同一个
+// supabase 桩，用例的主体逻辑在 Supabase / CloudBase 两种后端形态下都成立；
+// dbApi 自身的形态分支由 src/__tests__/lib/dbApi*.test.ts 专门覆盖。
+vi.mock('../../lib/dbApi.js', async () => {
+  const { fakeDb } = fakeDbModule
+  return {
+    dbFrom: (table: string) => (fakeDb as any).from(table),
+    dbRpc: (fn: string, args?: Record<string, unknown>) => (fakeDb as any).rpc(fn, args),
+  }
+})
+
+// 假数据库（原先 mock 已删除的 lib/supabase.js，Supabase 退役 P3-f 改为文件内定义）
+const fakeDbModule = vi.hoisted(() => ({
+  fakeDb: {
     from: vi.fn(() => ({
       select: vi.fn(() => ({
         eq: vi.fn(() => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) })),
@@ -84,6 +96,15 @@ vi.mock('../../stores/storage.js', () => ({
   clearAllSyncOps: vi.fn().mockResolvedValue(undefined),
   enqueueSyncOps: vi.fn(),
   syncOpsCount: vi.fn().mockResolvedValue(0),
+}))
+// withLock 追踪桩：记录当前持锁深度，嵌套持锁（Web Locks 不可重入 → 真机自锁死）即标记 nested
+const _lock = vi.hoisted(() => ({ depth: 0, nested: false }))
+vi.mock('../../lib/withLock.js', () => ({
+  withLock: async <T>(_name: string, fn: () => Promise<T>): Promise<T> => {
+    if (_lock.depth > 0) _lock.nested = true
+    _lock.depth++
+    try { return await fn() } finally { _lock.depth-- }
+  },
 }))
 // flushSaveAppData 默认成功；个别用例 spy 改返失败测回滚
 vi.mock('../../stores/app.js', () => ({
@@ -122,6 +143,8 @@ beforeEach(() => {
   vi.mocked(enqueueDirtyAsOps).mockClear?.()
   vi.mocked(pushFromQueue).mockClear?.()
   vi.mocked(pushFromQueue).mockResolvedValue(true)
+  _lock.depth = 0
+  _lock.nested = false
 })
 
 /** 登录态用例切 mock：设 user.id 让 _getUserId 返非 null（_reencryptCloudPush 不早退） */
@@ -572,5 +595,63 @@ describe('useE2E.unlock 解锁后重推积压队列', () => {
     expect(ok).toBe(false)
     expect(enqueueDirtyAsOps).not.toHaveBeenCalled()
     expect(pushFromQueue).not.toHaveBeenCalled()
+  }, 20000)
+})
+
+describe('useE2E.changeMasterPassword 并发安全（2026-11-29 红队）', () => {
+  it('步骤 4~8 全程持有 linkvault-sync 锁：IDB 落盘与重加密 push 都在锁内，且不嵌套拿锁', async () => {
+    const e2e = useE2E()
+    const ds = useDataStore()
+    await e2e.setupMasterPassword('old-master-pw')
+    ds.addBookmark({
+      id: 'b1', title: 't', url: 'https://a.example', username: '', password: '',
+      notes: await encrypt('n', _e2eState.cryptoKey!), icon: '', categoryId: CAT_UNCATEGORIZED, parentId: null,
+      order: 0, useCount: 0, attributes: {}, isExpanded: false, createdAt: 1, updatedAt: 1,
+    } as any)
+    setAuthUser()
+    const depthAtFlush: number[] = []
+    const depthAtPush: number[] = []
+    vi.mocked(flushSaveAppData).mockImplementation(async () => { depthAtFlush.push(_lock.depth); return true })
+    vi.mocked(pushFromQueue).mockImplementation(async () => { depthAtPush.push(_lock.depth); return true })
+
+    expect(await e2e.changeMasterPassword('', 'new-master-pw-9')).toBe(true)
+    expect(depthAtFlush).toEqual([1])
+    expect(depthAtPush).toEqual([1])
+    expect(_lock.nested).toBe(false)
+  }, 20000)
+
+  it('重加密 await 期间本地新增的书签不会被步骤 6 整表覆盖抹掉（快照变化即重算）', async () => {
+    const e2e = useE2E()
+    const ds = useDataStore()
+    await e2e.setupMasterPassword('old-master-pw')
+    const oldKey = _e2eState.cryptoKey!
+    ds.addBookmark({
+      id: 'b1', title: 't', url: 'https://a.example', username: '', password: '',
+      notes: await encrypt('旧笔记', oldKey), icon: '', categoryId: CAT_UNCATEGORIZED, parentId: null,
+      order: 0, useCount: 0, attributes: {}, isExpanded: false, createdAt: 1, updatedAt: 1,
+    } as any)
+
+    // 第 1 次 decrypt 是 verifyCanary，第 2 次起是步骤 4 逐字段解密：在这里插入一次用户编辑
+    const subtle = globalThis.crypto.subtle
+    const origDecrypt = subtle.decrypt.bind(subtle)
+    let calls = 0
+    const spy = vi.spyOn(subtle, 'decrypt').mockImplementation(((...args: Parameters<SubtleCrypto['decrypt']>) => {
+      calls++
+      if (calls === 2) {
+        ds.addBookmark({
+          id: 'b-new', title: '改密期间新增', url: 'https://b.example', username: '', password: '',
+          notes: '', icon: '', categoryId: CAT_UNCATEGORIZED, parentId: null,
+          order: 1, useCount: 0, attributes: {}, isExpanded: false, createdAt: 2, updatedAt: 2,
+        } as any)
+      }
+      return origDecrypt(...args)
+    }) as SubtleCrypto['decrypt'])
+    try {
+      expect(await e2e.changeMasterPassword('', 'new-master-pw-9')).toBe(true)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(ds.bookmarkMap['b-new']?.title).toBe('改密期间新增')
+    expect(ds.bookmarkMap['b1'].notes).toBe('旧笔记')
   }, 20000)
 })

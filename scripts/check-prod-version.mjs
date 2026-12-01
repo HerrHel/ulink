@@ -14,8 +14,8 @@
  *   1 = 不一致（线上落后 / 本地落后 / 分叉）
  *   2 = 线上没有 /version.json（部署早于该机制，属旧版本）
  *   3 = 网络/解析/本地 git 命令失败（含安全头探测失败，避免假绿）
- *   4 = 版本一致，但线上安全防护不完整（/app 的 CSP frame-ancestors、XCTO 缺失，或首页/法律页/
- *       privacy.html/terms.html/extension-guide.html 的 CSP 缺失）
+ *   4 = 版本一致，但线上安全防护不完整（入口页 CSP 缺失、或网关未下发 XFO/XCTO，
+ *       含 / privacy.html / terms.html / extension-guide.html 各页）
  *   5 = 版本一致，但本地工作区有未提交修改（HEAD 不代表线上/本地实际代码）
  *
  * 注：不用 process.exit() —— Node 24 + Windows 下 fetch 的 undici 句柄会在退出时
@@ -63,13 +63,19 @@ function fmt(iso) {
 }
 
 /**
- * 线上安全防护探测（2026-10-31 更新）。
+ * 线上安全防护探测（2026-11-14 更新，对齐 11-12 定稿的网关拓扑）。
  *
- * CloudBase 静态托管不支持自定义响应头，`public/_headers` 只对 Cloudflare Pages 生效：
- * - 首页 `/`：构建期 `<meta>` CSP + Referrer（静态托管兜底）；
- * - `/app` 与 `/legal/*`：经 `edge-headers` 云函数反代，带真实响应头（CSP frame-ancestors / XCTO / XFO / HSTS）；
- * - 分享页 `/s/*`：share-ssr 自带 XCTO / XFO。
- * 这里同时认「响应头」与「meta」，并检查入口页的关键头。
+ * 现在的真实形态（别再按旧的 edge-headers 反代假设来判）：
+ * - `/`、`/app`、`/legal/*` 全部是 **静态托管直连**，不再经云函数反代；
+ * - XCTO / XFO / HSTS / Referrer-Policy 由**网关「自定义域名 → Headers 设置」统一注入**，
+ *   与具体页面无关（连 404 页都带）；
+ * - CSP 只存在于**页面 `<meta>`**（构建期注入）。域名层刻意不加 CSP，否则会与各页策略取交集。
+ *
+ * ⚠️ `frame-ancestors` **不能**通过 `<meta>` 交付（CSP 规范明确忽略），所以「点击劫持防护」
+ * 在 meta-only 形态下只能靠 `X-Frame-Options`。旧版自检找 CSP 头里的 frame-ancestors，
+ * 在拓扑切换后必然恒红 —— 假警报会让真回归被忽略，故改为直接校验 XFO。
+ *
+ * - 分享页 `/s/*`：share-ssr 自带 XCTO / XFO + `X-Robots-Tag: noindex`。
  */
 async function probePage(url) {
   // 带 Cache-Control: no-cache 请求头，避免 CDN/浏览器缓存把过期的安全头探测结果当成最新
@@ -86,7 +92,33 @@ async function probePage(url) {
     referrer: res.headers.get('referrer-policy'),
     referrerMeta: /<meta[^>]+name=["']?referrer["']?/i.test(html),
     hsts: res.headers.get('strict-transport-security'),
+    cspValue: csp,
+    robotsTag: res.headers.get('x-robots-tag') || '',
+    shareRender: res.headers.get('x-share-render') || '',
   }
+}
+
+// 分享页 /s/* 探针：用一个必然不存在的 slug，share-ssr 会回 404 + 完整安全头（404 不是失败）。
+// 分享页的安全头**只由 share-ssr 自己下发**、页面无 <meta> CSP 兜底，是唯一一道 XSS 防线；
+// 2026-11-23 曾因网关 Headers 动作选成「覆盖」把整条 CSP 换掉。故这里校验的是 share-ssr
+// 严格 CSP 的特征指令，而不只是「有 CSP 头」——被网关换成别的 CSP 也要报红。
+const SHARE_PROBE_PATH = '/s/__check_prod_probe__'
+const SHARE_CSP_MARKERS = ["frame-ancestors 'none'", "object-src 'none'", "script-src-attr 'none'", "base-uri 'none'"]
+
+/** 返回分享页缺失项（纯函数）；probe 为 null（探测失败）按 fail-closed 记缺失 */
+function shareMissing(probe) {
+  if (!probe) return ['探测失败(/s/*)']
+  const missing = []
+  // x-share-render 缺失说明请求没打到 share-ssr（路由被改成静态托管 404 等），其余头也就不可信
+  if (probe.shareRender !== 'v2') missing.push('share-ssr 路由(/s/*)')
+  const csp = probe.cspValue || ''
+  const lost = SHARE_CSP_MARKERS.filter((m) => !csp.includes(m))
+  if (!csp) missing.push('CSP(/s/*)')
+  else if (lost.length) missing.push(`CSP 被替换(/s/*，缺 ${lost.join(' / ')})`)
+  if (!probe.xfo) missing.push('X-Frame-Options(/s/*)')
+  if (!probe.xcto) missing.push('X-Content-Type-Options(/s/*)')
+  if (!/noindex/i.test(probe.robotsTag || '')) missing.push('X-Robots-Tag noindex(/s/*)')
+  return missing
 }
 
 // 探测失败哨兵：网络/解析异常时用它代替 null，main 见到它返回 3；
@@ -103,6 +135,8 @@ const EXTRA_SECURITY_PAGES = [
   { key: 'privacy', label: '隐私 /privacy.html', path: '/privacy.html' },
   { key: 'terms', label: '条款 /terms.html', path: '/terms.html' },
   { key: 'extensionGuide', label: '扩展 /extension-guide.html', path: '/extension-guide.html' },
+  // 2026-11-25：宣传页从 / 搬到 /about（/ 现在直接是应用）
+  { key: 'about', label: '介绍 /about', path: '/about' },
 ]
 
 async function checkSecurity(base) {
@@ -115,15 +149,32 @@ async function checkSecurity(base) {
   }
   let app = null
   let legal = null
-  try { app = await probePage(`${base}/app?t=${Date.now()}`) } catch { /* 保留 null，报告缺失 */ }
-  try { legal = await probePage(`${base}/legal/privacy-policy.html?t=${Date.now()}`) } catch { /* 同上 */ }
+  let probeError = ''
+  const probeOne = async (path) => {
+    try {
+      return await probePage(`${base}${path}?t=${Date.now()}`)
+    } catch (err) {
+      // 网络抖动/超时/404 是「无法判定」，不是「防护缺失」。旧实现保留 null 并计入
+      // missing → 返回 4，与首页同类失败返回 3 的语义矛盾，误导排查方向。
+      probeError = err instanceof Error ? err.message : String(err)
+      return null
+    }
+  }
+  app = await probeOne('/app')
+  legal = await probeOne('/legal/privacy-policy.html')
   const extraPages = []
   for (const p of EXTRA_SECURITY_PAGES) {
-    let probe = null
-    try { probe = await probePage(`${base}${p.path}?t=${Date.now()}`) } catch { /* 保留 null，报告缺失 */ }
-    extraPages.push({ ...p, probe })
+    extraPages.push({ ...p, probe: await probeOne(p.path) })
   }
-  return { root, app, legal, extraPages }
+  if (probeError) return { ...SEC_PROBE_FAILED, error: `入口页探测失败：${probeError}` }
+  // 分享页单独探测：失败不归为「无法判定」(3)，而是按缺失计入 (4)——它是唯一防线，宁可误报
+  let share = null
+  try {
+    share = await probePage(`${base}${SHARE_PROBE_PATH}?t=${Date.now()}`)
+  } catch {
+    share = null
+  }
+  return { root, app, legal, extraPages, share }
 }
 
 function printSecurity(sec) {
@@ -132,17 +183,23 @@ function printSecurity(sec) {
     console.log(`\n安全防护：⚠ 探测失败${sec && sec.error ? `（${sec.error}）` : '（网络错误）'}`)
     return SEC_PROBE_FAILED
   }
-  const { root, app, legal, extraPages = [] } = sec
+  const { root, app, legal, extraPages = [], share = null } = sec
   const fmt = (v) => (v ? '✓' : '✗')
   console.log('\n安全防护：')
   console.log(`  首页 /        CSP  ${root.cspMeta ? '<meta>' : fmt(root.cspHeader)}   Referrer ${fmt(root.referrer || root.referrerMeta)}`)
-  console.log(`  应用 /app     CSP  ${fmt(app && app.cspHeader)} frame-ancestors ${fmt(app && app.frameAncestors)}  XCTO ${fmt(app && app.xcto)}  HSTS ${fmt(app && app.hsts)}`)
-  console.log(`  法律 /legal   CSP  ${fmt(legal && legal.cspHeader)} frame-ancestors ${fmt(legal && legal.frameAncestors)}  XCTO ${fmt(legal && legal.xcto)}`)
+  const cspOf = (p) => (!p ? '-' : p.cspHeader ? 'header' : p.cspMeta ? '<meta>' : '✗')
+  console.log(`  应用 /app     CSP  ${cspOf(app)}  XFO ${fmt(app && app.xfo)}  XCTO ${fmt(app && app.xcto)}  HSTS ${fmt(app && app.hsts)}`)
+  console.log(`  法律 /legal   CSP  ${cspOf(legal)}  XFO ${fmt(legal && legal.xfo)}  XCTO ${fmt(legal && legal.xcto)}`)
   const missing = []
-  if (!(app && app.cspHeader) && !root.cspMeta) missing.push('CSP')
-  if (!(app && app.frameAncestors)) missing.push('frame-ancestors')
-  if (!(app && app.xcto)) missing.push('X-Content-Type-Options')
-  if (!(legal && legal.xcto)) missing.push('X-Content-Type-Options(legal)')
+  // CSP：每个入口各自必须有（header 或 meta 皆可，静态直连形态下 meta 是唯一通道）
+  if (!(root.cspMeta || root.cspHeader)) missing.push('CSP(/)')
+  if (!(app && (app.cspHeader || app.cspMeta))) missing.push('CSP(/app)')
+  if (!(legal && (legal.cspHeader || legal.cspMeta))) missing.push('CSP(/legal)')
+  // 点击劫持：meta 交付不了 frame-ancestors，只能靠 XFO 响应头（网关域名层注入）
+  if (!(app && app.xfo)) missing.push('X-Frame-Options(/app)')
+  if (!(legal && legal.xfo)) missing.push('X-Frame-Options(/legal)')
+  if (!(app && app.xcto)) missing.push('X-Content-Type-Options(/app)')
+  if (!(legal && legal.xcto)) missing.push('X-Content-Type-Options(/legal)')
   // #51：新增页面的 CSP 断言，与其它入口一样严格（缺即计入 missing → 返回 4）。
   // 探测失败（probe=null）同样按「缺失」计入，保持 fail-closed，不制造假绿。
   for (const p of extraPages) {
@@ -150,6 +207,9 @@ function printSecurity(sec) {
     console.log(`  ${p.label}  CSP  ${fmt(hasCsp)}`)
     if (!hasCsp) missing.push(`CSP(${p.key})`)
   }
+  const shareLost = shareMissing(share)
+  console.log(`  分享 /s/*     ${shareLost.length ? '✗ ' + shareLost.join('、') : 'CSP(严格) ✓  XFO ✓  XCTO ✓  noindex ✓'}`)
+  missing.push(...shareLost)
   return missing
 }
 

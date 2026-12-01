@@ -55,8 +55,20 @@ const _supa = vi.hoisted(() => ({
     return self
   },
 }))
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
+// #20 双形态：SUT 的数据访问统一走 lib/dbApi（dbFrom/dbRpc）。把这一层指向同一个
+// supabase 桩，用例的主体逻辑在 Supabase / CloudBase 两种后端形态下都成立；
+// dbApi 自身的形态分支由 src/__tests__/lib/dbApi*.test.ts 专门覆盖。
+vi.mock('../../lib/dbApi.js', async () => {
+  const { fakeDb } = fakeDbModule
+  return {
+    dbFrom: (table: string) => (fakeDb as any).from(table),
+    dbRpc: (fn: string, args?: Record<string, unknown>) => (fakeDb as any).rpc(fn, args),
+  }
+})
+
+// 假数据库（原先 mock 已删除的 lib/supabase.js，Supabase 退役 P3-f 改为文件内定义）
+const fakeDbModule = vi.hoisted(() => ({
+  fakeDb: {
     from: (t: string) => {
       _supa.fromTable = t
       return {

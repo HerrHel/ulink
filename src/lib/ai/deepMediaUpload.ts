@@ -5,7 +5,7 @@
  * 与平台解析的区别：不抓取任何第三方页面、不使用代理、不需要浏览器扩展；
  * 文件由用户主动选择，服务端处理完即删除（对象生命周期由调用方/worker 清理）。
  */
-import { getCbStorage, isCloudBaseBackend, isCloudBaseConfigured } from '../cloudbase.js'
+import { getCbStorage, isCloudBaseConfigured } from '../cloudbase.js'
 
 export type DeepUploadKind = 'audio' | 'video' | 'image'
 
@@ -79,7 +79,7 @@ function safeName(name: string): string {
  */
 export async function uploadDeepMediaFile(file: File, userId: string): Promise<DeepUploadFile> {
   if (!userId) throw new Error('请先登录后再上传')
-  if (!isCloudBaseBackend() || !isCloudBaseConfigured) throw new Error('上传存储未配置')
+  if (!isCloudBaseConfigured) throw new Error('上传存储未配置')
   const kind = validateUploadFile(file)
   const st = getCbStorage(DEEP_MEDIA_BUCKET) as
     | { upload?: (path: string, body: File, opts?: Record<string, unknown>) => Promise<{ error?: unknown }>; getPublicUrl?: (path: string) => unknown }
@@ -89,7 +89,11 @@ export async function uploadDeepMediaFile(file: File, userId: string): Promise<D
   const fallbackMime = kind === 'audio' ? 'audio/mpeg' : kind === 'video' ? 'video/mp4' : 'image/jpeg'
   const { error } = await st.upload(path, file, { contentType: file.type || fallbackMime, upsert: false })
   if (error) throw new Error((error as Error)?.message || '上传失败')
-  const pub: any = await Promise.resolve(st.getPublicUrl?.(path))
+  // 两种存储 SDK 的返回字段大小写不同（publicUrl / publicURL），按最宽形态读取
+  const pub = (await Promise.resolve(st.getPublicUrl?.(path))) as
+    | { data?: { publicUrl?: string; publicURL?: string } }
+    | null
+    | undefined
   const url = pub?.data?.publicUrl || pub?.data?.publicURL || ''
   if (!url) throw new Error('获取文件地址失败')
   return { kind, url, title: file.name, path }

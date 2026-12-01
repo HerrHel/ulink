@@ -159,11 +159,14 @@ describe('renderLegalDocHtml：自包含页面', () => {
     expect(html).toContain('aria-current="page"')
   })
 
-  it('页脚披露运营主体、工信部备案号与联系邮箱', () => {
+  it('页脚披露运营主体、工信部备案号、公安联网备案号与联系邮箱', () => {
     expect(html).toContain('92420113MAKNSDP56R')
     expect(html).toContain('herr@ulink.ren')
     expect(html).toContain('鄂ICP备2026061718号-1')
     expect(html).toContain('https://beian.miit.gov.cn/')
+    // 公安联网备案号：必须展示并链接备案平台（2026-11-29 通过）
+    expect(html).toContain('鄂公网安备42011302001208号')
+    expect(html).toContain('https://beian.mps.gov.cn/#/query/webSearch?code=42011302001208')
   })
 })
 

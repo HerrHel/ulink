@@ -4,6 +4,11 @@ import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath } from 'node:url'
 
+// CI 分片：各分片只产出 blob（含覆盖率原始数据），不出报告、不判门槛；
+// 由合并步骤 `vitest --merge-reports --coverage` 统一出报告并按全量判门槛。
+// 单片只跑 1/N 的测试，覆盖率必然远低于门槛，若在分片里判会全部误红。
+const isCoverageShard = process.env.VITEST_COVERAGE_SHARD === '1'
+
 // 注入 @vitejs/plugin-vue：vitest 默认不继承 vite.config.ts 的 plugins，
 // 缺它则 import *.vue 报 "Failed to parse ... Install @vitejs/plugin-vue"。
 // 仅作用 .vue 文件，对纯 ts/js 测无副作用。
@@ -27,21 +32,16 @@ export default defineConfig({
     environment: 'jsdom',
     environmentOptions: { jsdom: { url: 'http://localhost:3000' } },
     setupFiles: ['./src/__tests__/setup.js'],
-    // 后端开关必须在测试里钉死：`VITE_BACKEND=cloudbase` 是开发/线上用的运行时开关，
-    // 一旦写进 .env.local 就会被 vitest 一起读进来，导致单测默认走 CloudBase 驱动、
-    // 与既有的 supabase mock 全部对不上（实测 16 个用例瞬间转红）。
-    // 默认空 = 走 Supabase 分支；要测 CloudBase 分支的用例直接 createCloudBaseAuthDriver 注入。
-    //
-    // Supabase 假凭证同理必须钉死：`edgeFnUrl()` 读 VITE_SUPABASE_URL 拼 functions/v1/<fn>，
-    // 本地 .env 有真值、CI 无 .env → 本地拼得出 endpoint、CI 返回 '' 抛「服务未就绪」，
-    // 导致 mimoClient / jinaReader / videoExtract 三处集成断言「只在本地绿」。
-    // 给假值而非留空，是为了与本地长期语义（isSupabaseConfigured === true）保持一致；
-    // 测试全部 mock 网络，不会真的连这个域名。
+    // CloudBase 配置必须在测试里钉死，不能随开发机 .env.local 漂移（本地 .env 有真值、CI 无 .env，
+    // 不钉会出现「只在本地绿」的集成断言）。测试全部 mock 网络，不会真的连这些域名。
+    // VITE_PUBLISHABLE_KEY 给假值使 isCloudBaseConfigured=true：@cloudbase/js-sdk 在相关用例里被
+    // mock 成 fake，init 不会真连网络，但要能走到「getCbDb() 返回 rdb builder」这条完整链路。
+    // （2026-11-29 Supabase 退役后，VITE_BACKEND 开关与 VITE_SUPABASE_* 假凭证均已删除，
+    //  原第二套 Supabase 形态配置 vitest.supabase.config.ts 也已删除，见 docs/SUPABASE_RETIREMENT.md。）
     env: {
-      VITE_BACKEND: '',
-      VITE_SUPABASE_URL: 'https://test.supabase.co',
-      VITE_SUPABASE_ANON_KEY: 'test-anon-key',
       VITE_CLOUDBASE_FN_BASE: 'https://test.ulink.ren',
+      VITE_CLOUDBASE_ENV_ID: 'test-env',
+      VITE_PUBLISHABLE_KEY: 'test-publishable-key',
     },
     // 默认 5s 对真实 PBKDF2（600K 迭代）× 多次派生的重测试过紧：低核/高负载机器上
     // 4s 级用例（useVault resetVaultWithRecoveryKey / forkPublicGroup 等）偶发超时红，
@@ -64,24 +64,22 @@ export default defineConfig({
     exclude: ['e2e/**', '**/node_modules/**', '.claude/worktrees/**', '.workbuddy/**'],
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'json', 'html'],
+      reporter: isCoverageShard ? [] : ['text', 'json', 'html'],
       exclude: [
         '**/node_modules/',
         'src/__tests__/',
         '**/*.test.js',
         'e2e/',
       ],
-      // #54（审计 2026-11-14）：coverage 此前无 thresholds 且从不进 CI，覆盖率断崖
-      // 下跌无红灯。这里设保守下限：能挡住「覆盖率归零 / 暴跌」，又明显低于健康基线，
-      // 不会必红。本机因 vitest 基线故障（默认 pool 注入失败，见任务报告）无法取得
-      // CI 真实覆盖率数值，故取偏低值；待 CI 首轮 `npm run coverage` 输出真实百分比后，
-      // 按审计报告建议上调到「略低于实际值」并锁定。
-      // CI 接入见 ci.yml 的「Unit Tests + Coverage (thresholds gate)」步骤。
-      thresholds: {
-        lines: 20,
-        functions: 20,
-        branches: 10,
-        statements: 20,
+      // #54（审计 2026-11-14）：coverage 此前无 thresholds 且从不进 CI，覆盖率断崖下跌无红灯。
+      // 2026-11-17 按 CI 实测基线（run 44101653726：Stmts 77.44 / Branch 67.58 / Funcs 74.17 /
+      // Lines 80.02）锁定为「略低于实际值」约 2 个点：正常波动不红，明显下滑即红。
+      // 覆盖率持续上升后可同步上调；CI 接入见 ci.yml 的 coverage job（合并 unit 3 分片后判门槛）。
+      thresholds: isCoverageShard ? undefined : {
+        lines: 78,
+        functions: 72,
+        branches: 65,
+        statements: 75,
       },
     },
   },

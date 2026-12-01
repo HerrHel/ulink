@@ -10,7 +10,7 @@
           <span aria-hidden="true" v-html="I.back"></span>
         </span>
         <span class="panel-breadcrumb">{{ displayName }}</span>
-        <span class="panel-count">{{ tN('count.bookmarks', focusBookmarkCount) }}</span>
+        <span v-if="focusBookmarkCount > 0" class="panel-count">{{ tN('count.bookmarks', focusBookmarkCount) }}</span>
       </template>
       <!-- Share readonly mode: category / group view -->
       <template v-else-if="shareMode">
@@ -32,7 +32,7 @@
               :class="{ 'focus-title-unnamed': !focusedGroup.name || isUnnamed(focusedGroup.name) }"
               @blur="$emit('focus-title-change', $event)" @keydown.enter.prevent="($event.target as HTMLElement).blur()"
               @focus="onTitleFocus">{{ displayName }}</span>
-        <span class="panel-count">{{ tN('count.bookmarks', focusBookmarkCount) }}</span>
+        <span v-if="focusBookmarkCount > 0" class="panel-count" contenteditable="false" @mousedown.prevent>{{ tN('count.bookmarks', focusBookmarkCount) }}</span>
       </template>
       <!-- Normal mode -->
       <template v-else>
@@ -94,17 +94,6 @@
         <span aria-hidden="true" v-html="I.user" class="icon-sm"></span>
         <span class="header-login-text">{{ t('settings.loginRegister') }}</span>
       </button>
-      <button
-        v-show="!ui.focusedGroupId"
-        class="lt-btn header-theme-btn"
-        id="btnToggleThemeHeader"
-        data-testid="btn-toggle-theme-header"
-        @click="ui.toggleTheme($event)"
-        :title="t('nav.toggleThemeLabel')"
-        :aria-label="t('nav.toggleThemeLabel')"
-      >
-        <span aria-hidden="true" v-html="ui.themeColor === 'dark' ? I.sun : I.moon"></span>
-      </button>
       <span v-show="!ui.focusedGroupId" class="settings-wrap" @click.stop>
         <button class="lt-btn" id="btnSettings" data-testid="lv-btn-settings" @click="toggleSettings" :title="t('shell.settings')" :aria-label="t('shell.settings')">
             <span aria-hidden="true" v-html="I.settings" class="icon-sm"></span>
@@ -131,7 +120,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, onUnmounted } from 'vue'
+import { computed, ref, watch, onUnmounted, defineAsyncComponent } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { pushNavState } from '../../composables/interaction/useKeyboardOps.js'
@@ -142,9 +131,11 @@ import { useAuth } from '../../composables/domain/useAuth.js'
 import { useSyncState } from '../../composables/ui/useSyncStatus.js'
 import { useShareStore } from '../../stores/share.js'
 import SearchSuggest from '../overlays/SearchSuggest.vue'
-import SettingsPanel from './SettingsPanel.vue'
+// 异步组件：常驻挂载语义不变，但代码在首屏渲染后再拉取，不进首屏包
+const SettingsPanel = defineAsyncComponent(() => import('./SettingsPanel.vue'))
 import SyncStatusPopover from '../overlays/SyncStatusPopover.vue'
 import { displayText } from '../../utils.js'
+import { isUnnamedGroupName } from '../../composables/domain/useGroup.js'
 import { t, tN } from '../../i18n/index.js'
 
 const ui = useUIStore()
@@ -161,7 +152,9 @@ const shareMode = computed(() => ui.shareMode)
 const isCategoryShare = computed(() => share.isCategory)
 const forkLabel = computed(() => {
   if (share.forking) return t('share.saving')
-  return auth.isLoggedIn ? t('share.saveToLibrary') : t('share.loginThenSave')
+  // 未登录也能直接保存进本机（保存后再提示登录同步），按钮不再写「登录后…」。
+  // 组分享本质是一篇笔记（正文 + 收录书签）：按钮说「保存笔记」；分类分享是「保存到书签库」
+  return isCategoryShare.value ? t('share.saveToLibrary') : t('share.saveNote')
 })
 function onShareFork() { void share.fork() }
 
@@ -185,13 +178,17 @@ watch(() => ui.searchQuery, (val) => {
   }
 })
 
-const focusedGroup = computed(() =>
-  ui.focusedGroupId ? dataStore.groupMap[ui.focusedGroupId] : null
-)
+const focusedGroup = computed(() => {
+  if (!ui.focusedGroupId) return null
+  return dataStore.groupMap[ui.focusedGroupId]
+    || (share.group?.id === ui.focusedGroupId ? share.group : null)
+    || share.groups.find(g => g.id === ui.focusedGroupId)
+    || null
+})
 const isFocusedGroupPublic = computed(() => Boolean(focusedGroup.value?.isPublic))
-/** 「未命名」同时兼容旧存量数据的中文占位值 */
+/** 「未命名」同时兼容旧存量数据的中文占位值与「未命名笔记」变体 */
 function isUnnamed(v: string): boolean {
-  return v === '未命名' || v === 'Untitled'
+  return isUnnamedGroupName(v)
 }
 const displayName = computed(() =>
   focusedGroup.value && focusedGroup.value.name && !isUnnamed(focusedGroup.value.name)
@@ -219,8 +216,7 @@ const panelCountText = computed(() => {
   return tN('count.items', dataStore.filteredBookmarks.filter(b => !b.parentId).length + dataStore.filteredGroups.length)
 })
 const focusBookmarkCount = computed(() => {
-  const g = ui.focusedGroupId ? dataStore.groupMap[ui.focusedGroupId] : null
-  return g ? (g.bookmarkIds?.length || 0) : 0
+  return focusedGroup.value?.bookmarkIds?.length || 0
 })
 
 onUnmounted(() => {
@@ -242,7 +238,7 @@ function onTitleFocus(e: FocusEvent) {
 }
 
 function onDblClick(e: MouseEvent) {
-  if (ui.focusedGroupId && !(e.target as HTMLElement).closest('input, button')) {
+  if (ui.focusedGroupId && !(e.target as HTMLElement).closest('input, button, .focus-title-input, .panel-count')) {
     emit('exit-focus')
   }
 }

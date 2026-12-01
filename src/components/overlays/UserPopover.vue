@@ -115,7 +115,7 @@
               </button>
             </div>
 
-            <!-- 数据解密 / 加密状态 (index 1) -->
+            <!-- 数据加密 / 解锁状态 (index 1) -->
             <button class="up-menu-item" @click="handleE2EAction">
               <div class="up-item-left">
                 <span class="up-item-icon" aria-hidden="true" v-html="I.password"></span>
@@ -193,10 +193,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, reactive, watch, onMounted, onUnmounted } from 'vue'
+import { computed, ref, reactive, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useEntitlement } from '../../composables/domain/useEntitlement.js'
 import { prefetchPurchasePlans } from '../../composables/domain/usePurchasePlans.js'
-import PurchaseModal from '../modals/PurchaseModal.vue'
+// 异步组件：常驻挂载语义不变，但代码在首屏渲染后再拉取，不进首屏包
+const PurchaseModal = defineAsyncComponent(() => import('../modals/PurchaseModal.vue'))
 import { useUserPopoverStore } from '../../stores/overlay.js'
 import { useAuth } from '../../composables/domain/useAuth.js'
 import { useCloudSync } from '../../composables/domain/useCloudSync.js'
@@ -260,7 +261,7 @@ watch(
 function openPurchase() {
   close()
   if (memberIsPaid.value) {
-    uiStore.settingsInitialTab = 'billing'
+    uiStore.settingsInitialTab = 'account'
     if (!uiStore.panels.settings) pushNavState()
     uiStore.panels.settings = true
   } else {
@@ -431,11 +432,9 @@ function openSettings() {
 async function onSignOut() {
   close()
   entService.clear()
-  const ok = await auth.signOut()
-  if (ok) {
-    await sync.resetSyncState()
-    toast(t('settings.logout'))
-  }
+  // signOutAndReset：无论远端是否确认都清同步态（详见 useCloudSync 里的注释）
+  const ok = await sync.signOutAndReset()
+  if (ok) toast(t('settings.logout'))
 }
 
 function onKeydown(e: KeyboardEvent) {

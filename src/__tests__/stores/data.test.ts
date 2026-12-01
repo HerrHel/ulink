@@ -27,6 +27,17 @@ describe('DataStore', () => {
       expect(store.bookmarks[0]).toStrictEqual(bm)
     })
 
+    it('addBookmark - parentId 指向自身或已软删除的父书签时应自动置 null', () => {
+      // 自身
+      store.addBookmark({ id: 'b-self', title: 'Self', url: 'https://self.com', parentId: 'b-self' } as any)
+      expect(store.bookmarkMap['b-self'].parentId).toBeNull()
+
+      // 已软删父书签
+      store.addBookmark({ id: 'b-parent', title: 'Parent', url: 'https://p.com', deletedAt: Date.now() } as any)
+      store.addBookmark({ id: 'b-child', title: 'Child', url: 'https://c.com', parentId: 'b-parent' } as any)
+      expect(store.bookmarkMap['b-child'].parentId).toBeNull()
+    })
+
     // M25：走真实 action 验证 dirty / newIds / searchVersion 副作用
     it('M25: addBookmark 标记 dirty/new 并 bump searchVersion', () => {
       store.addBookmark({ id: 'b-m25', title: 'M25', url: 'https://m25.example' } as any)
@@ -230,7 +241,7 @@ describe('DataStore', () => {
       expect(store.customAttributes[0].name).toBe('New')
     })
 
-    it('deleteAttribute - 应该从所有书签中删除属性并软删除', () => {
+    it('deleteAttribute - 应该从所有书签中删除标签并软删除', () => {
       store.customAttributes = [{ id: 'attr1', name: 'Important', type: 'boolean' }]
       store.bookmarks = [
         { id: 'b1', attributes: { attr1: true } },

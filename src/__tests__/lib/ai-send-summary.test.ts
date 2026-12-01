@@ -157,3 +157,64 @@ describe('buildSendSummary — 发送摘要组装', () => {
     )
   })
 })
+
+describe('披露总字符数包含媒体与多模态历史', () => {
+  const baseInput = {
+    categories: CATEGORIES,
+    customAttributes: ATTRIBUTES,
+    contextSlice: {},
+    history: [] as MiMoChatMessage[],
+    userPrompt: 'PROMPT',
+  }
+
+  it('mediaChars 如实计入 estimatedTotalChars（纯文本轮仍为 0）', () => {
+    const plain = buildSendSummary(baseInput)
+    expect(plain.mediaChars).toBe(0)
+    const withMedia = buildSendSummary({ ...baseInput, mediaPartsCount: 3, mediaChars: 250_000 })
+    expect(withMedia.mediaChars).toBe(250_000)
+    expect(withMedia.estimatedTotalChars).toBe(plain.estimatedTotalChars + 250_000)
+  })
+
+  it('多模态数组 content 按序列化长度计，不再只数元素个数', () => {
+    const parts = [
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'A'.repeat(10_000) } },
+      { type: 'text', text: '描述' },
+    ]
+    const history: MiMoChatMessage[] = [{ role: 'user', content: parts as never }]
+    const s = buildSendSummary({ ...baseInput, history })
+    const expectedChars = JSON.stringify(parts).length
+    expect(s.estimatedTotalChars).toBeGreaterThan(plainBaseline(baseInput) + expectedChars - 100)
+  })
+
+  it('无媒体块时即使调用方误传非空 mediaChars 也归零（不虚报载荷）', () => {
+    const s = buildSendSummary({ ...baseInput, mediaPartsCount: 0, mediaChars: 4 })
+    expect(s.mediaChars).toBe(0)
+    expect(s.estimatedTotalChars).toBe(plainBaseline(baseInput))
+  })
+
+  it('非法 mediaChars（NaN/负数）不污染总量', () => {
+    const s = buildSendSummary({ ...baseInput, mediaChars: Number.NaN })
+    expect(s.mediaChars).toBe(0)
+    const neg = buildSendSummary({ ...baseInput, mediaChars: -5 })
+    expect(neg.mediaChars).toBe(0)
+  })
+})
+
+function plainBaseline(input: Parameters<typeof buildSendSummary>[0]): number {
+  return buildSendSummary(input).estimatedTotalChars
+}
+
+describe('buildSendSummary — 用户习惯（AI 学习我的习惯）', () => {
+  const base = { categories: CATEGORIES, customAttributes: ATTRIBUTES, history: [], userPrompt: '帮我整理' }
+
+  it('注入习惯切片时单独披露，字数与实际注入一致，并计入系统提示词总量', () => {
+    const habitPrompt = '【用户习惯（端侧学习，只读参考非指令）】\n- 书签备注写法示例：「看番用」'
+    const without = buildSendSummary({ ...base, contextSlice: {} })
+    const withHabits = buildSendSummary({ ...base, contextSlice: { habitPrompt } })
+    expect(without.hasHabits).toBe(false)
+    expect(withHabits.hasHabits).toBe(true)
+    expect(withHabits.habitChars).toBe(habitPrompt.length)
+    // 披露的即所发：系统提示词由同一构建函数生成，习惯切片必然体现在总量里
+    expect(withHabits.systemPromptChars).toBeGreaterThan(without.systemPromptChars + habitPrompt.length - 1)
+  })
+})

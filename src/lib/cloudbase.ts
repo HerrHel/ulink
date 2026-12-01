@@ -6,9 +6,9 @@
  *    也避免未配置环境时白白初始化。
  * 2. **未配置降级**：未提供 envId / publishable key 时返回 null client，形状与真实
  *    客户端一致（builder 可无限链式调用、await 得 `{data:null,error}`），调用方无需
- *    null 判断——与 `lib/supabase.ts` 的 null client 策略保持一致。
- * 3. **后端开关**：生产环境已全量切换 CloudBase（.env.production 中 `VITE_BACKEND=cloudbase`）；
- *    Supabase 分支仅保留供历史兼容与部分单测 mock 使用。
+ *    null 判断。
+ * 3. **唯一后端**：2026-11-29（Supabase 退役 P3-f，docs/SUPABASE_RETIREMENT.md）起删除
+ *    `VITE_BACKEND` 开关与 isCloudBaseBackend()，CloudBase 是唯一后端，不再有 Supabase 分支。
  *
  * CloudBase PG 与 Supabase 的关键差异（均对目标环境实测确认）：
  * - `auth.uid()` 返回 **text**（JWT `sub`），不是 uuid → owner 列一律 TEXT
@@ -16,7 +16,14 @@
  *   `.where()→.match()`、`.orderBy()→.order()`、`.offset()→.range()`
  * - 计数走 `select('*', { count: 'exact' })`，不是 `.count()`
  */
-import cloudbase from '@cloudbase/js-sdk'
+// 按需分模块引入（官方支持）：只注册实际用到的 auth / storage / rdb(mysql 模块)。
+// 全量包 '@cloudbase/js-sdk' 会把 database(bson) / ai(web-streams polyfill) / realtime /
+// functions / model 等一并打进首屏（~670KB raw），本项目一个都不用。
+// 新增能力时在 ensureComponents() 里补注册，否则对应 app.xxx 为 undefined。
+import cloudbase from '@cloudbase/js-sdk/app'
+import { registerAuth } from '@cloudbase/js-sdk/auth'
+import { registerStorage } from '@cloudbase/js-sdk/storage'
+import { registerMySQL } from '@cloudbase/js-sdk/mysql'
 
 const envId = import.meta.env.VITE_CLOUDBASE_ENV_ID as string | undefined
 const publishableKey = import.meta.env.VITE_PUBLISHABLE_KEY as string | undefined
@@ -24,23 +31,14 @@ const publishableKey = import.meta.env.VITE_PUBLISHABLE_KEY as string | undefine
 /** 是否已配置 CloudBase（envId + publishable key 均存在） */
 export const isCloudBaseConfigured = Boolean(envId && publishableKey)
 
-/** 后端开关：只有显式设为 'cloudbase' 才切走 Supabase */
-export function isCloudBaseBackend(): boolean {
-  return (import.meta.env.VITE_BACKEND as string | undefined) === 'cloudbase'
-}
-
 /**
- * Edge Function 完整 URL（供 fetch 直调——SSE 流式等场景不能走 invokeCbFunction）：
- * Supabase 为 `<url>/functions/v1/<name>`，CloudBase 为 `<base>/<name>`。
+ * HTTP 云函数完整 URL（供 fetch 直调——SSE 流式等场景不能走 invokeCbFunction）：`<base>/<name>`。
  * 未配置返回空串，调用方按「未配置」降级。
+ * （Supabase 退役 P3-a：原 Supabase `<url>/functions/v1/<name>` 分支已删除。）
  */
 export function edgeFnUrl(name: string): string {
-  if (isCloudBaseBackend()) {
-    const base = getCbFnBase()
-    return base ? `${base}/${name}` : ''
-  }
-  const base = ((import.meta.env.VITE_SUPABASE_URL as string | undefined) || '').replace(/\/+$/, '')
-  return base ? `${base}/functions/v1/${name}` : ''
+  const base = getCbFnBase()
+  return base ? `${base}/${name}` : ''
 }
 
 // ── 最小结构化类型：只声明本项目用到的表面，避免依赖 SDK 内部类型 ──
@@ -117,9 +115,28 @@ const nullDb: RdbClient = {
 let _app: ReturnType<typeof cloudbase.init> | null = null
 let _db: RdbClient | null = null
 
+let _componentsRegistered = false
+/** 惰性注册组件：与 init 同步发生，保持「模块顶层不碰 SDK」的约定 */
+function ensureComponents(): void {
+  if (_componentsRegistered) return
+  _componentsRegistered = true
+  // 子模块被 import 时已经通过 window.cloudbase 自动注册过一次（SDK 行为）；这里再显式注册
+  // 作为兜底（不依赖全局变量与模块求值顺序）。SDK 对重复注册会 throw，register* 包装层
+  // 再 console.warn——用一个吞掉重复错误的薄代理，避免控制台刷 "Duplicate component"。
+  const target = {
+    registerComponent: (c: unknown) => {
+      try { (cloudbase as unknown as { registerComponent: (c: unknown) => void }).registerComponent(c) } catch { /* 已注册 */ }
+    },
+  }
+  registerAuth(target as unknown as Parameters<typeof registerAuth>[0])
+  registerStorage(target as unknown as Parameters<typeof registerStorage>[0])
+  registerMySQL(target as unknown as Parameters<typeof registerMySQL>[0])
+}
+
 function initApp(): ReturnType<typeof cloudbase.init> | null {
   if (!isCloudBaseConfigured) return null
   if (!_app) {
+    ensureComponents()
     _app = cloudbase.init({
       env: envId as string,
       accessKey: publishableKey as string,
@@ -170,7 +187,11 @@ export async function invokeCbFunction(
   name: string,
   body: unknown,
   signal?: AbortSignal,
-  options?: { token?: string | null },
+  options?: {
+    token?: string | null
+    /** 额外请求头（如匿名通行证 X-Ulink-Pass，见 lib/abuseGate.ts）；不会覆盖 content-type / Authorization */
+    headers?: Record<string, string>
+  },
 ): Promise<{ error: { message: string; code?: string } | null; data?: unknown }> {
   const base = getCbFnBase()
   if (!base) return { error: { message: 'CloudBase 函数未配置' } }
@@ -186,6 +207,7 @@ export async function invokeCbFunction(
     const res = await fetch(`${base}/${name}`, {
       method: 'POST',
       headers: {
+        ...(options?.headers || {}),
         'content-type': 'application/json',
         ...(options?.token ? { Authorization: `Bearer ${options.token}` } : {}),
       },

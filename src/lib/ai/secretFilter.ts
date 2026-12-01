@@ -19,6 +19,10 @@ const GH_TOKEN_RE = /\b(gh[pousr]_[a-zA-Z0-9]{36,})\b/g
 const AWS_KEY_RE = /\b(AKIA[0-9A-Z]{16})\b/g
 // Slack Tokens: xoxb-..., xoxp-..., etc.
 const SLACK_TOKEN_RE = /\b(xox[baprs]-[0-9a-zA-Z]{10,48})\b/g
+// Google API Key: AIza + 35 位（2026-11-29 golden 评测发现漏网：地图 / Gemini key 原样外发）
+const GOOGLE_KEY_RE = /\b(AIza[0-9A-Za-z_-]{35})(?![0-9A-Za-z_-])/g
+// 腾讯云 SecretId（AKID…）/ 阿里云 AccessKey ID（LTAI…）
+const CN_CLOUD_KEY_RE = /\b((?:AKID|LTAI)[0-9A-Za-z]{12,40})\b/g
 // JWT (三段 base64 且以 eyJ 开头)
 const JWT_TOKEN_RE = /\b(eyJ[a-zA-Z0-9_-]{10,}\.eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,})\b/g
 
@@ -51,6 +55,8 @@ export function redactSensitivePatterns(text: string): string {
     .replace(SK_KEY_RE, '[REDACTED_API_KEY]')
     .replace(GH_TOKEN_RE, '[REDACTED_TOKEN]')
     .replace(AWS_KEY_RE, '[REDACTED_KEY]')
+    .replace(GOOGLE_KEY_RE, '[REDACTED_API_KEY]')
+    .replace(CN_CLOUD_KEY_RE, '[REDACTED_KEY]')
     .replace(SLACK_TOKEN_RE, '[REDACTED_TOKEN]')
     .replace(JWT_TOKEN_RE, '[REDACTED_JWT]')
     .replace(RECOVERY_KEY_RE, '[REDACTED_RECOVERY_KEY]')

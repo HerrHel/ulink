@@ -1,8 +1,12 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeAll } from 'vitest'
 // 同 syncMappingTables.test.ts 口径：相对路径 + .js 后缀，esbuild 解析到 .ts
 import { highlight } from '../../components/cards/highlight.js'
 // 用 esc 派生期望值，避免手敲 HTML 实体在编辑层被吞并（同 d1-10 recoveryKeyPDF 护栏设计升级）
 import { esc } from '../../utils.js'
+import { preloadSearchLibs } from '../../lib/search.js'
+
+// pinyin-pro 改为经 search.ts 动态加载（首屏瘦身），拼音高亮用例需先等分包就绪
+beforeAll(async () => { await preloadSearchLibs() })
 
 /**
  * C-1 护栏：BookmarkCard.vue 模板 v-html 渲染入口的 highlight 函数。
@@ -135,5 +139,47 @@ describe('BookmarkCard.highlight — v-html 高亮转义不变量', () => {
     // 后段「<z」经 esc（< 转 <）→ <z。证明 esc 顺序正确无双重编码
     const out = highlight('x&y<z', /y/g)
     expect(out).toBe(esc('x&') + '<mark class="card-hl">y</mark>' + esc('<z'))
+  })
+
+  // ===== 拼音首字母与全拼高亮 =====
+
+  it('拼音首字母简拼匹配中文标题（如 sj 命中 设计）', () => {
+    const rx = /sj/gi
+    const out = highlight('设计模式入门', rx, 'sj')
+    expect(out).toBe('<mark class="card-hl">设计</mark>模式入门')
+  })
+
+  it('拼音全拼匹配中文标题（如 sheji 命中 设计）', () => {
+    const rx = /sheji/gi
+    const out = highlight('设计模式入门', rx, 'sheji')
+    expect(out).toBe('<mark class="card-hl">设计</mark>模式入门')
+  })
+
+  it('拼音前缀匹配中文部分单字（如 she 命中 设）', () => {
+    const rx = /she/gi
+    const out = highlight('设计模式入门', rx, 'she')
+    expect(out).toBe('<mark class="card-hl">设</mark>计模式入门')
+  })
+
+  it('中英混合拼音首字母匹配（如 uisj 命中 UI设计）', () => {
+    const rx = /uisj/gi
+    const out = highlight('UI设计规范指南', rx, 'uisj')
+    expect(out).toBe('<mark class="card-hl">UI设计</mark>规范指南')
+  })
+
+  it('未传 rawQuery 时从 regex.source 提取拼音搜索词高亮', () => {
+    const rx = /sj/gi
+    const out = highlight('设计模式', rx)
+    expect(out).toBe('<mark class="card-hl">设计</mark>模式')
+  })
+
+  it('拼音命中段及其余段均严格经 esc 转义（防 XSS）', () => {
+    const rx = /sj/gi
+    const out = highlight('<b>设计</b><script>alert(1)</script>', rx, 'sj')
+    expect(out).toBe(
+      esc('<b>') + '<mark class="card-hl">设计</mark>' + esc('</b><script>alert(1)</script>')
+    )
+    expect(out).not.toContain('<script>')
+    expect(out).not.toContain('<b>')
   })
 })

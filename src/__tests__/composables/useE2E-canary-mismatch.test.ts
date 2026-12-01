@@ -47,8 +47,20 @@ const _supabaseStub = vi.hoisted(() => ({
   maybeSingleRes: { data: null as { master_canary: unknown } | null, error: null },
   upsertResHandler: vi.fn().mockResolvedValue({ error: null }),
 }))
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
+// #20 双形态：SUT 的数据访问统一走 lib/dbApi（dbFrom/dbRpc）。把这一层指向同一个
+// supabase 桩，用例的主体逻辑在 Supabase / CloudBase 两种后端形态下都成立；
+// dbApi 自身的形态分支由 src/__tests__/lib/dbApi*.test.ts 专门覆盖。
+vi.mock('../../lib/dbApi.js', async () => {
+  const { fakeDb } = fakeDbModule
+  return {
+    dbFrom: (table: string) => (fakeDb as any).from(table),
+    dbRpc: (fn: string, args?: Record<string, unknown>) => (fakeDb as any).rpc(fn, args),
+  }
+})
+
+// 假数据库（原先 mock 已删除的 lib/supabase.js，Supabase 退役 P3-f 改为文件内定义）
+const fakeDbModule = vi.hoisted(() => ({
+  fakeDb: {
     from: vi.fn(() => ({
       select: vi.fn(() => ({
         eq: vi.fn(() => ({ maybeSingle: () => Promise.resolve(_supabaseStub.maybeSingleRes) })),
@@ -335,8 +347,8 @@ describe('#4 云端 canary 查询失败三态（不静默、跳过覆盖/判定�
     setAuthUser()
     const local = makeCanary('deviceA.canary', [5, 6])
     localStorage.setItem(E2E_CANARY_KEY, JSON.stringify(local))
-    const { supabase } = await import('../../lib/supabase.js')
-    vi.mocked(supabase.from).mockImplementationOnce(() => ({
+    const { fakeDb } = fakeDbModule
+    vi.mocked(fakeDb.from).mockImplementationOnce(() => ({
       select: () => ({ eq: () => ({ maybeSingle: () => Promise.reject(new Error('boom')) }) }),
     } as any))
 

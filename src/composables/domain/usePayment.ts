@@ -11,85 +11,35 @@
  */
 
 import { ref, computed, readonly, onBeforeUnmount, getCurrentInstance } from 'vue'
-import { edgeFnUrl, isCloudBaseBackend } from '../../lib/cloudbase.js'
+import { edgeFnUrl } from '../../lib/cloudbase.js'
 import { getApiToken } from '../../lib/authDriver.js'
 import { getCachedPlans } from './usePurchasePlans.js'
 
-export type PaymentChannel = 'wechat' | 'alipay'
-export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded'
+import {
+  normalizeOrder,
+  toPaymentError,
+  type PayChannel,
+  type PayOrderStatus,
+  type PayOrderWire,
+  type PaymentError,
+  type PaymentOrder,
+} from '../../contracts/pay.js'
 
-export interface PaymentOrder {
-  orderId: string
-  planId: string
-  amountCents: number
-  channel: PaymentChannel
-  status: PaymentStatus
-  qrCode: string | null
-  payUrl?: string | null
-  expiresAt: string | null
-}
+// 契约类型的历史导出名（PurchaseModal / 测试沿用）
+export type PaymentChannel = PayChannel
+export type PaymentStatus = PayOrderStatus
+export type { PaymentOrder, PaymentError }
 
-/** 前端可识别的失败原因（映射到 i18n 文案，不直接展示后端英文码） */
-export type PaymentError =
-  | 'not_configured' // 后端/函数未配置
-  | 'channel_not_configured' // 该渠道商户号还没配
-  | 'unauthorized' // 未登录 / token 失效
-  | 'rate_limited'
-  | 'plan_not_payable'
-  | 'plan_not_found'
-  | 'order_not_found'
-  | 'channel_error'
-  | 'network'
-  | 'unknown'
+/** 轮询终止原因：paid 之外的终态都要告诉调用方，避免界面停在「等待扫码」 */
+export type PollStopReason = 'failed' | 'refunded' | 'expired'
 
-interface RawOrder {
-  orderId?: string
-  planId?: string
-  amountCents?: number
-  channel?: PaymentChannel
-  status?: PaymentStatus
-  qrCode?: string | null
-  payUrl?: string | null
-  expiresAt?: string | null
-}
-
-function normalizeOrder(raw: RawOrder | undefined | null): PaymentOrder | null {
-  if (!raw?.orderId) return null
-  return {
-    orderId: raw.orderId,
-    planId: raw.planId || '',
-    amountCents: typeof raw.amountCents === 'number' ? raw.amountCents : 0,
-    channel: raw.channel === 'alipay' ? 'alipay' : 'wechat',
-    status: (raw.status as PaymentStatus) || 'pending',
-    qrCode: raw.qrCode ?? null,
-    payUrl: raw.payUrl ?? null,
-    expiresAt: raw.expiresAt ?? null,
-  }
+export interface PollHandlers {
+  onPaid?: (o: PaymentOrder) => void
+  onStop?: (reason: PollStopReason, o: PaymentOrder | null) => void
 }
 
 async function currentToken(): Promise<string> {
   return getApiToken()
-}
-
-/** 把后端错误码/HTTP 状态收敛成前端可展示的枚举 */
-function toPaymentError(code: string | undefined, status: number): PaymentError {
-  if (status === 401) return 'unauthorized'
-  if (status === 429) return 'rate_limited'
-  if (status === 503) return code === 'channel_not_configured' ? 'channel_not_configured' : 'not_configured'
-  if (status === 502) return 'channel_error'
-  if (code && code in ERROR_SET) return code as PaymentError
-  return 'network'
-}
-
-const ERROR_SET: Record<string, true> = {
-  not_configured: true,
-  channel_not_configured: true,
-  unauthorized: true,
-  rate_limited: true,
-  plan_not_payable: true,
-  plan_not_found: true,
-  order_not_found: true,
-  channel_error: true,
 }
 
 export function usePayment() {
@@ -100,6 +50,10 @@ export function usePayment() {
   const order = ref<PaymentOrder | null>(null)
 
   const isPaid = computed(() => order.value?.status === 'paid')
+  /**
+   * ⚠️ 只在 order 变化时重算：Date.now() 不是响应式依赖，时间流逝不会让它翻成 true。
+   * 需要「到点自动失效」的界面请用 usePurchaseCheckout.expired（由倒计时驱动）。
+   */
   const expired = computed(() => {
     const at = order.value?.expiresAt
     if (!at) return false
@@ -156,10 +110,6 @@ export function usePayment() {
       }
     }
 
-    if (!isCloudBaseBackend()) {
-      error.value = 'not_configured'
-      return null
-    }
     const endpoint = edgeFnUrl('pay')
     if (!endpoint) {
       error.value = 'not_configured'
@@ -181,7 +131,7 @@ export function usePayment() {
         body: JSON.stringify({ action: 'create', planId, channel, isMobile: typeof navigator !== 'undefined' && /Mobile|Android|iPhone|iPad/i.test(navigator.userAgent) }),
         signal: controller.signal,
       }).finally(() => clearTimeout(timer))
-      const body = (await res.json().catch(() => ({}))) as RawOrder & { error?: string; ok?: boolean }
+      const body = (await res.json().catch(() => ({}))) as PayOrderWire & { error?: string; ok?: boolean }
       if (!res.ok || body.ok !== true) {
         error.value = toPaymentError(body.error, res.status)
         return null
@@ -202,7 +152,6 @@ export function usePayment() {
     if (orderId.startsWith('test_ord_')) {
       return order.value
     }
-    if (!isCloudBaseBackend()) return null
     const endpoint = edgeFnUrl('pay')
     if (!endpoint) return null
     const token = await currentToken()
@@ -220,12 +169,12 @@ export function usePayment() {
       }).finally(() => clearTimeout(timer))
       const body = (await res.json().catch(() => ({}))) as {
         ok?: boolean
-        order?: RawOrder
+        order?: PayOrderWire
         error?: string
       }
       if (!res.ok || body.ok !== true) return null
       const o = normalizeOrder(body.order)
-      if (o) order.value = o
+      if (o && (!order.value || order.value.orderId === o.orderId)) order.value = o
       return o
     } catch {
       return null
@@ -239,7 +188,9 @@ export function usePayment() {
    * 开始轮询直到 paid / failed / 过期 / 主动停止。
    * 间隔 2s 起，每次 ×1.5，上限 10s；每第 3 次带 sync=true（避免频繁打渠道查单接口）。
    */
-  function startPolling(onPaid?: (o: PaymentOrder) => void): void {
+  function startPolling(handlers?: PollHandlers | ((o: PaymentOrder) => void)): void {
+    // 兼容旧签名 startPolling(onPaid)
+    const { onPaid, onStop } = typeof handlers === 'function' ? { onPaid: handlers, onStop: undefined } : handlers || {}
     const current = order.value
     if (!current) return
     stopPolling()
@@ -255,6 +206,7 @@ export function usePayment() {
       if (!polling.value) return
       if (Date.now() > deadline) {
         stopPolling()
+        onStop?.('expired', order.value)
         return
       }
       ticks += 1
@@ -267,6 +219,7 @@ export function usePayment() {
       }
       if (o?.status === 'failed' || o?.status === 'refunded') {
         stopPolling()
+        onStop?.(o.status, o)
         return
       }
       delay = Math.min(Math.round(delay * 1.5), 10000)

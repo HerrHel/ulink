@@ -36,6 +36,25 @@ import { useAppStore } from '../../stores/app.js'
 import type { ChatTurn } from '../../lib/ai/chatSessions.js'
 
 /**
+ * 模型产出的工具参数 → 执行器参数类型（信任边界上唯一的一处断言）。
+ * 参数来自大模型、形态不可信：各 executeManage* 执行器内部按 action 逐字段做运行时校验，
+ * 这里只负责把「未知 JSON」交给对应执行器，不再用 any 抹掉类型。
+ */
+function toolArgs<F extends (params: never, ...rest: never[]) => unknown>(args: unknown): Parameters<F>[0] {
+  return (args && typeof args === 'object' ? args : {}) as Parameters<F>[0]
+}
+
+/** plan_task_dag 的原始步骤（模型输出，字段全部可缺） */
+interface RawDagStep {
+  id?: string
+  title?: string
+  desc?: string
+  actionName?: string
+  actionArgs?: Record<string, unknown>
+  dependsOn?: unknown
+}
+
+/**
  * #9 破坏性写工具门槛：模型参数里的 confirm:true 不算「用户确认」（可被 RAG 召回 /
  * 网页正文 / 附件全文里的注入指令伪造），必须经 UI 点击 actionCard 确认后由
  * confirmDestructiveTool() 登记一次性许可，否则一律拒绝执行、只生成待确认卡片。
@@ -59,18 +78,42 @@ export function isDestructiveToolCall(call: { name: string; arguments?: Record<s
   const action = call.arguments?.action
   if (call.name === 'manage_settings') return action === 'empty_trash' || action === 'export_data'
   if (call.name === 'manage_bookmarks') return action === 'delete' || action === 'move'
+  // 2026-11-29 golden 评测 hitl-delete-category：删分类会把其下全部书签 / 工作台批量改挂，
+  // 删标签会从所有书签上摘掉该属性，删工作台连带笔记正文——都是一句话即可触发的批量改动，
+  // 与删书签同级，必须先出确认卡（仍可撤销，但不能让注入或口误直接落库）
+  if (call.name === 'manage_categories' || call.name === 'manage_tags' || call.name === 'manage_workspaces') {
+    return action === 'delete'
+  }
   if (call.name === 'merge_duplicates') return call.arguments?.confirm === true
   if (call.name === 'export_data') return true // 旧独立导出工具
   return false
 }
 
 /**
- * #9 UI 接线点：用户在破坏性操作的 actionCard 上点「确认」时调用，登记该调用的一次性许可。
- * 随后模型续轮重发同一调用，runAgentToolCall 消费许可并放行执行。
- * 需接线位置见文末报告（useAiActionCards.ts 的 handleActionCardClick 新增分支）。
+ * 登记该调用的一次性许可（内部使用；UI 侧请调 executeConfirmedDestructiveTool）。
+ * runAgentToolCall 执行时消费许可并放行。
  */
 export function confirmDestructiveTool(call: { name: string; arguments?: Record<string, any> }): void {
   DESTRUCTIVE_CONFIRMED.add(destructiveToolSignature(call))
+}
+
+/**
+ * #9：用户在破坏性操作的 actionCard 上点「确认」→ 直接执行同一个 tool call。
+ *
+ * 旧实现只登记许可并提示「请重新发送上一条指令」，把确认动作甩回给用户；这里改为
+ * 确认即执行，语义与「模型续轮重发同一调用」完全一致（同一分发器、同一道门槛），
+ * 只是不再需要用户手动重发。返回值为模型侧工具结果的同构文本：失败以
+ * DYNAMIC_NOT_EXECUTED_PREFIX 开头，调用方据此判定成败。
+ */
+export async function executeConfirmedDestructiveTool(
+  call: { name: string; arguments?: Record<string, any> },
+  context: AiAgentToolContext,
+  assistantTurn: ChatTurn,
+): Promise<string> {
+  confirmDestructiveTool(call)
+  const runner = createAiAgentToolRunner(context)
+  const controller = new AbortController()
+  return runner(assistantTurn, controller, call)
 }
 
 /** 清空全部确认许可（新会话 / 停止生成 / 切换账号 / 测试复位） */
@@ -227,7 +270,7 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
       const plan = createTaskDagPlan({
         title,
         description,
-        steps: rawSteps.map((s: any, idx: number) => ({
+        steps: (rawSteps as RawDagStep[]).map((s, idx) => ({
           id: s.id || `step_${idx + 1}`,
           title: s.title || `步骤 ${idx + 1}`,
           desc: s.desc,
@@ -293,8 +336,10 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
           } else {
             resultText = await readPlainPage()
           }
-        } catch (fetchErr: any) {
-          resultText = HARDCODED_NOT_EXECUTED_TEXTS.fetchException(fetchErr?.message || '网络连接或服务异常')
+        } catch (fetchErr: unknown) {
+          resultText = HARDCODED_NOT_EXECUTED_TEXTS.fetchException(
+            (fetchErr instanceof Error && fetchErr.message) || '网络连接或服务异常',
+          )
         }
       }
     } else if (call.name === 'deep_read_video') {
@@ -324,21 +369,21 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
         }
       }
     } else if (call.name === 'manage_categories') {
-      const res = await executeManageCategories((call.arguments || {}) as any, { ds, ui, app, signal: controller.signal })
+      const res = await executeManageCategories(toolArgs<typeof executeManageCategories>(call.arguments), { ds, ui, app, signal: controller.signal })
       resultText = res.success ? res.message : `${DYNAMIC_NOT_EXECUTED_PREFIX}${res.message}`
       if (res.success) {
         if (!assistantTurn.steps) assistantTurn.steps = []
         assistantTurn.steps.push({ text: res.message, done: true })
       }
     } else if (call.name === 'manage_tags') {
-      const res = await executeManageTags((call.arguments || {}) as any, { ds, ui, app, signal: controller.signal })
+      const res = await executeManageTags(toolArgs<typeof executeManageTags>(call.arguments), { ds, ui, app, signal: controller.signal })
       resultText = res.success ? res.message : `${DYNAMIC_NOT_EXECUTED_PREFIX}${res.message}`
       if (res.success) {
         if (!assistantTurn.steps) assistantTurn.steps = []
         assistantTurn.steps.push({ text: res.message, done: true })
       }
     } else if (call.name === 'manage_bookmarks') {
-      const res = await executeManageBookmarks((call.arguments || {}) as any, { ds, ui, app, signal: controller.signal })
+      const res = await executeManageBookmarks(toolArgs<typeof executeManageBookmarks>(call.arguments), { ds, ui, app, signal: controller.signal })
       resultText = res.success ? res.message : `${DYNAMIC_NOT_EXECUTED_PREFIX}${res.message}`
       if (res.success) {
         if (!assistantTurn.steps) assistantTurn.steps = []
@@ -356,7 +401,7 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
         }
       }
     } else if (call.name === 'manage_workspaces') {
-      const res = await executeManageWorkspaces((call.arguments || {}) as any, { ds, ui, app, signal: controller.signal })
+      const res = await executeManageWorkspaces(toolArgs<typeof executeManageWorkspaces>(call.arguments), { ds, ui, app, signal: controller.signal })
       resultText = res.success ? res.message : `${DYNAMIC_NOT_EXECUTED_PREFIX}${res.message}`
       if (res.success) {
         if (!assistantTurn.steps) assistantTurn.steps = []
@@ -374,7 +419,7 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
         }
       }
     } else if (call.name === 'manage_settings') {
-      const res = await executeManageSettings((call.arguments || {}) as any, { ds, ui, app, signal: controller.signal })
+      const res = await executeManageSettings(toolArgs<typeof executeManageSettings>(call.arguments), { ds, ui, app, signal: controller.signal })
       resultText = res.success ? res.message : `${DYNAMIC_NOT_EXECUTED_PREFIX}${res.message}`
       if (res.success) {
         if (!assistantTurn.steps) assistantTurn.steps = []

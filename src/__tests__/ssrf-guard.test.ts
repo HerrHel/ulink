@@ -19,7 +19,7 @@ import {
   SsrfRejectError,
   isPrivateReject,
   isRedirectDenied,
-} from '../../supabase/functions/check-link/ssrf-guard.js'
+} from '../../cloudbase/_shared/ssrf-guard.js'
 
 describe('S7 SSRF guard — IPv4 解析', () => {
   it('点分十进制正常解析', () => {

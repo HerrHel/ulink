@@ -8,11 +8,6 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    auth: { getSession: vi.fn(async () => ({ data: { session: null } })) },
-  },
-}))
 vi.mock('../../lib/cloudbase.js', () => ({
   getCbAuth: () => null,
   getCbDb: () => ({ rpc: vi.fn() }),

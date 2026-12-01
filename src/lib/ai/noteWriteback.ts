@@ -37,12 +37,13 @@ export function convertAiContentToNoteHtml(aiContent: string): string {
       // 把数组解析成「参考网站 / #」，真实标题与链接全部丢失。
       const list = Array.isArray(parsed) ? parsed : [parsed]
       const lines = list
-        .map((item: any) => {
-          if (!item || typeof item !== 'object') return ''
+        .map((entry: unknown) => {
+          if (!entry || typeof entry !== 'object') return ''
+          const item = entry as { title?: string; url?: string; [k: string]: unknown }
           const title = item.title || item.url || '参考网站'
           const url = item.url || '#'
           const notes = item.notes ? ` — ${item.notes}` : ''
-          return `- 🔗 **[${title}](${url})**${notes}`
+          return `- **[${title}](${url})**${notes}`
         })
         .filter(Boolean)
       return lines.length ? `\n${lines.join('\n')}\n` : ''

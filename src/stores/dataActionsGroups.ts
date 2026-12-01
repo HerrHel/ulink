@@ -17,11 +17,21 @@ export const groupActions = {
     const attributes = { ...(g.attributes || {}), [ATTR_IS_GROUP]: true }
     const bookmarkIds = Array.isArray(g.bookmarkIds) ? [...g.bookmarkIds] : []
     const group = { ...g, bookmarkIds, attributes }
+    const existingIdx = _indexOfById(this.siblingGroups, this._grpMap, group.id)
+    if (existingIdx >= 0) {
+      this.siblingGroups[existingIdx] = group
+      this._grpMap[group.id] = group
+      this._markDirty(group.id)
+      this._searchIndexDirty = true
+      this._debouncedBumpSearchVersion()
+      return
+    }
     this.siblingGroups = [...this.siblingGroups, group]
     this._grpMap[group.id] = group
     this._markDirty(group.id)
     this._newIds.add(group.id)
     this._searchIndexDirty = true
+    this._debouncedBumpSearchVersion()
   },
   updateGroup(this: DataStoreThis, id: string, changes: Partial<SiblingGroup>) {
     if (_denyWrite()) return
@@ -71,7 +81,10 @@ export const groupActions = {
     const ui = useUIStore()
     if (ui.focusedGroupId === id) ui.focusedGroupId = null
     if (ui.editingId === id || ui.editingId === 'group:' + id) ui.editingId = null
-    if (ui.editingGeId === id) ui.editingGeId = null
+    if (ui.editingGeId === id) {
+      ui.editingGeId = null
+      ui.modals.groupEdit = false
+    }
     if (ui.addToGid === id) ui.addToGid = null
     if (ui.saveToGroup === id) ui.saveToGroup = null
     if (ui.ctxGid === id) ui.ctxGid = null
@@ -151,7 +164,10 @@ export const groupActions = {
     const ui = useUIStore()
     if (ui.focusedGroupId === id) ui.focusedGroupId = null
     if (ui.editingId === id || ui.editingId === 'group:' + id) ui.editingId = null
-    if (ui.editingGeId === id) ui.editingGeId = null
+    if (ui.editingGeId === id) {
+      ui.editingGeId = null
+      ui.modals.groupEdit = false
+    }
     if (ui.addToGid === id) ui.addToGid = null
     if (ui.saveToGroup === id) ui.saveToGroup = null
     if (ui.ctxGid === id) ui.ctxGid = null

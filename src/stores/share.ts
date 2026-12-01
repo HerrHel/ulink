@@ -34,7 +34,9 @@ import { setTitle, setMetaByAttr, setCanonical, setJsonLd, cleanupInjectedHead }
 import { buildItemListJsonLd } from '../views/buildItemListJsonLd.js'
 import { deriveShareUrl } from '../views/deriveShareUrl.js'
 import { APP_CANONICAL_BASE } from '../config/urls.js'
-import { toast } from '../lib/toast.js'
+import { toast, toastWithAction } from '../lib/toast.js'
+import { CAT_ALL } from '../config/constants.js'
+import { dbRpc } from '../lib/dbApi.js'
 import { t, tN } from '../i18n/index.js'
 import { extractGroupTitle, stripTags } from '../utils.js'
 import type { Bookmark, Category, SiblingGroup } from '../types.js'
@@ -44,10 +46,69 @@ type ForkPayload =
   | { kind: 'category'; data: PublicCategoryData }
 
 /**
+ * 分享数据的原始行形态：远端 RPC 返回下划线字段、SSR 注水与本地快照是驼峰字段，
+ * 两套命名都可能出现，全部可缺。用显式形态代替 any，读取处的回退链才有类型约束。
+ */
+interface SharedRowShape {
+  id?: string | number
+  title?: string
+  name?: string
+  url?: string
+  username?: string
+  password?: Bookmark['password']
+  notes?: string
+  icon?: string
+  categoryId?: string
+  category_id?: string
+  parentId?: string | null
+  parent_id?: string | null
+  order?: unknown
+  useCount?: number
+  use_count?: number
+  attributes?: Record<string, boolean>
+  isExpanded?: boolean
+  is_expanded?: boolean
+  createdAt?: number
+  created_at_num?: number
+  created_at?: number
+  updatedAt?: number
+  updated_at_num?: number
+  updated_at?: number
+  pinnedAt?: number
+  pinned_at?: number
+  deletedAt?: number
+  deleted_at?: number | string | null
+  bookmarkIds?: unknown
+  bookmark_ids?: unknown
+  isPublic?: boolean
+  is_public?: boolean
+}
+
+/** deleted_at 可能是时间戳或 ISO 字符串 */
+function readDeletedAt(r: SharedRowShape): number | undefined {
+  if (r.deletedAt !== undefined) return r.deletedAt
+  if (!r.deleted_at) return undefined
+  return typeof r.deleted_at === 'number' ? r.deleted_at : Date.parse(r.deleted_at)
+}
+
+/** SSR 预注入数据（share-ssr 写入 window.__INITIAL_SHARE_DATA__） */
+interface InitialShareData {
+  type?: 'group' | 'category'
+  id?: string
+  data?: {
+    category?: PublicCategoryData['category']
+    groups?: SharedRowShape[]
+    group?: SharedRowShape & { id: string }
+    bookmarks?: SharedRowShape[]
+  } & Partial<PublicCategoryData>
+}
+
+/**
  * 规范化分享书签数据：兼容远端/SSR 的下划线字段与本地驼峰字段
  */
-export function normalizeSharedBookmark(raw: any, fallbackCategoryId = ''): Bookmark {
-  if (!raw) return raw
+export function normalizeSharedBookmark(input: unknown, fallbackCategoryId = ''): Bookmark {
+  if (!input) return input as Bookmark
+  const raw = input as SharedRowShape
   return {
     id: String(raw.id || ''),
     title: raw.title || '',
@@ -65,15 +126,16 @@ export function normalizeSharedBookmark(raw: any, fallbackCategoryId = ''): Book
     createdAt: raw.createdAt ?? raw.created_at_num ?? raw.created_at ?? 0,
     updatedAt: raw.updatedAt ?? raw.updated_at_num ?? raw.updated_at ?? 0,
     pinnedAt: raw.pinnedAt ?? raw.pinned_at ?? undefined,
-    deletedAt: raw.deletedAt ?? (raw.deleted_at ? (typeof raw.deleted_at === 'number' ? raw.deleted_at : Date.parse(raw.deleted_at)) : undefined),
+    deletedAt: readDeletedAt(raw),
   }
 }
 
 /**
  * 规范化分享组数据：确保 bookmarkIds、isPublic、updatedAt 等关键字段规范化
  */
-export function normalizeSharedGroup(raw: any): SiblingGroup {
-  if (!raw) return raw
+export function normalizeSharedGroup(input: unknown): SiblingGroup {
+  if (!input) return input as SiblingGroup
+  const raw = input as SharedRowShape
   return {
     id: String(raw.id || ''),
     name: raw.name || '',
@@ -82,22 +144,42 @@ export function normalizeSharedGroup(raw: any): SiblingGroup {
     order: typeof raw.order === 'number' ? raw.order : 0,
     isExpanded: Boolean(raw.isExpanded ?? raw.is_expanded),
     attributes: raw.attributes || {},
-    bookmarkIds: Array.isArray(raw.bookmarkIds)
+    bookmarkIds: (Array.isArray(raw.bookmarkIds)
       ? raw.bookmarkIds
       : Array.isArray(raw.bookmark_ids)
         ? raw.bookmark_ids
-        : [],
+        : []) as string[],
     notes: raw.notes || '',
     useCount: raw.useCount ?? raw.use_count ?? 0,
     updatedAt: raw.updatedAt ?? raw.updated_at_num ?? raw.updated_at ?? 0,
     isPublic: Boolean(raw.isPublic ?? raw.is_public),
     pinnedAt: raw.pinnedAt ?? raw.pinned_at ?? undefined,
-    deletedAt: raw.deletedAt ?? (raw.deleted_at ? (typeof raw.deleted_at === 'number' ? raw.deleted_at : Date.parse(raw.deleted_at)) : undefined),
+    deletedAt: readDeletedAt(raw),
   }
 }
 
 /** 每次进入递增；异步 fetch 回包时据此丢弃过期响应（快速切换分享链接） */
 let _enterSeq = 0
+
+/**
+ * 「一键保存」：分享页点「保存笔记」→ /app?save=1#share/<id>，应用载入这份分享后直接保存进访客自己的库，
+ * 不再让人在一模一样的界面上再点一次。登录与否都直接保存（应用本地优先，游客数据首次登录时并入账号，
+ * 见 lib/dataOwner.ts）；未登录时保存后提示「登录后可多设备同步」，不拦截。
+ * 只在内存里记一次：值为分享路由（组 id / cat:<sid>），只对同一份分享生效。
+ */
+let _autosaveRoute = ''
+/** 读取并剥掉 URL 上的 ?save=1（只消费一次，刷新 / 复制链接不会重复触发） */
+function _consumeSaveParam(): boolean {
+  try {
+    const url = new URL(window.location.href)
+    if (url.searchParams.get('save') !== '1') return false
+    url.searchParams.delete('save')
+    history.replaceState(history.state, '', url.pathname + url.search + url.hash)
+    return true
+  } catch {
+    return false
+  }
+}
 
 export const useShareStore = defineStore('share', () => {
   const ui = useUIStore()
@@ -172,9 +254,9 @@ export const useShareStore = defineStore('share', () => {
     }
     uiSnapshot.value = null
     cleanupInjectedHead()
-    // app.html 的静态 canonical 是 /app；退出分享后 URL 也会剥回 /app，
-    // 不能回写成站点根（会造成 canonical 与实际页面不一致）。
-    setCanonical(APP_CANONICAL_BASE.replace(/\/+$/, '') + '/app')
+    // app.html 的静态 canonical 是站点根（2026-11-25 起 / 与 /app 是同一个应用，
+    // 首页可收录、/app noindex），退出分享后写回同一个值，与静态 canonical 保持一致。
+    setCanonical(APP_CANONICAL_BASE)
     if (stripUrl) _stripSharePath()
     _resetData()
   }
@@ -182,6 +264,7 @@ export const useShareStore = defineStore('share', () => {
   async function enter(route: string) {
     const seq = ++_enterSeq
     const catId = parseCategoryShareRoute(route)
+    _autosaveRoute = typeof window !== 'undefined' && _consumeSaveParam() ? route : ''
     _teardown(false)
     _resetData()
 
@@ -209,27 +292,29 @@ export const useShareStore = defineStore('share', () => {
     }
 
     // ── SSR 预注入数据秒级水合（零网络等待，杜绝客户端直连 Supabase 延时与转圈卡死）──
-    const winData = typeof window !== 'undefined' ? (window as unknown as { __INITIAL_SHARE_DATA__?: any }).__INITIAL_SHARE_DATA__ : null
+    const winData = typeof window !== 'undefined' ? (window as unknown as { __INITIAL_SHARE_DATA__?: InitialShareData }).__INITIAL_SHARE_DATA__ : null
     if (winData) {
       if (catId && winData.type === 'category' && winData.id === catId && winData.data?.category) {
         category.value = winData.data.category
         groups.value = (winData.data.groups || []).map(normalizeSharedGroup)
-        bookmarks.value = (winData.data.bookmarks || []).map((b: any) =>
-          normalizeSharedBookmark(b, winData.data.category.id),
+        bookmarks.value = (winData.data.bookmarks || []).map((b) =>
+          normalizeSharedBookmark(b, winData.data!.category!.id),
         )
         _fillShadow()
         ui.curCat = winData.data.category.id
         const focusMatch = typeof window !== 'undefined' ? window.location.hash.match(/^#focus-([a-zA-Z0-9_-]+)$/) : null
         const initialFocusId = focusMatch ? focusMatch[1] : null
         ui.focusedGroupId = initialFocusId && groups.value.some(g => g.id === initialFocusId) ? initialFocusId : null
-        _applyCategoryHead(winData.data)
+        // 进入本分支前已校验 winData.data.category 存在，SSR 注水形态即 PublicCategoryData
+        _applyCategoryHead(winData.data as PublicCategoryData)
         loading.value = false
         error.value = ''
+        _maybeAutosave()
         return
       }
       if (!catId && winData.type === 'group' && winData.id === route && winData.data?.group) {
         group.value = normalizeSharedGroup(winData.data.group)
-        bookmarks.value = (winData.data.bookmarks || []).map((b: any) =>
+        bookmarks.value = (winData.data.bookmarks || []).map((b) =>
           normalizeSharedBookmark(b, group.value!.categoryId),
         )
         _fillShadow()
@@ -237,6 +322,7 @@ export const useShareStore = defineStore('share', () => {
         _applyGroupHead(group.value, bookmarks.value)
         loading.value = false
         error.value = ''
+        _maybeAutosave()
         return
       }
     }
@@ -284,12 +370,14 @@ export const useShareStore = defineStore('share', () => {
     } finally {
       if (seq === _enterSeq) loading.value = false
     }
+    if (seq === _enterSeq && !error.value) _maybeAutosave()
   }
 
   function exit() {
     // 使在途 enter 的 seq 守卫失效：否则退出后旧的 fetch 仍会回填 shadow/head/focusedGroupId，
     // 导致应用标题/canonical 变成他人分享、聚焦到本机不存在的组。
     _enterSeq++
+    _autosaveRoute = ''
     _teardown(true)
   }
 
@@ -312,27 +400,78 @@ export const useShareStore = defineStore('share', () => {
     return { kind: 'group', group: group.value, bookmarks: bookmarks.value }
   }
 
+  /** 分享转化计数（「保存」真正完成）：best-effort，失败静默，绝不影响保存流程 */
+  function _recordFork(kind: string, id: string): void {
+    try {
+      void Promise.resolve(dbRpc('record_share_fork', { p_kind: kind, p_share_id: id })).catch(() => {})
+    } catch {
+      /* 统计失败不打扰用户 */
+    }
+  }
+
+  /** 当前分享的路由（与 enter 的入参同形：组 id / cat:<sid>） */
+  function _currentRoute(): string {
+    const m = ui.shareMode
+    if (!m) return ''
+    return m.kind === 'category' ? `cat:${m.id}` : m.id
+  }
+
+  /**
+   * 有「一键保存」待办且数据已就绪 → 保存。
+   * 登录态还在恢复时先等它落定（见下方 watch）：否则已登录用户会被误提示「已保存到本机」。
+   */
+  function _maybeAutosave(): void {
+    const route = _currentRoute()
+    if (!route || _autosaveRoute !== route) return
+    if (loading.value || error.value || !_payload()) return
+    const auth = useAuth()
+    if (auth.loading) return
+    void fork()
+  }
+
   async function fork() {
     const auth = useAuth()
-    if (!auth.isLoggedIn) {
-      auth.authModalOpen = true
-      toast(t('shareView.loginRequiredToast'), false)
-      return
-    }
     const payload = _payload()
     if (!payload || forking.value) return
     forking.value = true
+    _autosaveRoute = ''
+    // 未登录也直接存进本机（本地优先）；保存后再提示登录同步，而不是先拦一道登录
+    const guest = !auth.isLoggedIn
+    // teardown 会清掉 shareMode，先记下分享 id 供保存成功后的转化计数
+    const shareRef = ui.shareMode ? { kind: ui.shareMode.kind === 'category' ? 'c' : 'g', id: ui.shareMode.id } : null
     // 关键：fork 写的是访问者自己的库，必须先解锁并清空影子数据
     _teardown(true)
     try {
-      if (payload.kind === 'category') await forkPublicCategory(payload.data)
-      else await forkPublicGroup(payload.group, payload.bookmarks)
+      if (payload.kind === 'category') {
+        const catId = await forkPublicCategory(payload.data, { quiet: guest })
+        // 保存完直接停在存好的分类上
+        if (catId) { ui.focusedGroupId = null; ui.curCat = catId }
+      } else {
+        const gid = await forkPublicGroup(payload.group, payload.bookmarks, { quiet: guest })
+        // 保存完直接打开存好的笔记（而不是回到访客原来的视图，让人找不到存去了哪）
+        if (gid) { ui.curCat = CAT_ALL; ui.focusedGroupId = gid }
+      }
+      if (shareRef) _recordFork(shareRef.kind, shareRef.id)
+      if (guest) {
+        // 只提醒、不拦截：按钮直接打开登录，登录后游客数据自动并入账号并同步
+        toastWithAction(t('shareView.savedLocallyToast'), t('shareView.loginToSync'), () => {
+          useAuth().authModalOpen = true
+        }, 10000)
+      }
     } catch (e) {
       toast(t('shareView.copyFailed', { msg: (e as Error).message }), false)
     } finally {
       forking.value = false
     }
   }
+
+  // 登录态恢复落定后再执行「一键保存」（见 _maybeAutosave）
+  watch(
+    () => useAuth().loading,
+    (authLoading) => {
+      if (!authLoading) _maybeAutosave()
+    },
+  )
 
   // ── 视图状态被外部改动即视为「离开分享内容」→ 自动退出分享态 ──
   // 覆盖 AppNav 切分类、搜索、快捷键、命令面板等所有路径，无需逐个埋点。

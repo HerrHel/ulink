@@ -25,10 +25,17 @@
         </template>
       </div>
     </template>
-    <div v-else class="empty">
+    <div v-else-if="isFiltered" class="empty" data-testid="lv-empty-filtered">
+      <h3>{{ t('common.noResults') }}</h3>
+      <button v-if="aiSearchQ" type="button" class="empty-ai-link" data-testid="lv-empty-ai" @click="onAiSearch">{{ t('ai.searchSuggestPrompt', { q: aiSearchQ }) }}</button>
+    </div>
+    <div v-else class="empty" data-testid="lv-empty">
       <div class="empty-icon" v-html="bookmarkIcon"></div>
       <h3>{{ t('cards.emptyTitle') }}</h3>
-      <p>{{ t('cards.emptyHint') }}</p>
+      <div v-if="!ui.shareMode" class="empty-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-testid="lv-empty-add" @click="openBmModal()">{{ t('common.add') }}</button>
+        <button type="button" class="btn btn-sm" data-testid="lv-empty-import" @click="openImport">{{ t('cards.importBookmarks') }}</button>
+      </div>
     </div>
   </div>
 </template>
@@ -45,9 +52,24 @@ import BookmarkCard from './BookmarkCard.vue'
 import GroupCard from './GroupCard.vue'
 import { provideListNav, type ListNav, type ListNavTarget } from '../../composables/useListNav.js'
 import { t } from '../../i18n/index.js'
+import { openBmModal } from '../../composables/domain/useBookmark.js'
+import { provideTileLayout } from './tileLayout.js'
 
 const ui = useUIStore()
 const bookmarkIcon = I.emptyBookmark
+// 搜索/属性筛选无结果与「真的没有内容」分开：前者只说无匹配，后者直接给新建与导入入口
+const isFiltered = computed(() => !!ui.searchQuery?.trim() || ui.activeAttrs.length > 0)
+// 无匹配时才给全网找站入口（搜索下拉不再常驻），分享态 / 关闭 AI 时不显示
+const aiSearchQ = computed(() => (!ui.shareMode && ui.aiEnabled ? (ui.searchQuery || '').trim() : ''))
+function onAiSearch() {
+  const q = aiSearchQ.value
+  ui.searchQuery = ''
+  ui.openAiAssistant(q)
+}
+function openImport() {
+  const el = document.getElementById('importFile') as HTMLInputElement | null
+  if (el) { el.accept = '.json,.html,.htm,.csv'; el.click() }
+}
 const gridRef = ref(null)
 const normalGridRef = ref(null)
 const { combinedList } = useCombinedList()
@@ -57,7 +79,11 @@ const { combinedList } = useCombinedList()
 // 可见片段且索引与 combinedList 错位，reorder 必然错误。批量模式本就需要全量 DOM
 // 才能拖拽排序，故 batchMode 时强制走非虚拟完整列表（normalGridRef 挂载），>100 项
 // 仅在非批量时启用虚拟滚动。
-const useVirtual = computed(() => combinedList.value.length > 100 && !ui.batchMode && !ui.focusedGroupId)
+// 小宫格是轻量图标瓦片，阈值放宽到 600（虚拟滚动会退化成列表行，启动器最需要的就是一屏多放）
+const virtualThreshold = computed(() => (ui.layoutMode === 'mini-grid' ? 600 : 100))
+const useVirtual = computed(() => combinedList.value.length > virtualThreshold.value && !ui.batchMode && !ui.focusedGroupId)
+// 小宫格图标启动器：BookmarkCard / GroupCard 注入后改渲染瓦片
+provideTileLayout(computed(() => ui.layoutMode === 'mini-grid' && !useVirtual.value && !ui.focusedGroupId))
 // 虚拟滚动强制 list-view：用户在 grid 布局下条目超过 100 会被静默切换渲染方式，
 // 布局与点击语义（行主体=主操作）一并变化，进入时提示一次避免困惑
 watch(useVirtual, (v, prev) => {
@@ -134,7 +160,7 @@ const gridClass = computed(() => {
 // 仅 Y 轴跟手 + leadEdge×midY 落点（列表/小宫格共用同一单列语义）。
 // 历史：曾为大宫格 grid-view 注入 axis:'xy' 走 2D 最近邻落点，但移动端 grid 模式被
 // SettingsPanel 双重拦截（line 33 移动端不显按钮 + line 269 isMobile 时 return）不可达，
-// 且小宫格用 CSS columns 瀑布流（DOM 索引≠视觉位置）2D 落点算法对瀑布流不成立 → 2D 路径
+// 且小宫格（现为图标启动器）批量模式不显拖拽手柄 → 2D 路径
 // 全程死代码，已整体删除回归纯 Y。虚拟模式强制 list-view，纯 Y 不污染虚拟滚动。
 useMobileDragReorder(normalGridRef, combinedList)
 </script>

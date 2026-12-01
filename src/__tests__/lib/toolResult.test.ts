@@ -88,3 +88,17 @@ describe('formatToolResultForModel — role:tool 状态标记回传', () => {
     }
   })
 })
+
+describe('allResultsHitlGated：全部被确认门槛拦下才跳过续轮', () => {
+  const gated = '未执行：该操作「manage_settings」需用户显式确认（proposed，已生成待确认卡片），未执行任何写操作。'
+  it('全部是门槛拦截结果 → true', async () => {
+    const { allResultsHitlGated } = await import('../../lib/ai/toolResult.js')
+    expect(allResultsHitlGated([{ resultText: gated }, { resultText: gated }])).toBe(true)
+  })
+  it('混有真实执行 / 普通未执行 / 空列表 → false（照常续轮汇报）', async () => {
+    const { allResultsHitlGated } = await import('../../lib/ai/toolResult.js')
+    expect(allResultsHitlGated([{ resultText: gated }, { resultText: '已为您新建分类「设计」' }])).toBe(false)
+    expect(allResultsHitlGated([{ resultText: '未执行：未找到待删除的分类「游戏」。' }])).toBe(false)
+    expect(allResultsHitlGated([])).toBe(false)
+  })
+})

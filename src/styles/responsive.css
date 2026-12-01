@@ -31,14 +31,12 @@
   .header-login-text{display:none}
   .header-login-btn{padding:4px 6px;height:32px}
   .settings-wrap{height:32px}
-  .header-theme-btn,
   #btnSettings,
   #btnToggleDetail,
   .share-theme-btn{
     width:32px;
     height:32px;
   }
-  .header-theme-btn svg,
   #btnSettings svg,
   #btnToggleDetail svg,
   .share-theme-btn svg{
@@ -82,7 +80,18 @@
   }
   .scrolled-search .filter-row{height:auto;min-height:auto;max-height:none;padding:4px 12px}
 
-  /* === Stage 2: header simplified — hamburger left, category center === */
+  /* === Stage 2: header simplified — hamburger left, category center ===
+   *
+   * 标题必须**严格居中于屏幕**（产品要求），所以保留 `position:absolute; left:50%`
+   * 的居中方式，不改成正常流（那样会变成「居中于剩余空间」，视觉偏左）。
+   *
+   * 原缺陷：未登录时右侧按钮组多出登录入口，宽度 104→202px、左边界 272→174，
+   * 直接盖住居中标题（182–208），重叠 34px —— 两个绝对定位元素互不感知。
+   *
+   * 处理：仅在 Stage 2 收起登录入口（按钮组恒为 104~118px），标题位置不动。
+   * 另加 max-width + 省略号兜底：绝对居中的标题不参与布局，长分类名会向两侧扩张
+   * 盖住汉堡或按钮组，限制宽度后只会省略，且仍保持水平居中。
+   */
   .scrolled-header .panel-header{
     padding:0 14px;
     grid-template-columns:auto 1fr auto;
@@ -99,6 +108,10 @@
   }
   .scrolled-header .panel-breadcrumb{
     position:absolute;left:50%;transform:translateX(-50%);
+    /* 两侧预留：汉堡 32 + 左内边距 14，右侧按钮组 104~118 + 右内边距 14，再留余量。
+       390px 屏下可用宽度约 102px，短标题（如「全部」）不受影响，长名省略。 */
+    max-width:calc(100% - 260px);
+    overflow:hidden;text-overflow:ellipsis;
     font-size:var(--fs-sm);font-weight:600;
     color:var(--text);
     white-space:nowrap;pointer-events:none;
@@ -110,6 +123,9 @@
     position:absolute;right:14px;top:0;bottom:0;
     display:flex;align-items:center;gap:4px;
   }
+  /* Stage 2 是简化头部：登录入口收起，给居中的分类标题腾出对称空间。
+     未滚动时登录入口仍在头部（`v-if` 只在移动端未登录出现），桌面端另有左下角账户卡。 */
+  .scrolled-header .header-login-btn{display:none}
   .scrolled-header .search-toggle-btn,
   .scrolled-header .lt-btn{
     width:32px;height:32px;

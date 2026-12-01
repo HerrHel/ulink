@@ -71,7 +71,6 @@ interface ModalState {
   e2eCanaryConflictUpgraded: boolean
   vaultSetup: boolean
   vaultUnlock: boolean
-  setupGuide: boolean
   share: boolean
   aiEnrich: boolean
   quickLook: boolean
@@ -90,7 +89,6 @@ interface PanelState {
 }
 
 interface OverlayState {
-  addDropdown: boolean   // addDropdownOpen
   addPopover: boolean    // addBmPopoverOpen
   deadLinks: boolean     // deadLinksPopoverOpen
   /** A4-007：反馈弹窗纳入 overlays，支持 Esc / popstate */
@@ -108,6 +106,8 @@ export interface UIState {
   focusedGroupId: string | null
   /** 分享只读态（null = 正常模式）。详见 ShareModeState 注释。 */
   shareMode: ShareModeState | null
+  /** 购买弹窗打开时优先选中的周期（续费提醒推荐年付用）；null = 按当前套餐 / 默认逻辑 */
+  purchasePreferCycle: 'yearly' | null
   batchMode: boolean
   batchSelected: string[]
   activeAttrs: string[]
@@ -119,6 +119,8 @@ export interface UIState {
   smartFillEnabled: boolean
   /** AI 功能总开关（默认开启）：关闭后不发起任何 AI 请求，产品作为纯本地工具运行 */
   aiEnabled: boolean
+  /** AI 预填模仿用户自己的备注写法（默认开启）：读取由 lib/ai/styleSamples.isAiStyleAdaptEnabled 直接从 UI_STATE_KEY 取 */
+  aiStyleAdapt: boolean
   /** 左侧分类栏顶部 AI 对话入口开关（默认开启，设置中可关闭） */
   aiRailEnabled: boolean
   /** 主区域当前视图：bookmarks 书签列表 / ai 沉浸式对话工作区 */
@@ -188,6 +190,7 @@ export const useUIStore = defineStore('ui', {
       searchQuery: '',
       focusedGroupId: null,
       shareMode: null,
+      purchasePreferCycle: null,
       batchMode: false,
       batchSelected: [],
       activeAttrs: [],
@@ -196,6 +199,7 @@ export const useUIStore = defineStore('ui', {
       semanticSearchEnabled: true,
       smartFillEnabled: true,
       aiEnabled: true,
+      aiStyleAdapt: true,
       aiRailEnabled: true,
       activeView: 'bookmarks',
       aiNewChatTrigger: 0,
@@ -222,7 +226,6 @@ export const useUIStore = defineStore('ui', {
         e2eCanaryConflictUpgraded: false,
         vaultSetup: false,
         vaultUnlock: false,
-        setupGuide: false,
         share: false,
         aiEnrich: false,
         quickLook: false,
@@ -238,7 +241,6 @@ export const useUIStore = defineStore('ui', {
         shortcutHelp: false,
       },
       overlays: {
-        addDropdown: false,
         addPopover: false,
         deadLinks: false,
         feedback: false,
@@ -382,8 +384,9 @@ export const useUIStore = defineStore('ui', {
       if (this.isMobile) this.panels.rail = false
     },
 
-    /** 打开会员升级/续费弹窗 */
-    openPurchase() {
+    /** 打开会员升级/续费弹窗；opts.preferCycle 指定优先选中的周期（续费提醒推荐年付） */
+    openPurchase(opts: { preferCycle?: 'yearly' } = {}) {
+      this.purchasePreferCycle = opts.preferCycle ?? null
       this.modals.purchase = true
     },
     /** 打开存量书签主动补齐对比窗 */
@@ -468,8 +471,9 @@ export const useUIStore = defineStore('ui', {
           semanticSearchEnabled: this.semanticSearchEnabled,
           smartFillEnabled: this.smartFillEnabled,
           aiEnabled: this.aiEnabled,
+          aiStyleAdapt: this.aiStyleAdapt,
           aiRailEnabled: this.aiRailEnabled,
-          searchQuery: this.curSpace === 'vault' ? '' : (this.searchQuery || ''),
+          // 搜索词不跨刷新保留：刷新后残留的旧词会让列表显示「无匹配结果」，像是数据丢了
           sortMode: this.sortMode || 'order',
           sortDir: this.sortDir || 'desc',
           groupsOnTop: this.groupsOnTop,
@@ -505,6 +509,7 @@ export const useUIStore = defineStore('ui', {
           semanticSearchEnabled?: boolean
           smartFillEnabled?: boolean
           aiEnabled?: boolean
+          aiStyleAdapt?: boolean
           aiRailEnabled?: boolean
           expandedIds?: string[]
           _preferredLayoutMode?: LayoutMode
@@ -532,7 +537,6 @@ export const useUIStore = defineStore('ui', {
               this.curCat = CAT_ALL
             }
           }
-          if (s.searchQuery) this.searchQuery = s.searchQuery
           const attrMap = ds.attributeMap
           const filterValidAttrs = (ids: string[]) =>
             ids.filter((id: string) => !!attrMap[id] && !attrMap[id].deletedAt)
@@ -570,6 +574,9 @@ export const useUIStore = defineStore('ui', {
         }
         if (typeof s.aiEnabled === 'boolean') {
           this.aiEnabled = s.aiEnabled
+        }
+        if (typeof s.aiStyleAdapt === 'boolean') {
+          this.aiStyleAdapt = s.aiStyleAdapt
         }
         if (typeof s.aiRailEnabled === 'boolean') {
           this.aiRailEnabled = s.aiRailEnabled

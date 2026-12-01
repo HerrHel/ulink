@@ -12,16 +12,14 @@
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { useAppStore } from '../../stores/app.js'
-import { esc, gid, favicon } from '../../utils.js'
+import { esc, gid, favicon, displayText, fixUrl } from '../../utils.js'
 import {
   findDuplicateCandidates,
-  isUncategorized,
-  clusterUncategorizedBookmarks,
-  detectParentChildRelations,
   normalizeUrlForDedup,
 } from './localClustering.js'
 import { CAT_UNCATEGORIZED, CAT_ALL, ATTR_IS_GROUP } from '../../config/constants.js'
 import { candidateToBookmark } from './candidateSave.js'
+import { planInboxZero, inboxPlanMoveCount } from './inboxPlan.js'
 import { inlineCardHTML } from '../../composables/useInlineCard.js'
 import { searchWebsitesByIntent } from './cloudAiClient.js'
 import {
@@ -69,6 +67,7 @@ export async function mergeDuplicateBookmarks(
   const deletedIds: string[] = []
   const revertPrimaryMap = new Map<string, { notes?: string; attributes?: Record<string, any>; useCount?: number; categoryId?: string }>()
   const revertGroupMap = new Map<string, string[]>()
+  const revertChildParentMap = new Map<string, string | null>()
 
   for (const cluster of dups) {
     const primary = ds.bookmarkMap[cluster.primary.id] || cluster.primary
@@ -122,6 +121,16 @@ export async function mergeDuplicateBookmarks(
           }
         }
 
+        // 4. 避免子书签孤立：若副本下挂有子书签，自动将子书签的 parentId 重新指向主书签
+        for (const b of ds.bookmarks || []) {
+          if (!b.deletedAt && b.parentId === dup.id && b.id !== primary.id) {
+            if (!revertChildParentMap.has(b.id)) {
+              revertChildParentMap.set(b.id, b.parentId)
+            }
+            ds.updateBookmark(b.id, { parentId: primary.id })
+          }
+        }
+
         ds.deleteBookmark(dup.id)
         deletedIds.push(dup.id)
         mergedCount++
@@ -153,6 +162,9 @@ export async function mergeDuplicateBookmarks(
         for (const id of deletedIds) {
           ds.restoreBookmark(id)
         }
+        for (const [cid, origParentId] of revertChildParentMap.entries()) {
+          ds.updateBookmark(cid, { parentId: origParentId })
+        }
         for (const [pid, orig] of revertPrimaryMap.entries()) {
           ds.updateBookmark(pid, orig)
         }
@@ -177,54 +189,40 @@ export async function mergeDuplicateBookmarks(
  */
 export async function applyInboxZeroClustering(
   context?: SiteCommanderContext,
-): Promise<{ movedCount: number; nestedCount: number; message: string }> {
+): Promise<{ movedCount: number; nestedCount: number; remaining: number; message: string }> {
   const ds = context?.ds ?? useDataStore()
   const app = context?.app ?? useAppStore()
 
-  const groupedIds = new Set<string>()
-  for (const g of ds.siblingGroups || []) {
-    if (!g.deletedAt && g.bookmarkIds?.length) {
-      for (const id of g.bookmarkIds) groupedIds.add(id)
-    }
-  }
+  // 归类预案与 /inbox 指令块同源（本地规则 + 大模型兜底，含笔记组），报数口径对齐侧栏
+  const plan = await planInboxZero(ds, { signal: context?.signal })
+  if (context?.signal?.aborted) return { movedCount: 0, nestedCount: 0, remaining: plan.left.total, message: '' }
+  const { relations, groupMoves, left, aiError } = plan
+  const clusters = [...plan.localClusters, ...plan.aiClusters]
+  const totalMoveCount = inboxPlanMoveCount(plan)
 
-  // 1. 同站子页从属关系：待整理顶层书签中识别「同一站点下的子页」，归入其主页面下
-  const uncatIds = new Set(
-    ds.bookmarks.filter((b) => isUncategorized(b, groupedIds)).map((b) => b.id),
-  )
-  const relations = detectParentChildRelations(ds.bookmarks).filter((r) => uncatIds.has(r.childId))
-  const nestedChildIds = new Set(relations.map((r) => r.childId))
-
-  // 2. 聚类归类：已识别为子页的书签不再参与分类聚类，分类跟随父卡片归属
-  const clusters = clusterUncategorizedBookmarks(
-    ds.bookmarks.filter((b) => !nestedChildIds.has(b.id)),
-    ds.categories,
-    groupedIds,
-  )
-  const assignableClusters = clusters.filter(
-    (c) => c.suggestedCategoryId && c.suggestedCategoryId !== CAT_UNCATEGORIZED && c.id !== 'cluster_unassigned',
-  )
-
-  const totalMoveCount = assignableClusters.reduce(
-    (n, c) => n + c.bookmarks.filter((b) => b && !b.deletedAt).length,
-    0,
-  )
   if (totalMoveCount === 0 && relations.length === 0) {
-    return { movedCount: 0, nestedCount: 0, message: t('aiCmd.inboxNone') }
+    let message = left.total === 0
+      ? t('aiCmd.inboxZeroDone')
+      : t('aiCmd.inboxNoSuggestion', { n: left.total, b: left.bookmarks, g: left.groups })
+    if (left.total > 0 && aiError) {
+      message += ' ' + t('aiCmd.inboxAiFailed', { reason: aiError === 'disabled' ? t('aiCmd.inboxAiDisabled') : aiError })
+    }
+    return { movedCount: 0, nestedCount: 0, remaining: left.total, message }
   }
 
   // 函数级 HITL：批量改写分类与父子从属均属危险操作，必须显式确认（不依赖调用方自律）
   const confirmed = await askConfirm(buildInboxZeroConfirmMessage(totalMoveCount, relations.length))
-  if (context?.signal?.aborted) return { movedCount: 0, nestedCount: 0, message: '' }
+  if (context?.signal?.aborted) return { movedCount: 0, nestedCount: 0, remaining: left.total, message: '' }
   if (!confirmed) {
-    return { movedCount: 0, nestedCount: 0, message: t('aiCmd.inboxCancelled') }
+    return { movedCount: 0, nestedCount: 0, remaining: left.total, message: t('aiCmd.inboxCancelled') }
   }
 
   let movedCount = 0
   let nestedCount = 0
   const revertMap: Array<{ id: string; prevCatId?: string; prevParentId?: string | null }> = []
+  const revertGroupMap: Array<{ id: string; prevCatId: string }> = []
 
-  for (const cluster of assignableClusters) {
+  for (const cluster of clusters) {
     const targetCatId = cluster.suggestedCategoryId!
     for (const bm of cluster.bookmarks) {
       if (bm && bm.id && !bm.deletedAt) {
@@ -235,11 +233,19 @@ export async function applyInboxZeroClustering(
     }
   }
 
-  // 3. 建立同站子页嵌套：子页归入主页面下并同步父级分类（子书签归属父卡片）
+  // 笔记组归类
+  for (const m of groupMoves) {
+    if (m.group.deletedAt) continue
+    revertGroupMap.push({ id: m.group.id, prevCatId: m.group.categoryId })
+    ds.updateGroup(m.group.id, { categoryId: m.categoryId })
+    movedCount++
+  }
+
+  // 建立同站子页嵌套：子页归入主页面下并同步父级分类（子书签归属父卡片）
   for (const rel of relations) {
     const parent = ds.bookmarkMap[rel.parentId]
     const child = ds.bookmarkMap[rel.childId]
-    if (!parent || parent.deletedAt || !child || child.deletedAt) continue
+    if (!parent || parent.deletedAt || !child || child.deletedAt || parent.id === child.id || parent.parentId === child.id) continue
     revertMap.push({ id: rel.childId, prevCatId: child.categoryId, prevParentId: child.parentId })
     const parentCatId =
       parent.categoryId && parent.categoryId !== CAT_UNCATEGORIZED ? parent.categoryId : child.categoryId
@@ -256,8 +262,11 @@ export async function applyInboxZeroClustering(
         for (const item of revertMap) {
           ds.updateBookmark(item.id, { categoryId: item.prevCatId, parentId: item.prevParentId })
         }
+        for (const g of revertGroupMap) {
+          ds.updateGroup(g.id, { categoryId: g.prevCatId })
+        }
         app.save()
-        const parts = [tN('aiCmd.undoInboxRevert', revertMap.length)]
+        const parts = [tN('aiCmd.undoInboxRevert', revertMap.length + revertGroupMap.length)]
         if (nestedCount > 0) parts.push(tN('aiCmd.undoInboxNestRevert', nestedCount))
         return parts.join(' ')
       },
@@ -267,21 +276,49 @@ export async function applyInboxZeroClustering(
   const parts: string[] = []
   if (movedCount > 0) parts.push(tN('aiCmd.inboxDone', movedCount))
   if (nestedCount > 0) parts.push(tN('aiCmd.inboxNestDone', nestedCount))
-  return { movedCount, nestedCount, message: parts.join(' ') }
+  if (left.total > 0) parts.push(tN('aiCmd.inboxLeftLine', left.total).replace(/^-\s*/, ''))
+  return { movedCount, nestedCount, remaining: left.total, message: parts.join(' ') }
 }
 
-/** 主题工作台名称后缀识别 token（含英文变体，仅用于避免重复追加，不作输出文案） */
-const WS_TOPIC_SUFFIX_TOKENS = ['工作台', '工具箱', 'Workspace', 'Toolbox']
+/** 主题笔记名称后缀识别 token（含旧称「工作台」与英文变体，仅用于避免重复追加，不作输出文案） */
+const WS_TOPIC_SUFFIX_TOKENS = ['笔记', '工作台', '工具箱', 'Note', 'Notes', 'Workspace', 'Toolbox']
 
 /**
- * 规范化主题工作台名称：已带「工作台/工具箱」等后缀（含英文变体）则原样返回，
- * 否则按当前语言追加本地化后缀（zh：「前端开发 工作台」/ en：「Frontend Workspace」）。
+ * 规范化主题笔记名称：已带「笔记 / 工作台 / 工具箱」等后缀（含英文变体）则原样返回，
+ * 否则按当前语言追加本地化后缀（zh 不加空格：「前端开发笔记」/ en：「Frontend Note」）。
  */
 export function normalizeWorkspaceTopic(topicName: string): string {
   const name = topicName || ''
   const lower = name.toLowerCase()
   const hasSuffix = WS_TOPIC_SUFFIX_TOKENS.some((s) => lower.endsWith(s.toLowerCase()))
-  return hasSuffix ? name : `${name} ${t('ai.wsTopicSuffix')}`
+  if (hasSuffix) return name
+  const suffix = t('ai.wsTopicSuffix')
+  // 中文与中文后缀之间不加空格；英文或中英混排保留空格
+  return /[\u4e00-\u9fff]$/.test(name) && /^[\u4e00-\u9fff]/.test(suffix) ? `${name}${suffix}` : `${name} ${suffix}`
+}
+
+/** 英文请求开场白：Find me a few / Can you recommend some / Please suggest the best … */
+const EN_REQUEST_PREFIX =
+  /^(?:(?:please|hey|hi)[,\s]+)?(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:help me\s+)?(?:find|recommend|suggest|search(?: for)?|look for|show|list|give|get)(?:\s+me)?(?:\s+|$)(?:(?:a few|a couple of|some|several|any|a list of|the best|best|good|great|top(?:\s+\d+)?)(?:\s+|$))*/i
+const ZH_REQUEST_PREFIX = /^(?:请?帮?我?)?(?:推荐|找|搜|整理|搭建|介绍|有哪些|看下)?\s*/
+/** 英文主题最长字符数（按词截断，不切半个单词） */
+const EN_TOPIC_MAX = 32
+
+/**
+ * 从用户原话里取主题名（行动卡「一键装配」用）：去掉中英文请求开场白与句末标点。
+ * 中文截 16 字；英文按词截到 32 字符以内并首字母大写——旧实现只认中文开场白再硬截 16 字，
+ * 英文会变成「Find me a few fr」。取不到时返回空串，由调用方回退到 ai.wsTopicFallback。
+ */
+export function extractWorkspaceTopic(raw: string): string {
+  const s = (raw || '').trim().replace(/[?？!！。.]+$/, '').trim()
+  if (/[一-鿿]/.test(s)) return s.replace(ZH_REQUEST_PREFIX, '').trim().slice(0, 16)
+  let topic = s.replace(EN_REQUEST_PREFIX, '').trim()
+  if (topic.length > EN_TOPIC_MAX) {
+    const cut = topic.slice(0, EN_TOPIC_MAX + 1)
+    const sp = cut.lastIndexOf(' ')
+    topic = (sp > 0 ? cut.slice(0, sp) : cut.slice(0, EN_TOPIC_MAX)).replace(/[\s,;:-]+$/, '')
+  }
+  return topic ? topic.charAt(0).toUpperCase() + topic.slice(1) : ''
 }
 
 export interface CreateTopicWorkspaceResult {
@@ -346,18 +383,24 @@ export async function createTopicWorkspace(
   const createdBmIds: string[] = []
 
   for (const c of items) {
+    const cClean = (c.url || '').trim()
+    const cNorm = normalizeUrlForDedup(cClean)
     const existing = ds.bookmarks.find(
-      (b: Bookmark) => !b.deletedAt && b.url.toLowerCase() === c.url.toLowerCase(),
+      (b: Bookmark) => !b.deletedAt && (b.url.trim().toLowerCase() === cClean.toLowerCase() || (!!cNorm && normalizeUrlForDedup(b.url) === cNorm)),
     )
     if (existing) {
-      allBookmarkIds.push(existing.id)
-      savedBookmarks.push(existing)
+      if (!allBookmarkIds.includes(existing.id)) {
+        allBookmarkIds.push(existing.id)
+        savedBookmarks.push(existing)
+      }
     } else {
       const bm = candidateToBookmark(ds, { ...c, categoryId: finalCatId })
       ds.addBookmark(bm)
       createdBmIds.push(bm.id)
-      allBookmarkIds.push(bm.id)
-      savedBookmarks.push(bm)
+      if (!allBookmarkIds.includes(bm.id)) {
+        allBookmarkIds.push(bm.id)
+        savedBookmarks.push(bm)
+      }
     }
   }
 
@@ -455,7 +498,7 @@ export async function healDeadlink(
   }
 
   const confirmed = await askConfirm(
-    buildHealConfirmMessage(bm.title, replacement.title || replacement.url),
+    buildHealConfirmMessage(displayText(bm.title), displayText(replacement.title || replacement.url)),
   )
   if (context?.signal?.aborted) return { success: false, message: '' }
   if (!confirmed) {
@@ -474,10 +517,11 @@ export async function healDeadlink(
   delete newAttributes['dead-link']
   newAttributes['dead-link-healed'] = true
 
+  const cleanUrl = fixUrl(replacement.url) || replacement.url
   ds.updateBookmark(deadBmId, {
-    title: replacement.title || bm.title,
-    url: replacement.url,
-    icon: replacement.icon || favicon(replacement.url),
+    title: replacement.title ? displayText(replacement.title) : bm.title,
+    url: cleanUrl,
+    icon: replacement.icon || favicon(cleanUrl),
     notes: replacement.notes || bm.notes,
     attributes: newAttributes,
   })
@@ -485,7 +529,7 @@ export async function healDeadlink(
 
   pushUndoAction({
     type: 'heal_deadlink',
-    description: t('aiCmd.undoHealDesc', { from: prev.title, to: replacement.title }),
+    description: t('aiCmd.undoHealDesc', { from: displayText(prev.title), to: displayText(replacement.title || '') }),
     revert: () => {
       ds.updateBookmark(deadBmId, {
         title: prev.title,
@@ -535,7 +579,7 @@ export async function batchTagBookmarks(
   // 1. 现有属性名 → 属性 id 快速映射
   const attrNameMap = new Map<string, string>()
   for (const a of ds.customAttributes) {
-    if (a && !a.deletedAt && a.name) {
+    if (a && !a.deletedAt && a.name && a.id !== 'is-group') {
       attrNameMap.set(a.name.toLowerCase().trim(), a.id)
     }
   }
@@ -572,11 +616,13 @@ export async function batchTagBookmarks(
 
     for (const tag of validTags) {
       const tagLower = tag.toLowerCase()
+      if (tagLower === 'is-group' || tagLower === '组') continue
       let attrId = attrNameMap.get(tagLower)
+      if (attrId === 'is-group') continue
       if (!attrId) {
         // 创建新属性
         attrId = attrSlug(tag) || gid()
-        if (ds.attributeMap[attrId]) {
+        if (attrId === 'is-group' || ds.attributeMap[attrId]) {
           attrId = `attr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
         }
         ds.addAttribute({
@@ -592,7 +638,7 @@ export async function batchTagBookmarks(
 
     ds.updateBookmark(target.id, { attributes: nextAttrs })
     details.push({
-      title: target.title || '无标题',
+      title: displayText(target.title || '无标题'),
       url: target.url,
       tags: appliedTags,
     })

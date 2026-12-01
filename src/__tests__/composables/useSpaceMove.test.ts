@@ -75,9 +75,15 @@ describe('useSpaceMove', () => {
     })
 
     it('在私密空间内调用无意义（已私密）：不报错、不重复移入', async () => {
+      // 用真实存在的书签：原用例只传不存在的 id 且无断言，「错误地照样移动」也会通过
+      dataStore.addBookmark({ id: 'b1', title: '已在私密空间', url: 'v', categoryId: 'all' } as any)
+      dataStore._syncMaps()
       uiStore.curSpace = 'vault'
-      await spaceMove.moveBookmarksToVault(['nonexistent'])
-      // 不崩溃、不写入额外数据
+      await spaceMove.moveBookmarksToVault(['b1', 'nonexistent'])
+      // 当前空间数据原封不动，也不额外写私密空间存储
+      expect(dataStore.bookmarkMap['b1']).toBeDefined()
+      expect(dataStore.bookmarks.filter((b) => !b.deletedAt)).toHaveLength(1)
+      expect(localStorage.getItem(STORAGE_KEY_VAULT)).toBeNull()
     })
   })
 
@@ -99,10 +105,33 @@ describe('useSpaceMove', () => {
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b2')).toBe(true)
     })
 
+    it('分类下子书签若父级留在主页（未随迁），移入私密后 parentId 自动置 null 避免孤儿不可见', async () => {
+      dataStore.addCategory({ id: 'cat1', name: '工作', icon: 'work', color: '#fff', order: 1 } as any)
+      dataStore.addBookmark({ id: 'b_parent_main', title: '主页父书签', url: 'pm', categoryId: 'other' } as any)
+      dataStore.addBookmark({ id: 'b_child_cat1', title: '子书签', url: 'cc', categoryId: 'cat1', parentId: 'b_parent_main' } as any)
+      dataStore._syncMaps()
+      await spaceMove.moveCategoryToVault('cat1')
+      const vaultData = JSON.parse(localStorage.getItem(STORAGE_KEY_VAULT)!)
+      const childInVault = vaultData.bookmarks.find((b: any) => b.id === 'b_child_cat1')
+      expect(childInVault).toBeDefined()
+      expect(childInVault.parentId).toBeNull()
+    })
+
     it('不可移入虚拟分类（CAT_ALL/CAT_UNCATEGORIZED）', async () => {
+      // 与生产一致：「全部」随默认数据加载进 categories（config/constants.ts 默认分类），
+      // 不经 addCategory（后者会拒收虚拟分类 id）。若测试里没有这个条目，守卫失效时后续
+      // `if (!cat) return` 也会兜住，测试测不出差别（变异测试 M18 曾因此存活）。
+      dataStore.categories = [{ id: 'all', name: '全部', icon: 'grid', color: '#122E8A', order: 0 } as any]
+      dataStore.addBookmark({ id: 'bA', title: '全部下', url: 'a', categoryId: 'all' } as any)
+      dataStore.addBookmark({ id: 'bU', title: '未分类下', url: 'u', categoryId: 'uncategorized' } as any)
+      dataStore._syncMaps()
       await spaceMove.moveCategoryToVault('all')
       await spaceMove.moveCategoryToVault('uncategorized')
-      // 无操作、无崩溃
+      // 虚拟分类不可整体移入：其下书签留在主页，私密空间不被写入
+      expect(dataStore.categoryMap['all']).toBeDefined()
+      expect(dataStore.bookmarkMap['bA']).toBeDefined()
+      expect(dataStore.bookmarkMap['bU']).toBeDefined()
+      expect(localStorage.getItem(STORAGE_KEY_VAULT)).toBeNull()
     })
   })
 
@@ -119,6 +148,9 @@ describe('useSpaceMove', () => {
       const vaultData = JSON.parse(localStorage.getItem(STORAGE_KEY_VAULT)!)
       expect(vaultData.siblingGroups.some((g: any) => g.id === 'g1')).toBe(true)
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b1')).toBe(true)
+      // 组若在主页挂在未迁入私密的分类，移入私密后应回落至 uncategorized，避免在私密空间指向幽灵分类
+      const gInVault = vaultData.siblingGroups.find((g: any) => g.id === 'g1')
+      expect(gInVault.categoryId).toBe('uncategorized')
     })
   })
 })

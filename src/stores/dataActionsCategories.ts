@@ -25,10 +25,20 @@ export const categoryActions = {
     if (_denyWrite()) return
     if (cat.id === CAT_ALL || cat.id === CAT_UNCATEGORIZED) return
     cat.updatedAt = Date.now()
+    const existingIdx = _indexOfById(this.categories, this._catMap, cat.id)
+    if (existingIdx >= 0) {
+      this.categories[existingIdx] = cat
+      this._catMap[cat.id] = cat
+      this._markDirty(cat.id)
+      this._searchIndexDirty = true
+      this._debouncedBumpSearchVersion()
+      return
+    }
     this.categories = [...this.categories, cat]
     this._catMap[cat.id] = cat
     this._markDirty(cat.id); this._newIds.add(cat.id)
     this._searchIndexDirty = true
+    this._debouncedBumpSearchVersion()
   },
   /**
    * B-11：按传入数组顺序重写 categories.order + updatedAt，并 track/markDirty。
@@ -62,6 +72,7 @@ export const categoryActions = {
       this._catMap[id] = this.categories[idx]
       this._markDirty(id)
       this._searchIndexDirty = true
+      this._debouncedBumpSearchVersion()
     }
   },
   deleteCategory(this: DataStoreThis, id: string) {
@@ -99,8 +110,15 @@ export const categoryActions = {
     if (ui.shareModalTarget?.type === 'category' && ui.shareModalTarget.id === id) {
       ui.closeShareModal()
     }
+    this._searchIndexDirty = true
+    this._debouncedBumpSearchVersion()
   },
-  restoreCategory(this: DataStoreThis, id: string) { if (_denyWrite()) return; this._restoreItem('categories', id) },
+  restoreCategory(this: DataStoreThis, id: string) {
+    if (_denyWrite()) return
+    this._restoreItem('categories', id)
+    this._searchIndexDirty = true
+    this._debouncedBumpSearchVersion()
+  },
   permanentDeleteCategory(this: DataStoreThis, id: string) {
     if (_denyWrite()) return
     if (id === CAT_ALL || id === CAT_UNCATEGORIZED) return
@@ -130,6 +148,7 @@ export const categoryActions = {
       ui.closeShareModal()
     }
     this._searchIndexDirty = true
+    this._debouncedBumpSearchVersion()
   },
 
   /**

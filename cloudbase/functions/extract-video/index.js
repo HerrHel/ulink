@@ -48,6 +48,9 @@ const {
 } = require('./routing.js')
 const { isOriginAllowed, buildCorsHeaders, SsrfRejectError } = require('./ssrf-guard.js')
 const { verifyCbToken } = require('./cb-auth.js')
+// 身份分层 + 分池全局桶、匿名 PoW 通行证（真源 cloudbase/_shared/tier-gate.ts / abuse-guard.ts，派生件勿手改）
+const { resolveIdentity, consumeBuckets, globalKey, rpcConsume } = require('./tier-gate.js')
+const { PASS_HEADER, readPassSecrets, readAnonPassMode, admitAnonPass } = require('./abuse-guard.js')
 
 // 平台域名清单单一真源（scripts/build-fn-assets.mjs 从 src/config/videoPlatforms.json 复制）。
 // 缺文件时宁可不走 worker（记录错误），也不要让整个函数冷启动即崩、连 B站/YouTube 适配器都不可用。
@@ -68,6 +71,13 @@ const RATE_LIMIT_PER_MIN = parseInt(process.env.EXTRACT_VIDEO_RATE_LIMIT_PER_MIN
 // 因此再加一层与 IP 无关的全局上限，保证「被刷成免费代理」的成本有界。按 uid 计数的登录用户不受影响。
 const RATE_LIMIT_GLOBAL_PER_MIN = parseInt(process.env.EXTRACT_VIDEO_RATE_LIMIT_GLOBAL_PER_MIN || '1200', 10)
 const ANON_GLOBAL_DAILY = parseInt(process.env.EXTRACT_VIDEO_ANON_GLOBAL_DAILY || '2000', 10)
+// 2026-11-30 P2：全局分钟桶按身份分池且挪到验签之后（原先一个桶在鉴权前扣，匿名刷满连带登录用户 429）。
+// EXTRACT_VIDEO_RATE_LIMIT_GLOBAL_PER_MIN 现在只管登录池；匿名池与「离线验签失败」池单独设小。
+const RATE_LIMIT_ANON_GLOBAL_PER_MIN = parseInt(process.env.EXTRACT_VIDEO_ANON_GLOBAL_PER_MIN || '300', 10)
+const RATE_LIMIT_UNVERIFIED_PER_MIN = parseInt(process.env.EXTRACT_VIDEO_UNVERIFIED_PER_MIN || '120', 10)
+/** 匿名通行证开关：off / optional（默认）/ required，语义见 abuse-guard.readAnonPassMode */
+const ANON_PASS_MODE = readAnonPassMode(process.env.EXTRACT_VIDEO_ANON_PASS)
+const PASS_SECRETS = readPassSecrets(process.env)
 const UPSTREAM_TIMEOUT_MS = parseInt(process.env.EXTRACT_VIDEO_TIMEOUT_MS || '12000', 10)
 // yt-dlp + 无头浏览器微服务（scripts/video-worker）：未配置则完全跳过，行为与旧版一致
 const VIDEO_WORKER_URL = process.env.VIDEO_WORKER_URL || ''
@@ -420,10 +430,13 @@ function verifyJobToken(jobId, token) {
  * 返回 { ok:true } 放行；否则带 HTTP 状态：
  *   429 当天额度用完 / 401 令牌无效 / 503 配额服务不可用（fail-closed，绝不无限放行）
  */
-async function checkDailyQuota(req, db, ipHash) {
+async function checkDailyQuota(req, db, ipHash, identity) {
   if (!QUOTA_ENFORCE) return { ok: true, scope: 'disabled', limit: 0 }
   const date = shanghaiDateKey()
-  const auth = await verifyCbToken(req.headers.authorization, { envId: ENV_ID })
+  // 身份已在入口 resolveIdentity 里解析过，这里不重复验签
+  const auth = identity.kind === 'authed'
+    ? { ok: true, uid: identity.uid }
+    : { ok: false, reason: identity.kind === 'invalid' ? identity.reason : 'missing' }
 
   if (auth.ok) {
     const ent = await db.rpc('resolve_entitlement', { p_uid: auth.uid })
@@ -432,9 +445,10 @@ async function checkDailyQuota(req, db, ipHash) {
       return { ok: false, status: 503, error: 'quota_unavailable' }
     }
     const features = (ent.data && ent.data.features) || {}
-    const expired = ent.data && ent.data.status === 'expired'
-    // 订阅过期回落免费额度，不沿用过期档位的额度
-    const limit = expired ? FREE_DAILY_FALLBACK : Number(features[QUOTA_METRIC] ?? FREE_DAILY_FALLBACK)
+    const status = (ent.data && ent.data.status) || 'active'
+    // 订阅过期或已退款均回落免费额度，不沿用付费档位额度
+    const downgraded = !ent.data || status !== 'active'
+    const limit = downgraded ? FREE_DAILY_FALLBACK : Number(features[QUOTA_METRIC] ?? FREE_DAILY_FALLBACK)
     if (!Number.isFinite(limit) || limit <= 0) {
       return { ok: false, status: 429, scope: 'user', limit: 0 }
     }
@@ -529,9 +543,10 @@ async function checkDeepQuota(req, db) {
     return { ok: false, status: 503, code: 'quota_unavailable' }
   }
   const features = (ent.data && ent.data.features) || {}
-  const expired = ent.data && ent.data.status === 'expired'
-  // 权益过期回落 free（深度 0），不沿用过期 PRO 额度
-  const limit = expired ? 0 : deepDailyLimit(features)
+  const status = (ent.data && ent.data.status) || 'active'
+  // 权益过期或已退款回落 free（深度 0），不沿用付费 PRO 额度
+  const downgraded = !ent.data || status !== 'active'
+  const limit = downgraded ? 0 : deepDailyLimit(features)
   if (!Number.isFinite(limit) || limit <= 0) {
     return { ok: false, status: 429, code: 'deep_quota_exceeded', limit: 0 }
   }
@@ -1000,37 +1015,56 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 限流 fail-closed：转发层宁可暂时不可用，也不无限放行
-    // 先做与 IP 无关的全局限流（XFF 可伪造，防单点被刷爆外呼成本），再做按 IP 的细粒度限流
-    if (RATE_LIMIT_GLOBAL_PER_MIN > 0) {
-      const grl = await db.rpc('consume_rate_limit', {
-        p_key: 'extract-video:global',
-        p_limit: RATE_LIMIT_GLOBAL_PER_MIN,
-        p_window_secs: 60,
-      })
-      if (grl.error) {
-        console.error('[extract-video] global rate limit rpc failed (fail-closed):', grl.error)
-        sendJson(res, 503, { error: '提取服务暂时不可用，请稍后再试' }, cors)
-        return
-      }
-      if (grl.data !== true) {
-        sendJson(res, 429, { error: 'Rate limit exceeded' }, { ...cors, 'Retry-After': '60' })
-        return
-      }
-    }
-    const rl = await db.rpc('consume_rate_limit', {
-      p_key: 'extract-video:ip:' + ipHash,
-      p_limit: RATE_LIMIT_PER_MIN,
-      p_window_secs: 60,
+    // ── 准入（fail-closed：转发层宁可暂时不可用，也不无限放行）──
+    // 顺序：廉价验签 → 分池全局桶 → 个人分钟桶（登录按 uid；匿名 = 通行证 + 弱 IP 哈希，两层叠加）。
+    // 见 docs/CSP_ANTIABUSE_DESIGN.md §4.4 / §7.3。
+    const consume = rpcConsume(db)
+    const idr = await resolveIdentity(req.headers.authorization, {
+      fn: 'extract-video',
+      verify: (h, o) => verifyCbToken(h, { envId: ENV_ID, ...o }),
+      consume,
+      unverifiedPerMin: RATE_LIMIT_UNVERIFIED_PER_MIN,
     })
-    if (rl.error) {
-      console.error('[extract-video] rate limit rpc failed (fail-closed):', rl.error)
-      sendJson(res, 503, { error: '提取服务暂时不可用，请稍后再试' }, cors)
+    if (!idr.ok) {
+      if (idr.status === 503) console.error('[extract-video] identity/rate rpc failed (fail-closed)')
+      sendJson(res, idr.status, { error: idr.status === 429 ? 'Rate limit exceeded' : '提取服务暂时不可用，请稍后再试' },
+        idr.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
       return
     }
-    if (rl.data !== true) {
-      sendJson(res, 429, { error: 'Rate limit exceeded' }, { ...cors, 'Retry-After': '60' })
+    const identity = idr.identity
+    // 无效令牌按匿名池计数；是否 401 由后面的日配额 / 深度配额判定（与原语义一致）
+    const authed = identity.kind === 'authed'
+    const gate = await consumeBuckets(consume, [
+      { key: globalKey('extract-video', authed ? 'authed' : 'anon'), limit: authed ? RATE_LIMIT_GLOBAL_PER_MIN : RATE_LIMIT_ANON_GLOBAL_PER_MIN },
+      ...(authed ? [{ key: 'extract-video:uid:' + identity.uid, limit: RATE_LIMIT_PER_MIN }] : []),
+    ])
+    if (!gate.ok) {
+      if (gate.status === 503) console.error('[extract-video] rate limit rpc failed (fail-closed)')
+      sendJson(res, gate.status, { error: gate.status === 429 ? 'Rate limit exceeded' : '提取服务暂时不可用，请稍后再试' },
+        gate.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
       return
+    }
+    if (identity.kind === 'anon') {
+      // 通行证只对同步解析计额（深度解析必须登录，匿名提交会在 checkDeepQuota 401，不白扣通行证）
+      if (action !== 'deep') {
+        const ap = await admitAnonPass(req.headers[PASS_HEADER], {
+          scope: 'extract-video',
+          mode: ANON_PASS_MODE,
+          secrets: PASS_SECRETS,
+          consume,
+        })
+        if (ap.kind === 'reject') {
+          if (ap.status === 503) console.error('[extract-video] anon pass unavailable (fail-closed):', ap.error)
+          sendJson(res, ap.status, { error: ap.error }, cors)
+          return
+        }
+      }
+      const ipGate = await consumeBuckets(consume, [{ key: 'extract-video:ip:' + ipHash, limit: RATE_LIMIT_PER_MIN }])
+      if (!ipGate.ok) {
+        sendJson(res, ipGate.status, { error: ipGate.status === 429 ? 'Rate limit exceeded' : '提取服务暂时不可用，请稍后再试' },
+          ipGate.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
+        return
+      }
     }
 
     // 深度解析异步任务：独立日配额（video.deep.daily），提交后立即返回 job_id
@@ -1059,7 +1093,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 日配额：按登录 uid（免费 1/日、PRO 10/日）或匿名 IP，抓取前拦截
-    const quota = await checkDailyQuota(req, db, ipHash)
+    const quota = await checkDailyQuota(req, db, ipHash, identity)
     if (!quota.ok) {
       const status = quota.status || 500
       const message =

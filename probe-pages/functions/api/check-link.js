@@ -109,7 +109,7 @@ async function guardCfRequest(request, opts = {}) {
   return null;
 }
 
-// supabase/functions/check-link/ssrf-guard.ts
+// cloudbase/_shared/ssrf-guard.ts
 var PRIVATE_LITERAL_HOSTS = /* @__PURE__ */ new Set([
   "localhost",
   "127.0.0.1",

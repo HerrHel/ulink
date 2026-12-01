@@ -13,8 +13,8 @@ const mockUI: any = {
   curCat: 'all',
   focusedGroupId: null,
   panels: { settings: false, detail: false, trash: false, history: false, rail: false, shortcutHelp: false },
-  overlays: { addDropdown: false, addPopover: false, deadLinks: false, feedback: false },
-  modals: { bookmark: false, category: false, attribute: false, groupEdit: false, e2eSetup: false, e2eUnlock: false, setupGuide: false, quickLook: false },
+  overlays: { addPopover: false, deadLinks: false, feedback: false },
+  modals: { bookmark: false, category: false, attribute: false, groupEdit: false, e2eSetup: false, e2eUnlock: false, quickLook: false },
 }
 vi.mock('../../stores/ui.js', () => ({ useUIStore: () => mockUI }))
 
@@ -45,7 +45,6 @@ vi.mock('../../composables/ui/useUI.js', () => ({
   closeQuickLook: closeQuickLookMock,
   hideSettingsMenu: vi.fn(),
   closeAddBmPopover: vi.fn(),
-  hideAddDropdown: vi.fn(),
   toggleDetailPanel: toggleDetailPanelMock,
 }))
 
@@ -59,7 +58,7 @@ vi.mock('../../composables/domain/useBatch.js', () => ({ toggleBatchMode: vi.fn(
 // 故仿 mockUI 模式：hoisted 暴露单例对象，useXxxStore 返回它，测试可写状态、可断言 hide/close 调用次数。
 const mockToast = vi.hoisted(() => ({ resolveConfirm: vi.fn() }))
 vi.mock('../../stores/toast.js', () => ({ useToastStore: () => mockToast }))
-const mockCtx = vi.hoisted(() => ({ hide: vi.fn() }))
+const mockCtx = vi.hoisted(() => ({ hide: vi.fn(), open: false }))
 vi.mock('../../stores/contextMenu.js', () => ({ useContextMenuStore: () => mockCtx }))
 const mockActionSheet = vi.hoisted(() => ({ visible: false, hide: vi.fn() }))
 vi.mock('../../stores/actionSheet.js', () => ({ useActionSheetStore: () => mockActionSheet }))
@@ -100,8 +99,8 @@ beforeEach(() => {
   setActivePinia(createPinia())
   // 重置面板全部关闭 + 重建子对象避免跨测试引用同一实例污染
   mockUI.panels = { settings: false, detail: false, trash: false, history: false, rail: false, shortcutHelp: false }
-  mockUI.overlays = { addDropdown: false, addPopover: false, deadLinks: false, feedback: false }
-  mockUI.modals = { bookmark: false, category: false, attribute: false, groupEdit: false, e2eSetup: false, e2eUnlock: false, setupGuide: false }
+  mockUI.overlays = { addPopover: false, deadLinks: false, feedback: false }
+  mockUI.modals = { bookmark: false, category: false, attribute: false, groupEdit: false, e2eSetup: false, e2eUnlock: false }
   mockUI.curCat = 'all'
   mockUI.focusedGroupId = null
   // d1-95: 重置各 close spy 调用计数，让「modal closer 是否被调」断言跨用例隔离
@@ -309,9 +308,9 @@ describe('d1-95 captureNavState 14 字段完整快照契约 + 可选链防御 + 
   })
 
   it('全开态 → 15 字段逐字段真实映射 modal/panel/overlay 三组', () => {
-    mockUI.modals = { bookmark: true, category: true, attribute: true, groupEdit: true, e2eSetup: false, e2eUnlock: false, setupGuide: false, quickLook: true }
+    mockUI.modals = { bookmark: true, category: true, attribute: true, groupEdit: true, e2eSetup: false, e2eUnlock: false, quickLook: true }
     mockUI.panels = { settings: true, detail: true, trash: true, history: true, rail: false, shortcutHelp: true }
-    mockUI.overlays = { addDropdown: false, addPopover: false, deadLinks: true, feedback: true }
+    mockUI.overlays = { addPopover: false, deadLinks: true, feedback: true }
     mockUI.curCat = 'cat-a'
     mockUI.focusedGroupId = 'g2'
     const s = captureNavState()
@@ -329,7 +328,7 @@ describe('d1-95 captureNavState 14 字段完整快照契约 + 可选链防御 + 
     expect(s.feedback).toBe(true)       // overlays.feedback
     expect(s.curCat).toBe('cat-a')
     expect(s.focusedGroupId).toBe('g2')
-    // 非 NavState 字段（rail/addDropdown 等）不该泄漏进快照
+    // 非 NavState 字段（rail 等）不该泄漏进快照
     expect(Object.keys(s).sort()).toEqual(['attr','bm','cat','curCat','deadLinks','detailPanelOpen','feedback','focusedGroupId','groupEdit','history','quickLook','settings','shortcutHelp','trash'])
   })
 
@@ -367,7 +366,7 @@ describe('d1-95 captureNavState 14 字段完整快照契约 + 可选链防御 + 
 
 describe('d1-95 restoreNavState closers 顺序短路 + prev!==true 严格判断 + focus/curCat 兜底 closer', () => {
   it('modal 四优先级短路：bm+groupEdit+cat+attr 全开 + prev 全 false → 只关 bm modal 其余 modal 仍开 + 只调 closeBmModal', () => {
-    mockUI.modals = { bookmark: true, category: true, attribute: true, groupEdit: true, e2eSetup: false, e2eUnlock: false, setupGuide: false }
+    mockUI.modals = { bookmark: true, category: true, attribute: true, groupEdit: true, e2eSetup: false, e2eUnlock: false }
     const prev = { curCat: 'all', focusedGroupId: null, detailPanelOpen: false, bm: false, groupEdit: false, cat: false, attr: false, settings: false, trash: false, deadLinks: false, shortcutHelp: false, history: false, feedback: false }
     restoreNavState(prev)
     // closers[0] bm 命中（prev.bm !== true 且 ui.modals.bookmark=true）→ closeBmModal + return true 短路
@@ -1035,18 +1034,27 @@ describe('r9 #12 _onGlobalKeydown：Escape 7 优先级层 + 兜底全家桶', ()
     // 重置所有 store 单例状态 + clear spy
     mockActionSheet.visible = false; mockActionSheet.hide.mockClear?.()
     mockAuth.authModalOpen = false
-    mockUI.modals.e2eUnlock = false; mockUI.modals.e2eSetup = false; mockUI.modals.setupGuide = false
+    mockUI.modals.e2eUnlock = false; mockUI.modals.e2eSetup = false
     mockUI.overlays.feedback = false
     mockE2E.pendingUnlock = []
     mockAttrDropdown.open = false; mockAttrDropdown.close.mockClear?.()
     mockBatchMove.open = false; mockBatchMove.hide.mockClear?.()
     mockMfb.open = false; mockMfb.hide.mockClear?.()
     mockToast.resolveConfirm.mockClear?.()
-    mockCtx.hide.mockClear?.()
+    mockCtx.open = false; mockCtx.hide.mockClear?.()
     closeBmModalMock.mockClear(); closeCatModalMock.mockClear(); closeAttrModalMock.mockClear(); closeGroupEditMock.mockClear()
     restore = setActiveElement(document.body)
   })
   afterEach(() => { restore?.() })
+
+  it('优先层 contextMenu.open=true → hide() 调，下层 store actionSheet/auth 等短路未触', () => {
+    mockCtx.open = true
+    mockActionSheet.visible = true // 验证 contextMenu 优先层短路
+    const e = makeKey('Escape')
+    _onGlobalKeydown(e)
+    expect(mockCtx.hide).toHaveBeenCalledTimes(1)
+    expect(mockActionSheet.hide).not.toHaveBeenCalled()
+  })
 
   it('层1 actionSheet.visible=true → hide() 调，下层 store authModalOpen 仍 false 短路未触', () => {
     mockActionSheet.visible = true
@@ -1097,12 +1105,6 @@ describe('r9 #12 _onGlobalKeydown：Escape 7 优先级层 + 兜底全家桶', ()
     mockUI.modals.e2eSetup = true
     _onGlobalKeydown(makeKey('Escape'))
     expect(mockUI.modals.e2eSetup).toBe(false)
-  })
-
-  it('层5 setupGuide=true → 关', () => {
-    mockUI.modals.setupGuide = true
-    _onGlobalKeydown(makeKey('Escape'))
-    expect(mockUI.modals.setupGuide).toBe(false)
   })
 
   it('层6 overlays.feedback=true → 关', () => {

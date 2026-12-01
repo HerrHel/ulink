@@ -4,6 +4,7 @@
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../config/constants.js'
 import { getLocale } from '../i18n/index.js'
 import * as persist from './persist.js'
+import { restoreDirty } from './dirtyPersist.js'
 import { runMigrations } from './migrations.js'
 import { useUIStore } from './ui.js'
 import { useUndoStore } from './undo.js'
@@ -112,7 +113,14 @@ export const ioActions = {
     }
     _cancelPendingHist()
     // 1) 当前空间落盘（防切换中途丢失未提交改动）
-    await persist.saveData(this._dataSnapshot(), cur)
+    // 必须捕获：序列化/IDB 异常若冒泡，后面会继续改 curSpace 与内存数组，
+    // 形成「空间键已切、数据仍是上一个空间」的半切换态并可能被下次 save 写错键。
+    try {
+      await persist.saveData(this._dataSnapshot(), cur)
+    } catch (e) {
+      console.error('[switchSpace] 当前空间落盘失败，中止切换:', e)
+      throw e
+    }
     // 1.1) 离开主页前把内存 dirty 落成持久化 sync op（离线也能写入 IDB 队列）。
     //      旧实现直接 clearAllSyncOps + 清 dirty，会把主页尚未推送的改动连同重试队列
     //      一起丢弃，且 queueBackedUp 守卫失效后全量对账可能把本地存活项误删。
@@ -155,6 +163,8 @@ export const ioActions = {
     }
     // 复用 importFromData 整集替换语义（runMigrations + _syncMaps + 清缓存）
     this.importFromData(target)
+    // 回到主页：并回落盘的待同步标记（离开主页时内存标记已清，未登录时它们没入队）
+    if (space === 'main') restoreDirty(this)
     // 私密空间首进：runMigrations 会从 DEFAULTS 注入全部示例分类（邮箱/工具/AI等），
     // 首次进入只保留 CAT_ALL 与 CAT_UNCATEGORIZED；非首进则确保基础两项存在且保留用户在私密下的自定义分类
     if (space === 'vault') {
@@ -173,6 +183,7 @@ export const ioActions = {
         this.categories = [...baseCats, ...this.categories]
       }
       this._syncMaps()
+      this._normalizeCategoryOrders()
     }
     // 重置 curCat/focusedGroupId 及批量/详情/搜索上下文（杜绝跨空间状态污染）
     ui.curCat = 'all'
@@ -194,7 +205,17 @@ export const ioActions = {
     if (ui.shareModalTarget) ui.closeShareModal()
     if (ui.aiEnrichTargetBmId) { ui.aiEnrichTargetBmId = null; ui.modals.aiEnrich = false }
     if (Array.isArray(ui.aiAttachedCards)) ui.aiAttachedCards.splice(0)
-    if (ui.shareMode) ui.shareMode = null
+    ui.modals.bookmark = false
+    ui.modals.category = false
+    ui.modals.attribute = false
+    ui.modals.groupEdit = false
+    ui.panels.detail = false
+    ui.panels.history = false
+    ui.panels.trash = false
+    // 旧实现对 shareMode 在这里兜底置 null —— 现已是死代码：本函数入口就有
+    // `if (ui.shareMode) return`（分享态禁止切空间，防止半切换态把主页数据写进
+    // 私密空间键）。退出分享态的唯一路径是 share.ts 的 _teardown，它会 shadowClear()。
+    // 保留这行会让后续读者误以为「影子数据在这里被清理」，故删除。
     } finally {
       _switchingSpaceTarget = null
     }

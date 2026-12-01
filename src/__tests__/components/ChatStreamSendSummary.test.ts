@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ChatStream from '../../components/chat/ChatStream.vue'
+import { makeTestStreamController } from '../helpers/chatStreamController.js'
 import { t, setLocale } from '../../i18n/index.js'
 import type { ChatTurn } from '../../lib/ai/chatSessions.js'
 import type { AiSendSummary } from '../../lib/ai/sendSummary.js'
@@ -41,18 +42,7 @@ function mountStream(turns: ChatTurn[]) {
       dynamicQuickHints: [],
       copiedActionKey: null,
       loadingText: '',
-      formatReasoningSec: () => '',
-      getCleanCopyText: (s?: string) => s || '',
-      getTurnSegments: () => [],
-      getTurnAttachedCards: () => [],
-      getAttachedNotes: () => [],
-      hasUnaddedInTurn: () => false,
-      getCardCandidateList: () => [],
-      getSelectedCandidateCount: () => 0,
-      isAllCandidatesSelected: () => false,
-      isCandidateSelected: () => false,
-      formatDomain: () => '',
-      getActionCardNavTarget: () => null,
+      controller: makeTestStreamController(),
     },
   })
 }

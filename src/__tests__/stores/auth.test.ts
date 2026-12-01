@@ -5,58 +5,60 @@ import { setActivePinia, createPinia } from 'pinia'
  * S12 单测：OTP 客户端限流。
  * 模拟「连续错误 OTP → 触顶锁定」与「同邮箱发送冷却」两类行为。
  *
- * 策略：mock supabase.auth.signInWithOtp / verifyOtp 按需返回 error，
+ * 策略：驱动层 fake 的 sendOtp / verifyOtp 按需返回 error，
  *      不打网络；断言 store 的冷却/锁定状态与按钮可见文案。
  */
-vi.mock('../../lib/supabase.js', () => {
-  return {
-    supabase: {
-      auth: {
-        signInWithOtp: vi.fn(async () => ({ data: {}, error: null })),
-        signInWithOAuth: vi.fn(async () => ({ data: {}, error: null })),
-        verifyOtp: vi.fn(async () => ({ data: {}, error: null })),
-        signOut: vi.fn(async () => ({ error: null })),
-        updateUser: vi.fn(async ({ data }) => ({ data: { user: { id: 'u1', user_metadata: data } }, error: null })),
-        getSession: vi.fn(async () => ({ data: { session: null } })),
-        onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: () => {} } } })),
-      },
-    },
-  }
+// Supabase 退役 P2（2026-11-29）：本文件测的是 **auth store 的逻辑**，与后端形态无关。
+// 原先把驱动钉在 createSupabaseAuthDriver() 上并 mock Supabase SDK，断言的是 Supabase 调用形状；
+// 现改为驱动层 fake：断言 store 交给 AuthDriver 的参数，两种后端形态下语义一致。
+// 各驱动自身的调用形状由 lib/authDriver*.test.ts 专项覆盖。
+const drv = vi.hoisted(() => ({
+  getSession: vi.fn(async () => ({ session: null as any, error: null as any })),
+  refreshSession: vi.fn(async () => ({ session: null, error: { message: 'no refresh token' } })),
+  onAuthStateChange: vi.fn((_cb: (s: any) => void) => {}),
+  updateUserMeta: vi.fn(async (data: Record<string, unknown>) => ({ user: { id: 'u1', user_metadata: data } as any, error: null as any })),
+  sendOtp: vi.fn(async (_email: string, _captcha?: string) => ({ error: null as any })),
+  verifyOtp: vi.fn(async (_email: string, _token: string) => ({ error: null as any })),
+  signInWithPassword: vi.fn(async () => ({ error: null })),
+  sendPasswordReset: vi.fn(async () => ({ error: null })),
+  confirmPasswordReset: vi.fn(async () => ({ error: null })),
+  signOut: vi.fn(async () => ({ error: null as any })),
+  signInWithOAuth: vi.fn(async (_provider: string, _redirectTo: string) => ({ error: null as any, url: undefined as string | undefined })),
+  claimLegacyIdentity: vi.fn(async () => ({ claimed: false, reason: 'not_applicable', error: null })),
+}))
+
+vi.mock('../../lib/authDriver.js', async (importOriginal) => {
+  const mod = await importOriginal<Record<string, any>>()
+  return { ...mod, getAuthDriver: () => drv }
 })
 
 import { useAuthStore } from '../../stores/auth.js'
 import { lockDurationFor, _isRateLimitError } from '../../stores/auth.js'
-// 触发 mock 模块加载
-import { supabase } from '../../lib/supabase.js'
 
 function makeVerifyFail() {
-  ;(supabase.auth.verifyOtp as any).mockResolvedValue({
-    data: {},
+  ;(drv.verifyOtp as any).mockResolvedValue({
     error: { message: 'Token has expired or is invalid' },
   })
 }
 function makeVerifyOk() {
-  ;(supabase.auth.verifyOtp as any).mockResolvedValue({ data: {}, error: null })
+  ;(drv.verifyOtp as any).mockResolvedValue({ error: null })
 }
 function makeSendOk() {
-  ;(supabase.auth.signInWithOtp as any).mockResolvedValue({ data: {}, error: null })
+  ;(drv.sendOtp as any).mockResolvedValue({ error: null })
 }
 function makeSendRateLimited() {
-  ;(supabase.auth.signInWithOtp as any).mockResolvedValue({
-    data: {},
+  ;(drv.sendOtp as any).mockResolvedValue({
     error: { message: 'For security reasons, you can only request once every 60 seconds' },
   })
 }
 function makeSendRateLimitedWithCode() {
-  ;(supabase.auth.signInWithOtp as any).mockResolvedValue({
-    data: {},
+  ;(drv.sendOtp as any).mockResolvedValue({
     error: { code: 'over_email_send_rate_limit', message: 'Email rate limit exceeded' },
   })
 }
 function makeSendInvalidEmail() {
   // 非限流类 error：邮箱格式错误。旧实现对任何 error 都施 60s 冷却，致一次邮箱输错被卡 60s。
-  ;(supabase.auth.signInWithOtp as any).mockResolvedValue({
-    data: {},
+  ;(drv.sendOtp as any).mockResolvedValue({
     error: { message: 'Unable to validate email address: invalid format' },
   })
 }
@@ -82,14 +84,14 @@ describe('S12 OTP 限流 — useAuthStore', () => {
     expect(ok2).toBe(false)
     expect(auth.authError).toMatch(/60|秒/)
     // 只发了一次网络请求（第二次被本地冷却拦截）
-    expect((supabase.auth.signInWithOtp as any)).toHaveBeenCalledTimes(1)
+    expect((drv.sendOtp as any)).toHaveBeenCalledTimes(1)
 
     // 推进 61s，冷却到期应可再发
     vi.advanceTimersByTime(61_000)
     makeSendOk()
     const ok3 = await auth.sendOtp('a@x.com')
     expect(ok3).toBe(true)
-    expect((supabase.auth.signInWithOtp as any)).toHaveBeenCalledTimes(2)
+    expect((drv.sendOtp as any)).toHaveBeenCalledTimes(2)
   })
 
   it('verifyOtp 连续失败达 5 次触发 30s 锁定，锁定中拒绝且不再打网络', async () => {
@@ -109,12 +111,12 @@ describe('S12 OTP 限流 — useAuthStore', () => {
     expect(auth.authError).toContain('锁定')
     expect(auth.verifyLockRemaining('a@x.com')).toBeGreaterThan(0)
 
-    const callsBefore = (supabase.auth.verifyOtp as any).mock.calls.length
+    const callsBefore = (drv.verifyOtp as any).mock.calls.length
     // 锁定中再试：被本地拦截，不再打网络
     const ok6 = await auth.verifyOtp('a@x.com', '000000')
     expect(ok6).toBe(false)
     expect(auth.authError).toContain('验证失败次数过多')
-    expect((supabase.auth.verifyOtp as any).mock.calls.length).toBe(callsBefore)
+    expect((drv.verifyOtp as any).mock.calls.length).toBe(callsBefore)
 
     // 推进 31s，锁到期应恢复网络调用
     vi.advanceTimersByTime(31_000)
@@ -215,7 +217,7 @@ describe('S12 OTP 限流 — useAuthStore', () => {
     makeSendOk()
     const ok2 = await auth.sendOtp('good@x.com')
     expect(ok2).toBe(true)
-    expect((supabase.auth.signInWithOtp as any)).toHaveBeenCalledTimes(2)
+    expect((drv.sendOtp as any)).toHaveBeenCalledTimes(2)
   })
 
   it('审计 R31：限流类 error（带 code）仍施 60s 冷却', async () => {
@@ -404,9 +406,7 @@ describe('auth 限流纯函数护栏 — lockDurationFor / _isRateLimitError', (
       await auth.updateProfile({ avatar: '🚀' })
       expect(auth.avatar).toBe('🚀')
       expect(localStorage.getItem('lv_user_avatar')).toBe('🚀')
-      expect(supabase.auth.updateUser).toHaveBeenCalledWith({
-        data: { avatar: '🚀' },
-      })
+      expect(drv.updateUserMeta).toHaveBeenCalledWith({ avatar: '🚀' })
 
       // 清空头像（恢复默认渐变）
       await auth.updateProfile({ avatar: '' })
@@ -431,34 +431,26 @@ describe('auth 限流纯函数护栏 — lockDurationFor / _isRateLimitError', (
   })
 
   describe('signInWithOAuth 与验证码人机验证参数', () => {
-    it('sendOtp 携带 captchaToken 时正确传入 supabase options', async () => {
+    it('sendOtp 携带 captchaToken 时原样交给驱动', async () => {
       const auth = useAuthStore()
-      ;(supabase.auth.signInWithOtp as any).mockResolvedValue({ data: {}, error: null })
+      ;(drv.sendOtp as any).mockResolvedValue({ error: null })
       const ok = await auth.sendOtp('test@example.com', 'captcha-token-123')
       expect(ok).toBe(true)
-      expect(supabase.auth.signInWithOtp).toHaveBeenCalledWith({
-        email: 'test@example.com',
-        options: { captchaToken: 'captcha-token-123' },
-      })
+      expect(drv.sendOtp).toHaveBeenCalledWith('test@example.com', 'captcha-token-123')
     })
 
-    it('signInWithOAuth 成功调用 supabase 对应 provider', async () => {
+    it('signInWithOAuth 成功调用驱动对应 provider，回跳地址指向 /app', async () => {
       const auth = useAuthStore()
-      ;(supabase.auth.signInWithOAuth as any).mockResolvedValue({ data: { url: 'https://auth.provider.com' }, error: null })
+      ;(drv.signInWithOAuth as any).mockResolvedValue({ url: 'https://auth.provider.com', error: null })
       const ok = await auth.signInWithOAuth('github')
       expect(ok).toBe(true)
       expect(auth.authError).toBeNull()
-      expect(supabase.auth.signInWithOAuth).toHaveBeenCalledWith(
-        expect.objectContaining({
-          provider: 'github',
-          options: expect.objectContaining({ redirectTo: expect.stringContaining('/app') }),
-        })
-      )
+      expect(drv.signInWithOAuth).toHaveBeenCalledWith('github', expect.stringContaining('/app'))
     })
 
     it('signInWithOAuth 失败时写入 authError 并返回 false', async () => {
       const auth = useAuthStore()
-      ;(supabase.auth.signInWithOAuth as any).mockResolvedValue({ data: null, error: { message: 'OAuth provider error' } })
+      ;(drv.signInWithOAuth as any).mockResolvedValue({ error: { message: 'OAuth provider error' } })
       const ok = await auth.signInWithOAuth('google')
       expect(ok).toBe(false)
       expect(auth.authError).toBe('OAuth provider error')
@@ -472,7 +464,7 @@ describe('updateProfile 云端失败返回 false（#45）', () => {
   it('updateUserMeta 返回 error 时 updateProfile 返回 false', async () => {
     const auth = useAuthStore()
     auth.user = { id: 'u1', email: 'alice@example.com' } as any
-    ;(supabase.auth.updateUser as any).mockResolvedValue({ data: { user: null }, error: { message: 'cloud down' } })
+    ;(drv.updateUserMeta as any).mockResolvedValue({ user: null, error: { message: 'cloud down' } })
     const ok = await auth.updateProfile({ nickname: 'X' })
     expect(ok).toBe(false)
   })
@@ -480,7 +472,7 @@ describe('updateProfile 云端失败返回 false（#45）', () => {
   it('updateUserMeta 抛异常时 updateProfile 返回 false', async () => {
     const auth = useAuthStore()
     auth.user = { id: 'u1', email: 'alice@example.com' } as any
-    ;(supabase.auth.updateUser as any).mockRejectedValue(new Error('network'))
+    ;(drv.updateUserMeta as any).mockRejectedValue(new Error('network'))
     const ok = await auth.updateProfile({ nickname: 'Y' })
     expect(ok).toBe(false)
   })

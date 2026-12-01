@@ -14,7 +14,7 @@ export const editorOverlayZh = {
     groupList: '列表模式（桌面）',
     macTip: 'Mac 用户将 Ctrl 替换为 ⌘ Cmd',
     cmdPanel: '命令面板 / 全局搜索书签与笔记',
-    aiSidebar: '打开 / 关闭 AI 工作台',
+    aiSidebar: '打开 / 关闭 AI 助手',
     panelShortcut: '快捷键速查（本面板）',
     esc: '关闭弹窗 / 退出聚焦 / 退出批量模式',
     cycleFocus: '弹窗内字段间循环切换焦点',
@@ -40,42 +40,3 @@ export const editorOverlayZh = {
 } as const
 
 /** English fragment：与 zh 键完全同构；复数用 key_one/key_other 平级追加。 */
-export const editorOverlayEn = {
-  toolbar: {
-    deleted: '(deleted)',
-    deletedGroup: '(deleted note)',
-    deletedWithName: '{name} (deleted)',
-    placeholder: 'Type text…, press @ to insert a bookmark, press # to insert a note reference',
-    default: 'Default',
-  },
-  shortcut: {
-    groupGlobal: 'Global',
-    groupEditor: 'Note editor',
-    groupBatch: 'Batch mode',
-    groupList: 'List mode (desktop)',
-    macTip: 'On Mac, replace Ctrl with ⌘ Cmd',
-    cmdPanel: 'Command palette / search bookmarks and notes',
-    aiSidebar: 'Toggle AI Workspace',
-    panelShortcut: 'Keyboard shortcuts (this panel)',
-    esc: 'Close dialog / exit focus / exit batch mode',
-    cycleFocus: 'Cycle focus between fields in a dialog',
-    boldText: 'Bold selected text',
-    setH1: 'Set as H1 heading',
-    setH2: 'Set as H2 heading',
-    setH3: 'Set as H3 heading',
-    undoGroup: 'Undo edits in note',
-    redoGroup: 'Redo last undone action',
-    insertBookmarkSearch: 'Search bookmarks and insert inline',
-    insertGroupSearch: 'Search notes and insert a note reference',
-    selectAllVisible: 'Select all visible cards',
-    deleteSelected: 'Delete all selected items',
-    openBookmarkFocus: 'Open bookmark / focus note (title area or Enter)',
-    openDetail: 'Open right details (click blank or Space)',
-    expandCollapse: 'Expand / collapse',
-    prevNext: 'Previous / next',
-    firstLast: 'First / last',
-  },
-  boundary: {
-    e2eLockedHint: 'Enable end-to-end encryption to use this feature',
-  },
-} as const

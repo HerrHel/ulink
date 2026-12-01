@@ -19,7 +19,8 @@
  *     同步 op。
  *
  * 服务端防线（BEFORE UPDATE/INSERT 触发器 + 墓园）见
- * supabase/migrations/032_sync_delete_guard.sql 与 supabase/tests/database.test.sql。
+ * cloudbase/migrations/20261022000032_sync_delete_guard.sql（历史 pgTAP 断言在 tag supabase-archive-final 的
+ * supabase/tests/database.test.sql）。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
@@ -62,33 +63,6 @@ vi.mock('../../stores/storage.js', async (importOriginal) => {
     },
     syncOpsCount: async () => _ops.length,
     clearAllSyncOps: async () => { _ops = [] },
-  }
-})
-
-vi.mock('../../lib/supabase.js', () => {
-  const nullQ = () => ({
-    then: (resolve: (v: unknown) => void) => resolve({ data: null, error: null }),
-    insert: () => Promise.resolve({ data: null, error: null }),
-    upsert: () => Promise.resolve({ data: null, error: null }),
-    select: () => nullQ(),
-    eq: () => nullQ(),
-    update: () => nullQ(),
-    delete: () => nullQ(),
-  })
-  const chan = () => ({
-    on: () => chan(),
-    subscribe: (_cb?: (status: string) => void) => ({ unsubscribe: () => {} }),
-  })
-  return {
-    supabase: {
-      from: () => nullQ(),
-      auth: {
-        getSession: () => Promise.resolve({ data: { session: null } }),
-        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
-      },
-      channel: () => chan(),
-      removeChannel: () => {},
-    },
   }
 })
 

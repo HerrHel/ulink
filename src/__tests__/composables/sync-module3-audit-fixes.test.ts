@@ -22,6 +22,84 @@ describe('模块 3 审计修复护栏测试集 (Sync Engine & Conflict Resolutio
     vi.restoreAllMocks()
   })
 
+  // 注：本用例（原 34）刻意放在文件最前。它是自洽的（自带 memory port + 数据），
+  // 但 initialSync 的幂等守卫与同步队列都是模块级状态，前序用例遗留的异步收尾
+  // （debounce 落盘/推送）会跨用例执行并把守卫提前置位，导致本用例静默「什么都没做」。
+  // 放在首位可消除这条隐式顺序依赖（CloudBase 形态下曾因此稳定失败）。
+  it('34. initialSync 跨表 ID 不碰撞：分类拥有的 ID 不会误阻断同名书签的补推', async () => {
+    const { createMemorySyncPort, setSyncRemotePort, useCloudSync } = await import('../../composables/domain/useCloudSync.js')
+    const authStore = (await import('../../stores/auth.js')).useAuthStore()
+    ;(authStore as any).user = { id: 'user-shared-id' }
+    // 同时钉住 _getUserId：CloudBase 形态下 userId 由驱动侧解析，只改 auth store 字段
+    // 不足以保证 initialSync 走到补推（两种形态统一用同一个显式桩，避免形状差异）。
+    const hist = await import('../../composables/domain/useSyncHistory.js')
+    const uidSpy = vi.spyOn(hist, '_getUserId').mockReturnValue('user-shared-id')
+
+    // 远端 categories 包含 'shared-id'，但 bookmarks 不包含
+    // 用例卫生：清掉前序用例可能残留的模块级缓存（远端快照 / 待同步队列）。
+    // 不断的话本用例的「补推」判定会被历史状态影响，在 CloudBase 形态下表现为偶发失败
+    // （同一用例单独跑必过，全文件跑才挂 —— 典型的顺序污染）。
+    const { _remoteSnapshots } = await import('../../composables/domain/useSyncConflict.js')
+    _remoteSnapshots.clear()
+    const { __testPendingSync } = await import('../../composables/domain/syncPending.js')
+    __testPendingSync.clear()
+
+    const port = createMemorySyncPort({
+      allIds: {
+        categories: [{ id: 'shared-id' }],
+        bookmarks: [],
+      },
+    })
+    setSyncRemotePort(port)
+
+    const ds = useDataStore()
+    ds.bookmarks = [{
+      id: 'shared-id',
+      title: 'Bookmark with Same ID as Category',
+      url: 'https://example.com',
+      username: '',
+      password: '',
+      notes: '',
+      icon: '',
+      categoryId: 'uncategorized',
+      parentId: null,
+      order: 0,
+      useCount: 0,
+      attributes: {},
+      isExpanded: false,
+      createdAt: 1000,
+      updatedAt: 1000,
+    }]
+    ds.categories = [{
+      id: 'shared-id',
+      name: 'Category with Same ID',
+      icon: '',
+      color: '',
+      order: 0,
+      updatedAt: 1000,
+    }]
+    ds._syncMaps()
+    ds._dirtyIds.clear()
+    ds._newIds.clear()
+
+    const sync = useCloudSync()
+    // 用例卫生：前一个用例可能留下未完成的异步同步（debounce 定时器），它会在本用例
+    // 执行期间抢先调用 initialSync 并把模块级幂等守卫置 true，导致这里的 initialSync
+    // 直接早退、一条都没补推。复位守卫后再调，确保本用例真的跑完整条链路。
+    __resetInitialSync()
+    // 同时清同步态（lastSyncAt / 锁 / 积压计数）：前序用例留下的同步态会让本轮的
+    // pull 走「已有基线」分支，补推判定与用例意图不符。
+    const { useSyncStore: _useSyncStore } = await import('../../stores/sync.js')
+    _useSyncStore().resetSyncState()
+    await sync.initialSync()
+
+    // 验证 bookmarks 的 'shared-id' 成功推送（未被 categories 的 remoteIds 误抑制）
+    const pushedBm = port.upserts.find(u => u.table === 'bookmarks' && (u.row as any)?.id === 'shared-id')
+    uidSpy.mockRestore()
+    expect(pushedBm).toBeDefined()
+  })
+
+
   it('1. syncStore.resetSyncState 契约：重置锁定积压/错误/状态，保留 pendingCount 供 push 刷新', () => {
     const store = useSyncStore()
     store.setPendingCount(42)
@@ -534,8 +612,6 @@ describe('模块 3 审计修复护栏测试集 (Sync Engine & Conflict Resolutio
   })
 
   it('17. subscribeRealtime 在 CloudBase 模式下重连时自动沿用前次有效 pullChanges 回调', async () => {
-    const cb = await import('../../lib/cloudbase.js')
-    vi.spyOn(cb, 'isCloudBaseBackend').mockReturnValue(true)
     const hist = await import('../../composables/domain/useSyncHistory.js')
     vi.spyOn(hist, '_getUserId').mockReturnValue('user-cb-test')
 
@@ -557,73 +633,6 @@ describe('模块 3 审计修复护栏测试集 (Sync Engine & Conflict Resolutio
     const store = useSyncStore()
     expect(store.realtimeStatus).toBe('connected')
     unsubscribeRealtime()
-  })
-
-  it('18. Realtime 跨空间隔离：当处于 vault 私密空间时短路远端 Realtime 变更，绝不污染私密内存数据', async () => {
-    const { _handleRealtimeChange } = await import('../../composables/domain/useSyncRealtime.js')
-    const { useUIStore } = await import('../../stores/ui.js')
-    const hist = await import('../../composables/domain/useSyncHistory.js')
-    vi.spyOn(hist, '_getUserId').mockReturnValue('user-rt-space-test')
-
-    const ui = useUIStore()
-    const ds = useDataStore()
-    ui.curSpace = 'vault'
-
-    // 私密空间中现有一张私密书签
-    ds.bookmarks = [
-      {
-        id: 'vault-bm-1',
-        title: 'Secret Vault Bookmark',
-        url: 'https://secret.local',
-        username: 'vault_user',
-        password: '',
-        notes: '',
-        icon: '',
-        categoryId: 'uncategorized',
-        parentId: null,
-        order: 0,
-        useCount: 0,
-        attributes: {},
-        isExpanded: false,
-        createdAt: 1000,
-        updatedAt: 1000,
-      },
-    ]
-    ds._syncMaps()
-
-    // 收到针对远端主页书签的 Realtime INSERT 事件
-    await _handleRealtimeChange({
-      eventType: 'INSERT',
-      new: {
-        id: 'cloud-bm-public',
-        user_id: 'user-rt-space-test',
-        title: 'Public Remote Bookmark',
-        url: 'https://public.example.com',
-        category_id: 'uncategorized',
-        created_at_num: 2000,
-        updated_at_num: 2000,
-      },
-    }, 'bookmark')
-
-    // 关键断言：私密空间数据完全未被污染，公共书签未被注入
-    expect(ds.bookmarks.length).toBe(1)
-    expect(ds.bookmarks[0].id).toBe('vault-bm-1')
-    expect(ds.bookmarkMap['cloud-bm-public']).toBeUndefined()
-
-    // 收到针对远端主页书签的 Realtime DELETE 事件（碰巧同 ID）
-    await _handleRealtimeChange({
-      eventType: 'DELETE',
-      old: {
-        id: 'vault-bm-1',
-        user_id: 'user-rt-space-test',
-      },
-    }, 'bookmark')
-
-    // 关键断言：私密卡片绝不被远端 DELETE 事件删除
-    expect(ds.bookmarks.length).toBe(1)
-    expect(ds.bookmarks[0].deletedAt).toBeUndefined()
-
-    ui.curSpace = 'main'
   })
 
   it('19. classifySyncError 覆盖 CloudBase、网络超时、配额耗尽等多种异常签名', async () => {
@@ -773,48 +782,6 @@ describe('模块 3 审计修复护栏测试集 (Sync Engine & Conflict Resolutio
     })
     expect(grp?.order).toBe(0)
     expect(grp?.useCount).toBe(0)
-  })
-
-  it('23. Realtime INSERT 事件保持远端 updatedAt 与 createdAt，避免本地 add* 逻辑将其重置为 Date.now()', async () => {
-    const { _handleRealtimeChange } = await import('../../composables/domain/useSyncRealtime.js')
-    const hist = await import('../../composables/domain/useSyncHistory.js')
-    vi.spyOn(hist, '_getUserId').mockReturnValue('user-rt-ts-test')
-    const ds = useDataStore()
-
-    // 收到书签 INSERT 事件，携带历史时间戳 1500 与 1000
-    await _handleRealtimeChange({
-      eventType: 'INSERT',
-      new: {
-        id: 'bm-rt-insert-ts',
-        user_id: 'user-rt-ts-test',
-        title: 'Remote Insert',
-        url: 'https://rt-insert.com',
-        category_id: 'c1',
-        created_at_num: 1000,
-        updated_at_num: 1500,
-      },
-    }, 'bookmark')
-
-    const bm = ds.bookmarkMap['bm-rt-insert-ts']
-    expect(bm).toBeDefined()
-    expect(bm.createdAt).toBe(1000)
-    expect(bm.updatedAt).toBe(1500)
-
-    // 收到组 INSERT 事件，携带历史时间戳 1800
-    await _handleRealtimeChange({
-      eventType: 'INSERT',
-      new: {
-        id: 'g-rt-insert-ts',
-        user_id: 'user-rt-ts-test',
-        name: 'Remote Group',
-        category_id: 'c1',
-        updated_at_num: 1800,
-      },
-    }, 'group')
-
-    const g = ds.groupMap['g-rt-insert-ts']
-    expect(g).toBeDefined()
-    expect(g.updatedAt).toBe(1800)
   })
 
   it('24. _mergeOps 在合并 delete 动作时正确保留最大 retries 次数，防止重试计数被清零', async () => {
@@ -1058,129 +1025,6 @@ describe('模块 3 审计修复护栏测试集 (Sync Engine & Conflict Resolutio
     expect(ok).toBe(false)
   })
 
-  it('34. initialSync 跨表 ID 不碰撞：分类拥有的 ID 不会误阻断同名书签的补推', async () => {
-    const { createMemorySyncPort, setSyncRemotePort, useCloudSync } = await import('../../composables/domain/useCloudSync.js')
-    const authStore = (await import('../../stores/auth.js')).useAuthStore()
-    ;(authStore as any).user = { id: 'user-shared-id' }
-
-    // 远端 categories 包含 'shared-id'，但 bookmarks 不包含
-    const port = createMemorySyncPort({
-      allIds: {
-        categories: [{ id: 'shared-id' }],
-        bookmarks: [],
-      },
-    })
-    setSyncRemotePort(port)
-
-    const ds = useDataStore()
-    ds.bookmarks = [{
-      id: 'shared-id',
-      title: 'Bookmark with Same ID as Category',
-      url: 'https://example.com',
-      username: '',
-      password: '',
-      notes: '',
-      icon: '',
-      categoryId: 'uncategorized',
-      parentId: null,
-      order: 0,
-      useCount: 0,
-      attributes: {},
-      isExpanded: false,
-      createdAt: 1000,
-      updatedAt: 1000,
-    }]
-    ds.categories = [{
-      id: 'shared-id',
-      name: 'Category with Same ID',
-      icon: '',
-      color: '',
-      order: 0,
-      updatedAt: 1000,
-    }]
-    ds._syncMaps()
-    ds._dirtyIds.clear()
-    ds._newIds.clear()
-
-    const sync = useCloudSync()
-    await sync.initialSync()
-
-    // 验证 bookmarks 的 'shared-id' 成功推送（未被 categories 的 remoteIds 误抑制）
-    const pushedBm = port.upserts.find(u => u.table === 'bookmarks' && (u.row as any)?.id === 'shared-id')
-    expect(pushedBm).toBeDefined()
-  })
-
-  it('35. Realtime 远端变更合并时保留本地 isExpanded，防止折叠状态被冲掉', async () => {
-    const { _handleRealtimeChange } = await import('../../composables/domain/useSyncRealtime.js')
-    const authStore = (await import('../../stores/auth.js')).useAuthStore()
-    ;(authStore as any).user = { id: 'user-rt-exp' }
-
-    const ds = useDataStore()
-    ds.bookmarks = [{
-      id: 'bm-exp-1',
-      title: 'Local Bookmark Title',
-      url: 'https://example.com',
-      username: '',
-      password: '',
-      notes: '',
-      icon: '',
-      categoryId: 'uncategorized',
-      parentId: null,
-      order: 0,
-      useCount: 0,
-      attributes: {},
-      isExpanded: true, // 用户展开了
-      createdAt: 1000,
-      updatedAt: 1000,
-    }]
-    ds.siblingGroups = [{
-      id: 'grp-exp-1',
-      name: 'Local Group Name',
-      categoryId: 'uncategorized',
-      icon: '',
-      order: 0,
-      isExpanded: true, // 用户展开了
-      attributes: {},
-      bookmarkIds: [],
-      notes: '',
-      useCount: 0,
-      isPublic: false,
-      updatedAt: 1000,
-    }]
-    ds._syncMaps()
-
-    // 远端更新书签标题（远端无 is_expanded，默认为 false）
-    await _handleRealtimeChange({
-      eventType: 'UPDATE',
-      new: {
-        id: 'bm-exp-1',
-        user_id: 'user-rt-exp',
-        title: 'Remote Updated Title',
-        url: 'https://example.com',
-        category_id: 'uncategorized',
-        updated_at_num: 2000,
-      },
-    }, 'bookmark')
-
-    expect(ds.bookmarkMap['bm-exp-1'].title).toBe('Remote Updated Title')
-    expect(ds.bookmarkMap['bm-exp-1'].isExpanded).toBe(true) // 仍保持展开
-
-    // 远端更新组名称
-    await _handleRealtimeChange({
-      eventType: 'UPDATE',
-      new: {
-        id: 'grp-exp-1',
-        user_id: 'user-rt-exp',
-        name: 'Remote Updated Group Name',
-        category_id: 'uncategorized',
-        updated_at_num: 2000,
-      },
-    }, 'group')
-
-    expect(ds.groupMap['grp-exp-1'].name).toBe('Remote Updated Group Name')
-    expect(ds.groupMap['grp-exp-1'].isExpanded).toBe(true) // 仍保持展开
-  })
-
   it('36. toRemoteRow 与 fromRemoteBookmark 边界校验：缺省 categoryId 归一化与 parentId 自环剥除', async () => {
     const { toRemoteRow, fromRemoteBookmark } = await import('../../composables/domain/useSyncMapping.js')
 
@@ -1242,8 +1086,9 @@ describe('模块 3 审计修复护栏测试集 (Sync Engine & Conflict Resolutio
 
     // 验证 pendingSync 已被清除
     expect(_isPendingSync('bm-conf-del')).toBe(false)
-    // 验证 removeSyncOpsByItemId 被调用，防旧本地 op 推上云覆盖
-    expect(removeSpy).toHaveBeenCalledWith('bm-conf-del')
+    // 验证 removeSyncOpsByItemId 被调用，防旧本地 op 推上云覆盖；
+    // 第二参是表名：同 id 跨表碰撞时只删本表的 op，不误删另一张表的未推送编辑
+    expect(removeSpy).toHaveBeenCalledWith('bm-conf-del', 'bookmarks')
   })
 
   it('38. _deleteWithoutEcho 在遇到循环引用子孙链时不发生死循环', async () => {

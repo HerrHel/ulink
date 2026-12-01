@@ -1,0 +1,15 @@
+{
+  "_note": "由 scripts/check-bundle-legacy.mjs --update 生成；退役推进中只降不升，见 docs/SUPABASE_RETIREMENT.md",
+  "fingerprints": {
+    "supabase-host": 0,
+    "supabase-anon-key": 0,
+    "edge-functions-v1": 0,
+    "null-client": 0,
+    "supabase-js-internals": 0
+  },
+  "size": {
+    "jsBytes": 3314549,
+    "jsGzipBytes": 1110529,
+    "chunks": 87
+  }
+}

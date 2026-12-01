@@ -17,6 +17,7 @@
  */
 
 import { marked } from 'marked'
+import { ICP_NUMBER, MIIT_URL, MPS_NUMBER, mpsQueryUrl } from '../../config/site.js'
 
 /** 对外法律文档的展示顺序与短标签（长标题取自各文件 h1） */
 export const LEGAL_DOC_SEQUENCE = ['terms-of-service', 'privacy-policy', 'third-party-sharing', 'refund-policy'] as const
@@ -50,8 +51,6 @@ const SITE_ORIGIN = 'https://ulink.ren'
 /** 站点运营主体（与 docs/legal/*.md 一致，仅供页脚展示） */
 const OPERATOR = '武汉市武汉开发区（汉南区）赫尔网络工作室'
 const CONTACT_EMAIL = 'herr@ulink.ren'
-const ICP_NUMBER = '鄂ICP备2026061718号-1'
-const MIIT_URL = 'https://beian.miit.gov.cn/'
 
 export interface LegalDocInfo {
   slug: string
@@ -453,6 +452,10 @@ function switchHtml(activeSlug: string): string {
 
 function footHtml(): string {
   const icpLink = ICP_NUMBER ? ` · <a href="${MIIT_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(ICP_NUMBER)}</a>` : ''
+  // 公安联网备案号：下发后必须展示并链接公安备案平台（否则视为未履行标示义务）；号为空不渲染
+  const mpsLink = MPS_NUMBER
+    ? ` · <a href="${mpsQueryUrl()}" target="_blank" rel="noopener noreferrer">${escapeHtml(MPS_NUMBER)}</a>`
+    : ''
   return `<footer class="foot">
   <div class="foot-in">
     <ul class="foot-links">
@@ -463,7 +466,7 @@ function footHtml(): string {
       <li><a href="/">返回首页</a></li>
     </ul>
     <div class="foot-meta">
-      运营主体：${OPERATOR}（个体工商户）· 统一社会信用代码 92420113MAKNSDP56R${icpLink} · 联系邮箱
+      运营主体：${OPERATOR}（个体工商户）· 统一社会信用代码 92420113MAKNSDP56R${icpLink}${mpsLink} · 联系邮箱
       <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>
     </div>
   </div>

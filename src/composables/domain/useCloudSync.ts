@@ -11,8 +11,9 @@
  */
 import { computed, ref, toRef } from 'vue'
 import { useAuth } from './useAuth.js'
+import { t } from '../../i18n/index.js'
 import { useDataStore } from '../../stores/data.js'
-import { hasAccountSwitched, clearAccountSwitched } from '../../stores/auth.js'
+import { ensureOwnerFor, getDataOwner, isSyncAllowedFor, requestReload } from '../../lib/dataOwner.js'
 import { useSyncStore } from '../../stores/sync.js'
 import {
   enqueueSyncOps, syncOpsCount, clearAllSyncOps, type SyncOp,
@@ -32,9 +33,9 @@ import { enqueueDirtyAsOps, pushFromQueue, reenqueueDeadDeletes, isDeadUpsert } 
 import { pullChanges } from './syncPull.js'
 import { _clearAllPendingSync } from './syncPending.js'
 import { setGroupPublic, fetchPublicGroup } from './syncShare.js'
-import { canAttemptSync, takeSyncRecovered, getSyncCircuitSnapshot, recordSyncSuccess } from './syncCircuit.js'
+import { __resetSyncCircuit, canAttemptSync, takeSyncRecovered, getSyncCircuitSnapshot, recordSyncSuccess } from './syncCircuit.js'
 import { withLock } from '../../lib/withLock.js'
-import { saveAppData } from '../../stores/app.js'
+import { saveAppData, flushSaveAppData } from '../../stores/app.js'
 import { _permanentDeleteWithoutEcho } from './syncLocalMerge.js'
 import type { EntityType } from '../../types.js'
 
@@ -201,6 +202,8 @@ export function useCloudSync() {
    *   本地残墓由 fullSync 的 full-absent-delete 对账清理。
    */
   async function _enqueueMissingToCloud(userId: string): Promise<number | false> {
+    // 同步总闸：「云端缺失」判据会把本地全量当基线补推，本地数据必须归属当前账号
+    if (!isSyncAllowedFor(userId)) return 0
     const ds = useDataStore()
     const port = getSyncRemotePort()
     const [bmIds, gIds, cIds, aIds, graveyard] = await Promise.all([
@@ -265,6 +268,14 @@ export function useCloudSync() {
         await saveAppData()
       }
     }
+
+    // 先把本地 dirty/new 走标准入队（出队 dirty 标记 + 打 pending）。基线补推行用 now 作
+    // updated_at_num（见下方 #13），若这些条目推送后仍留在 _dirtyIds/_newIds 里，紧随其后的
+    // pull 会看到「远端更新 + 本地 dirty」而判冲突——全新设备首次登录即弹出「同步冲突」，
+    // 冲突对象是启动时刚补齐的官网示例书签（E2E cloudbase-sync 实测复现）。
+    // 走 enqueueDirtyAsOps 后它们变为 pending，push 成功即释放，pull 按常规 assign 合并。
+    // 入队失败时该函数会回填 dirty，下方 shouldPush 仍按 dirty 判据补推，不丢数据。
+    await enqueueDirtyAsOps()
 
     const allOps: Array<Omit<SyncOp, 'id' | 'retries'>> = []
     const now = Date.now()
@@ -334,6 +345,8 @@ export function useCloudSync() {
     if (!isLoggedIn.value) return false
     const userId = _getUserId()
     if (!userId) return false
+    // 先清队列再补推：本地数据不归属当前账号时清队列会丢掉归属账号的待推 op
+    if (!isSyncAllowedFor(userId)) return false
     if (_syncTimer) {
       clearTimeout(_syncTimer)
       _syncTimer = null
@@ -360,9 +373,43 @@ export function useCloudSync() {
     })
   }
 
+  /**
+   * 确保本地数据归属当前登录账号（见 lib/dataOwner.ts）。
+   * 返回 true 可继续同步；false 表示页面正在重载（已换仓）或换仓失败——调用方立即停手，
+   * 不得再做任何读写本地数据 / 云端的动作（包括 E2E 校验值比对与上传）。
+   *
+   * 必须在 withLock('linkvault-sync') 之外调用（内部自己拿锁；Web Locks 不可重入）。
+   */
+  async function ensureLocalOwner(): Promise<boolean> {
+    const userId = _getUserId()
+    if (!userId) return true
+    if (getDataOwner() === userId && isSyncAllowedFor(userId)) return true
+    // 换仓前把本实例未落盘的编辑写进「原归属账号」的现场，随后整体入仓
+    try { await flushSaveAppData() } catch { /* 落盘失败也继续：现场是上次成功落盘的状态 */ }
+    if (_syncTimer) {
+      clearTimeout(_syncTimer)
+      _syncTimer = null
+    }
+    const r = await withLock('linkvault-sync', () => ensureOwnerFor(userId))
+    if (r === 'same' || r === 'adopted') return true
+    if (r === 'switched' || r === 'stale') {
+      requestReload()
+      return false
+    }
+    // failed：现场与归属均已回滚，同步总闸保持关闭，下次启动 / 登录再试
+    syncStore.setSyncStatus('error')
+    syncStore.setSyncError(t('sync.ownerSwitchFailed'))
+    return false
+  }
+
   async function initialSync(): Promise<void> {
     if (_initialized || !isLoggedIn.value) return
     _initialized = true
+
+    if (!(await ensureLocalOwner())) {
+      _initialized = false
+      return
+    }
 
     await withLock('linkvault-sync', async () => {
       // CloudBase 专属：老用户首次登录时，把历史数据从 Supabase 时代的 uuid 认领到
@@ -393,18 +440,13 @@ export function useCloudSync() {
       // 按「云端缺失」补推会把 A 端已删除的条目以旧存活快照推回云端（复活）。故
       // pull 成功才补推；失败侧的本地脏数据由 _onOnline/_onVisibilityChange 的
       // 常规增量链路补上，不因跳过本轮补推而丢失。
+      // 跨账号：ensureLocalOwner 已保证本地数据归属当前账号（否则早已换仓重载），
+      // 这里的补推只会推当前账号自己的数据。
       if (pulled) {
-        // 换账号登录时本地仍保留上一账号的数据（本地权威是有意设计），
-        // 但绝不能把这份存量当作新账号基线补推到 B 的云端。
-        if (hasAccountSwitched()) {
-          console.warn('[sync] 检测到账号切换，跳过跨账号补推（保留本地数据）')
-          clearAccountSwitched()
-        } else {
-          // 死信 delete 补偿：重新入队后再统一推送（墓碑已在 pull 合并时阻止复活）
-          await reenqueueDeadDeletes()
-          // #12: 补推入队失败即中止本轮，不继续后续 push/pull 报 success
-          if ((await _enqueueMissingToCloud(userId)) === false) return
-        }
+        // 死信 delete 补偿：重新入队后再统一推送（墓碑已在 pull 合并时阻止复活）
+        await reenqueueDeadDeletes()
+        // #12: 补推入队失败即中止本轮，不继续后续 push/pull 报 success
+        if ((await _enqueueMissingToCloud(userId)) === false) return
       }
 
       // 首轮基线上传失败退避重试：首次登录/注册的用户要把本机长期积累的成百上千条
@@ -430,7 +472,7 @@ export function useCloudSync() {
 
   function _onOnline() {
     if (!isLoggedIn.value) return
-    enqueueDirtyAsOps()
+    const enqueuePromise = enqueueDirtyAsOps()
     if (syncStore.realtimeStatus !== 'connected') {
       // 断线重连：subscribeRealtime 不传回调，避免 SUBSCRIBED 再触发一次 pullChanges。
       // 显式 pullChanges 已做全面拉取，重连后靠 Realtime 增量事件即可。
@@ -443,6 +485,7 @@ export function useCloudSync() {
     // pull 让 dirty/pending 项经 decideRemoteApply 转 conflict/soft-delete，再推剩余
     // op；服务端 032 触发器对残留的旧快照复活做最终兜底。
     void guardedBackgroundSync(() => withLock('linkvault-sync', async () => {
+      await enqueuePromise
       await reenqueueDeadDeletes()
       await pullChanges()
       await pushFromQueue()
@@ -489,10 +532,32 @@ export function useCloudSync() {
     unsubscribeRealtime()
   }
 
+  /**
+   * 登出 + 清同步态（UI 唯一入口）。
+   *
+   * 为什么要包一层：`auth.signOut()` 在远端失败时返回 false（本地已登出，见 auth store
+   * 的「本地登出权威」语义），而调用点原来写的是 `if (ok) await resetSyncState()` ——
+   * 离线登出就会跳过清理，把 A 账号残留的 syncOps / _pendingSyncIds 留给 B 账号 push
+   * 上云（审计 R1 的原样复现）。清理必须无条件执行，返回值只用于决定是否提示。
+   */
+  async function signOutAndReset(): Promise<boolean> {
+    const ok = await _auth.signOut()
+    try {
+      await resetSyncState()
+    } catch { /* 清理失败也不能让登出流程中断；下次登录 initialSync 仍会走 pull */ }
+    return ok
+  }
+
   async function resetSyncState() {
     _initialized = false
     _claimTried = false
     _lastClaim.value = null
+    // 跨账号残留的远端快照会让「内容去重」判定串号（A 的快照参与 B 的 pull 决策），
+    // 登出/切账号必须清掉。动态 import 避免 useCloudSync ↔ useSyncConflict 的循环求值。
+    try {
+      const { _remoteSnapshots } = await import('./useSyncConflict.js')
+      _remoteSnapshots.clear()
+    } catch { /* 模块未初始化时忽略 */ }
     if (_syncTimer) {
       clearTimeout(_syncTimer)
       _syncTimer = null
@@ -506,6 +571,16 @@ export function useCloudSync() {
     await clearAllSyncOps()
     _clearAllPendingSync()
     syncStore.setPendingCount(0)
+    // A 账号留下的死信墓碑（localStorage + 2s 内存缓存）会被 B 的 reenqueueDeadDeletes
+    // 用 B 的 userId 推上云，并让 isDeadDelete 在 pull 里跳过 B 的同 id 行；
+    // 残留的 open 熔断还会挡住 B 的自动同步。两者都必须随登出复位。
+    try {
+      const { clearAllDeadDeletes } = await import('./syncPending.js')
+      const { clearAllDeadUpserts } = await import('./syncPush.js')
+      clearAllDeadDeletes()
+      clearAllDeadUpserts()
+    } catch { /* 模块不可用时忽略，不阻断登出 */ }
+    __resetSyncCircuit()
   }
 
   return {
@@ -521,7 +596,7 @@ export function useCloudSync() {
     lastClaim,
 
     pushToCloud: pushFromQueue, pullFromCloud: pullChanges, fullSync,
-    debouncedSync, syncImmediate, initialSync, resetSyncState, resyncAllToCloud,
+    debouncedSync, syncImmediate, initialSync, ensureLocalOwner, resetSyncState, signOutAndReset, resyncAllToCloud,
     initOnlineListener, destroyOnlineListener,
     refreshPendingCount,
 

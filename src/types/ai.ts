@@ -37,6 +37,10 @@ export interface AiEnrichDiff {
   suggestedCategoryId?: string
   suggestedAttrIds: string[]
   reason?: string
+  /** 服务端本次是否真正用到了 AI（见 SmartIntakeResult.ai） */
+  ai?: 'used' | 'skipped' | 'failed'
+  /** 服务端未放行 AI 的原因（见 SmartIntakeResult.aiGate） */
+  aiGate?: string | null
 }
 
 /** 视频链接解析提炼结果 */
@@ -50,4 +54,17 @@ export interface AiVideoExtractResult {
   summary?: string
   /** 用户随链接提出的具体问题（剥掉 URL 与标题块后），有值时 summary 为「回答提问」模式 */
   question?: string
+}
+
+/** AI 对话空态快捷提示项（useAiChat.dynamicQuickHints 元素；ChatStream 渲染） */
+export interface AiQuickHint {
+  label: string
+  query: string
+}
+
+/** 行动卡片 payload 内的候选条目（模板只读 title / url，执行时整条透传） */
+export interface AiActionCardCandidate {
+  title: string
+  url: string
+  [key: string]: unknown
 }

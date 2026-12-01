@@ -33,17 +33,7 @@ jobs:
       # F2-006：类型检查进入门禁（现串联主 tsconfig 与 e2e/config 专用 tsconfig.e2e.json）
       - name: Typecheck
         run: npm run typecheck
-      # #54（审计 2026-11-14）：coverage 此前无 thresholds 且从不进 CI（覆盖率断崖
-      # 下跌无红灯）。把单测步骤升级为 `npm run coverage`：vitest.config.ts 的
-      # coverage.thresholds 会在覆盖率不达标时让该步骤非零退出 → CI 红。
-      # 复用同一轮全量测试，不额外再跑一遍，避免 CI 时间翻倍（与 #20 同源考量）。
-      - name: Unit Tests + Coverage (thresholds gate)
-        run: npm run coverage
-      # CloudBase 形态定向单测：默认套件 VITE_BACKEND='' 使 isCloudBaseBackend()===true
-      # 分支在 CI 零执行；独立配置（vitest.cloudbase.config.ts，见 #20）按主要目录
-      # 覆盖 lib/composables/stores/components，让这些分支在 cloudbase 形态下被执行。
-      - name: Unit Tests (CloudBase)
-        run: npm run test:cloudbase
+      # 单测 + 覆盖率门槛已拆到 unit（3 分片并行）+ coverage（合并判门槛）两个 job，见下方。
       # F2-001：audit 必须 blocking；豁免请用正式 allowlist，禁止 || true 吞错。
       # 拆两步：原 --omit=dev --audit-level=high 放过整条 dev 工具链漏洞与 prod moderate，
       # 现分别覆盖 full tree high+ 与 生产依赖 moderate+。
@@ -73,12 +63,68 @@ jobs:
       # 生产构建进入门禁验证（提前捕获构建期错误），产物供 deploy 复用，避免重复构建
       - name: Build
         run: npm run build
+      # Supabase 退役护栏（docs/SUPABASE_RETIREMENT.md P0-1）：生产包里的 Supabase 遗留指纹
+      # 只降不升，比 scripts/bundle-legacy-baseline.json 多即红，防止退役过程中有人新加 Supabase 分支。
+      - name: Bundle legacy fingerprints (no regrowth)
+        run: node scripts/check-bundle-legacy.mjs
       - name: Upload build dist
         uses: actions/upload-artifact@v4
         with:
           name: dist-artifacts
           path: dist/
           retention-days: 1
+  # 单测（CloudBase 唯一后端；2026-11-29 Supabase 退役后不再有第二套形态，原 unit-legacy-supabase 已删除），3 分片并行。#54（审计 2026-11-14）的覆盖率门槛不在分片里判
+  # （单片只跑 1/3，必然低于门槛）：VITEST_COVERAGE_SHARD=1 让分片只产出含覆盖率
+  # 原始数据的 blob，由下方 coverage job 合并后按全量判门槛。
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - name: Unit Tests ${{ matrix.shard }}/3
+        env:
+          VITEST_COVERAGE_SHARD: '1'
+        # blob 与 dot 并存：只挂 blob 时控制台零输出，失败用例 / 未处理异常全藏在 blob 里，
+        # 分片红了日志只剩「exit code 1」（2026-11-30 unit (2) 三次即如此）。dot 只打点，
+        # 但结尾会打印失败用例详情与 Unhandled Errors，足以定位。
+        run: npx vitest run --coverage --shard=${{ matrix.shard }}/3 --reporter=dot --reporter=blob
+      # if: always()：分片失败时也上传 blob，便于下载后 `npx vitest --merge-reports` 本地复盘
+      # （此前失败分片的产物恰恰缺失）。coverage job 仍因 needs 失败而不运行，不影响门禁。
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vitest-blob-${{ matrix.shard }}
+          path: .vitest-reports/
+          include-hidden-files: true
+          retention-days: 1
+
+  # 合并 3 个分片的 blob：汇总测试结果 + 覆盖率报告，并执行 vitest.config.ts 的 thresholds 门槛
+  coverage:
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vitest-blob-*
+          path: .vitest-reports
+          merge-multiple: true
+      - name: Merge reports + Coverage (thresholds gate)
+        run: npx vitest run --merge-reports --coverage
+
   e2e:
     runs-on: ubuntu-latest
     steps:
@@ -125,22 +171,32 @@ jobs:
           CI: true
       # test:e2e:prod（PurgeCSS/minify 回归）此前从未进 CI：默认 test:e2e 走 dev server，
       # 复现不了仅生产构建生效的问题。LV_E2E_PROD=1 让 webServer 改走 build + preview，
-      # 产物按 .env.production 构建（VITE_BACKEND=cloudbase，即线上后端形态）。
+      # 产物按 .env.production 构建（即线上 CloudBase 配置）。
       # #58：白名单原先只有 app / landing 两个纯 UI 文件，后端形态从未覆盖生产产物。
       # 现纳入 e2e/prod-backend-shape.spec.ts：不注入任何 mock，通过记录页面真实发出的
       # 后端请求断言走 CloudBase 基址、不出现 Supabase Edge Function 特征。
-      # 未纳入 l1-sync-mock.spec.ts：其 Supabase 形态假会话注入在 prod CloudBase 产物上
-      # 实测不兼容（登录态无法恢复）；prod 构建 env 保持纯透传，不注入任何 VITE_* 覆盖，
-      # 以免产物与线上形态不一致。dev 形态的同步链路由默认 test:e2e 的 L1 mock 覆盖。
+      # prod 构建 env 保持纯透传，不注入任何 VITE_* 覆盖，以免产物与线上形态不一致。
+      # （原 Supabase 形态的 l1-sync-mock.spec.ts 已于 2026-11-29 删除，其断言并入 cloudbase-sync.spec.ts；
+      #   默认 test:e2e 的 dev 套件同日起也是 CloudBase 形态，见 docs/SUPABASE_RETIREMENT.md P2。）
+      # e2e/purchase-flow.spec.ts（2026-11-17）：购买流程只在 CloudBase 形态下单，故仅在 prod 跑；
+      # page.route 拦截 CloudBase 网关（登录/rdb）与 https://ulink.ren/pay，零真实出站。
+      # e2e/cloudbase-sync.spec.ts（2026-11-18）：线上同步链路（CloudBase rdb）的端到端覆盖——
+      # 双设备共用 e2e/helpers/cloudbaseMock.ts 内存云端（复刻 032/035 墓地与防复活触发器），
+      # 覆盖往返、删除不复活、离线补推、冲突、云端故障恢复。
+      # e2e/cloudbase-security.spec.ts（2026-11-18）：主密码跨设备（云端全表含 data_history 无明文 /
+      # base64 泄露、错误密码不改云端）与私密空间不上云。
+      # e2e/cloudbase-account-switch.spec.ts（2026-11-29 补入）：跨账号隔离（会话异常后换号、双标签页），
+      # 此前文档写有覆盖但从未进 CI 列表；Supabase 退役 P2 删 L1 后它是换号隔离的主护栏。
       - name: E2E Tests (prod build)
-        run: npx playwright test e2e/app.spec.ts e2e/landing.spec.ts e2e/prod-backend-shape.spec.ts --config playwright.config.ts
+        run: npx playwright test e2e/app.spec.ts e2e/landing.spec.ts e2e/prod-backend-shape.spec.ts e2e/purchase-flow.spec.ts e2e/cloudbase-sync.spec.ts e2e/cloudbase-security.spec.ts e2e/cloudbase-account-switch.spec.ts --config playwright.config.ts
         env:
           CI: true
           LV_E2E_PROD: '1'
   # 「后端门禁」原为 supabase-db-test（本地栈 + pgTAP），已于 2026-10-27 移除：
   #   生产后端已于 2026-10-22 全量切到 CloudBase，Supabase 只剩历史迁移源的身份，
   #   起本地栈跑 pgTAP 验证的是**已不再使用的**那套 schema，对现网无保护作用，
-  #   却是每次 CI 里最慢的一环。相关断言文件仍归档在 supabase/tests/（见其 README）。
+  #   却是每次 CI 里最慢的一环。相关断言文件 supabase/tests/ 已随归档目录于 2026-11-30 删除，
+  #   需要时从 tag supabase-archive-final 取回（见 docs/ARCHIVED_SUPABASE.md）。
   #   CloudBase 侧的迁移校验请用 `bash <tcb> db execute` 核对实际 schema。
 
   # ── 部署：测试全绿才发布到 CloudBase 静态托管 ──
@@ -153,10 +209,13 @@ jobs:
   # 与手动 `tcb hosting deploy` 互斥：Git 部署每次 push 都会发布，
   # 再手动传一次会把线上覆盖成旧版本。统一走本 job。
   deploy:
-    needs: [lint-test, e2e]
+    needs: [lint-test, coverage, e2e]
     # push 与手动触发都可发布，但都限定 main（PR 与其它分支绝不发布）
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    # 正常部署约 6 分钟。未设上限时 tcb 上传一旦卡死要等满 GitHub 默认 360 分钟才失败，
+    # 且占住 deploy-production 并发组，后续 push 的部署全部排队（2026-11-18 实际发生）。
+    timeout-minutes: 20
     concurrency:
       group: deploy-production
       cancel-in-progress: false
@@ -206,35 +265,48 @@ jobs:
           # --cloudbase-api-key 支持非交互认证，无需设备码。
           # CloudBase 鉴权偶发 "Authorization was not completed"（2026-11-12 整轮 CI
           # 因此变红、重跑即通过），给 3 次机会，避免瞬时抖动卡掉「测试全绿」的发布。
+          # 2026-11-14 复现：同一分钟里 16:15 成功、16:29 连试 3 次全失败、16:37 又成功
+          # —— 确认是 CloudBase 鉴权侧的瞬时故障（与 2026-11-12 同款），不是 key 过期。
+          # 3 次 × 15s 的窗口太窄（那次仍然红了整轮），改为 5 次 + 递增退避（15/30/45/60s），
+          # 总窗口约 2.5 分钟，足以跨过这类抖动，又不至于把真凭据失效拖成 10 分钟假绿。
           login_ok=0
-          for attempt in 1 2 3; do
-            echo "::group::CloudBase login (attempt ${attempt}/3)"
+          delays=(15 30 45 60)
+          for attempt in 1 2 3 4 5; do
+            echo "::group::CloudBase login (attempt ${attempt}/5)"
             if $CLI login --cloudbase-api-key "$CLOUDBASE_APIKEY" -e "$ENV_ID"; then
               login_ok=1
               echo "::endgroup::"
               break
             fi
             echo "::endgroup::"
-            if [ "$attempt" -lt 3 ]; then sleep 15; fi
+            if [ "$attempt" -lt 5 ]; then sleep "${delays[$((attempt-1))]}"; fi
           done
           if [ "$login_ok" -ne 1 ]; then
-            echo "::error::CloudBase 登录连续 3 次失败"
+            echo "::error::CloudBase 登录连续 5 次失败（约 2.5 分钟）；若持续失败请刷新 CLOUDBASE_APIKEY"
             exit 1
           fi
-          # --safe：发布前备份，上传失败自动回滚（省去跨洋 --verify 哈希对比耗时）
-          $CLI hosting deploy ./dist -e "$ENV_ID" --safe
+          # 不用 --safe（2026-11-23）：它每次发布前会把线上**全部**文件在服务端复制一份到
+          # .cloudbase-backup/，且备份从不自动清理、旧 hash 资源也不删，文件越积越多，
+          # 「Preparing upload」单步就要 6.5 分钟（实际上传仅 50 秒）。
+          # 安全性改由上传顺序保证：--entry 列出的入口文件（全部 html + sw.js + version.json）
+          # 在其余资源全部上传完成后才上传；中途失败时入口仍是旧版本，旧页面引用的旧 hash
+          # 资源都还在，线上不会坏。回滚 = 对旧提交重跑本 workflow（gh workflow run ci.yml --ref <sha>）。
+          ENTRY=$(cd dist && { find . -name '*.html'; echo ./sw.js; echo ./version.json; } | sed 's#^\./##' | paste -sd, -)
+          echo "::notice::入口文件（最后上传）：$ENTRY"
+          $CLI hosting deploy ./dist -e "$ENV_ID" --entry "$ENTRY"
       # 部署后校验线上实际版本：带时间戳穿透缓存，比对 version.json.commit 与本次
       # github.sha，杜绝「CI 全绿但线上仍是旧版本」（CDN 传播有秒级延迟，故少量重试）。
       # #47：此前 3 次不匹配只 exit 1，CI 红但线上停在错误版本。现增加兜底：
       # 首轮失败后「重传本轮 dist 再校验一轮」，而不是只报错。重传是幂等的（同一 dist），
-      # 且沿用 --safe（发布前备份）语义：重传失败不会破坏现网，线上保持原版本，
-      # 可用备份手动回滚。不改动 Deploy 步骤本身的流程。
+      # 且与 Deploy 步骤同样「入口最后上传」：重传失败不会让入口指向缺失资源，
+      # 线上保持原版本。不改动 Deploy 步骤本身的流程。
       - name: Verify deployed version
         env:
           EXPECTED_SHA: ${{ github.sha }}
           CLOUDBASE_APIKEY: ${{ secrets.CLOUDBASE_APIKEY }}
         run: |
           CLI="npx --yes -p @cloudbase/cli tcb"
+          ENTRY=$(cd dist && { find . -name '*.html'; echo ./sw.js; echo ./version.json; } | sed 's#^\./##' | paste -sd, -)
           check_deployed() {
             for attempt in 1 2 3; do
               URL="https://ulink.ren/version.json?t=$(date +%s)"
@@ -254,19 +326,19 @@ jobs:
 
           # 兜底：CDN 传播延迟 / 上次上传部分失败 → 重传本轮 dist 再校验一轮。
           # 复用 Deploy 步骤已建立的 CloudBase 登录态；若已失效则重新登录后重传。
-          echo "::warning::首轮校验未通过，重传本轮 dist 后再校验一次（--safe 备份仍在，失败不影响现网）"
-          if ! $CLI hosting deploy ./dist -e "$ENV_ID" --safe; then
+          echo "::warning::首轮校验未通过，重传本轮 dist 后再校验一次（入口最后上传，失败不影响现网）"
+          if ! $CLI hosting deploy ./dist -e "$ENV_ID" --entry "$ENTRY"; then
             $CLI login --cloudbase-api-key "$CLOUDBASE_APIKEY" -e "$ENV_ID" || {
-              echo "::error::重传前重新登录失败；线上保持原版本（--safe 备份可手动回滚）"
+              echo "::error::重传前重新登录失败；线上保持原版本（可对上一个提交重跑 CI 回滚）"
               exit 1
             }
-            $CLI hosting deploy ./dist -e "$ENV_ID" --safe || {
-              echo "::error::重传 dist 失败；线上保持原版本（--safe 备份可手动回滚）"
+            $CLI hosting deploy ./dist -e "$ENV_ID" --entry "$ENTRY" || {
+              echo "::error::重传 dist 失败；线上保持原版本（可对上一个提交重跑 CI 回滚）"
               exit 1
             }
           fi
           sleep 5
           if check_deployed; then exit 0; fi
 
-          echo "::error::重传后线上 version.json commit 仍与本次提交不一致：期望 $EXPECTED_SHA，实际 ${DEPLOYED_SHA:-无}；请用 --safe 备份手动回滚并核查 CDN/部署链路"
+          echo "::error::重传后线上 version.json commit 仍与本次提交不一致：期望 $EXPECTED_SHA，实际 ${DEPLOYED_SHA:-无}；请对上一个提交重跑 CI 回滚并核查 CDN/部署链路"
           exit 1

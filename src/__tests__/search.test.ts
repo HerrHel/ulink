@@ -110,6 +110,36 @@ describe('searchBookmarkIds', () => {
     expect(byChildPy!.has('g-cs')).toBe(true)
   })
 
+  it('拼音首字母简拼命中（如 sj 搜出 设计、UI设计；组首字母简拼命中）', () => {
+    const bms: Bookmark[] = [
+      ...SAMPLE_BOOKMARKS,
+      {
+        id: 'b-sheji', title: '设计模式入门', url: 'https://design.example', notes: '', username: '',
+        password: '', icon: '', categoryId: 'dev', parentId: null, order: 10, useCount: 0,
+        attributes: {}, isExpanded: false, createdAt: 0, updatedAt: 0,
+      },
+      {
+        id: 'b-uisheji', title: 'UI设计规范', url: 'https://ui.example', notes: '', username: '',
+        password: '', icon: '', categoryId: 'dev', parentId: null, order: 11, useCount: 0,
+        attributes: {}, isExpanded: false, createdAt: 0, updatedAt: 0,
+      },
+    ]
+    const groups: SiblingGroup[] = [
+      ...SAMPLE_GROUPS,
+      {
+        id: 'g-sj', name: '设计资源库', categoryId: 'dev', icon: '', order: 10, isExpanded: false,
+        attributes: {}, bookmarkIds: ['b-sheji'], notes: '', updatedAt: 0, useCount: 0,
+      },
+    ]
+    const map = Object.fromEntries(bms.map(b => [b.id, b]))
+    const bySj = searchBookmarkIds(bms, 'sj', EMPTY_ATTRS)
+    expect(bySj!.has('b-sheji')).toBe(true)
+    expect(bySj!.has('b-uisheji')).toBe(true)
+
+    const grpBySj = searchGroupIds(groups, 'sj', map, EMPTY_ATTRS)
+    expect(grpBySj!.has('g-sj')).toBe(true)
+  })
+
   it('L6：降级（库未就绪）下 attrNames 匹配照常生效', () => {
     // L6：fallback includes 应覆盖 attrNames 字段，与正常 Fuse 路径一致。
     // 正常路径能搜到勾选某属性名的书签，降级路径也应能。
@@ -234,6 +264,30 @@ describe('searchWithHighlights', () => {
     }
   })
 
+  it('searchWithHighlights 支持拼音首字母与全拼命中并在建议项中高亮对应中文字符', () => {
+    const bms: Bookmark[] = [
+      {
+        id: 'b-sheji', title: '设计模式入门', url: 'https://design.example', notes: '', username: '',
+        password: '', icon: '', categoryId: 'dev', parentId: null, order: 10, useCount: 0,
+        attributes: {}, isExpanded: false, createdAt: 0, updatedAt: 0,
+      },
+    ]
+    const map = { 'b-sheji': bms[0] }
+    // 1. 首字母 sj 命中
+    const sjResults = searchWithHighlights(bms, [], 'sj', map, EMPTY_ATTRS)
+    const sjHit = sjResults.find(r => r.id === 'b-sheji')
+    expect(sjHit).toBeDefined()
+    expect(sjHit?._highlights.title).toBeDefined()
+    expect(sjHit?._highlights.title.some(s => s.highlight && s.text === '设计')).toBe(true)
+
+    // 2. 全拼 sheji 命中
+    const pyResults = searchWithHighlights(bms, [], 'sheji', map, EMPTY_ATTRS)
+    const pyHit = pyResults.find(r => r.id === 'b-sheji')
+    expect(pyHit).toBeDefined()
+    expect(pyHit?._highlights.title).toBeDefined()
+    expect(pyHit?._highlights.title.some(s => s.highlight && s.text === '设计')).toBe(true)
+  })
+
   // ── D2-2 护栏：group result 的 bookmarkIds 字段须精确保留原 group.bookmarkIds ──
   // 优化方向：searchWithHighlights 内 446-448 行每次调用 new Map(groups.map) 重建
   // groupBmIdsMap 供 O(1) 查 bookmarkIds。优化把它折叠进 Fuse 索引项 GroupSearchItem，
@@ -262,7 +316,9 @@ describe('searchWithHighlights', () => {
     ]
     const resultsE = searchWithHighlights(SAMPLE_BOOKMARKS, groupsWithEmpty, '学习资源空', BOOKMARK_MAP, EMPTY_ATTRS)
     const gE = resultsE.find(r => r.id === 'gE' && r._isGroup)
-    if (gE) expect(gE!.bookmarkIds).toEqual([])
+    // 先断言命中再断言字段：原 `if (gE) expect(...)` 在搜索漏掉该组时一条断言都不执行（假绿）
+    expect(gE).toBeDefined()
+    expect(gE!.bookmarkIds).toEqual([])
     // undefined 防御：绕过 schema 类型，模拟未过校验的裸组（search.ts 的 || [] 与 item 透传都须兼容）
     const groupsNoIds = [
       { id: 'gX', name: '学习资源', categoryId: 'edu', icon: '', order: 0, isExpanded: false, attributes: {}, notes: '', updatedAt: 0, useCount: 0 },
@@ -270,10 +326,9 @@ describe('searchWithHighlights', () => {
     ] as unknown as SiblingGroup[]
     const results = searchWithHighlights(SAMPLE_BOOKMARKS, groupsNoIds, '学习', BOOKMARK_MAP, EMPTY_ATTRS)
     const gX = results.find(r => r.id === 'gX' && r._isGroup)
-    if (gX) {
-      // _buildGroupSearchItems 透传 g.bookmarkIds 即 undefined；结果项须 undefined 而非 null/[]
-      expect(gX!.bookmarkIds).toBeUndefined()
-    }
+    expect(gX).toBeDefined()
+    // _buildGroupSearchItems 透传 g.bookmarkIds 即 undefined；结果项须 undefined 而非 null/[]
+    expect(gX!.bookmarkIds).toBeUndefined()
     // 同轮已有 bookmarkIds 的组不受影响（防优化漏处理导致全 undefined）
     const g2 = results.find(r => r.id === 'g2' && r._isGroup)
     if (g2) expect(g2!.bookmarkIds).toEqual(['b2', 'b3'])

@@ -3,7 +3,12 @@ import { createPinia } from 'pinia'
 import './styles/main.css'
 import App from './App.vue'
 import { vueErrorHandler, unhandledRejectionHandler } from './lib/errorReporter.js'
-import { t, tN } from './i18n/index.js'
+import { t, tN, ensureLocaleReady } from './i18n/index.js'
+import { installChunkLoadRecovery } from './lib/chunkLoadRecovery.js'
+
+// #50：旧缓存 HTML 指向已清理的 hashed asset 时，脚本 404 会白屏。
+// 在最早时机挂上自愈监听：清 Workspace 缓存 + 整页刷新一次（60s 内只救一次）。
+installChunkLoadRecovery()
 
 const pinia = createPinia()
 const app = createApp(App)
@@ -42,19 +47,8 @@ if (typeof window !== 'undefined') {
   window.addEventListener('unhandledrejection', unhandledRejectionHandler)
 }
 
-// Mount Vue app
-app.mount('#app')
-
-// L1 E2E：仅 DEV 暴露最小测试钩子（冲突 banner UI；生产构建 tree-shake 掉）
-if (import.meta.env.DEV) {
-  void import('./stores/sync.js').then(({ useSyncStore }) => {
-    ;(window as unknown as { __LV_E2E__?: { addConflict: (c: unknown) => void } }).__LV_E2E__ = {
-      addConflict(c) {
-        useSyncStore().addConflict(c as Parameters<ReturnType<typeof useSyncStore>['addConflict']>[0])
-      },
-    }
-  })
-}
+// Mount Vue app：先等当前语言字典就绪（英文包按需加载；中文用户立即 resolve），加载失败也照常挂载（按中文回退）
+void ensureLocaleReady().finally(() => app.mount('#app'))
 
 // D3-001：PWA autoUpdate 仅 SW skipWaiting 不够——客户端必须 register 并在新 SW 激活后整页刷新，
 // 否则旧标签懒加载异步 chunk 会 404（hash 已变）。
@@ -108,8 +102,13 @@ if (import.meta.env.PROD) {
 
         // 定期轮询检查新版本——浏览器默认最长 24h 才检查一次 SW 更新，
         // 这里改为 30 分钟主动调 update() 触发更新检测。
+        //
+        // 必须 catch：离线/休眠唤醒/弱网时 fetch sw.js 会失败，update() 返回 rejected
+        // promise。漏 catch 就会变成 unhandledrejection，被 errorReporter 记为线上错误——
+        // 线上 22 条「Failed to update a ServiceWorker」全是这条轮询的噪音（不是用户可见
+        // 故障），把真错误淹没了。与上面 checkUpdate 的口径保持一致。
         const POLL_MS = Number(import.meta.env.VITE_SW_UPDATE_INTERVAL) || 30 * 60 * 1000
-        setInterval(() => { registration.update() }, POLL_MS)
+        setInterval(() => { registration.update().catch(() => {}) }, POLL_MS)
       },
     })
 

@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick, ref } from 'vue'
 import { useUserPopoverStore } from '../../stores/overlay.js'
 import { useUIStore } from '../../stores/ui.js'
@@ -19,21 +19,28 @@ vi.mock('../../composables/domain/useRedeem.js', () => ({
 }))
 
 import UserPopover from '../../components/overlays/UserPopover.vue'
+
+// PurchaseModal 已改为异步组件（首屏瘦身）：预热模块缓存，避免加载晚于用例卸载而串扰后续用例
+beforeAll(async () => { await import('../../components/modals/PurchaseModal.vue') })
 import { useEntitlement } from '../../composables/domain/useEntitlement.js'
 
-// 模拟 toast
+// 模拟 toast（hoisted 引用，便于断言「远端失败不提示成功」）
+const toastMock = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/toast.js', () => ({
-  toast: vi.fn(),
+  toast: toastMock,
 }))
 
 // 模拟 useCloudSync
 const fullSyncMock = vi.fn().mockResolvedValue(true)
 const resetSyncStateMock = vi.fn().mockResolvedValue(true)
+// 登出唯一入口：signOutAndReset（登出 + 无条件清同步态），见 useCloudSync 注释
+const signOutAndResetMock = vi.fn().mockResolvedValue(true)
 const pendingLockedCountMock = ref(0)
 vi.mock('../../composables/domain/useCloudSync.js', () => ({
   useCloudSync: () => ({
     fullSync: fullSyncMock,
     resetSyncState: resetSyncStateMock,
+    signOutAndReset: signOutAndResetMock,
     syncStatus: ref('idle'),
     syncErrorKind: ref(null),
     syncLabel: ref('已就绪'),
@@ -49,6 +56,8 @@ describe('UserPopover.vue', () => {
     document.body.innerHTML = ''
     fullSyncMock.mockClear()
     resetSyncStateMock.mockClear()
+    signOutAndResetMock.mockClear()
+    toastMock.mockClear()
     useEntitlement().clear()
   })
 
@@ -109,7 +118,7 @@ describe('UserPopover.vue', () => {
 
     const card = document.querySelector('.user-popover-card')
     const e2eItem = card?.querySelectorAll('.up-menu-item')[1]
-    expect(e2eItem?.textContent).toContain('数据解密')
+    expect(e2eItem?.textContent).toContain('数据加密')
     expect(e2eItem?.textContent).toContain('未设置主密码')
     expect(e2eItem?.textContent).toContain('开启')
 
@@ -139,7 +148,7 @@ describe('UserPopover.vue', () => {
 
     const card = document.querySelector('.user-popover-card')
     const e2eItem = card?.querySelectorAll('.up-menu-item')[1]
-    expect(e2eItem?.textContent).toContain('数据解密')
+    expect(e2eItem?.textContent).toContain('数据加密')
     expect(e2eItem?.textContent).toContain('数据已加密保护')
     expect(e2eItem?.textContent).toContain('解密')
 
@@ -168,7 +177,7 @@ describe('UserPopover.vue', () => {
 
     const card = document.querySelector('.user-popover-card')
     const e2eItem = card?.querySelectorAll('.up-menu-item')[1]
-    expect(e2eItem?.textContent).toContain('数据解密')
+    expect(e2eItem?.textContent).toContain('数据加密')
     expect(e2eItem?.textContent).toContain('已解密可用')
     expect(e2eItem?.textContent).toContain('加锁')
 
@@ -264,10 +273,9 @@ describe('UserPopover.vue', () => {
     wrapper.unmount()
   })
 
-  it('signs out when clicking sign out item', async () => {
+  it('点「退出登录」走 signOutAndReset（登出 + 无条件清同步态）', async () => {
     const popoverStore = useUserPopoverStore()
     const authStore = useAuthStore()
-    const signOutSpy = vi.spyOn(authStore, 'signOut').mockResolvedValue(true)
 
     authStore.user = { id: 'u1', email: 'alice@example.com' } as any
     popoverStore.show()
@@ -281,8 +289,28 @@ describe('UserPopover.vue', () => {
     await signOutItem.click()
     await nextTick()
 
-    expect(signOutSpy).toHaveBeenCalledTimes(1)
+    // 必须走统一入口：远端登出失败时也要清同步态（离线登出回归的保护点）
+    expect(signOutAndResetMock).toHaveBeenCalledTimes(1)
     expect(popoverStore.open).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('远端登出未确认（返回 false）时不弹「已退出」成功提示', async () => {
+    signOutAndResetMock.mockResolvedValueOnce(false)
+    const popoverStore = useUserPopoverStore()
+    const authStore = useAuthStore()
+    authStore.user = { id: 'u1', email: 'alice@example.com' } as any
+    popoverStore.show()
+    const wrapper = mount(UserPopover, { attachTo: document.body })
+    await nextTick()
+
+    const signOutItem = document.querySelector('.user-popover-card .up-danger-item') as HTMLElement
+    await signOutItem.click()
+    await nextTick()
+
+    expect(signOutAndResetMock).toHaveBeenCalledTimes(1)
+    expect(toastMock).not.toHaveBeenCalledWith(expect.stringContaining('已退出'), true)
 
     wrapper.unmount()
   })
@@ -354,10 +382,11 @@ describe('UserPopover.vue', () => {
     const upgradeBtn = card?.querySelector('[data-testid="up-upgrade-btn"]') as HTMLButtonElement
     expect(upgradeBtn).not.toBeNull()
     expect(upgradeBtn.textContent).toContain('升级套餐')
-    expect(upgradeBtn.textContent).toContain('解锁 AI 额度与无限同步')
+    expect(upgradeBtn.textContent).toContain('解锁全部 AI 功能')
 
     // 点击升级项：关闭 popover 并打开 PurchaseModal
     await upgradeBtn.click()
+    await flushPromises()
     await nextTick()
 
     expect(popoverStore.open).toBe(false)

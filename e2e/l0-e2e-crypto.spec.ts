@@ -5,7 +5,7 @@
  * 禁止仅注入 fake canary 冒充加密成功（fake 门闩见 e2e/app.spec.ts 同名用例）。
  *
  * Playwright 每用例独立 browser context，localStorage 默认干净，
- * 故只需注入 lv_setup_done，勿在 initScript 里 remove canary（reload 会误清）。
+ * 故只需注入老用户标记 lv_setup_done，勿在 initScript 里 remove canary（reload 会误清）。
  */
 import { test, expect } from '@playwright/test'
 
@@ -39,7 +39,7 @@ test.describe('L0 E2E 真加密路径', () => {
 
     // step 2：Recovery Key + 确认已保存（原生 checkbox 可能被样式藏出视口，点文案 label）
     await expect(page.getByTestId('lv-e2e-setup-confirm')).toBeVisible({ timeout: 10000 })
-    await page.getByText('我已保存 Recovery Key').click()
+    await page.getByText('我已保存恢复密钥').click()
     await page.getByTestId('lv-e2e-setup-confirm').click()
 
     // step 3：完成

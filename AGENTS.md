@@ -8,15 +8,15 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 > ## ⚠️ 后端与线上部署现状（2026-11-10 核对，务必先读）
 >
-> **生产已全量切换 CloudBase**（`.env.production` 的 `VITE_BACKEND=cloudbase`），Supabase 仅作历史迁移来源，**不要再往 `supabase/` 目录加功能**。ICP 备案已于 **2026-10-27 通过**（`鄂ICP备2026061718号-1`，展示在 `src/config/site.ts` / `public/landing.js`），`ulink.ren` 自 **2026-10-28** 起解析到 CloudBase（网关 `/` → 静态托管），不再经 Cloudflare。
+> **生产已全量切换 CloudBase**；**2026-11-30 起前端已无 Supabase 代码**（`VITE_BACKEND` 开关、`lib/supabase.ts` 垫片、`@supabase/supabase-js` 依赖均已删除，见 `docs/SUPABASE_RETIREMENT.md`），Supabase 仅作历史迁移来源，`supabase/` 归档目录也已于 2026-11-30 删除（快照 tag `supabase-archive-final`，见 `docs/ARCHIVED_SUPABASE.md`），**不要再引入 Supabase 依赖**。ICP 备案已于 **2026-10-27 通过**（`鄂ICP备2026061718号-1`，展示在 `src/config/site.ts` / `public/landing.js`），`ulink.ren` 自 **2026-10-28** 起解析到 CloudBase（网关 `/` → 静态托管），不再经 Cloudflare。
 >
 > - 环境 `ulink-d1g5srvjo54b1886a`（ap-shanghai，个人版），PG `postgres-2m9745ae`
 > - 13 个 HTTP 云函数 + `maintenance` 定时任务：`account / ai-api / check-link / edge-headers / extract-video / jina-proxy / mimo-chat / pay / redeem / report-error / send-feedback / share-admin / share-ssr`，代码在 `cloudbase/functions/<name>/`
 > - 视频/媒体解析现状：`ulink-video-worker` 云托管容器已于 2026-11 **下线并删除**（消除每月 ~365 元常驻成本与版权下载风险；`scripts/video-worker/` 仅归档保留，切勿重新部署）；深度媒体解析已升级为音视频直连境内大模型（MiMo-V2.6-Flash 原生多模态，音频客户端 16kHz 压缩并物化、视频关键帧秒级对齐），用户在聊天面板直接上传拥有权利的媒体文件；`extract-video` 保留 B 站原生适配器与 r.jina.ai 兜底
-> - 云函数部署：`node scripts/deploy-cloudbase-fn.mjs <fn>`（`--env-only` 只换环境变量；`maintenance` 会自动幂等补建每日 03:00 备份触发器）；派生资产 `node scripts/build-fn-assets.mjs`
-> - **前端部署**：`ulink.ren` = **CloudBase 静态托管**，由 `.github/workflows/ci.yml` 的 `deploy` job 用 `tcb hosting deploy ./dist --safe` 发布（测试全绿才发）。Cloudflare Pages **已全面退役**（原 `/api/ai-candidates` 与 `/api/extract-metadata` 已于 2026-11-09 迁入 CloudBase `ai-api`，`CF_FN_BASE` 默认置空），不要用 `npm run pages:deploy`
+> - 云函数部署：`node scripts/deploy-cloudbase-fn.mjs <fn>`（`--env-only` 只换环境变量；`maintenance` 会自动幂等补建每日 03:00 备份触发器）；派生资产 `node scripts/build-fn-assets.mjs`（云函数共享 TS 真源在 `cloudbase/_shared/`，改真源后重跑，CI 有漂移守卫）
+> - **前端部署**：`ulink.ren` = **CloudBase 静态托管**，由 `.github/workflows/ci.yml` 的 `deploy` job 用 `tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>` 发布（测试全绿才发；入口文件最后上传）。Cloudflare Pages **已全面退役**（原 `/api/ai-candidates` 与 `/api/extract-metadata` 已于 2026-11-09 迁入 CloudBase `ai-api`，`CF_FN_BASE` 默认置空），不要用 `npm run pages:deploy`
 > - 线上自检：`npm run check:prod`（比对 `https://ulink.ren/version.json` 的 commit 与本地 HEAD；构建时 `buildInfoPlugin` 注入）
-> - 客户端双后端入口：`src/lib/dbApi.ts`（`dbFrom`/`dbRpc`）；`VITE_BACKEND` 在 `vitest.config.ts` 钉死为空
+> - 客户端数据访问入口：`src/lib/dbApi.ts`（`dbFrom`/`dbRpc` → CloudBase rdb，返回 `RdbBuilder`）；测试里的 CloudBase envId / 基址在 `vitest.config.ts` 钉死
 > - 网络策略：公开读只能走 SECURITY DEFINER RPC；`consume_rate_limit` 拒绝时返回 `{}`，判定必须 `data !== true`；分享访问密码最短 6 位，`share-admin` CORS 为 fail-closed
 > - 数据库运维与备份：共享集群不提供平台备份，由 `maintenance` 云函数每日 03:00 执行 `fn_create_db_backup`（保留 30 天）；恢复脚本 `scripts/restore-db-backup.mjs`；审计日志 `audit_log_event` + 账号封禁 `user_security`
 > - 完整操作手册与坑：`docs/CLOUDBASE_MIGRATION.md`（迁移/备案均已完成，文中"切解析前"属历史方案记录）；备案底稿：`docs/ICP_FILING_PREP.md`（2026-10-27 已通过，保留取证）；**文档索引与状态**：`docs/README.md`
@@ -28,7 +28,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 > - 自检：`bash <tcb> env list`（应见 `ulink-d1g5srvjo54b1886a`）
 > - 查库：`bash <tcb> db execute -e ulink-d1g5srvjo54b1886a --json --sql "SELECT ..."`（SQL ≤10KB/批）
 > - 函数/路由：`bash <tcb> fn list`、`bash <tcb> routes list --json`
-> - **HTML 入口边缘代理 `edge-headers`（2026-10-31 新增）**：`/app` 与 `/legal/*` 经该云函数反代静态托管文件，补 `X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、CSP `frame-ancestors 'self'`、HSTS（CloudBase 静态托管无自定义响应头能力）。路由在网关 `*` 域（`/app`、`/legal`，均开 `enablePathTransmission`）；回滚=删除这两条路由，静态兜底会接管。`/`（营销首页）仍直连静态托管，只有构建期 meta CSP/Referrer。
+> - **HTML 入口边缘代理 `edge-headers`（2026-10-31 新增；⚠️ 2026-11-12 起已不在入口路径上——`/`、`/app`、`/legal/*` 改为静态托管直连，安全头改由网关「自定义域名 → Headers 设置」注入，见 `scripts/check-prod-version.mjs` 说明；以下为历史形态）**：`/app` 与 `/legal/*` 经该云函数反代静态托管文件，补 `X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、CSP `frame-ancestors 'self'`、HSTS（CloudBase 静态托管无自定义响应头能力）。路由在网关 `*` 域（`/app`、`/legal`，均开 `enablePathTransmission`）；回滚=删除这两条路由，静态兜底会接管。`/`（营销首页）仍直连静态托管，只有构建期 meta CSP/Referrer。
 > - 迁移应用：`node scripts/apply-cloudbase-migration.mjs cloudbase/migrations/<file>.sql`（`tcb db execute` 只有 `--sql`，没有 `--file`）
 > - 部署（cwd 必须为仓库根）：`node scripts/deploy-cloudbase-fn.mjs <fn> [--env-only]`
 
@@ -79,6 +79,8 @@ Store 按"数据 / UI / 覆盖层 / 同步 / 安全"分多块，`app.ts` 为 Fac
 ### 持久化与数据迁移
 
 - **`stores/persist.ts`**：IDB 权威 + localStorage 缓存，saveData/loadFromStorage/getStorageInfo
+- **`lib/dataOwner.ts`**：本地数据归属账号 + 按账号分仓（跨账号串号修复）。同步总闸 `isSyncAllowedFor`（syncPush/syncPull/_enqueueMissingToCloud 入口）、写入围栏 `isWriteAllowed`（persist/app.save）、`ensureOwnerFor` 换仓（journal 崩溃恢复）、`ACCOUNT_SCOPED_KEYS` 随账号走的本地键清单（新增账号相关键必须登记）；不明归属分仓由 `composables/domain/useAccountStash.ts` 询问合并/保持分开
+- **`stores/dirtyPersist.ts`**：主页待同步标记落盘（`lv_sync_dirty_v1`），未登录离线修改刷新后仍能补推
 - **`stores/storage.ts`**：Dexie IndexedDB 封装，突破 localStorage 5MB 限制
 - **`stores/migrations.ts`**：旧格式兼容，在加载时自动执行
 
@@ -120,7 +122,7 @@ composables 按职责分三组：
 - `ai-classify.ts` — 基于域名关键词的轻量分类器（本地兜底，不调模型）
 - `ai/` — **AI 工作台内核（约 45 个模块）**，见下方「AI 工作台」小节
 - `authDriver.ts` — 认证驱动分流（CloudBase / 历史 Supabase），`stores/auth.ts` 消费
-- `cloudbase.ts` / `dbApi.ts` / `supabase.ts` — 后端客户端与兼容层（`invokeCbFunction`、`dbFrom`/`dbRpc`；`supabase.ts` 仅历史兼容）
+- `cloudbase.ts` / `dbApi.ts` — CloudBase 客户端边界与统一数据访问（`invokeCbFunction`、`edgeFnUrl`、`dbFrom`/`dbRpc`；原 `supabase.ts` 兼容层已于 2026-11-30 删除）
 - `diffVersions.ts` — 版本差异对比，用于历史版本 diff UI
 - `theme.ts` — 主题切换（亮色/暗色/自动）
 - `toast.ts` — 轻量 toast 工具函数，委托 useToastStore（调用方无需在 setup 内使用 useToastStore）
@@ -133,7 +135,7 @@ composables 按职责分三组：
 
 > 法律文档产出路径（`vite.config.ts` 的 `legalDocsPlugin`）：`/legal/<slug>.html`（站内链接用）、`/legal/<slug>/`、`/legal/` 索引页；`/legal/<slug>.md` 保留原始 Markdown 供取证。站内链接常量在 `src/config/aiProviders.ts` 的 `LEGAL_DOC_LINKS`，落地页页脚在 `index.html`（键 `foot.terms` / `foot.privacy` / `foot.refund`，英文词典同步 `public/landing.js`）。
 
-工具函数模块：`newId.ts`（ID 生成）、`clone.ts`（深拷贝）、`storageSafe.ts`（安全存储访问）、`withLock.ts`（互斥锁）、`boundedCache.ts`（有界缓存）、`dataReady.ts`（数据就绪标志）、`collectSubIds.ts`（子书签 ID 收集）、`download.ts`（文件下载）、`dragHint.ts`（拖拽提示）、`historyMax.ts`（历史上限）、`preview.ts`（预览辅助）、`supabase.ts`（Supabase client 兼容层）。根级还有 `src/utils.ts`（DOM/HTML 净化等杂项工具）与 `src/version.ts`（构建信息：版本号 + 短提交号，`/version.json` 同源）。
+工具函数模块：`newId.ts`（ID 生成）、`clone.ts`（深拷贝）、`storageSafe.ts`（安全存储访问）、`withLock.ts`（互斥锁）、`boundedCache.ts`（有界缓存）、`dataReady.ts`（数据就绪标志）、`collectSubIds.ts`（子书签 ID 收集）、`download.ts`（文件下载）、`dragHint.ts`（拖拽提示）、`historyMax.ts`（历史上限）、`preview.ts`（预览辅助）。根级还有 `src/utils.ts`（DOM/HTML 净化等杂项工具）与 `src/version.ts`（构建信息：版本号 + 短提交号，`/version.json` 同源）。
 
 ### 组件结构
 
@@ -144,7 +146,7 @@ composables 按职责分三组：
 - `components/overlays/` — ContextMenu、ActionSheet、BatchPopover、SearchSuggest、ToastContainer、MentionDropdown、AddPopover、AttrDropdown、CommandPalette、DeadLinksPopover、SyncConflictBanner、SyncStatusPopover、UserPopover、ShortcutHelpPanel
 - `components/shell/` — AppHeader、AppNav、FilterBar、BatchBar、BatchBottom、DetailPanel、SettingsPanel、AttrChips、CornerInspectorCard、EdgeStagingSidebar
 - 分享功能（**`views/ShareView.vue` 已于 2026-08-31 删除，不要按旧文档去找**）：公开分享与 Fork 逻辑在 `composables/domain/useDataShare.ts`（分享/Fork + 链接生成）+ `composables/domain/syncShare.ts`（云端公开读写）；**只读态 UI 在主应用内**（`stores/share.ts` + `stores/shareShadow.ts`，App.vue 按 `ui.shareMode` 渲染只读大组/分类网格）；后端公开读走 `get_public_group` RPC。
-- **分享页 SSR（解决 OG 预览/SEO）——终态同域**：分享链接为 `https://ulink.ren/s/<gid>`（`SHARE_BASE`，`src/config/urls.ts`）。**生产由 CloudBase `share-ssr` 云函数服务**（`cloudbase/functions/share-ssr/`：网关 `path=/s` + `enablePathTransmission` 前缀透传，函数内分流 `/s/<gid>` 与 `/s/c/<sid>`；渲染核 `share-render.js` 由 `functions/_lib/share-render.ts` 经 `node scripts/build-fn-assets.mjs` 派生；实例内存缓存 300s + 24h 兜底）。CF Pages 版（`functions/s/[gid].ts`，边缘 Cache API 5min+24h，`x-share-cache: MISS/HIT/STALE`）**仍保留但已非生产路径**（备案 10-27 已通过，主路径固定在 CloudBase）。历史 Deno 版 `supabase/functions/share-html/index.ts` 仅作旧链接兜底，其 T 字典须与 `share-render.js` 保持同步。数据走 `get_public_group` RPC；og:image 用静态品牌图 `public/share-cover.png`。
+- **分享页 SSR（解决 OG 预览/SEO）——终态同域**：分享链接为 `https://ulink.ren/s/<gid>`（`SHARE_BASE`，`src/config/urls.ts`）。**生产由 CloudBase `share-ssr` 云函数服务**（`cloudbase/functions/share-ssr/`：网关 `path=/s` + `enablePathTransmission` 前缀透传，函数内分流 `/s/<gid>` 与 `/s/c/<sid>`；渲染核 `share-render.js` 由 `functions/_lib/share-render.ts` 经 `node scripts/build-fn-assets.mjs` 派生；实例内存缓存 300s + 24h 兜底）。CF Pages 版（`functions/s/[gid].ts`，边缘 Cache API 5min+24h，`x-share-cache: MISS/HIT/STALE`）**仍保留但已非生产路径**（备案 10-27 已通过，主路径固定在 CloudBase）。历史 Deno 版 `supabase/functions/share-html/index.ts` 已随归档目录删除（2026-11-30），曾要求其 T 字典与 `share-render.js` 保持同步。数据走 `get_public_group` RPC；og:image 用静态品牌图 `public/share-cover.png`。渲染核拆为三份：`share-render.ts`（渲染逻辑）/ `share-render-styles.ts`（CSS）/ `share-render-client.ts`（渐进增强脚本，可读 ES5 字符串），bundle 后仍是单个 `share-render.js`。**访问统计（2026-11-25）**：`private.share_stats_daily`（迁移 `20261125000001_share_stats.sql`）只存「分享×天(北京时间)×事件×来源」聚合计数，不存 IP/UA/cookie；share-ssr 在内容页/密码门渲染后计 `view`/`gate`（社交预览 UA 记 `preview`，搜索爬虫与脚本工具不计，见 `share-ssr/share-stats.js`），顶栏「保存这 N 个链接」与文末「免费开始」经 `/s/<gid>/go?to=save|start`（分类 `/s/c/<sid>/go`）先 302（目标白名单，防开放重定向）再异步确认分享存在后计 `cta`/`start`；应用内保存成功由 `stores/share.ts` 调 `record_share_fork`（按 uid 限流）计 `fork`；分享者用 `get_my_share_stats(p_days)` 查询。
 - `components/ui/` — E2ELockOverlay（主密码锁定覆盖层）、ErrorBoundary、BrandLogo
 
 ### src/config/
@@ -173,12 +175,12 @@ composables 按职责分三组：
   - 视频/媒体/网页：unifiedMedia（媒体统一分流：图片多模态直传、视频抽帧秒级对齐、音频 16kHz 客户端压缩物化直传）、videoExtract、videoHarvest、deepVideoExtract、videoPlatforms、jinaReader、deepLinkExtract、universalUrlInference
   - 安全：secretFilter、urlGuard、aiProfile
 - 云端：`cloudbase/functions/mimo-chat/`（按 uid 限流 + 额度；线上 `BILLING_MODE=enforce`）；`ai-api`（AI 候选与元数据提取）；模型密钥只在云函数环境变量，**绝不进前端**
-- 额度口径见 `docs/PRICING.md` 与 `docs/QUOTA_ENFORCEMENT.md`；改额度先改 `plans.features`，再同步文档。已服务端强制：`ai.tokens.monthly`、`ai.requests.daily`（2026-10-31 补，free 20/PRO 100）、`video.extract.daily`、`video.deep.daily`、`linkcheck.daily`、`linkcheck.auto(.max)`、`history.days`；`storage.bytes` 仅展示（购买页已标注），`sync.devices` 已撤下
+- 额度口径见 `docs/PRICING.md` 与 `docs/QUOTA_ENFORCEMENT.md`；改额度先改 `plans.features`，再同步文档。**AI 为 PRO 专属**（2026-11-21）：免费档为终身试用 `ai.trial.total`=30，`mimo-chat` 与 `ai-api` 统一经 `consume_ai_access` 判定（`ai-api` 的判定逻辑在 `cloudbase/functions/ai-api/ai-access.js`），预填提示词与风格样本见 `functions/api/extract-metadata.ts` 的 `buildIntakePrompt` 与 `src/lib/ai/styleSamples.ts`。「个性化」（原「AI 学习我的习惯」）见 `src/lib/ai/habitProfile.ts`：书签弹窗保存时用 `bmForm._aiOrigin`（只记服务端 `ai=used` 且实际填入的字段）对比最终值，记录标题 / 备注 / 分类修正；切片 `buildIntakeHabits`（→ extract-metadata `habits`，服务端 `sanitizeIntakeHabits`）、`buildCandidatePreferences`（→ ai-candidates 白名单键，已收藏站点本地 `excludeOwnedSites`）、`buildChatHabitPrompt`（→ `contextSlice.habitPrompt`，发送摘要 `hasHabits` 单列）；设置「偏好设置」分三段：「自定义偏好」＝个人记忆 `aiProfile.ts`（手动 `addManualEntry` / 编辑 / 删除，对话「记住…」同源；`buildProfileRules` 作为 `userRules` 随预填、补齐、发现好站发送，不受学习开关控制，服务端消毒限量 10×60 字）+「自动学习」修正（可删）与归纳（只读）。已服务端强制：`ai.tokens.monthly`、`ai.requests.daily`（2026-10-31 补，free 20/PRO 100）、`video.extract.daily`、`video.deep.daily`、`linkcheck.daily`、`linkcheck.auto(.max)`、`history.days`（2026-11-21 起 free 7 天 / PRO 365 天，仅云端 `data_history`）；`storage.bytes`（2026-11-21）与 `sync.devices` 已撤下
 
 ### 计费与会员（2026-10 上线）
 
 - 云函数：`pay`（微信 Native / 支付宝电脑与手机网站支付：下单 / 回调 / 查单 + 幂等发货；微信 Native 已上线可收款，支付宝电脑网站支付 `alipay.trade.page.pay` + 手机网站支付 `alipay.trade.wap.pay` 代码就绪已接入自适应收银台）、`redeem`（兑换码）、`account`（注销 + 交易记录）
-- 数据：迁移 `20261025000002_billing_core.sql`（plans / entitlements / orders / usage_ledger）、`20261025000004_redeem_code.sql`、`20261028000010_payment_flow.sql`；**价格与权益唯一来源 = `plans` 表（`price_cents` + `features`，PRO 月付 ¥15 / 季付 ¥32 / 年付 ¥108）**，前端不硬编码；全额退款由 `mark_order_refunded` 自动把 entitlements 设为 `refunded`
+- 数据：迁移 `20261025000002_billing_core.sql`（plans / entitlements / orders / usage_ledger）、`20261025000004_redeem_code.sql`、`20261028000010_payment_flow.sql`；**价格与权益唯一来源 = `plans` 表（`price_cents` + `features`，PRO 月付 ¥15 / 季付 ¥36 / 年付 ¥108）**，前端不硬编码；全额退款由 `mark_order_refunded` 自动把 entitlements 设为 `refunded`
 - 前端：`PurchaseModal.vue` + `usePayment`（下单/轮询/到账）、`usePurchasePlans`、`useTransactions`、`useRedeem`、`useEntitlement`，设置面板会员区
 - 计费模式：`BILLING_MODE`（`shadow` 只计量 / `enforce` 超额 429）；**2026-11-07 经 `tcb fn detail mimo-chat -e ulink-d1g5srvjo54b1886a --json` 实测线上为 `enforce`**，`reserve_quota → 调用 → settle_quota` 两段式计费已接入云函数（客户端断连亦会 settle）。如需回退改回 `shadow`，见 `docs/BILLING_OPS.md` §7；改额度展示前先读 `docs/BILLING_OPS.md`
 - 上线手册：`docs/WXPAY_ROLLOUT.md`、`docs/ALIPAY_ROLLOUT.md`；微信与支付宝双渠道接入细节详见两份手册
@@ -186,20 +188,21 @@ composables 按职责分三组：
 ### 国际化（i18n）
 
 - `src/i18n/index.ts`：`t(key, params)` / `tN(key, n)`（复数）、`detect()`（localStorage `lv_locale` → 浏览器语言 → 中国时区 → 英文）、`setLocale`；缺 key 运行时回落中文
+- **界面术语表（2026-11-22 统一）**：私密空间 / 私密空间密码（不再叫「保险柜」）、主密码（仅指端到端加密）、恢复密钥（首次出现括注 Recovery Key）、标签（不再叫「属性」）、笔记（不再叫「笔记组 / 组 / Group」）、主题笔记（不再叫「主题工作台」）、AI 助手（不再叫「AI 工作台 / 管家 / Agent」）、书签库（英文 Library，不再用 Vault 指代书签库）。文案规范：界面统一用「你」（法律文本保留「您」）；AI 标签页内的条目名不重复「AI」；名称用名词短语；不用营销腔（尊享 / 畅享 / 专属特权 / 极致 / 极客 等）、感叹号与 Emoji；功能宣传必须与 `plans.features` 实际执行一致。
 - 语言包：`src/locales/zh.ts`（键全集基准）/ `en.ts`，按域拆到 `src/locales/parts/`（aiCommander、aiPro、purchase、shareApp、modals、e2eVault、editorOverlay、programmatic）；`src/__tests__/i18n.test.ts` 保障键对齐
 - 落地页是独立静态脚本 `public/landing.js`，自带词典、**不引用 src**；改落地页双语文案要两边同步
 - 规则：新增 UI 文案必须 zh/en 同时加 key，禁止在模板里硬编码中文
 
 ### 构建配置
 
-- **双入口 MPA**：`/` = 宣传落地页（`index.html` 静态、应用同底色 #F5EFEA 分区叙事：Hero 左文右「星链」Canvas——中心最亮星 = 站点、节点轨道流转 + 脉冲流入（`/hero-visual.js`）——下接深度管理 / 同步与安全 / 主题视图演示（效率/舒适 × 深浅色用主应用真实 tokens 值）/ 创作与分享四屏 + 亮点条 + FAQ + 尾部 CTA；双语由 `/landing.js` 切换，含滚动显现与演示切换；顶栏「登录」→ `/app?login=1`，App.vue 读参直开认证弹窗并清 query），`/app` = 应用主体（`app.html`，noindex，SEO 归落地页；CloudBase 网关直接映射，dev/preview 由 `mpaAliasPlugin` 重写对齐）。`public/landing.js` 跳转决策（**2026-10-29 起，commit `156fa65e`**）：**默认一律直达 `/app`**（任务参数 `?ext_save` / share_target / `#share/` / token 原样透传）；**只有 URL 带 `?stay=1` 才停留展示宣传页**（应用内官网书签携带）。脚本里「老用户秒跳 + `lv_landing_seen_v1` 首次曝光」的旧逻辑仍保留，但已不参与默认路径，改动时勿混淆。应用内入口 = 官网书签：`dataActionsBookmarks.ensureOfficialSiteBookmark` 启动时幂等补种固定 id `bm_ulink_home`（未分类置顶、URL 带 `?stay=1`；跨设备靠同 id 去重，`lv_landing_bm_done` 防彻底删除后被启动重灌）。PWA `start_url`、`share_target.action` 与扩展 `pwa-open.js` 均指向 `/app`；分享态退出剥路径回 `/app`（stores/share.ts `_stripSharePath`）
+- **双入口 MPA（2026-11-25 改版：首页 = 应用）**：`/` 与 `/app` 都直接是应用主体（`app.html`）——构建后 vite `rootAppCopyPlugin` 把 `dist/app.html` 复制为 `dist/index.html` 承接 `/`，**只在首页副本里删掉 `noindex`**（首页可收录、`/app` 仍 noindex，canonical 都指向 `https://ulink.ren/`；改 app.html 那行 robots meta 的写法需同步改插件匹配，匹配不到构建直接失败）。省掉旧方案「下载 54KB 宣传页 → 等字体 CSS → 跑 landing.js → 跳转 /app」的中转。宣传页搬到 `/about`（`about.html`，静态托管无扩展名自动补 `.html`；2026-11-25 改版为「排版考究的产品目录」：首屏 + 收 / 理 / 用 / 诺 / 价五屏 + 结尾，思源宋体标题（`scripts/subset-landing-font.py` 按 about.html 正文 + landing.js 英文词典用字子集化为 `public/landing/serif-sub.woff2`，**改文案要重跑**），画面全部是**真实应用截图**（`scripts/capture-landing.mjs` 用 Playwright 按剧本截中英两套到 `public/landing/*.webp`，界面改了重跑即可；「用」那张的 AI 回答为演示脚本、图注如实标明），旧的手绘 canvas（hero/manage/sync/share-visual.js）已删除，`public/landing/**` 不进应用 SW 预缓存；双语由 `/landing.js` 切换（`data-i18n` 文本 / `data-i18n-html` 含少量标记 / `data-i18n-aria` / `data-i18n-alt` / `data-src-en` 换英文截图，键名与 EN 词典由 `static-assets.test.ts` 校验一一对应；英文词典只用 ASCII 引号撇号，宋体里弯引号是全角字形），**landing.js 已无任何跳转逻辑**，原 `?stay=1` / 返客秒跳 / `lv_landing_seen_v1` 全部删除）；顶栏「登录」→ `/app?login=1`；**定价区不写任何具体价格/额度数字**（真源 plans 表，免费 / PRO 只做定性对比，`src/__tests__/landing-prices.test.ts` 与 `e2e/landing.spec.ts` 锁死不得出现 ¥、划线价与「N 次/天/万字」），PRO 按钮 → `/app?upgrade=1` 直开购买弹窗（App.vue 读参即清 query）。dev 由 `mpaAliasPlugin` 把 `/`、`/app`、`/s/*` 重写到 app.html、`/about` 到 about.html；**preview 不重写 `/`**（直接服务 dist/index.html，与生产一致）。**首页备案号**：ICP 号必须在首页可见——`app.html` 的 `#app` 内静态写一份（不执行 JS 的核查工具可读，Vue 挂载后替换），运行时由书签列表末尾居中的 `SiteBeian.vue` 展示（滚到底可见，分享态与扩展侧栏模式不渲染）；公安备案号下发后填 `config/site.ts` 并同步 `app.html`、`landing.js`。应用内官网书签：`ensureOfficialSiteBookmark` 固定 id `bm_ulink_home` / `bm_ulink_landing` 指向 `/about`，旧值 `/?stay=1` 启动时幂等改写（用户手改过的 URL 不动）。PWA `start_url`、`share_target.action` 与扩展 `pwa-open.js` 仍指向 `/app`；分享态退出剥路径回 `/app`（stores/share.ts `_stripSharePath`）
 - **路径别名**：`@/*` → `src/*`（tsconfig.json + jsconfig.json）
 - **手动分包**：tiptap-core、tiptap-extensions、prosemirror、dexie、dompurify、supabase、fuse、pinyin-pro、vue-vendor、vendor（vite.config.ts）
 - **PurgeCSS**：自定义 Vite 插件，safelist 保护动态类名（`/^card-/`, `/^modal-/`, `/^ctx-/` 等前缀）
 - **PWA**：vite-plugin-pwa，缓存策略见 vite.config.ts 中 workbox 配置（favicon-cache、font-cache）
 - **安全头**：dev/preview 由 vite `headersPlugin` 注入真实响应头；生产分两层——静态入口（`/`）由 `securityMetaPlugin` 构建期注入 `<meta>` CSP + Referrer，`/app`、`/legal/*` 由 `edge-headers` 云函数反代并下发真实响应头（CSP 含 frame-ancestors、XCTO、X-Frame-Options、HSTS），分享页由 `share-ssr` 自带 XCTO/XFO；法律页另有 `default-src 'none'` 的严格 CSP meta
 - **未知路径**：CloudBase 静态托管（腾讯云 COS）对不存在路径返回 404（2026-10-31 实测），不再是 Cloudflare 的 SPA 回退；应用自身不依赖 history 路由（入口固定 `/app`，分享走网关 `/s/*`），新增前端路由需同时在托管侧配回退
-- **前端部署**：`npm run build` 产物由 CI 部署到 **CloudBase 静态托管**（`tcb hosting deploy ./dist --safe`）；**后端云函数**用 `node scripts/deploy-cloudbase-fn.mjs <fn>`。Cloudflare Pages 已全面退役（原 `/api/*` 已迁入 CloudBase `ai-api` 云函数，`ulink.pages.dev` 不再承载端点）
+- **前端部署**：`npm run build` 产物由 CI 部署到 **CloudBase 静态托管**（`tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>`）；**后端云函数**用 `node scripts/deploy-cloudbase-fn.mjs <fn>`。Cloudflare Pages 已全面退役（原 `/api/*` 已迁入 CloudBase `ai-api` 云函数，`ulink.pages.dev` 不再承载端点）
 
 ### CLI（已归档，2026-10-31）
 
@@ -207,7 +210,18 @@ composables 按职责分三组：
 
 ### 浏览器扩展
 
-`extension/` 目录包含通用 Manifest V3 浏览器扩展（兼容 Edge、Chrome、Firefox、Brave、Arc 等多浏览器；通过 `npm run ext:pack` 打包），支持快捷键保存当前页面到 ulink（Ctrl+Shift+S，manifest 中 save-to-linkvault 命令），侧边栏（side_panel / sidebar_action）沉浸式操作。**当前版本 1.2.2**（2026-11-01：平台视频深度解析下线，移除右键解析入口；只保留保存书签/侧边栏；同日移除遗留 Supabase host 权限、`config.js` 改为 CloudBase 配置）。**网页端多模态媒体解析**：用户上传自己拥有权利的视频/音频/图片 → 前端 `unifiedMedia` 压缩/分流 → 直连境内大模型 MiMo-V2.6-Flash（不走平台抓取、无需容器微服务、不用扩展/代理）。**双语文案**：扩展使用标准 WebExtensions i18n（`_locales/zh_CN` + `_locales/en`，`manifest.default_locale = "zh_CN"`），所有用户可见字段（manifest name/description/title 与 context menu/sidepanel 文本）走 `__MSG_xxx__` 占位 + `chrome.i18n.getMessage()`。`extension/lib/supabase.js` **现为 CloudBase shim**（`window.supabase.createClient(envId, publishableKey)` → `{ from: rdb().from, auth }`，`verifyOtp` 闭包适配），配套 `lib/cloudbase-sdk.js`（@cloudbase/js-sdk IIFE bundle）；`npm run ext:bundle-supabase` 的 supabase-js 生成物已废弃。
+`extension/` 目录包含通用 Manifest V3 浏览器扩展（兼容 Edge、Chrome、Firefox、Brave、Arc；`npm run ext:pack` 打包）。**当前版本 2.0.0（2026-11-23）：侧边栏 = 主站 iframe 壳**——1.x 自带 CloudBase SDK 的独立书签客户端（`lib/`、`config.js`、`crypto.js`、`sidepanel-match.js` 等 ~3 万行）已整体删除，扩展不再直连数据库、不再碰 token。
+- 文件：`sidepanel.html` / `sidepanel.js`（iframe 嵌入 `https://ulink.ren/app?mode=panel`，15 秒无握手显示离线兜底；推当前标签页、按主站回报设角标 ✓）、`panel-bridge.js`（协议纯函数，与主站 `src/lib/extPanel.ts` 同构，vitest 锁两端契约；本地调试可 `sidepanel.html?app=http://localhost:4173`，只允许本地地址）、`background.js`（快捷键 Ctrl+Shift+S / 右键：在用户手势内同步 `sidePanel.open` → 现场提取元数据 → `PANEL_SAVE` 交付，侧边栏尚未就绪则暂存由 `PANEL_READY` 领取；侧边栏打不开时退回 `pwa-open.js` 新标签 `ext_save` 静默保存）、`meta-extract.js`（OG/描述/划词/视频字幕）。
+- 权限：`sidePanel` / `activeTab` / `contextMenus` / `scripting`，host 仅 `https://ulink.ren/*`；**不申请 `tabs`**（H10 隐私取舍）——切换标签后若无 activeTab 授权拿不到网址，主站「当前页」卡片隐藏，快捷键 / 右键 / 点图标仍可用。
+- 文案：`_locales/{zh_CN,en}` 只保留实际引用的 11 个键（护栏测试校验两语同构且无缺键）。
+- 1.x 历史：1.2.2 平台视频深度解析下线；1.2.3 删除其残留代码与 `storage` 权限。
+
+**主站侧（侧栏模式）**：直接嵌入 `/app?mode=panel`，主站在 iframe 里完整运行（登录态 / IndexedDB / `navigator.locks` / BroadcastChannel 与普通标签页共享，Chromium 实测；Firefox 未验证）。
+- `src/lib/extPanel.ts`：协议纯函数。消息带 `ns:'ulink-ext'` + `v:1`；入站 `tab`（字段白名单 + 截断，URL 只放行 http(s)）/ `save`；出站 `ready` / `matched {url, saved}`（去重）。只收 `window.parent` 且 origin 为 `chrome-extension://` / `moz-extension://` 的消息，含网址的出站消息只发给已确认的扩展 origin；侧栏模式要求真的被 iframe 嵌入，sessionStorage `lv_ext_panel_mode` 跨刷新延续。
+- `src/stores/extPanel.ts` + `src/composables/useExtPanel.ts`（App.vue setup 内调用）+ `components/shell/ExtPanelCurrentPage.vue`。保存**复用主站新增书签弹窗**：真实网页标题经 `cleanWebTitle` 去品牌尾巴后置 `_userEditedTitle=true` 且 `_autoTitle` 同值（本地按路径猜的标题不得覆盖、AI 仍可替换）；划选文字作为用户备注保留；已收藏则打开编辑。
+- `src/lib/crossInstance.ts`：同浏览器多实例「已落盘」广播（BroadcastChannel `linkvault-data`，只广播主页空间）；`useAppLifecycle.reloadFromOtherInstance` 在本实例空闲时从 IDB 重载，忙则 800ms 后重试。同一 300ms 防抖窗口内两边同时改仍是后写者为准。
+- 安全头（⚠️ 线上生效点在**网关**，不在 `edge-headers`）：2026-11-12 起 `/`、`/app`、`/legal/*` 为静态托管直连，XFO/XCTO/HSTS/Referrer 由网关「自定义域名 → Headers 设置」统一注入，CSP 只在页面 `<meta>`（`frame-ancestors` 不能经 meta 交付）。线上 `/app` 只有 `X-Frame-Options: SAMEORIGIN` 时扩展 iframe 会被拦（Chromium 实测）。上线侧栏需在网关域名层**追加一个只含 frame-ancestors 的 CSP 响应头**：`Content-Security-Policy: frame-ancestors 'self' chrome-extension://epjlkfndeonlpjocdafoiaomdigopeeh`（Edge 商店 ID；只有这一条指令，不会与页面 meta CSP 的其他指令取交集），**动作必须选「仅不存在时添加」**——选「存在时覆盖」会把 `share-ssr` 自带的整条严格 CSP（script-src / object-src 'none' / frame-ancestors 'none'，分享页唯一的 XSS 防线，页面无 meta 兜底）替换掉（2026-11-23 上线时踩过，已改正），XFO 保留（现代浏览器在有 frame-ancestors 时以 CSP 为准，Chromium 实测成立，`check:prod` 不受影响）。`edge-headers` 代码里同步加了相同的扩展 ID 白名单（`EXT_FRAME_ORIGINS` 可追加），仅在 `/app` 重新路由回该函数时生效。dev/preview 放行 `chrome-extension: moz-extension:`。
+- ⚠️ 发布顺序：**先在网关域名层加上述 frame-ancestors 响应头（并上线主站），再发扩展 2.0**，否则侧边栏只会显示「暂时连不上与链」。✅ 2026-11-23 已在网关添加（仅不存在时添加），并用真实扩展对生产站验证：商店 ID 外的扩展被拦，换成本地 ID 后侧栏握手、保存弹窗预填正常。
 
 ### 样式
 
@@ -220,7 +234,7 @@ CSS 按功能模块拆分到 `src/styles/` 目录：tokens.css（设计变量）
 - UI 文本用中文，代码注释用中文
 - 测试文件放 `src/__tests__/`，子目录有 `composables/` 和 `stores/`
 - 单元测试使用 vitest + jsdom + @vue/test-utils
-- E2E 测试在 `e2e/`，使用 Playwright（`playwright.config.ts` 自动起 dev server，baseURL `localhost:5173`，仅 chromium，CI 下重试 2 次）
+- E2E 测试在 `e2e/`，使用 Playwright（`playwright.config.ts` 自动起 dev server，baseURL `localhost:5173`，仅 chromium，CI 下重试 2 次且 `failOnFlakyTests`——重试才过也判红）。dev 模式 2026-11-29 起也是 **CloudBase 形态**（`playwright.config.ts` 注入假 envId / publishable key / 基址 `test.ulink.ren`；需登录的用例用 `e2e/helpers/cloudbaseSession.ts`：内存云端 + 真实 UI 密码登录；原 Supabase 形态的 supabaseMock / l1-sync-mock / l2-sync-real 已删除，见 `docs/SUPABASE_RETIREMENT.md` P2）；**同步与支付只在 prod 模式跑**（`LV_E2E_PROD=1`）：`e2e/helpers/cloudbaseMock.ts` 是多设备共享的内存 PostgREST 云端（复刻 032/035 墓地与防复活触发器），用例 `cloudbase-sync.spec.ts`（双设备往返 / 删除不复活 / 离线补推 / 冲突 / 云端故障）、`cloudbase-security.spec.ts`（主密码跨设备：云端全表无明文 / base64 泄露、错误密码不改云端；私密空间数据不上云）、`cloudbase-account-switch.spec.ts`（跨账号隔离：A 会话异常断掉后登录 B 不串号、切回 A 原样恢复并补推；双标签页换号后另一页自动重载不写旧快照。mock 多账号 `createCloudBaseBackend(A, [B])` + `liveFor(table, sub)`，`LV_E2E_DEBUG=1` 打印各标签页导航/认证日志）与 `purchase-flow.spec.ts`；设备操作辅助在 `e2e/helpers/cloudbaseDevice.ts`
 - 测试 setup 文件 `src/__tests__/setup.ts`：mock localStorage，每个测试自动创建新 Pinia 实例
 
 ## 移动端拖拽排序
@@ -235,19 +249,21 @@ CSS 按功能模块拆分到 `src/styles/` 目录：tokens.css（设计变量）
 
 ## 运维与安全
 
-- **CSP / 安全响应头**：规则定义仍是 `vite.config.ts` 的 `securityHeaders`（script-src `'self'`、无 unsafe-inline；connect-src 有意放宽 `'self' https: wss://*.supabase.co`——死链 checkDirect 直连任意 URL 所需，勿私自收紧，见 SEC-05 注释）。生产分两层：**静态入口**（`/` 与静态资源）由构建期 `securityMetaPlugin` 注入 `<meta>` CSP + Referrer；**入口 HTML**（`/app`、`/legal/*`）由 `edge-headers` 云函数反代静态托管并下发真实响应头——CSP（含 `frame-ancestors 'self'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy`、HSTS；分享页 `/s/*` 由 `share-ssr` 下发 XCTO/XFO/Referrer/HSTS。`/`（营销页）仍只有 meta 级防护，无 XCTO/frame-ancestors（根路由是静态 catch-all，改为反代会把所有资源都吞进函数，不划算）。`npm run check:prod` 会探测 `/app`、`/legal` 的真实响应头，缺失退出码 4。
+- **CSP / 安全响应头**：规则定义仍是 `vite.config.ts` 的 `securityHeaders`（script-src `'self'`、无 unsafe-inline；connect-src 有意放宽 `'self' https:`（2026-11-30 去掉了 `wss://*.supabase.co`）——死链 checkDirect 直连任意 URL 所需，勿私自收紧，见 SEC-05 注释；收窄路线与无可信 IP 防刷体系设计稿见 `docs/CSP_ANTIABUSE_DESIGN.md`，未实施）。生产分两层：**静态入口**（`/` 与静态资源）由构建期 `securityMetaPlugin` 注入 `<meta>` CSP + Referrer；**入口 HTML**（`/app`、`/legal/*`）由 `edge-headers` 云函数反代静态托管并下发真实响应头——CSP（含 `frame-ancestors 'self'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy`、HSTS；分享页 `/s/*` 由 `share-ssr` 下发 XCTO/XFO/Referrer/HSTS。`/`（营销页）仍只有 meta 级防护，无 XCTO/frame-ancestors（根路由是静态 catch-all，改为反代会把所有资源都吞进函数，不划算）。`npm run check:prod` 会探测 `/app`、`/legal` 的真实响应头，以及分享页 `/s/*`（share-ssr 严格 CSP 特征指令 + XFO/XCTO/noindex，防网关「覆盖」把它换掉），缺失退出码 4。
 - **页面/视频读取第三方转发（jina-proxy，2026-10-20 起无前端直连例外）**：AI 页面/视频读取的**降级链路**（`src/lib/ai/jinaReader.ts`）在 extract-video Edge Function 失败时经 `cloudbase/functions/jina-proxy/` 服务端转发（原 `supabase/functions/jina-proxy/` 已迁移）至 `r.jina.ai` 读取（国内网络降级），前端零直连第三方抓取服务。jina-proxy 防护对齐 extract-video/check-link 口径：鉴权（verify_jwt + getUser）+ 每用户限流（034 `consume_rate_limit`，fail-closed）+ SSRF 校验（复用 `check-link/ssrf-guard.ts` 与 `extract-video/video-adapters.ts` 真源，含 DNS fail-closed）+ CORS fail-closed + 上游超时 + 读取长度上限；目标 URL 仍会发送给第三方 r.jina.ai，前端每次触发以 toast 向用户披露。禁止前端直连外部抓取服务，也禁止移除该 toast 披露。
 - **视频解析链路（extract-video → worker → r.jina.ai）**：`extract-video` 云函数内部顺序为「B站原生适配器 → YouTube Data API（需 `YOUTUBE_API_KEY`）→ yt-dlp worker（`VIDEO_WORKER_URL`）→ r.jina.ai 兜底」，响应如实带 `provider` / `degraded` / `fallback_reason`，前端必须消费 `degraded` 并对用户披露降级。worker 公网暴露必须配 `WORKER_TOKEN`（云函数同值注入；**已于 2026-11-01 配置**，无 token 直调 worker 返回 401）。深度解析（口播 ASR + 画面 OCR）是异步任务（`action=deep` / `deep_status`），额度独立计 `video.deep.daily`；**实现上由 worker 直连境内大模型服务商**（`MIMO_API_KEY` 放云托管环境变量，不进前端、不进云函数请求体），音频/画面会离开服务端，隐私政策须同步披露（**只写服务类别、不写具体模型名称**；实际供应商名单与联系方式维护在 `src/config/aiProviders.ts`，产品内入口「设置 → 关于 → AI 服务商」已于 2026-10-31 恢复）。平台域名清单唯一真源 `src/config/videoPlatforms.json`，三端经 `node scripts/build-fn-assets.mjs` 派生，禁止再各写一份。⚠️ **CloudBase 网关不回填可信客户端 IP，`X-Forwarded-For` 可伪造**：任何按 IP 的配额/限流都能被绕过（2026-10-30 实测），`extract-video` 已加与 IP 无关的全局限流（`EXTRACT_VIDEO_RATE_LIMIT_GLOBAL_PER_MIN`）与匿名全局日额度（`EXTRACT_VIDEO_ANON_GLOBAL_DAILY`）兜底；登录用户按 uid 计量不受影响，其它函数同类改造待做。
-- **云函数 check-link**（生产 `cloudbase/functions/check-link/`，原 `supabase/functions/check-link/` 已迁移）：私有 IP 黑名单防 SSRF；超时/CORS/限流由云函数环境变量控制（`ALLOWED_ORIGINS`、`CHECK_LINK_TIMEOUT_MS`、`CHECK_LINK_RATE_LIMIT_PER_MIN`）；限流 fail-closed（`consume_rate_limit`）；**可选鉴权（2026-10-31）**：请求带 `Authorization: Bearer` 时用 `cb-auth.js` 换 uid，按 `plans.features['linkcheck.daily']` 计每日**手动检查**额度（`mode=manual`），自动巡检（`mode=auto`）不消耗该额度；匿名请求仍只走 IP 分钟限流。history 行数由迁移 033 剪枝触发器自动收敛（每书签留 5 条，与客户端 MAX_HIST 同口径）
+- **云函数 check-link**（生产 `cloudbase/functions/check-link/`，原 `supabase/functions/check-link/` 已迁移）：私有 IP 黑名单防 SSRF；超时/CORS/限流由云函数环境变量控制（`ALLOWED_ORIGINS`、`CHECK_LINK_TIMEOUT_MS`、`CHECK_LINK_RATE_LIMIT_PER_MIN`）；限流 fail-closed（`consume_rate_limit`）；**准入走 `tier-gate`（2026-11-30）**：先离线验签，全局桶按 authed / anon / unverified 分池（`CHECK_LINK_GLOBAL_PER_MIN` 现为登录池、`CHECK_LINK_ANON_GLOBAL_PER_MIN`、`CHECK_LINK_UNVERIFIED_PER_MIN`），匿名刷满不影响登录用户（ai-api 同构，见 `docs/CSP_ANTIABUSE_DESIGN.md` §7.1）；内网书签不参与死链检测；**可选鉴权（2026-10-31）**：请求带 `Authorization: Bearer` 时用 `cb-auth.js` 换 uid，按 `plans.features['linkcheck.daily']` 计每日**手动检查**额度（`mode=manual`），自动巡检（`mode=auto`）不消耗该额度；**2026-12-01 起只对登录用户开放**（匿名 401 `login_required`，前端未登录不发请求并引导登录；AI 的 mimo-chat / ai-api 同样只对登录用户开放）；history 行数由迁移 033 剪枝触发器自动收敛（每书签留 5 条，与客户端 MAX_HIST 同口径）
 - **错误追踪**：Vue errorHandler → `src/lib/errorReporter.ts` → CloudBase `error_logs` 表（生产经 `report-error` 云函数写入，5s 节流）
 - **公开分享**：RLS 策略允许匿名 SELECT `is_public = true` 的组及其书签
-- **CI/CD**：两个 workflow —— `.github/workflows/ci.yml`（门禁 + 部署，三个 job）与 `cert-check.yml`（证书到期监控）；依赖更新走 `.github/dependabot.yml`（npm 周检 / GitHub Actions 月检）。`ci.yml` 三个 job：
-  - `lint-test`：npm ci → lint → typecheck → 单测 → `npm audit --omit=dev --audit-level=high`（blocking）→ `npm run build` 产物上传 artifact
+- **CI/CD**：四个 workflow —— `.github/workflows/ci.yml`（门禁 + 部署）、`cert-check.yml`（证书到期监控）、`backup-check.yml`（每日数据库备份心跳：北京时间 09:00 查当天 `db_backup`，缺失即红）与 `prune-hosting-assets.yml`（手动触发，清理托管 `assets/` 下「不在线上 sw.js 引用里且超过 30 天没被重传」的旧分包，默认只统计，`mode=delete` + `confirm=DELETE` 才删）；依赖更新走 `.github/dependabot.yml`（npm 周检 / GitHub Actions 月检）。`ci.yml` 的 job：
+  - `lint-test`：npm ci → lint → typecheck → `npm audit --omit=dev --audit-level=high`（blocking）→ `npm run build` 产物上传 artifact
+  - `unit`：3 分片并行（`--shard=i/3 --reporter=blob`，`VITEST_COVERAGE_SHARD=1` 让分片只产出含覆盖率原始数据的 blob、不判门槛）
+  - `coverage`：`needs: unit`，`vitest --merge-reports --coverage` 合并 3 片结果并按 `vitest.config.ts` 的 thresholds 判覆盖率门槛
   - `e2e`：Playwright chromium（带 `~/.cache/ms-playwright` 缓存加速）
-  - `deploy`：`needs: [lint-test, e2e]`（**测试全绿才发布**）+ `if: refs/heads/main`（PR 与其它分支绝不发布）→ 复用 `lint-test` 构建产物 → `tcb hosting deploy ./dist --safe`（CloudBase 静态托管；`--safe` 发布前备份+失败回滚，免 `--verify` 加速跨洋部署）
+  - `deploy`：`needs: [lint-test, coverage, e2e]`（**测试全绿才发布**）+ `if: refs/heads/main`（PR 与其它分支绝不发布）→ 复用 `lint-test` 构建产物 → `tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>`（CloudBase 静态托管）。**不用 `--safe`**：它每次发布前把线上全部文件服务端复制到 `.cloudbase-backup/` 且从不清理，文件越积越多、单步 6.5 分钟；改由 `--entry` 保证入口最后上传，中途失败线上仍是旧版本。回滚：`gh workflow run ci.yml --ref <旧提交>`
     - 认证：`tcb login --cloudbase-api-key`（非交互），密钥取 `secrets.CLOUDBASE_APIKEY`；**未配该 secret 时跳过部署并告警**，门禁照常执行
     - 手动重部署：`gh workflow run ci.yml --ref main`
     - 线上版本自检：`npm run check:prod` —— 比对 `https://ulink.ren/version.json` 的 `commit` 与本地 HEAD（构建时由 vite `buildInfoPlugin` 注入；设置→关于 也显示短提交号），并探测安全防护（CSP/Referrer/XCTO）。退出码 0=一致且安全防护完整 / 1=不一致 / 2=线上无该端点（旧版本）/ 3=网络失败 / 4=版本一致但安全防护不完整
     - ⚠️ **CI 部署与手动 `tcb hosting deploy` 互斥**（会互相覆盖），统一走 CI
-  - Supabase 时代的 `supabase-db-test` 门禁已于 2026-10-27 移除（验证的是已停用的 schema，对现网无保护作用）；`supabase/` 现为历史归档，说明见 `supabase/README.md`
+  - Supabase 时代的 `supabase-db-test` 门禁已于 2026-10-27 移除（验证的是已停用的 schema，对现网无保护作用）；`supabase/` 归档目录已于 2026-11-30 删除，找回方式见 `docs/ARCHIVED_SUPABASE.md`
 - **证书监控**：`cert-check.yml` 每周一 02:00 UTC 检查 `ulink.ren` 证书剩余天数（腾讯云免费 DV 仅 90 天），将到期时自动开 issue；**只提醒、不自动申请**——真要续期需手动触发并勾选 `apply`，且最后一步要在 CloudBase 控制台手动关联证书

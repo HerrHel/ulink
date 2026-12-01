@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 与链（ulink，原 LinkVault）— 单页书签管理器（PWA）。Vue 3 + Pinia + TipTap 编辑器，Vite + TypeScript，localStorage + IndexedDB（Dexie）持久化，云端同步/认证走**腾讯云开发 CloudBase**。**双语**：中文「与链」/英文「ulink」，UI 语言切换入口在设置面板（设置→语言）；源码注释沿用中文。
 
-> ⚠️ **后端现状（2026-11-10 核对）**：生产已全量切换 CloudBase（`VITE_BACKEND=cloudbase` 在 `.env.production`），Supabase 仅为历史迁移来源，**勿在 `supabase/` 目录加功能**。13 个 HTTP 云函数 + `maintenance` 定时任务，Cloudflare Pages 退役且 `/api/*` 迁入 `ai-api` 云函数，`video-worker` 容器已下线改走 MiMo 多模态直连。部署 `node scripts/deploy-cloudbase-fn.mjs <fn>`。完整说明见 `AGENTS.md` 顶部「后端现状」区块与 `docs/CLOUDBASE_MIGRATION.md`。
+> ⚠️ **后端现状（2026-11-10 核对）**：生产已全量切换 CloudBase；**2026-11-30 起前端已无 Supabase 代码**（`VITE_BACKEND` 开关、`lib/supabase.ts` 垫片、`@supabase/supabase-js` 依赖均已删除，见 `docs/SUPABASE_RETIREMENT.md`），Supabase 仅为历史迁移来源，`supabase/` 归档目录也已于 2026-11-30 删除（快照 tag `supabase-archive-final`，见 `docs/ARCHIVED_SUPABASE.md`），**不要再引入 Supabase 依赖**。13 个 HTTP 云函数 + `maintenance` 定时任务，Cloudflare Pages 退役且 `/api/*` 迁入 `ai-api` 云函数，`video-worker` 容器已下线改走 MiMo 多模态直连。部署 `node scripts/deploy-cloudbase-fn.mjs <fn>`。完整说明见 `AGENTS.md` 顶部「后端现状」区块与 `docs/CLOUDBASE_MIGRATION.md`。
 
 > 本文档为精简版，完整架构与模块清单见根目录 `AGENTS.md`（两者需同步维护）。
 
@@ -28,8 +28,8 @@ npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 - UI 文本、代码注释一律用中文
 - 新组件放 `src/components/` 对应子目录；测试放 `src/__tests__/`（子目录 `composables/`、`stores/`）
 - 单测：vitest + jsdom + @vue/test-utils，setup 为 `src/__tests__/setup.ts`（mock localStorage，每测试自动建新 Pinia 实例）
-- E2E：Playwright 仅 chromium，baseURL `localhost:5173`，CI 下重试 2 次；默认 L1 注入 mock Supabase URL（e2e/helpers/supabaseMock page.route 拦截），`LV_E2E_L2=1` 切 L2 真后端
-- CI：两个 workflow —— `.github/workflows/ci.yml`（门禁 + 部署，三 job：`lint-test`、`e2e`、`deploy`）+ `cert-check.yml`（证书到期监控）。`deploy` 仅 main 且测试全绿才发：复用 build 产物 → `tcb login --cloudbase-api-key` → `tcb hosting deploy ./dist --safe`（CloudBase 静态托管）。未配 secret 时跳过部署但门禁照常执行；手动重部署 `gh workflow run ci.yml --ref main`；线上版本自检 `npm run check:prod`。⚠️ **CI 部署与手动 `tcb hosting deploy` 互斥**，统一走 CI
+- E2E：Playwright 仅 chromium，baseURL `localhost:5173`，CI 下重试 2 次；dev 默认套件 2026-11-29 起也是 **CloudBase 形态**（假 envId / 基址，需登录的用例用 `e2e/helpers/cloudbaseSession.ts`：内存云端 + 真实 UI 密码登录；原 supabaseMock / L1 / L2 已删除，见 `docs/SUPABASE_RETIREMENT.md`）；**同步/支付**只在 prod 模式（`LV_E2E_PROD=1`，build+preview）跑：`e2e/helpers/cloudbaseMock.ts` 是多设备共享的内存 PostgREST 云端（复刻墓地/防复活触发器），用例见 `cloudbase-sync.spec.ts`（同步）、`cloudbase-security.spec.ts`（主密码跨设备 + 私密空间不上云）、`cloudbase-account-switch.spec.ts`（跨账号隔离：会话异常后换号、双标签页；mock 支持多账号 `createCloudBaseBackend(A, [B])`）、`purchase-flow.spec.ts`；CI 开 `failOnFlakyTests`，重试才过也判红
+- CI：四个 workflow —— `.github/workflows/ci.yml`（门禁 + 部署，`lint-test`、`unit`（3 分片）、`e2e` 并行，`unit` 后由 `coverage` 合并分片报告并判覆盖率门槛，全绿后 `deploy`）+ `cert-check.yml`（证书到期监控）+ `prune-hosting-assets.yml`（手动清理托管 assets/ 旧分包，默认只统计）+ `backup-check.yml`（每天北京时间 09:00 查当天 db_backup 是否存在，缺失即红并发邮件）。`deploy` 仅 main 且测试全绿才发：复用 build 产物 → `tcb login --cloudbase-api-key` → `tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>`（CloudBase 静态托管；入口文件最后上传，**不用 `--safe`**：它每次全量服务端备份且不清理，单步 6.5 分钟）。未配 secret 时跳过部署但门禁照常执行；手动重部署 `gh workflow run ci.yml --ref main`；线上版本自检 `npm run check:prod`。⚠️ **CI 部署与手动 `tcb hosting deploy` 互斥**，统一走 CI
 - ESLint（`eslint.config.js`，Flat Config，v10）：ts/js 基础规则作用 `src/**/*.{js,ts}`（no-undef 由 TS 接管故关闭），`.vue` 由 vue flat/recommended 管理，高价值规则（require-v-for-key / no-mutating-props 等）钉 error：
   - error：no-eval / no-implied-eval / no-caller / no-redeclare / no-dupe-keys / no-duplicate-case
   - warn：no-unused-vars（`_` 前缀豁免，args 忽略）/ no-constant-condition / no-debugger / no-empty / no-unreachable / eqeqeq（smart）
@@ -41,12 +41,14 @@ npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 - `data.ts` — 数据 CRUD（bookmarks / siblingGroups / categories / customAttributes）、过滤、排序
 - `ui.ts` — 运行时 UI 状态；`undo.ts` — 每组独立 undo/redo 栈
 - 覆盖层：`toast.ts` / `contextMenu.ts` / `actionSheet.ts` / `attrDropdown.ts` / `overlay.ts`
-- 其余：`auth.ts`（认证状态；CloudBase / 历史 Supabase 由 `src/lib/authDriver.ts` 分流）、`e2e.ts`（加密开关与解锁状态）、`vault.ts`（主密码/生物识别安全）、`sync.ts`（同步状态/conflicts/realtime）、`share.ts`（分享只读态）+ `shareShadow.ts`（影子数据）
+- 其余：`auth.ts`（认证状态；身份 SDK 经 `src/lib/authDriver.ts` 驱动，类型为其自有的 `AuthUser` / `AuthSession`）、`e2e.ts`（加密开关与解锁状态）、`vault.ts`（主密码/生物识别安全）、`sync.ts`（同步状态/conflicts/realtime）、`share.ts`（分享只读态）+ `shareShadow.ts`（影子数据）
 - ⚠️ **禁止使用 bridge 服务定位器**：原 `composables/bridge.ts` 已彻底删除（commit 34a2fef9、055779e0），组件间通信一律走对应 Pinia Store
 
 ### 持久化
 
 `persist.ts`（IDB 权威 + localStorage 缓存）、`storage.ts`（Dexie，突破 5MB 限制）、`migrations.ts`（旧格式加载时自动兼容）
+
+**按账号分仓（`src/lib/dataOwner.ts`，2026-11-26）**：本地数据带归属账号 `lv_data_owner`（登出/会话过期都不清）。入队/推送/拉取统一过同步总闸 `isSyncAllowedFor(uid)`，持久化写入过围栏 `isWriteAllowed()`；登录账号 ≠ 归属时整体换仓（主数据、私密空间、推送队列、账号相关 localStorage 收进 IDB `lv_acct_stash:<uid>`）后整页重载，从不删数据。**新增随账号走的本地键必须登记进 `ACCOUNT_SCOPED_KEYS`**，否则换号会串号。待同步标记落盘于 `lv_sync_dirty_v1`（`stores/dirtyPersist.ts`）。
 
 ### Composables（`src/composables/`）
 
@@ -67,21 +69,22 @@ npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 
 - `src/crypto.ts` — PBKDF2（600K iterations）密钥派生 + AES-256-GCM；`encryptPassword` 生成 EncryptedPassword，`autoMigratePassword` 自动识别 3 种格式（对象/字符串/空）
 - `src/lib/editor.ts` — TipTap 实例注册表，GroupEditor.vue 在 onMounted 注册；Group.notes 存 TipTap HTML
-- 其余 lib：search（Fuse.js + pinyin-pro）、ai-classify、diffVersions、theme、toast（委托 useToastStore，setup 外可用）、errorReporter（→ report-error 云函数）、stats、head（SEO 注入）、recoveryKeyPDF；工具函数：newId、clone、storageSafe、withLock、boundedCache、dataReady、collectSubIds、download、dragHint、historyMax、preview、supabase（Supabase client 兼容层）
+- 其余 lib：search（Fuse.js + pinyin-pro）、ai-classify、diffVersions、theme、toast（委托 useToastStore，setup 外可用）、errorReporter（→ report-error 云函数）、stats、head（SEO 注入）、recoveryKeyPDF；工具函数：newId、clone、storageSafe、withLock、boundedCache、dataReady、collectSubIds、download、dragHint、historyMax、preview；数据访问统一 `lib/dbApi.ts`（`dbFrom`/`dbRpc` → CloudBase rdb）
 - **AI 工作台**：`src/lib/ai/`（~45 模块：mimo 主链路、universalAgent/tools、knowledge/localRAG、smartIntake、unifiedMedia 多模态媒体分流等）+ `components/chat/`（AiWorkspace 等 6 个组件）+ `useAiChat*`；云端 `mimo-chat`（SSE，按 uid 限流/额度，线上 `BILLING_MODE=enforce`）与 `ai-api`（AI 候选与元数据提取）
-- **计费会员**：`pay`/`redeem`/`account` 云函数 + `PurchaseModal.vue` + `usePayment`/`usePurchasePlans`/`useRedeem`/`useEntitlement`/`useTransactions`；价格与权益唯一来源 = `plans` 表（`price_cents` + `features`，PRO 月付 ¥15 / 季付 ¥32 / 年付 ¥108），前端不硬编码；微信 Native + 支付宝电脑/手机网站支付自适应收银台；额度执行现状见 `docs/QUOTA_ENFORCEMENT.md`（AI token/请求、视频、死链、历史保留期已强制；storage 仅展示；sync.devices 已撤下）
-- **i18n**：`src/i18n/index.ts`（`t`/`tN`/`detect`）+ `src/locales/{zh,en}.ts` + `src/locales/parts/*`；落地页 `public/landing.js` 自带词典（不引用 src），改文案两边同步
+- **计费会员**：`pay`/`redeem`/`account` 云函数 + `PurchaseModal.vue` + `usePayment`/`usePurchasePlans`/`useRedeem`/`useEntitlement`/`useTransactions`；价格与权益唯一来源 = `plans` 表（`price_cents` + `features`，PRO 月付 ¥15 / 季付 ¥36 / 年付 ¥108），前端不硬编码；微信 Native + 支付宝电脑/手机网站支付自适应收银台；**AI 为 PRO 专属**，免费为终身试用 `ai.trial.total`=30（`consume_ai_access`，mimo-chat 与 ai-api 共用）；**个性化**（原「AI 学习我的习惯」）＝`src/lib/ai/habitProfile.ts`（端侧采集用户对 AI 结果的修正 + 自写内容，按入口切片注入预填 / 发现好站 / 对话，开关 UI 状态 `aiStyleAdapt`，新增注入点必须同步发送摘要；「自定义偏好」（原「你告诉 AI 的」）＝个人记忆 `aiProfile.ts`，作为 `userRules` 发给所有 AI 入口、不受学习开关控制）；额度执行现状见 `docs/QUOTA_ENFORCEMENT.md`（AI token/请求、视频、死链、历史保留期已强制——云端历史 free 7 天 / PRO 365 天；storage.bytes 与 sync.devices 已撤下）
+- **i18n**：`src/i18n/index.ts`（`t`/`tN`/`detect`）+ `src/locales/{zh,en}.ts` + `src/locales/parts/*`；宣传页 `/about`（`about.html` + `public/landing.js`）自带词典（不引用 src），改文案两边同步；画面是真实应用截图（`scripts/capture-landing.mjs` 重拍），标题宋体子集改文案后重跑 `scripts/subset-landing-font.py`，价格区不写数字
 
 ### 配置与视图
 
 - `src/config/`：`constants.ts`（存储键名、toast/undo 常量）、`icons.ts`（SVG 图标映射，`getCategoryIcon`）、`welcome-data.ts`（默认示例数据）、`aiProviders.ts`（供应商目录 + `LEGAL_DOC_LINKS`）、`site.ts`（ICP/MPS 备案号）、`urls.ts`（域名常量）、`videoPlatforms.json`（视频平台真源）
+- **首页 = 应用（2026-11-25）**：`/` 与 `/app` 都是 `app.html`（构建后 `rootAppCopyPlugin` 复制为 `dist/index.html` 并去掉 noindex），宣传页在 `/about`，`landing.js` 不再跳转；首页备案号静态写在 `app.html` 的 `#app` 内 + 书签列表末尾居中的 `SiteBeian.vue`。详见 AGENTS.md「双入口 MPA」
 - `src/views/` 仅存分享页纯函数模块；**`ShareView.vue` 已于 2026-08-31 删除**，分享页是主应用内只读态（`stores/share.ts` + CloudBase `share-ssr` 渲染 `/s/*`）
 
 ### 构建 / 扩展 / 样式
 
-- 别名 `@/*` → `src/*`；`vite.config.ts` 手动分包 + PurgeCSS（safelist `/^card-/`、`/^modal-/`、`/^ctx-/` 等前缀）+ PWA（workbox）+ 安全头（dev/preview）；**生产部署 = CloudBase 静态托管**（CI `tcb hosting deploy ./dist --safe`），GitHub Pages / spa404Plugin 均已停用，Cloudflare Pages 已全面退役（原 `/api/*` 迁入 `ai-api` 云函数，不要用 `pages:deploy`）
+- 别名 `@/*` → `src/*`；`vite.config.ts` 手动分包 + PurgeCSS（safelist `/^card-/`、`/^modal-/`、`/^ctx-/` 等前缀）+ PWA（workbox）+ 安全头（dev/preview）；**生产部署 = CloudBase 静态托管**（CI `tcb hosting deploy ./dist --entry …`，入口最后上传），GitHub Pages / spa404Plugin 均已停用，Cloudflare Pages 已全面退役（原 `/api/*` 迁入 `ai-api` 云函数，不要用 `pages:deploy`）
 - `cli/` — **已归档（2026-10-31 移除）**：无分发渠道且仍指向 Supabase，代码留存 git 历史 `6cf8783`，见 `docs/ARCHIVED_CLI.md`
-- `extension/` — Manifest V3 扩展（v1.2.2），Ctrl+Shift+S 保存当前页（manifest `save-to-linkvault` 命令）+ 侧边栏，右键深度解析已移除，媒体解析改走网页端多模态直传，仅保留 `https://ulink.ren/*` host 权限
+- `extension/` — Manifest V3 扩展（v2.0.0）：**侧边栏 = 主站 iframe 壳**（`sidepanel.js` 嵌入 `/app?mode=panel`，`panel-bridge.js` 协议与主站 `src/lib/extPanel.ts` 同构），扩展不再直连数据库；Ctrl+Shift+S / 右键在侧边栏内原地保存（复用主站新增书签弹窗含 AI 预填），侧边栏打不开时退回 `ext_save` 新标签保存；权限仅 sidePanel/activeTab/contextMenus/scripting + host `ulink.ren`。主站侧 `lib/crossInstance.ts` 多实例落盘广播防互相覆盖；线上 `/app` 为静态托管直连、安全头由网关域名层注入，网关已加 `Content-Security-Policy: frame-ancestors 'self' chrome-extension://<Edge 商店 ID>`，**动作必须是「仅不存在时添加」**（选「覆盖」会抹掉 share-ssr 分享页自带的严格 CSP；只改 edge-headers 不生效）。详见 AGENTS.md「浏览器扩展」
 - `src/styles/` — tokens/reset/layout/cards/group/editor/modals/overlays/header/nav/filter/batch/drag/settings/toast/responsive/utility.css，由 main.css 统一导入
 
 ### 移动端拖拽（`useMobileDragReorder.ts`）
@@ -90,8 +93,8 @@ npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 
 ## 安全与运维
 
-- CSP / 安全头：规则定义在 `vite.config.ts`（script-src `'self'`、无 unsafe-inline；connect-src 有意放宽 `'self' https: wss://*.supabase.co`——死链 checkDirect 直连任意 URL 所需，**勿私自收紧**）。生产分两层：静态入口（`/`）由 `securityMetaPlugin` 注入 meta CSP + Referrer；`/app`、`/legal/*` 由云函数 `edge-headers` 反代并下发真实响应头（CSP 含 frame-ancestors、XCTO、XFO、HSTS）；分享页由 `share-ssr` 下发 XCTO/XFO。`npm run check:prod` 探测 `/app`、`/legal`，缺失退出码 4
+- CSP / 安全头：规则定义在 `vite.config.ts`（script-src `'self'`、无 unsafe-inline；connect-src 有意放宽 `'self' https:`——死链 checkDirect 直连任意 URL 所需，**勿私自收紧**；收窄路线见 `docs/CSP_ANTIABUSE_DESIGN.md`（设计稿未实施））。生产形态（2026-11-12 起）：`/`、`/app`、`/legal/*` 均为静态托管直连，XCTO / XFO / HSTS / Referrer 由**网关「自定义域名 → Headers 设置」统一注入**，CSP 只在构建期注入的页面 `<meta>`（`securityMetaPlugin`）；`edge-headers` 云函数仍保留但已不在入口路径上；分享页由 `share-ssr` 下发 XCTO/XFO。`npm run check:prod` 探测 `/app`、`/legal` 与分享页 `/s/*`（校验 share-ssr 严格 CSP 特征指令 + XFO/XCTO/noindex，防网关覆盖），缺失退出码 4
 - 云函数 check-link（生产 `cloudbase/functions/check-link/`）：私有 IP 黑名单防 SSRF；CORS/超时/限流由云函数环境变量控制
 - 错误追踪：errorHandler → `src/lib/errorReporter.ts` → `report-error` 云函数 → CloudBase `error_logs`（5s 节流）
-- 公开分享：RLS 允许匿名 SELECT `is_public = true` 的组及其书签；分享页由 `share-ssr` 云函数渲染
+- 公开分享：RLS 允许匿名 SELECT `is_public = true` 的组及其书签；分享页由 `share-ssr` 云函数渲染（渲染核拆为 `functions/_lib/share-render.ts` + `-styles.ts` + `-client.ts`）。**访问统计**（2026-11-25）：`private.share_stats_daily` 按「分享×天×事件×来源」聚合计数、不存 IP/UA（迁移 `20261125000001_share_stats.sql`）；事件 view/gate/preview 由 share-ssr 计，cta/start 经 `/s/<gid>/go`、`/s/c/<sid>/go` 白名单 302 计，fork 由 `stores/share.ts` 调 `record_share_fork`；分享者查询用 `get_my_share_stats`
 - CI/CD：`ci.yml`（lint+typecheck+test+e2e+audit 门禁，测试全绿才部署 CloudBase 静态托管）+ `cert-check.yml`（证书周检）+ Dependabot（npm 周检）

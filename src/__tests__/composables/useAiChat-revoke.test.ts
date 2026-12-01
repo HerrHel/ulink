@@ -10,7 +10,8 @@ const mockState = reactive({
   customAttributes: [] as any[],
   curCat: 'all',
   searchQuery: '',
-  aiAttachedCards: [] as Array<{ type: 'bm' | 'group'; id: string }>,
+  aiAttachedCards: [] as Array<{ type: 'bm' | 'group' | 'cat'; id: string }>,
+  aiAttachedFiles: [] as any[],
   clearAiAttachedCards: vi.fn(),
   batchMode: false,
   batchSelected: [] as string[],
@@ -110,6 +111,30 @@ describe('useAiChat — revokeUserMessage 级联截断与回滚测试', () => {
     expect(focusInput).toHaveBeenCalled()
   })
 
+  it('撤回首条消息后会话退回草稿：清掉旧标题，且不出现在历史列表里', async () => {
+    const ai = useAiChat()
+    const now = Date.now()
+    const u1: ChatTurn = { id: 'u1', role: 'user', content: '帮我整理未分类', timestamp: now }
+    const a1: ChatTurn = { id: 'a1', role: 'assistant', content: '好的', timestamp: now + 1 }
+    ai.chatTurns.value = [u1, a1]
+    // 模拟已提问落盘：会话按首问命名、进入历史
+    const { updateSession, loadSessions } = await import('../../lib/ai/chatSessions.js')
+    ai.sessions.value = updateSession(ai.currentSessionId.value, ai.chatTurns.value)
+    expect(ai.historySessions.value.map((s) => s.id)).toContain(ai.currentSessionId.value)
+
+    ai.revokeUserMessage(u1)
+
+    const cur = loadSessions().find((s) => s.id === ai.currentSessionId.value)
+    expect(cur?.title).toBe('')
+    expect(cur?.turns).toHaveLength(0)
+    expect(ai.historySessions.value.some((s) => s.id === ai.currentSessionId.value)).toBe(false)
+
+    // 重新提问后按新首问命名
+    ai.chatTurns.value = [{ id: 'u2', role: 'user', content: '推荐几个设计网站', timestamp: now + 5 }]
+    const next = updateSession(ai.currentSessionId.value, ai.chatTurns.value)
+    expect(next.find((s) => s.id === ai.currentSessionId.value)?.title).toContain('推荐几个设计网站')
+  })
+
   it('撤回消息时若有在途请求，应先触发 abortInFlight 中止流式生成', () => {
     const ai = useAiChat()
 
@@ -129,5 +154,29 @@ describe('useAiChat — revokeUserMessage 级联截断与回滚测试', () => {
     expect(ai.aiLoading.value).toBe(false)
     expect(ai.chatTurns.value).toHaveLength(0)
     expect(ai.aiQuery.value).toBe('测试在途中提问')
+  })
+
+  it('撤回带有附加卡片或文件的消息时，应将附件完整还原到输入框待发送状态', () => {
+    mockState.aiAttachedCards = []
+    mockState.aiAttachedFiles = []
+
+    const ai = useAiChat()
+    const now = Date.now()
+    const turnUser: ChatTurn = {
+      id: 'u-media',
+      role: 'user',
+      content: '请分析这张图',
+      attachedCards: [{ type: 'bm', id: 'bm-1', title: '示例书签', url: 'https://example.com' }],
+      attachedFiles: [{ id: 'f-1', name: 'photo.jpg', size: 1024, sizeFormatted: '1KB', mimeType: 'image/jpeg', type: 'image', dataUrl: 'data:image/jpeg;base64,...' }],
+      timestamp: now,
+    }
+
+    ai.chatTurns.value = [turnUser]
+    ai.revokeUserMessage(turnUser)
+
+    expect(ai.aiQuery.value).toBe('请分析这张图')
+    expect(mockState.aiAttachedCards).toEqual([{ type: 'bm', id: 'bm-1' }])
+    expect(mockState.aiAttachedFiles).toHaveLength(1)
+    expect(mockState.aiAttachedFiles[0].id).toBe('f-1')
   })
 })

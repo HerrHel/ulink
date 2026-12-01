@@ -19,6 +19,8 @@ import {
 } from './syncShare.js'
 import { SHARE_BASE } from '../../config/urls.js'
 import { newId as genId } from '../../lib/newId.js'
+// 网址比对与应用其余去重口径一致：结尾斜杠 / http(s) / www. / 大小写 / #锚点 差异视为同一书签
+import { bookmarkUrlKey } from '../../lib/bookmarkDedup.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { t, tN } from '../../i18n/index.js'
 import type { Bookmark, Category, SiblingGroup } from '../../types.js'
@@ -165,10 +167,72 @@ export function parseCategoryShareRoute(route: string): string | null {
 
 // ── Fork 公开组到自己库（A5）──
 
-export async function forkPublicGroup(group: SiblingGroup, bookmarks: Bookmark[]) {
+/**
+ * 把组笔记里内联卡片引用的旧 id 换成本地 id。
+ *
+ * 笔记（TipTap HTML）用 `data-bm-id="<书签id>"` 引用书签、`data-bm-id="ref:<组id>"` 引用组。
+ * fork 时书签 / 组都换了新 id，不同步改写的话这些卡片全都解析不到 → 显示「（已删除）」。
+ * 映射不到的引用保持原样（编辑器照旧按已删除占位，保留恢复的可能）。
+ */
+export function remapNoteRefs(
+  notes: string,
+  bmIds: Map<string, string>,
+  groupIds: Map<string, string> = new Map(),
+): string {
+  if (!notes || notes.indexOf('data-bm-id') === -1) return notes
+  return notes.replace(/data-bm-id="([^"]*)"/g, (m, id: string) => {
+    if (id.startsWith('ref:')) {
+      const g = groupIds.get(id.slice(4))
+      return g ? `data-bm-id="ref:${g}"` : m
+    }
+    const b = bmIds.get(id)
+    return b ? `data-bm-id="${b}"` : m
+  })
+}
+
+/**
+ * 本地是否已经存过这篇分享笔记：同名、未删除，且分享里的每个收录书签（按 URL）都已在这个组里。
+ * 没有收录书签的纯笔记按「同名 + 正文相同」判定。
+ *
+ * 用途：同一份分享再点一次「保存笔记」时不再复制出第二份——书签按 URL 去重后，
+ * 第二份的收录列表会被全部过滤掉，变成一篇「0 个书签」的空壳笔记。
+ */
+export function findSavedGroupCopy(group: SiblingGroup, bookmarks: Bookmark[]): SiblingGroup | null {
+  const ds = useDataStore()
+  const memberIds = new Set(group.bookmarkIds || [])
+  const urls = bookmarks
+    .filter(b => memberIds.has(b.id))
+    .map(b => bookmarkUrlKey(b.url))
+    .filter(Boolean)
+  for (const g of ds.siblingGroups) {
+    if (g.deletedAt || g.name !== group.name) continue
+    if (!urls.length) {
+      if (!(g.bookmarkIds || []).length && (g.notes || '') === (group.notes || '')) return g
+      continue
+    }
+    const localUrls = new Set(
+      (g.bookmarkIds || [])
+        .map(id => ds.bookmarkMap[id])
+        .filter((b): b is Bookmark => !!b && !b.deletedAt)
+        .map(b => bookmarkUrlKey(b.url)),
+    )
+    if (urls.every(u => localUrls.has(u))) return g
+  }
+  return null
+}
+
+/** 返回新建组的本地 id（调用方据此在保存后直接打开这篇笔记）；已存过则直接返回已有那份的 id */
+export async function forkPublicGroup(group: SiblingGroup, bookmarks: Bookmark[], opts: { quiet?: boolean } = {}): Promise<string> {
   const ds = useDataStore()
   const sync = useCloudSync()
   const now = Date.now()
+
+  // 已经存过这篇笔记：不再复制出第二份（第二份会因书签去重变成 0 个书签的空壳），直接打开已有那份
+  const saved = findSavedGroupCopy(group, bookmarks)
+  if (saved) {
+    if (!opts.quiet) toast(t('msg.forkAlreadySaved', { name: saved.name }))
+    return saved.id
+  }
 
   // 为所有书签和组生成新 ID（复制模式）
   const idMap = new Map<string, string>()
@@ -203,15 +267,16 @@ export async function forkPublicGroup(group: SiblingGroup, bookmarks: Bookmark[]
   const reverseIdMap = new Map<string, string>()
   for (const [oldId, newId] of idMap) reverseIdMap.set(newId, oldId)
   const oldToLocal = new Map<string, string>()
-  // M17：预建 url→bookmark 索引，fork 时 O(1) 查重，避免每条 some+find 双重全表扫
+  // M17：预建 url→bookmark 索引，fork 时 O(1) 查重，避免每条 some+find 双重全表扫（排除回收站软删项）
   const urlToLocal = new Map<string, Bookmark>()
   for (const e of ds.bookmarks) {
-    const key = e.url?.toLowerCase()
+    if (e.deletedAt) continue
+    const key = bookmarkUrlKey(e.url)
     if (key && !urlToLocal.has(key)) urlToLocal.set(key, e)
   }
   for (const b of newBookmarks) {
     const oldId = reverseIdMap.get(b.id)
-    const urlKey = b.url?.toLowerCase() || ''
+    const urlKey = bookmarkUrlKey(b.url)
     const existing = urlKey ? urlToLocal.get(urlKey) : undefined
     if (!existing) {
       ds.addBookmark(b)
@@ -250,6 +315,8 @@ export async function forkPublicGroup(group: SiblingGroup, bookmarks: Bookmark[]
   const newGroup: SiblingGroup = {
     ...group,
     id: newGroupId,
+    // 笔记内联卡片跟着换成本地 id（新入库的用新 id，去重跳过的用本地已有书签 id）
+    notes: remapNoteRefs(group.notes, oldToLocal),
     bookmarkIds: newBookmarkIds,
     categoryId: CAT_UNCATEGORIZED,
     isPublic: false,
@@ -264,7 +331,8 @@ export async function forkPublicGroup(group: SiblingGroup, bookmarks: Bookmark[]
 
   // 报告实际入库条数（而非全部 bookmarks 数），避免跳过去重后仍夸大计数。
   const count = actualAdded.length
-  toast(t('msg.forkedGroup', { name: group.name, count }))
+  if (!opts.quiet) toast(t('msg.forkedGroup', { name: group.name, count }))
+  return newGroupId
 }
 
 // ── Fork 公开分类到自己库（C4：分类 + 其下全部书签与组）──
@@ -275,11 +343,18 @@ export async function forkPublicGroup(group: SiblingGroup, bookmarks: Bookmark[]
  * - 书签按 URL 去重（同 URL 跳过，沿用本地已有项），不复制密码/用户名
  * - 组整体复制（bookmarkIds 映射到实际入库/本地已有书签 id，丢弃悬空引用）
  */
-export async function forkPublicCategory(data: PublicCategoryData) {
+/** 返回落地分类的本地 id（新建或并入的同名分类） */
+export async function forkPublicCategory(data: PublicCategoryData, opts: { quiet?: boolean } = {}): Promise<string> {
   const ds = useDataStore()
   const sync = useCloudSync()
   const now = Date.now()
   const cat: Category = data.category
+  // 写入前先认出本地已存过的组（见 findSavedGroupCopy），复制时跳过，避免出现 0 个书签的重复笔记
+  const savedCopies = new Map<string, string>()
+  for (const g of data.groups) {
+    const s = findSavedGroupCopy(g, data.bookmarks)
+    if (s) savedCopies.set(g.id, s.id)
+  }
 
   // ── 1. 目标分类：同名复用，否则新建 ──
   let catId = cat.id
@@ -316,12 +391,13 @@ export async function forkPublicCategory(data: PublicCategoryData) {
   const oldToLocal = new Map<string, string>()
   const urlToLocal = new Map<string, Bookmark>()
   for (const e of ds.bookmarks) {
-    const key = e.url?.toLowerCase()
+    if (e.deletedAt) continue
+    const key = bookmarkUrlKey(e.url)
     if (key && !urlToLocal.has(key)) urlToLocal.set(key, e)
   }
   for (const b of newBookmarks) {
     const oldId = reverseIdMap.get(b.id)
-    const urlKey = b.url?.toLowerCase() || ''
+    const urlKey = bookmarkUrlKey(b.url)
     const existing = urlKey ? urlToLocal.get(urlKey) : undefined
     if (!existing) {
       ds.addBookmark(b)
@@ -348,8 +424,12 @@ export async function forkPublicCategory(data: PublicCategoryData) {
 
   // ── 3. 组：整体复制，bookmarkIds 映射到实际 id，丢弃悬空 ──
   const newGroups: SiblingGroup[] = []
+  // 笔记内联卡片 / 组引用卡片换成本地 id：需等所有组都分到 id 后再改写（组之间可互相引用）
+  const gidMap = new Map<string, string>(savedCopies)
   for (const g of data.groups) {
+    if (savedCopies.has(g.id)) continue
     const newGid = genId('g', newGroups.length)
+    gidMap.set(g.id, newGid)
     idMap.set(g.id, newGid)
     const newBookmarkIds = (g.bookmarkIds || [])
       .map(bid => idMap.get(bid))
@@ -364,6 +444,7 @@ export async function forkPublicCategory(data: PublicCategoryData) {
       useCount: 0,
     })
   }
+  for (const g of newGroups) g.notes = remapNoteRefs(g.notes, oldToLocal, gidMap)
   for (const g of newGroups) ds.addGroup(g)
 
   saveAppData()
@@ -371,5 +452,6 @@ export async function forkPublicCategory(data: PublicCategoryData) {
 
   const count = actualAdded.length
   const groupCount = newGroups.length
-  toast(tN('msg.forkedCategory', count, { name: cat.name, groups: groupCount }))
+  if (!opts.quiet) toast(tN('msg.forkedCategory', count, { name: cat.name, groups: groupCount }))
+  return catId
 }

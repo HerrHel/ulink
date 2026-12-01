@@ -3,6 +3,7 @@
  * 比较两个版本的字段级差异，用于历史版本 diff UI
  */
 import { t } from '../i18n/index.js'
+import { isThreePartCipher } from '../crypto.js'
 export interface DiffField {
   key: string
   label: string
@@ -28,6 +29,7 @@ const SENSITIVE_KEYS = new Set(['password'])
 
 function _truncate(val: unknown, max = 80): string {
   if (val === null || val === undefined) return '（空）'
+  if (typeof val === 'string' && isThreePartCipher(val)) return '（加密数据）'
   let s: string
   try {
     s = typeof val === 'object' ? JSON.stringify(val) : String(val)
@@ -47,17 +49,19 @@ const DEFAULT_EXCLUDE_KEYS = [
 ]
 
 export function diffVersions(
-  oldData: Record<string, unknown>,
-  newData: Record<string, unknown>,
+  oldData: Record<string, unknown> | null | undefined,
+  newData: Record<string, unknown> | null | undefined,
   excludeKeys: string[] = DEFAULT_EXCLUDE_KEYS,
 ): DiffField[] {
+  const safeOld = oldData || {}
+  const safeNew = newData || {}
   const result: DiffField[] = []
-  const allKeys = new Set([...Object.keys(oldData), ...Object.keys(newData)])
+  const allKeys = new Set([...Object.keys(safeOld), ...Object.keys(safeNew)])
 
   for (const key of allKeys) {
     if (excludeKeys.includes(key)) continue
-    const oldVal = oldData[key]
-    const newVal = newData[key]
+    const oldVal = safeOld[key]
+    const newVal = safeNew[key]
 
     let oldStr: string | undefined
     let newStr: string | undefined

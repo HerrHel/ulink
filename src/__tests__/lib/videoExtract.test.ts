@@ -1,14 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-// supabase 客户端桩：登录态可控
-vi.mock('../../lib/supabase.js', () => ({
-  supabase: {
-    auth: {
-      getSession: vi.fn(async () => ({ data: { session: { access_token: 'test-token' } } })),
-    },
-  },
-  isSupabaseConfigured: true,
-}))
+// 取 token 走 authDriver.getApiToken（可控开关驱动未登录 / 已登录）。
+const _token = vi.hoisted(() => ({ value: 'test-token' as string | null }))
+vi.mock('../../lib/authDriver.js', async (importOriginal) => {
+  const mod = await importOriginal<Record<string, any>>()
+  return { ...mod, getApiToken: async () => _token.value }
+})
 
 // askMiMo 桩（避免真实 LLM 请求），其余（含 sanitizeForPrompt 消毒截断）保留真实现
 const mockAskMiMo = vi.fn()
@@ -26,7 +23,7 @@ import {
   isVideoPlatformUrl,
   buildVideoContentText,
 } from '../../lib/ai/videoExtract.js'
-import { supabase } from '../../lib/supabase.js'
+import { edgeFnUrl } from '../../lib/cloudbase.js'
 
 const fetchMock = vi.fn()
 
@@ -34,9 +31,7 @@ describe('videoExtract — 服务端提取客户端与文字源总结', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.stubGlobal('fetch', fetchMock)
-    vi.mocked(supabase.auth.getSession).mockResolvedValue({
-      data: { session: { access_token: 'test-token' } },
-    } as never)
+    _token.value = 'test-token'
   })
 
   afterEach(() => {
@@ -45,11 +40,17 @@ describe('videoExtract — 服务端提取客户端与文字源总结', () => {
 
   // ── fetchVideoExtractServer ──
 
-  it('未登录：返回 null 且不发请求（由调用方降级本地链路）', async () => {
-    vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null } } as never)
-    const res = await fetchVideoExtractServer('https://www.bilibili.com/video/BV1xx411c7mD')
-    expect(res).toBeNull()
-    expect(fetchMock).not.toHaveBeenCalled()
+  // 未登录：仍发请求但不带 Authorization（按匿名身份消耗匿名额度，不伪造身份）
+  it('未登录：仍发请求但不带 Authorization（匿名额度，不伪造身份）', async () => {
+    _token.value = null
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ source: 'bilibili', title: 't', description: '', subtitles: '', comments: [], degraded: false }),
+    })
+    await fetchVideoExtractServer('https://www.bilibili.com/video/BV1xx411c7mD')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined()
   })
 
   it('正常链路：POST extract-video 并解析简介/字幕/评论区结构化结果', async () => {
@@ -68,13 +69,14 @@ describe('videoExtract — 服务端提取客户端与文字源总结', () => {
 
     const res = await fetchVideoExtractServer('https://www.bilibili.com/video/BV1xx411c7mD')
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/functions/v1/extract-video'),
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({ url: 'https://www.bilibili.com/video/BV1xx411c7mD' }),
-      })
-    )
+    // 与生产代码用同一个 URL 构造器：Supabase 形态 → /functions/v1/extract-video，
+    // CloudBase 形态 → <fnBase>/extract-video，断言在两种形态下都精确成立
+    const [calledUrl, calledInit] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(String(calledUrl)).toBe(edgeFnUrl('extract-video'))
+    expect(calledInit).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ url: 'https://www.bilibili.com/video/BV1xx411c7mD' }),
+    })
     expect(res).toMatchObject({
       source: 'bilibili',
       title: '工具分享',
@@ -285,5 +287,57 @@ describe('videoExtract — 视频平台识别与结构化文本拼装', () => {
         degraded: true,
       })
     ).toBe('')
+  })
+})
+
+describe('videoExtract — 未登录带匿名 PoW 通行证（2026-11-30 P2）', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('服务端 428 pass_required → 领证解题 → 带 X-Ulink-Pass 重试成功；登录用户不带', async () => {
+    const { issuePassChallenge, readPassSecrets, redeemPass } = await import('../../../cloudbase/_shared/abuse-guard')
+    const { __resetAbuseGateForTest, PASS_HEADER } = await import('../../lib/abuseGate.js')
+    __resetAbuseGateForTest()
+    const secrets = readPassSecrets({ ABUSE_PASS_SECRET: 'v'.repeat(40) })!
+    const counts = new Map<string, number>()
+    const consume = async (k: string, limit: number) => {
+      const n = (counts.get(k) || 0) + 1
+      counts.set(k, n)
+      return n <= limit
+    }
+    const json = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+    const extractHeaders: Record<string, string>[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body || '{}'))
+      if (String(url).endsWith('/account')) {
+        if (body.action === 'pass_challenge') return json(200, { ok: true, pow: issuePassChallenge(secrets, body.scope, 8) })
+        const r = await redeemPass(secrets, body.scope, body.solution, consume)
+        return r.ok ? json(200, { ok: true, pass: r.pass, exp: r.exp, q: r.q }) : json(r.status, { error: r.error })
+      }
+      const h = init.headers as Record<string, string>
+      extractHeaders.push(h)
+      return h[PASS_HEADER]
+        ? json(200, { source: 'bilibili', title: 't', description: '', subtitles: '', comments: [], degraded: false })
+        : json(428, { error: 'pass_required' })
+    }))
+
+    _token.value = null
+    const r = await fetchVideoExtractServer('https://www.bilibili.com/video/BV1xx411c7mD')
+    expect(r?.title).toBe('t')
+    expect(extractHeaders).toHaveLength(2)
+    expect(extractHeaders[0][PASS_HEADER]).toBeUndefined()
+    expect(extractHeaders[1][PASS_HEADER]).toMatch(/^v1\./)
+    expect(extractHeaders[1].Authorization).toBeUndefined()
+
+    // 已登录：直接带 Authorization，不领通行证
+    extractHeaders.length = 0
+    _token.value = 'test-token'
+    await fetchVideoExtractServer('https://www.bilibili.com/video/BV1xx411c7mD')
+    expect(extractHeaders).toHaveLength(1)
+    expect(extractHeaders[0][PASS_HEADER]).toBeUndefined()
+    expect(extractHeaders[0].Authorization).toBe('Bearer test-token')
+    __resetAbuseGateForTest()
   })
 })

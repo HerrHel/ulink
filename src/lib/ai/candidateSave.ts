@@ -22,7 +22,24 @@ export function candidateToBookmark(
   const now = Date.now()
   const attributes: Record<string, boolean> = {}
   if (c.suggestedAttrIds?.length) {
-    for (const aid of c.suggestedAttrIds) attributes[aid] = true
+    const validAttrIds = new Set(
+      ds?.customAttributes?.filter(a => !a.deletedAt && a.id !== 'is-group').map(a => a.id) ?? []
+    )
+    for (const aid of c.suggestedAttrIds) {
+      if (aid === 'is-group') continue
+      if (validAttrIds.size === 0 || validAttrIds.has(aid)) {
+        attributes[aid] = true
+      }
+    }
+  }
+  let categoryId = c.categoryId
+  if (categoryId && categoryId !== CAT_UNCATEGORIZED) {
+    const cat = ds?.categoryMap?.[categoryId]
+    if (!cat || cat.deletedAt) {
+      categoryId = CAT_UNCATEGORIZED
+    }
+  } else {
+    categoryId = CAT_UNCATEGORIZED
   }
   return {
     id: newBookmarkId(),
@@ -33,12 +50,12 @@ export function candidateToBookmark(
     notes: c.notes || '',
     icon: icon || c.icon || '',
     iconDark: c.iconDark || '',
-    categoryId: c.categoryId || CAT_UNCATEGORIZED,
+    categoryId,
     parentId: null,
     order:
       typeof ds?.nextBookmarkOrder === 'function'
         ? ds.nextBookmarkOrder()
-        : (ds?.bookmarks?.reduce((m: number, b: any) => (b.order > m ? b.order : m), 0) ?? 0) + 1,
+        : (ds?.bookmarks?.reduce((m: number, b: { order?: number }) => ((b.order ?? 0) > m ? (b.order ?? 0) : m), 0) ?? 0) + 1,
     useCount: 0,
     attributes,
     isExpanded: false,

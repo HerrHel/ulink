@@ -11,7 +11,9 @@
 
 import type { Bookmark, Category, SiblingGroup } from '../../types.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
-import { findDuplicateCandidates, isUncategorized } from './localClustering.js'
+import { findDuplicateCandidates, countUncategorizedItems } from './localClustering.js'
+import { isThreePartCipher } from '../../crypto.js'
+import { displayText } from '../../utils.js'
 import { t } from '../../i18n/index.js'
 
 export type GroomingInsightType = 'drift' | 'inbox' | 'vague' | 'duplicates'
@@ -40,24 +42,18 @@ export function runAmbientGroomingScan(params: {
   const validBookmarks = bookmarks.filter((b) => !b.deletedAt)
   const insights: GroomingInsight[] = []
 
-  const groupedIds = new Set<string>()
-  for (const g of groups) {
-    if (!g.deletedAt && g.bookmarkIds?.length) {
-      for (const id of g.bookmarkIds) groupedIds.add(id)
-    }
-  }
-
   // 1. 收件箱积压扫描 (Inbox Overflow)
-  const uncatBookmarks = validBookmarks.filter((b) => isUncategorized(b, groupedIds))
-  if (uncatBookmarks.length >= 8) {
+  // 口径对齐侧栏（书签 + 笔记组），笔记积压同样触发提醒
+  const uncatCount = countUncategorizedItems(validBookmarks, groups).total
+  if (uncatCount >= 8) {
     insights.push({
       // 稳定 id：dismissedIds 才能跨扫描生效（旧实现拼 Date.now() → 每次都是新 id，
       // 用户点掉后下一次扫描立刻复活）。
       id: 'groom-inbox',
       type: 'inbox',
-      title: t('ai.ambientInboxTitle', { count: uncatBookmarks.length }),
-      description: t('ai.ambientInboxDesc', { count: uncatBookmarks.length }),
-      count: uncatBookmarks.length,
+      title: t('ai.ambientInboxTitle', { count: uncatCount }),
+      description: t('ai.ambientInboxDesc', { count: uncatCount }),
+      count: uncatCount,
       suggestedActionCommand: '/inbox',
       suggestedActionName: 'inbox_zero',
       severity: 'attention',
@@ -82,14 +78,15 @@ export function runAmbientGroomingScan(params: {
     if (totalCount >= 25) {
       const cat = categories.find((c) => c.id === catId && !c.deletedAt)
       if (cat) {
+        const catName = displayText(cat.name)
         insights.push({
           id: `groom-drift-${catId}`,
           type: 'drift',
-          title: t('ai.ambientDriftTitle', { name: cat.name, count: totalCount }),
-          description: t('ai.ambientDriftDesc', { name: cat.name }),
+          title: t('ai.ambientDriftTitle', { name: catName, count: totalCount }),
+          description: t('ai.ambientDriftDesc', { name: catName }),
           count: totalCount,
           targetCategoryId: catId,
-          suggestedActionCommand: `/pack ${cat.name}`,
+          suggestedActionCommand: `/pack ${catName}`,
           suggestedActionName: 'create_workspace',
           severity: 'suggestion',
         })
@@ -97,9 +94,10 @@ export function runAmbientGroomingScan(params: {
     }
   }
 
-  // 3. 纯 URL / 模糊未命名书签扫描（排除子书签）
+  // 3. 纯 URL / 模糊未命名书签扫描（排除子书签与加密锁定书签）
   const vagueBms = validBookmarks.filter((b) => {
     if (b.parentId) return false
+    if (isThreePartCipher(b.title) || isThreePartCipher(b.url)) return false
     const title = (b.title || '').trim()
     return !title || /^https?:\/\//i.test(title) || title === '未命名书签' || title === 'Untitled'
   })

@@ -3,7 +3,7 @@ import vue from '@vitejs/plugin-vue';
 import { VitePWA } from 'vite-plugin-pwa';
 import { PurgeCSS } from 'purgecss';
 import { fileURLToPath } from 'node:url';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import pkg from './package.json';
@@ -86,14 +86,17 @@ const securityHeaders: Record<string, string> = {
   // 时注入的组件样式 + TipTap 编辑器内联 style 依赖，移除需更大改造，列入中期）。
   //
   // SEC-05 / connect-src 权衡（有意放宽，勿在未改死链策略前收窄）：
-  // - 生产 `connect-src 'self' https: wss://*.supabase.co` 允许任意 https fetch。
+  // - 生产 `connect-src 'self' https:` 允许任意 https fetch。
+  //   （2026-11-30 Supabase 退役 D2：去掉了原先的 `wss://*.supabase.co`——Realtime 已删除，
+  //    前端不再有任何 WebSocket 连接；dev HMR 的同源 ws 由 'self' 覆盖。）
   // - 原因：客户端死链检查 `checkDirect` 用 no-cors 直连用户书签 URL（任意域名），
-  //   以及 favicon/部分外部资源；若改为仅 Edge Function 代检，才可把 connect-src
-  //   收到 self + supabase 主机。当前产品选择：弱外泄纵深换本地可达性探测。
+  //   以及 favicon/部分外部资源；若改为仅云函数代检，才可把 connect-src
+  //   收到 self + CloudBase 网关 / 海外探针主机。当前产品选择：弱外泄纵深换本地可达性探测。
   // - XSS 主防线是 script-src 'self'（无 unsafe-inline）；connect 宽只在脚本已失陷时
   //   放大数据外泄面。收紧前先统一死链走 Edge、去掉浏览器直连任意 URL。
   // L1：已记录架构取舍，死链改走 Edge 后收窄 connect-src（去掉 https: 通配）。
   // 勿在未改 checkDirect 前私自收紧，否则死链检测失效。
+  // 收窄路线（死链服务端化 → 无可信 IP 防刷 → Report-Only 灰度 → enforce）见 docs/CSP_ANTIABUSE_DESIGN.md。
   // worker-src 'self' blob:：Vite dev/preview client 断线重连时用 blob Worker 做
   // 心跳 ping（waitForSuccessfulPing），未显式声明 worker-src 时回退 script-src
   // （无 blob:）会拦截 → HMR 无法自动恢复。blob worker 脚本源自页面自身同源 JS，
@@ -103,11 +106,14 @@ const securityHeaders: Record<string, string> = {
     "script-src 'self' 'wasm-unsafe-eval'",
     "frame-src 'self'",
     "worker-src 'self' blob:",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
-    "connect-src 'self' https: wss://*.supabase.co",
-    "font-src 'self' https://fonts.gstatic.com",
-    "frame-ancestors 'self'",
+    "connect-src 'self' https:",
+    // 字体已自托管（public/fonts/gf/，scripts/selfhost-google-fonts.mjs），不再放行 Google Fonts
+    "font-src 'self'",
+    // 浏览器扩展侧边栏以 iframe 嵌入 /app?mode=panel（见 src/lib/extPanel.ts）。dev/preview 放行整个
+    // 扩展 scheme，便于本地加载未打包扩展（ID 随机）调试；生产由 edge-headers 只放行商店扩展 ID。
+    "frame-ancestors 'self' chrome-extension: moz-extension:",
     "form-action 'self'",
     "base-uri 'self'",
   ].join('; '),
@@ -161,11 +167,11 @@ function headersPlugin(): Plugin {
           "frame-src 'self'",
           // HMR 断线重连的 blob Worker 心跳（waitForSuccessfulPing）必须放行 blob:
           "worker-src 'self' blob:",
-          "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+          "style-src 'self' 'unsafe-inline'",
           "img-src 'self' data: https:",
           "connect-src 'self' ws: wss: https:",
-          "font-src 'self' data: https://fonts.gstatic.com",
-          "frame-ancestors 'self'",
+          "font-src 'self' data:",
+          "frame-ancestors 'self' chrome-extension: moz-extension:",
           "form-action 'self'",
           "base-uri 'self'",
         ].join('; ')
@@ -221,7 +227,7 @@ function purgeCssPlugin(): Plugin {
 
             const result = await new PurgeCSS().purge({
               content: [
-                './index.html',
+                './about.html',
                 './app.html',
                 './src/**/*.vue',
                 './src/**/*.js',
@@ -276,6 +282,33 @@ function purgeCssPlugin(): Plugin {
 }
 
 /**
+ * 站点首页 = 应用（2026-11-25，原版 C 方案）：构建完成后把 dist/app.html 复制为
+ * dist/index.html，让静态托管的 `/` 直接出应用，省掉旧宣传页「下载 → 等 CSS →
+ * 跑 landing.js → 跳转 /app」这一整段中转（老用户首屏少 2~3 个网络来回）。
+ *
+ * 两份内容只差一处：首页副本去掉 `noindex`（首页要能被收录；/app 仍 noindex，
+ * 两者 canonical 都指向 https://ulink.ren/，不构成重复内容）。
+ * 用 writeBundle 读盘再写：此时 vite 的 HTML 产物与 securityMetaPlugin 注入的 CSP
+ * 都已落盘，副本与 /app 完全一致；HTML 不进 SW precache，无需同步 manifest。
+ */
+function rootAppCopyPlugin(): Plugin {
+  return {
+    name: 'root-app-copy',
+    apply: 'build',
+    writeBundle(options) {
+      const outDir = options.dir || here('./dist')
+      const appHtml = readFileSync(resolve(outDir, 'app.html'), 'utf8')
+      const robots = /<meta name="robots" content="noindex, follow">\r?\n?/
+      if (!robots.test(appHtml)) {
+        // 标记丢了就让构建失败，避免首页悄悄带着 noindex 上线（或副本逻辑静默失效）
+        throw new Error('[root-app-copy] app.html 中找不到 noindex 标记，无法生成首页副本')
+      }
+      writeFileSync(resolve(outDir, 'index.html'), appHtml.replace(robots, ''))
+    },
+  }
+}
+
+/**
  * 2026-08-23 移除：原 spa404Plugin（GitHub Pages SPA fallback，把 index.html 复制为
  * dist/404.html）。托管已迁 Cloudflare Pages——它检测到顶层 404.html 会判定为
  * 非 SPA，导致未知路径返回 404（原生 SPA 支持被关闭）。移除后 dist 无 404.html，
@@ -284,31 +317,36 @@ function purgeCssPlugin(): Plugin {
  */
 
 /**
- * 双入口 MPA 路径别名：把 `/app` 重写到 `app.html`，对齐 Cloudflare Pages 的
- * Pretty URL 行为（/app → app.html），dev / preview / e2e 与生产保持同一 URL。
- * dev 下 `/s/*` 无 SSR Function（生产走 Pages Function），同样重写到 app.html，
- * 模拟生产「SSR 壳内接管 SPA」的分享路由环境，e2e 分享用例行为不变。
- * 落地页（index.html）自身位于 /，无需别名。
+ * 双入口 MPA 路径别名（2026-11-25 起：/ 与 /app 都是应用，宣传页在 /about）：
+ * - `/`、`/app` → `app.html`。生产里 `/` 由 rootAppCopyPlugin 产出的 dist/index.html
+ *   （app.html 的副本）承接；dev 下源码已无 index.html，这里重写对齐。
+ * - `/about` → `about.html`，对齐生产静态托管「无扩展名自动补 .html」的行为。
+ * - dev 下 `/s/*` 无 SSR（生产走 share-ssr 云函数），同样重写到 app.html，
+ *   模拟生产「SSR 壳内接管 SPA」的分享路由环境，e2e 分享用例行为不变。
  */
 function mpaAliasPlugin(): Plugin {
-  const rewrite = (reqUrl: string | undefined): string | null => {
+  // dev 源码里没有 index.html，`/` 需要重写到 app.html；preview 服务的是 dist，
+  // 那里 `/` 由 rootAppCopyPlugin 产出的 index.html（去掉 noindex 的副本）承接，不能再重写
+  const rewrite = (reqUrl: string | undefined, isDev: boolean): string | null => {
     if (!reqUrl) return null
     const q = reqUrl.indexOf('?')
     const path = q === -1 ? reqUrl : reqUrl.slice(0, q)
     const rest = q === -1 ? '' : reqUrl.slice(q)
+    if (isDev && (path === '/' || path === '/index.html')) return '/app.html' + rest
     if (path === '/app' || path === '/app/') return '/app.html' + rest
+    if (path === '/about' || path === '/about/') return '/about.html' + rest
     if (path.startsWith('/s/')) return '/app.html' + rest
     return null
   };
-  const middleware = (req: { url?: string }, _res: unknown, next: () => void) => {
-    const rewritten = rewrite(req.url)
+  const makeMiddleware = (isDev: boolean) => (req: { url?: string }, _res: unknown, next: () => void) => {
+    const rewritten = rewrite(req.url, isDev)
     if (rewritten) req.url = rewritten
     next();
   };
   return {
     name: 'mpa-app-alias',
-    configureServer(server) { server.middlewares.use(middleware) },
-    configurePreviewServer(server) { server.middlewares.use(middleware) },
+    configureServer(server) { server.middlewares.use(makeMiddleware(true)) },
+    configurePreviewServer(server) { server.middlewares.use(makeMiddleware(false)) },
   };
 }
 
@@ -379,6 +417,11 @@ const OPERATOR = '武汉市武汉开发区（汉南区）赫尔网络工作室'
 const CONTACT_EMAIL = 'herr@ulink.ren'
 const ICP_NUMBER = '鄂ICP备2026061718号-1'
 const MIIT_URL = 'https://beian.miit.gov.cn/'
+/** 公安联网备案号（2026-11-29 通过）；与 src/config/site.ts 保持一致 */
+const MPS_NUMBER = '鄂公网安备42011302001208号'
+const MPS_CODE = ''
+const mpsQueryUrl = (code: string = MPS_CODE || MPS_NUMBER.replace(/\D/g, '')): string =>
+  code ? `https://beian.mps.gov.cn/#/query/webSearch?code=${encodeURIComponent(code)}` : 'https://beian.mps.gov.cn/'
 
 interface LegalDocInfo {
   slug: string
@@ -780,6 +823,9 @@ function switchHtml(activeSlug: string): string {
 
 function footHtml(): string {
   const icpLink = ICP_NUMBER ? ` · <a href="${MIIT_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(ICP_NUMBER)}</a>` : ''
+  const mpsLink = MPS_NUMBER
+    ? ` · <a href="${mpsQueryUrl()}" target="_blank" rel="noopener noreferrer">${escapeHtml(MPS_NUMBER)}</a>`
+    : ''
   return `<footer class="foot">
   <div class="foot-in">
     <ul class="foot-links">
@@ -790,7 +836,7 @@ function footHtml(): string {
       <li><a href="/">返回首页</a></li>
     </ul>
     <div class="foot-meta">
-      运营主体：${OPERATOR}（个体工商户）· 统一社会信用代码 92420113MAKNSDP56R${icpLink} · 联系邮箱
+      运营主体：${OPERATOR}（个体工商户）· 统一社会信用代码 92420113MAKNSDP56R${icpLink}${mpsLink} · 联系邮箱
       <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>
     </div>
   </div>
@@ -1512,6 +1558,10 @@ export default defineConfig({
         // 首刷命中旧版（autoUpdate 需等 SW 换代才切新）。改为导航请求 NetworkFirst
         // （网络优先，离线回退 pages-cache），部署后刷新即拿新 HTML —— 一次刷新即新。
         globPatterns: ['**/*.{js,css,svg,woff2}'],
+        // 自托管 Google Fonts 切片（public/fonts/gf/，208 个 / ~10MB，含思源黑体与思源宋体）不进预缓存：
+        // 否则每个用户安装 SW 都被强制下载全部切片。改由下方运行时 CacheFirst 按需缓存。
+        // 宣传页素材（public/landing/：截图 + 标题宋体子集）只给 /about 用，应用的 SW 不必预下载
+        globIgnores: ['fonts/gf/**', 'landing/**'],
         // 必须显式覆盖 VitePWA 默认 navigateFallback:"index.html"——HTML 已不 precache，
         // 默认值会让 workbox 生成指向不存在 precache 条目的 NavigationRoute（SW 顶层抛错失效）。
         // 置 undefined 后导航统一走下方 NetworkFirst（网络优先 + pages-cache 离线兜底）。
@@ -1527,9 +1577,11 @@ export default defineConfig({
           // 缓存里的旧 HTML，其引用的旧 hashed asset 已 404 → 白屏。旧值 7 天 + 20 条
           // 让「7 天内任意一次部署」都可能留下可回放的过期 HTML。这里保守收敛为 1 天 +
           // 10 条，把可回放窗口压到最短（不代表根除：离线且恰好跨部署仍可能白屏）。
-          // 真正的「revision 校验」（比对缓存 HTML 的 asset hash 与当前 precache 清单，
-          // 不一致则不回退）需要自定义 Workbox 插件或切 injectManifest，属改构建配置，
-          // 侵入过大，本批次不做。
+          // 2026-11-14 补充：白屏不再只靠缩短 TTL 兜。`src/lib/chunkLoadRecovery.ts`
+          // 监听 /assets/ 产物的加载失败（capture 阶段）与 Vite 的 vite:preloadError，
+          // 命中即清 workbox-* 缓存并整页刷新一次（60s 内只救一次，防刷新死循环）。
+          // 这比「在 SW 里做 revision 比对」更直接：真正会在意的就是「资源拿不到 → 白屏」，
+          // 而 injectManifest 自写路由的改造面远大于此。TTL 收敛仍保留，减少触发概率。
           //
           // #50 换代刷新丢未保存编辑：registerType:'autoUpdate'（下方）只是让 SW 换代
           // 自动 skipWaiting，真正无条件 `window.location.reload()` 在
@@ -1551,6 +1603,14 @@ export default defineConfig({
             expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 30 }
           }
         }, {
+          // 自托管字体切片（同域 /fonts/gf/*.woff2）：文件名稳定、内容不变，按需 CacheFirst
+          urlPattern: ({ url }) => url.origin === self.location.origin && url.pathname.startsWith('/fonts/gf/'),
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'selfhost-font-cache',
+            expiration: { maxEntries: 120, maxAgeSeconds: 60 * 60 * 24 * 365 }
+          }
+        }, {
           urlPattern: /^https:\/\/(api\.fontshare\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)\//i,
           handler: 'CacheFirst',
           options: {
@@ -1562,6 +1622,7 @@ export default defineConfig({
     }),
     purgeCssPlugin(),
     mpaAliasPlugin(),
+    rootAppCopyPlugin(),
     headersPlugin(),
     securityMetaPlugin(),
     buildInfoPlugin()],
@@ -1569,10 +1630,10 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     rollupOptions: {
-      // 双入口：/ = 宣传落地页（index.html），/app = 应用主体（app.html，
-      // Cloudflare Pages Pretty URL 自动映射，dev/preview 由 mpaAliasPlugin 对齐）
+      // 双入口：应用主体 app.html（/app；构建后由 rootAppCopyPlugin 复制为 index.html 承接 /），
+      // 宣传页 about.html（/about，静态托管自动补 .html；dev/preview 由 mpaAliasPlugin 对齐）
       input: {
-        landing: here('./index.html'),
+        landing: here('./about.html'),
         app: here('./app.html'),
       },
       output: {
@@ -1608,11 +1669,6 @@ export default defineConfig({
               return 'dompurify'
             }
 
-            // Supabase 客户端（独立 chunk，便于缓存）
-            if (id.includes('node_modules/@supabase/')) {
-              return 'supabase'
-            }
-
             // fuse.js 模糊搜索（独立 chunk，按需加载）
             if (id.includes('node_modules/fuse.js/')) {
               return 'fuse'
@@ -1630,8 +1686,15 @@ export default defineConfig({
               return 'vue-vendor'
             }
 
-            // 其他第三方库（nanoid 等）
-            return 'vendor'
+            // CloudBase SDK（首屏必需，独立 chunk 便于长期缓存）
+            if (id.includes('node_modules/@cloudbase/')) {
+              return 'cloudbase'
+            }
+
+            // 其他第三方库不再兜底合并成单个 'vendor'：
+            // 兜底会把只被懒加载模块使用的依赖（lamejs 音频编码、qrcode 收银台等）
+            // 一起塞进首屏包。交给打包器按实际引用关系就近放置。
+            return undefined
           }
         }
       }

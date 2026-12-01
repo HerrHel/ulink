@@ -13,7 +13,7 @@ import {
   parseBilibiliAiConclusion,
   parseYouTubeVideo,
   parseYouTubeComments,
-} from '../../../supabase/functions/extract-video/video-adapters.js'
+} from '../../../cloudbase/_shared/video-adapters.js'
 
 describe('extract-video 平台适配器纯逻辑', () => {
   // ── 输入 URL 校验（轻量 SSRF 防护）──

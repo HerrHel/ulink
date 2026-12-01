@@ -18,6 +18,7 @@ export type DeadLinkReason =
   | 'dns_not_found'   // DNS 权威查询无记录（NXDOMAIN，真死链）
   | 'gfw_blocked'     // 命中被墙/受限特征（RST/受限大站）
   | 'recent_alive'    // 历史上曾可达，本次判死 → 软化（见 softenByHistory）
+  | 'intranet'        // 内网/局域网地址：浏览器与服务端都无法可靠探测，不参与检测（不落标）
 
 export interface CheckResult {
   alive: boolean          // verdict === 'alive'
@@ -119,8 +120,18 @@ const GFW_KNOWN_HOST_SUFFIXES = [
 
 export function isPrivateOrLocalHost(hostname: string): boolean {
   if (!hostname) return false
-  const h = hostname.toLowerCase().split(':')[0]
-  if (h === 'localhost' || h === '127.0.0.1' || h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.internal')) return true
+  let h = hostname.toLowerCase().trim()
+  if (h.startsWith('[')) {
+    const end = h.indexOf(']')
+    if (end > 0) h = h.slice(1, end)
+  } else {
+    const colonCount = (h.match(/:/g) || []).length
+    if (colonCount === 1) {
+      h = h.split(':')[0]
+    }
+  }
+  if (h === 'localhost' || h === '127.0.0.1' || h === '0.0.0.0' || h === '::1' || h === '::') return true
+  if (h.endsWith('.local') || h.endsWith('.lan') || h.endsWith('.internal') || h.endsWith('.home.arpa') || h.endsWith('.corp') || h.endsWith('.localhost')) return true
   if (/^127\.\d+\.\d+\.\d+$/.test(h)) return true
   if (/^10\.\d+\.\d+\.\d+$/.test(h)) return true
   if (/^192\.168\.\d+\.\d+$/.test(h)) return true
@@ -130,6 +141,7 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
     const octet = parseInt(m172[1], 10)
     if (octet >= 16 && octet <= 31) return true
   }
+  if (h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true
   return false
 }
 
@@ -222,23 +234,20 @@ interface DecisionRule {
  */
 const RULES: readonly DecisionRule[] = [
   // ── ⓪ 本机离线：远端/内网直连结论都不可信，绝不落标 ──
-  // 必须排在 intranet.* 之前：断网时 192.168.x.x 直连必然失败，
-  // 若先命中 intranet.dead 会把正常的局域网书签错误标成死链并持久化。
+  // 排在 intranet 之前：离线时统一给 offline 原因（两者都是 inconclusive、不落标）。
   {
     id: 'local.offline',
     when: (c) => c.localNetwork === 'offline',
     then: () => makeCheckResult({ verdict: 'inconclusive', reason: 'offline' }),
   },
-  // ── ① 内网/局域网设备：不受公网 Edge 影响，仅凭本机直连定生死 ──
+  // ── ① 内网/局域网设备：不参与检测（2026-11-30，CSP_ANTIABUSE_DESIGN P-1）──
+  // 旧规则凭本机 no-cors 直连定生死，但生产页面是 https：`http://` 内网地址先被
+  // CSP connect-src（不含 http:）拦、再被混合内容策略拦，fetch 必然 reject →
+  // 路由器 / NAS 等书签全部被误标死链。服务端探测内网又是 SSRF，故两端都不测。
   {
-    id: 'intranet.reachable',
-    when: (c) => c.isIntranet && c.localReachable,
-    then: (c) => makeCheckResult({ verdict: 'alive', finalUrl: c.url, reason: 'ssrf' }),
-  },
-  {
-    id: 'intranet.dead',
-    when: (c) => c.isIntranet && !c.localReachable,
-    then: () => makeCheckResult({ verdict: 'dead', reason: 'connect_err' }),
+    id: 'intranet',
+    when: (c) => c.isIntranet,
+    then: () => makeCheckResult({ verdict: 'inconclusive', reason: 'intranet' }),
   },
   // ── ② Edge 无响应：仅凭本机直连 ──
   {
@@ -387,7 +396,9 @@ export function decideWithRule(
   let isGfwHost = false
   let isIntranet = false
   try {
-    const host = new URL(url).hostname
+    const raw = (url || '').trim()
+    const parsed = new URL(/^https?:\/\//i.test(raw) ? raw : 'http://' + raw)
+    const host = parsed.hostname
     isGfwHost = isKnownGfwHost(host)
     isIntranet = isPrivateOrLocalHost(host)
   } catch {

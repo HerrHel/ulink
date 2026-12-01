@@ -18,16 +18,16 @@
 /** ICP 备案号（工信部） */
 export const ICP_NUMBER = '鄂ICP备2026061718号-1'
 
-/** 公安联网备案号，例：'鄂公网安备42011302000000号' */
-export const MPS_NUMBER = ''
+/** 公安联网备案号 */
+export const MPS_NUMBER = '鄂公网安备42011302001208号'
 
-/** 公安备案平台下发的「网站标识码」，用于拼查询链接（不是给人看的编号） */
+/** 公安备案平台下发的「网站标识码」，用于拼查询链接（不是给人看的编号）；留空则自动取备案号中的数字 */
 export const MPS_CODE = ''
 
 /** 工信部备案查询入口 */
 export const MIIT_URL = 'https://beian.miit.gov.cn/'
 
-/** 公安备案查询入口（带标识码时直接定位到本站记录） */
-export function mpsQueryUrl(code = MPS_CODE): string {
+/** 公安备案查询入口（带标识码时直接定位到本站记录；未填标识码则回退备案号数字部分） */
+export function mpsQueryUrl(code = MPS_CODE || MPS_NUMBER.replace(/\D/g, '')): string {
   return code ? `https://beian.mps.gov.cn/#/query/webSearch?code=${encodeURIComponent(code)}` : 'https://beian.mps.gov.cn/'
 }

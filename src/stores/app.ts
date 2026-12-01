@@ -13,6 +13,10 @@ import * as persist from './persist.js'
 import { toast } from '../lib/toast.js'
 import { t } from '../i18n/index.js'
 import type { Bookmark, SiblingGroup, Category, CustomAttribute, AppData } from '../types.js'
+import { AppDataSchema } from '../schemas.js'
+import { notifyDataSaved } from '../lib/crossInstance.js'
+import { isWriteAllowed } from '../lib/dataOwner.js'
+import { persistDirty } from './dirtyPersist.js'
 
 /**
  * 轻量指纹：长度 + 实体数 + 关键时间戳；避免每次完整 JSON.stringify 两遍。
@@ -47,24 +51,38 @@ export function _fingerprint(data: AppData): string {
     for (let i = 0; i < s.length; i++) structSum = (structSum * 31 + s.charCodeAt(i)) | 0
     structSum = (structSum * 31 + 7) | 0 // 字段分隔符，防 ['ab','c'] 与 ['a','bc'] 碰撞
   }
+  // 对象/数组字段（加密密码、attributes、bookmarkIds）折 JSON 文本；
+  // 循环引用等极端情况不能让指纹计算抛错（save() 会自己拦截并提示）。
+  const mixValue = (v: unknown) => {
+    if (v == null) return mix('')
+    if (typeof v === 'object') {
+      try { mix(JSON.stringify(v)) } catch { mix('[unserializable]') }
+    } else mix(v)
+  }
   let useCounts = 0
   for (const b of bms) {
     bump(b.updatedAt)
     useCounts += b.useCount || 0
     mix(b.id); mix(b.order); mix(b.categoryId); mix(b.parentId); mix(b.deletedAt)
+    // #20 审计补强：内容字段此前完全没进指纹，只靠 updatedAt 感知变化。
+    // 同一毫秒内两次编辑（Date.now() 相同）且改动落在 title/url/notes 等内容时，
+    // maxUp/updSum 都不变 → 指纹命中早退 → 第二次修改静默不落盘、刷新回退。
+    // 折进 structSum（第 8 段）后指纹格式段数不变，既有断言的 normalize() 仍成立。
+    mix(b.title); mix(b.url); mix(b.notes); mix(b.username); mixValue(b.password); mixValue(b.attributes)
   }
   for (const g of grps) {
     bump(g.updatedAt)
     useCounts += g.useCount || 0
     mix(g.id); mix(g.order); mix(g.categoryId); mix(g.deletedAt)
+    mix(g.name); mix(g.notes); mixValue((g as { bookmarkIds?: unknown }).bookmarkIds)
   }
   for (const c of cats) {
     bump(c.updatedAt)
-    mix(c.id); mix(c.order); mix(c.deletedAt)
+    mix(c.id); mix(c.order); mix(c.deletedAt); mix(c.name)
   }
   for (const a of attrs) {
     bump(a.updatedAt)
-    mix(a.id); mix(a.deletedAt)
+    mix(a.id); mix(a.deletedAt); mix(a.name)
   }
   const base = `${bms.length}|${grps.length}|${cats.length}|${attrs.length}|${maxUp}|${updSum}|${useCounts}|${structSum}|${(data as { _schemaVersion?: number })._schemaVersion ?? ''}`
   if (!data._masterCanary) return base
@@ -81,6 +99,9 @@ export const useAppStore = defineStore('app', () => {
   let _storageFailWarned = false
   let _lastStorageFailToastAt = 0
   const STORAGE_FAIL_REMIND_MS = 5 * 60 * 1000
+  // #56 写入侧 schema 守卫：快照不合法时同样的节流口径（首次必提示，之后每 5min 一次）
+  let _invalidSnapshotWarned = false
+  let _lastInvalidSnapshotToastAt = 0
   // PERF-3：上次成功写入的快照指纹（per space），相同则跳过 Zod/双写。
   // 切换数据空间后，按当前空间取该空间的指纹——私密空间与主页指纹独立，避免互相早退跳过落盘。
   const _lastSavedFp: Record<'main' | 'vault', string> = { main: '', vault: '' }
@@ -225,6 +246,9 @@ export const useAppStore = defineStore('app', () => {
       // 但分享态下仍可能有本地路径触发保存，且落盘会连带把 _writeSeq /
       // localStorage 缓存推高。返回 true 表示「无需保存」，避免误报存储失败。
       if (ui().shareMode) return Promise.resolve(true)
+      // 账号分仓围栏：本实例内存数据已不属于当前归属账号（换仓后等待重载），
+      // 绝不能把旧账号快照写进新账号的仓。静默跳过（页面即将重载），不报存储失败。
+      if (!isWriteAllowed()) return Promise.resolve(true)
       const d = ds()
       if (d._saveTimer) {
         clearTimeout(d._saveTimer)
@@ -233,7 +257,45 @@ export const useAppStore = defineStore('app', () => {
       const data = d._dataSnapshot()
       const fp = _fingerprint(data)
       const space = ui().curSpace
+      // 待同步标记随主页数据落盘（未登录时不入队，刷新后靠它补推离线修改）
+      if (space === 'main') persistDirty(d)
       if (fp && fp === _lastSavedFp[space]) return Promise.resolve(true)
+      // #56 写入侧 schema 守卫：绝不落盘「读取侧会拒绝」的快照。
+      // 读取侧 AppDataSchema 校验失败会回退 DEFAULTS（用户看到整库消失），
+      // 所以只要内存态已经不合法，就必须拦在写入前 —— 否则一次坏写会覆盖掉
+      // 上一份好快照，把「可恢复」变成「真丢数据」。
+      // 用同一份 AppDataSchema（不是另写一套规则），保证「写进去的必能读回来」。
+      //
+      // 注意：parse 本身可能因异常输入（非 plain object / 抛错 getter）而抛，
+      // 这个守卫绝不能把异常抛给调用方 —— save() 的调用点遍布同步冲突解决、
+      // 撤销、批量操作，抛出去会打断它们后续的状态收尾（E2E 曾因此挂在冲突横幅）。
+      // 所以「解析抛错」与「解析不通过」一律按「跳过本次写入」处理。
+      let valid: boolean
+      let invalidDetail = ''
+      try {
+        const shape = AppDataSchema.safeParse(data)
+        valid = shape.success
+        if (!shape.success) {
+          invalidDetail = shape.error.issues
+            .slice(0, 3)
+            .map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`)
+            .join('; ')
+        }
+      } catch (e) {
+        valid = false
+        invalidDetail = `schema 校验抛错：${(e as Error)?.message || String(e)}`
+      }
+      if (!valid) {
+        console.error('[app.save] 快照未通过 schema 校验，已拒绝落盘（保留上一份好快照）：', invalidDetail)
+        const now = Date.now()
+        const due = !_invalidSnapshotWarned || (now - _lastInvalidSnapshotToastAt >= STORAGE_FAIL_REMIND_MS)
+        if (due) {
+          _invalidSnapshotWarned = true
+          _lastInvalidSnapshotToastAt = now
+          toast(t('msg.storageInvalidSnapshot'), false)
+        }
+        return Promise.resolve(false)
+      }
       d._storageInfoDirty = true
       d._saveCount++
       // IDB 权威写入（含 localStorage 尽力缓存）；按当前数据空间选存储键——
@@ -242,6 +304,8 @@ export const useAppStore = defineStore('app', () => {
       const p = persist.saveData(data, space).then(ok => {
         if (ok) {
           _lastSavedFp[space] = fp
+          // 通知同浏览器内的其他实例（另一个标签页 / 扩展侧边栏）从 IDB 重新载入，避免后写覆盖
+          notifyDataSaved(space)
           // H11：写入恢复成功即清旗标，让「恢复→再失败」能重新提示
           _storageFailWarned = false
           _lastStorageFailToastAt = 0
@@ -256,6 +320,12 @@ export const useAppStore = defineStore('app', () => {
           }
         }
         return ok
+      }).catch((err) => {
+        // 防御：persist 已在内部把序列化/IDB 失败收敛成 false，但万一有漏网的
+        // reject，也不能变成 unhandled rejection + 静默丢写。
+        console.error('[app.save] 落盘异常:', err)
+        toast(t('msg.storageUnavailable'), false)
+        return false
       })
       if (d._saveCount % 10 === 0) useUndoStore().cleanStale()
       return p

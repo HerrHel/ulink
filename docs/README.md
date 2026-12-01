@@ -17,6 +17,7 @@
 | `docs/AI_BACKEND_SPLIT.md` | AI 能力分布与端点迁入：CF Pages 退役，`/api/*` 迁入 CloudBase 云函数 `ai-api`（**例外：海外死链探针仍在 CF Pages，见下条**） | 2026-11-13 |
 | `probe-pages/README.md` | **海外探针**（死链第二视角）：端点 `ulink-probe.pages.dev/api/check-link`，经 CF 境外节点；部署命令、三态判定口径、SSRF/Origin 边界 | 2026-11-13 |
 | `docs/QUOTA_ENFORCEMENT.md` | 额度强制执行现状：AI 请求/Token、视频、死链、历史天数已在服务端强制；storage 为展示值 | 2026-11-10 |
+| `docs/CSP_ANTIABUSE_DESIGN.md` | **设计稿（未实施）**：死链全量服务端化 + 海外探针改服务端 HMAC 调用 + 无可信 IP 防刷（身份分层、全局桶分池、PoW 通行证、日预算熔断）→ 收窄 CSP connect-src（SEC-05 / D9） | 2026-11-30 |
 | `docs/PRICING.md` | 定价与额度口径（唯一真源是 `plans` 表，PRO 月付 ¥15 / 季付 ¥32 / 年付 ¥108） | 2026-11-10 |
 | `docs/BILLING_OPS.md` | 计费运维（套餐/订单/退款/迁移操作；`mimo-chat` 线上已实测 `enforce` 两段式计费） | 2026-11-10 |
 | `docs/SHARE_PASSWORD.md` | 分享访问密码实施与运维：最短 6 位，`share-admin` CORS fail-closed，票据 HMAC 绑定 | 2026-11-10 |
@@ -63,6 +64,8 @@
 ## 5. 历史归档（🕓 仅供回溯，不要在其上开发）
 
 - `docs/ARCHIVED_CLI.md` — 2026-10-31 移除的 CLI 归档与找回说明
+- `docs/ARCHIVED_SUPABASE.md` — 2026-11-30 删除的 `supabase/` 归档目录与迁移脚本，找回方式（tag `supabase-archive-final`）
+- `docs/SUPABASE_RETIREMENT.md` — Supabase 退役路线图与各阶段执行记录（P0–P5）
 - `docs/BACKEND_AUDIT.md` — 2026-09-02 Supabase 时代后端审查快照（已全量迁 CloudBase，门禁已下线）
 - `docs/CODE_CRITIQUE.md` — 2026-08-17 代码审查快照（经核实成立的问题已全部修复收口）
 - `docs/BILLING_DESIGN.md` — 2026-10-25 计费早期设计草案（已实施上线，以 `BILLING_OPS.md` 为准）
