@@ -74,7 +74,7 @@
     "dompurify": "^3.4.13",
     "fuse.js": "^7.4.2",
     "marked": "^18.1.2",
-    "nanoid": "^6.0.0",
+    "nanoid": "^6.0.2",
     "pinia": "^3.0.4",
     "pinyin-pro": "^3.28.2",
     "qrcode": "^1.5.4",
