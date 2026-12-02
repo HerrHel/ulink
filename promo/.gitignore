@@ -7,3 +7,7 @@ voice/
 *.md
 .env.local
 
+# 宣传素材（封面 / 字幕工具 / 教程视频，体积达数 GB）不进仓库
+covers/
+se-tools/
+tutorials/
