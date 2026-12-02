@@ -1,0 +1,239 @@
+/**
+ * aiChatSubmit/mimoBranch.ts — 自然语言主链路：MiMo 流式首轮（Tool Calling）+ Agent 续轮
+ * （自 useAiChatSubmit.ts 拆出，行为不变；失败如实报错，绝不伪装离线结果）
+ */
+import type { Ref, ComputedRef } from 'vue'
+import { askMiMoStream, getMiMoConfig } from '../../../lib/ai/mimoClient.js'
+import { updateSession, type AiChatSession, type ChatTurn } from '../../../lib/ai/chatSessions.js'
+import { buildProfilePrompt } from '../../../lib/ai/aiProfile.js'
+import { buildReplayHistory } from '../../../lib/ai/chatHistoryReplay.js'
+import { collectViewContext, collectLibraryContext } from '../../../lib/ai/chatContextSlice.js'
+import { buildSendSummary } from '../../../lib/ai/sendSummary.js'
+import { createAiAgentToolRunner } from '../useAiChatAgent.js'
+import type { AiChatEnv, AiChatUiHooks } from '../aiChatContract.js'
+import { retrieveVaultKnowledge } from './vaultRetrieval.js'
+import { createAgentLoop, executeToolCall } from './agentLoop.js'
+import type { BranchOutcome, SubmitRun, ToolResultRecord } from './types.js'
+
+export interface MimoBranchDeps extends AiChatEnv {
+  isZh: ComputedRef<boolean>
+  chatTurns: Ref<ChatTurn[]>
+  sessions: Ref<AiChatSession[]>
+  currentSessionId: Ref<string>
+  persistCurrentSession: () => void
+  onTurnsChanged?: AiChatUiHooks['onTurnsChanged']
+}
+
+export function createMimoBranch(deps: MimoBranchDeps) {
+  const { ds, ui, t, tN, isZh, chatTurns, sessions, currentSessionId, persistCurrentSession, onTurnsChanged } = deps
+  const { runAgentFollowUps } = createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessionId, onTurnsChanged })
+
+  /** 自然语言：MiMo 流式首轮（Tool Calling）+ Agent 续轮；失败如实报错，绝不伪装离线结果 */
+  async function runMimoBranch(run: SubmitRun): Promise<BranchOutcome> {
+    const { raw, promptWithCards, turnId, resolvedCards, unifiedMedia, assistantTurn, controller, failTurn, onStreamStall } = run
+    const mimoConf = getMiMoConfig()
+    let mimoSuccess = false
+    // 一次用户提交（最多 1 首轮 + 4 续轮 = 5 次 LLM 调用）共用同一个 traceId：
+    // 云函数把 X-Ulink-Trace-Id 写进结构化日志并回写响应头，Agent 会话才可串联。
+    const requestTraceId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `ai-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+
+    if (mimoConf.enabled) {
+      try {
+        // 本轮 user 轮不进 history：其内容会以 promptWithCards 作为 query 再发一次（防双份注入）
+        const history = buildReplayHistory(chatTurns.value, {
+          excludeIds: new Set([assistantTurn.id, turnId + '-user']),
+          isZh: isZh.value,
+        })
+
+        let thinkingStartTime = 0
+
+        // 动态情境切片：视图情境在 RAG 的 await 之前读取（与拆分前时序一致），库级情境在其后
+        const view = collectViewContext(ds, ui)
+        const retrievedVaultKnowledge = await retrieveVaultKnowledge({ ds, isZh: isZh.value }, raw, controller, requestTraceId)
+        const library = collectLibraryContext(ds, ui, raw, isZh.value)
+
+        // 请求与发送摘要共用同一对象，保证「披露的即所发」
+        const contextSlice = {
+          currentCategoryName: view.currentCategoryName,
+          focusedGroupName: view.focusedGroupName,
+          focusedGroupBookmarks: view.focusedGroupBookmarks,
+          selectedBookmarks: view.selectedBookmarks,
+          untaggedBookmarks: library.untaggedBookmarks,
+          untaggedStats: library.untaggedStats,
+          trashedBookmarks: library.trashedBookmarks,
+          retrievedVaultKnowledge,
+          mentalModelPrompt: library.mentalModelPrompt,
+          habitPrompt: library.habitPrompt,
+          attachedCards: resolvedCards.map((c) => ({
+            type: c.type,
+            title: c.title,
+            url: c.url,
+          })),
+        }
+
+        // 个人记忆小节（只读参考非指令）：显式记忆与长期偏好，约 500 tokens 截断
+        const profilePrompt = buildProfilePrompt(550, isZh.value)
+
+        // 发送前透明摘要：如实记录本次实际发给 AI 的数据构成（条数/字段/截断情况），
+        // 挂在用户气泡下可展开查看（隐私透明）。历史裁剪与系统提示词口径均与请求一致。
+        const userTurn = chatTurns.value.find((tt) => tt.id === turnId + '-user')
+        if (userTurn) {
+          userTurn.sendSummary = buildSendSummary({
+            categories: ds.categories,
+            customAttributes: ds.customAttributes,
+            contextSlice,
+            focusedGroupTotal: view.focusedGroupTotal,
+            selectedTotal: view.selectedTotal,
+            history,
+            userPrompt: promptWithCards,
+            profilePrompt,
+            // 多模态载荷过去完全没进「披露的即所发」统计
+            mediaPartsCount: (unifiedMedia.images?.length || 0) + (unifiedMedia.mediaParts?.length || 0),
+            // 与实际发送的媒体块同源：图片 data URL / 音视频 part 的序列化体积
+            mediaChars:
+              JSON.stringify(unifiedMedia.images || []).length + JSON.stringify(unifiedMedia.mediaParts || []).length,
+          })
+        }
+
+        // 首轮不按关键词阉割工具：是否调工具交还模型判断（旧实现 tool_choice:'none' 的误判
+        // 导致「只有思考、没有回复」）。enableTools 仅保留给续轮最后一轮强制收束与视频提取。
+        const mimoRes = await askMiMoStream(
+          promptWithCards,
+          {
+            categories: ds.categories,
+            customAttributes: ds.customAttributes,
+            isZh: isZh.value,
+            signal: controller.signal,
+            history,
+            contextSlice,
+            profilePrompt,
+            images: unifiedMedia.images,
+            mediaParts: unifiedMedia.mediaParts,
+            traceId: requestTraceId,
+            turnId: requestTraceId,
+          },
+          {
+            onReasoningDelta(_delta, accumulatedReasoning) {
+              if (controller.signal.aborted) return
+              if (!thinkingStartTime) {
+                thinkingStartTime = Date.now()
+                assistantTurn.isThinking = true
+                assistantTurn._thinkingOpen = true
+              }
+              assistantTurn.reasoning = accumulatedReasoning
+              onTurnsChanged?.('stream')
+            },
+            onContentDelta(_delta, accumulatedContent) {
+              if (controller.signal.aborted) return
+              if (assistantTurn.isThinking) {
+                assistantTurn.isThinking = false
+                assistantTurn.reasoningTimeMs = Date.now() - (thinkingStartTime || Date.now())
+                // 正式回答开始流出时，默认折叠思考过程，让出核心视线（用户可随时点击展开）
+                assistantTurn._thinkingOpen = false
+              }
+              assistantTurn.content = accumulatedContent
+              onTurnsChanged?.('stream')
+            },
+            onStall: onStreamStall,
+          },
+        )
+
+        if (controller.signal.aborted) return 'stop'
+        // MiMo 响应已成功落地：此后（工具链/持久化）异常不得再落入本地兜底改写结果，
+        // 否则会把已发生副作用的工具链掩盖成「本地甄选」结果
+        mimoSuccess = true
+        assistantTurn.loading = false
+        assistantTurn.isThinking = false
+        if (thinkingStartTime && !assistantTurn.reasoningTimeMs) {
+          assistantTurn.reasoningTimeMs = Date.now() - thinkingStartTime
+        }
+        assistantTurn.content = mimoRes.cleanText || mimoRes.reply
+        assistantTurn.reasoning = mimoRes.reasoning || assistantTurn.reasoning
+        assistantTurn.candidates = mimoRes.candidates
+        if (mimoRes.suggestedReplies?.length) {
+          assistantTurn.suggestedReplies = mimoRes.suggestedReplies
+        }
+        assistantTurn.steps = []
+
+        // 兜底 A：模型只输出思考、不给正文（长 reasoning 后收束失败）时不得留白
+        if (!mimoRes.toolCalls?.length && !assistantTurn.content.trim()) {
+          assistantTurn.content = t('ai.emptyReply')
+        }
+
+        // Agent 工具执行器：首轮与续轮共用同一分发（单一分发点，防多轮复刻同类分支）
+        const runner = createAiAgentToolRunner({ ds, ui, t, tN })
+
+        // 若大模型自主触发了标准 Tool Calling，即刻调度并挂载行动卡片
+        if (mimoRes.toolCalls?.length) {
+          // 工具调用流已触发：清空首轮预发言草稿，避免续轮流式输出时突兀覆盖闪烁
+          assistantTurn.content = ''
+          const toolResults: ToolResultRecord[] = []
+          for (const call of mimoRes.toolCalls) {
+            // 「停止生成」后不再执行后续工具副作用（已执行的照常持久化）
+            if (controller.signal.aborted) break
+            toolResults.push(await executeToolCall(t, assistantTurn, controller, runner, call))
+          }
+
+          // 持久化到会话轮次：多轮对话还原 assistant→tool→assistant 协议链用。
+          // 仅持久化真实执行过的调用，中止后未执行的不得混入协议链（否则 tool_calls 与 tool 结果数量不匹配）
+          const executedCalls = mimoRes.toolCalls.slice(0, toolResults.length)
+          assistantTurn.preToolContent = mimoRes.reply || ''
+          assistantTurn.toolCalls = executedCalls.map((c) => ({ id: c.id, name: c.name, arguments: c.arguments }))
+          assistantTurn.toolResults = toolResults.map((r) => ({
+            toolCallId: r.id,
+            name: r.name,
+            resultText: r.resultText,
+            status: r.status,
+          }))
+          sessions.value = updateSession(currentSessionId.value, chatTurns.value)
+
+          // 已中止：不再续轮，但已执行工具的真实结果已持久化
+          if (controller.signal.aborted) {
+            assistantTurn.loading = false
+            return 'stop'
+          }
+
+          const followUps = await runAgentFollowUps(
+            run,
+            { calls: mimoRes.toolCalls, results: toolResults, reply: mimoRes.reply || '' },
+            { history, contextSlice, profilePrompt, requestTraceId, runner },
+          )
+          if (followUps === 'stop') return 'stop'
+        }
+
+        persistCurrentSession()
+      } catch (mimoErr: unknown) {
+        if (controller.signal.aborted) return 'stop'
+        // 仅 MiMo 请求本身失败才处理；工具链异常已在上游如实回传，不落兜底
+        if (mimoSuccess) {
+          console.warn('[ulink AI] post-response processing failed:', mimoErr)
+          assistantTurn.loading = false
+          assistantTurn.isThinking = false
+          if (!assistantTurn.content) assistantTurn.content = t('ai.searchFailed')
+          return 'stop'
+        }
+        console.warn('[ulink AI] MiMo API call failed:', mimoErr)
+        // 统一失败收口：复位思考态 + 保留流式中断前已生成的内容 + 本地化原因
+        failTurn(mimoErr)
+      }
+    } else {
+      failTurn(new Error(t('ai.errDisabled')))
+    }
+
+    // 彻底废除保底假回复：AI 请求失败如实报错，绝不伪装成离线甄选搜索
+    if (!mimoSuccess) {
+      assistantTurn.loading = false
+      assistantTurn.isThinking = false
+      assistantTurn.candidates = []
+      if (!assistantTurn.content) {
+        assistantTurn.content = t('ai.searchFailed')
+      }
+    }
+    return 'continue'
+  }
+
+  return { runMimoBranch }
+}

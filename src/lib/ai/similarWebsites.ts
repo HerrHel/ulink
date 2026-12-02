@@ -2,8 +2,8 @@
  * similarWebsites.ts — 本地类似网站知识图谱与外部竞品推荐
  * 纯前端离线运作，基于高频域名拓扑与分类原型推荐类似优秀工具与网站。
  */
-import type { ExternalSimilarItem } from './knowledge.js'
-import { CATEGORY_FALLBACK_SIMILAR, DOMAIN_SIMILAR_MAP } from './knowledge.js'
+import type { ExternalSimilarItem } from './knowledge/types.js'
+import { CATEGORY_FALLBACK_SIMILAR, DOMAIN_SIMILAR_MAP } from './knowledge/similarSites.js'
 
 /** 规范化域名匹配键 */
 function normalizeDomain(urlOrDomain: string): string {

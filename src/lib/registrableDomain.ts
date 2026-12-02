@@ -10,7 +10,7 @@
  * 返回空串表示「没有可用的根域名」：IP、单段主机名（localhost）、主机名本身就是一个后缀。
  * 调用方拿到空串必须放弃跨子域判断，宁可不归拢也不误归。
  */
-import { SECOND_LEVEL_DOMAINS, SHARED_HOSTING_SUFFIXES } from './ai/knowledge.js'
+import { SECOND_LEVEL_DOMAINS, SHARED_HOSTING_SUFFIXES } from './ai/knowledge/domainSets.js'
 
 /** 表内后缀最长三段（如 s3.amazonaws.com） */
 const MAX_SUFFIX_LABELS = 3

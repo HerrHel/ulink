@@ -63,15 +63,14 @@ describe('兜底文案单一真源（审计 #16）', () => {
 })
 
 describe('展开态键回收（审计 #18）', () => {
-  it('ChatStream 会删除已不在 turns 里的展开键', () => {
-    const s = readCode('src/components/chat/ChatStream.vue')
-    const idx = s.indexOf('const openSummaries')
-    expect(idx).toBeGreaterThanOrEqual(0)
-    const tail = s.slice(idx, idx + 1200)
-    expect(tail).toContain('openSummaries')
-    // 必须是「按当前 turns 集合回收」，而不是只清理单个键
-    expect(tail).toMatch(/Object\.keys\(openSummaries\)/)
-    expect(tail).toMatch(/delete openSummaries\[/)
+  // 2026-12-01 拆分后：发送摘要展开态下沉为逐轮组件 ChatUserTurn 的本地 ref，
+  // 随该轮卸载一起回收，父级不再按 turn.id 记账——键集合单调增长的问题从结构上消失。
+  it('展开态是逐轮组件本地状态，ChatStream 不再维护按 turn.id 的键表', () => {
+    const parent = readCode('src/components/chat/ChatStream.vue')
+    expect(parent).not.toContain('openSummaries')
+    const child = readCode('src/components/chat/stream/ChatUserTurn.vue')
+    expect(child).toContain('const summaryOpen = ref(false)')
+    expect(child).not.toMatch(/reactive<Record<string, boolean>>/)
   })
 })
 

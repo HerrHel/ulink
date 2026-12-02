@@ -228,7 +228,7 @@ describe('接线防回退断言（静态）', () => {
 
   it('跳转只滚内层容器，绝不用 scrollIntoView（避免整页上移）', () => {
     // 切片断言必须在原始源码上做：起点锚点是函数声明（代码），终点锚点本身是注释。
-    const raw = read('src/components/chat/AiWorkspace.vue')
+    const raw = read('src/composables/ui/useTurnScrollSpy.ts')
     const start = raw.indexOf('function jumpToTurn')
     const end = raw.indexOf('// 会话切换 / 新消息后重算高亮')
     // 锚点必须真实存在且有序：任一失效时 slice 会切出空串/错段，后面的断言全部假绿。

@@ -349,13 +349,14 @@ describe('AI 专属栏与沉浸式视图状态流', () => {
 })
 
 // #42：多次 compositionend 各起 60ms timer 且不 clear 会提前复位标志 → 尾随 Enter 误发送。
-// 同类逻辑在 useChatInputInteraction.test.ts 有行为测试，这里以接线不变式钉住 AiWorkspace 侧。
-describe('AiWorkspace compositionend timer 清理（#42 接线不变式）', () => {
+// 同类逻辑在 useChatInputInteraction.test.ts 有行为测试，这里以接线不变式钉住 AiWorkspace 侧
+// （2026-12-01 拆分后实现位于 composables/ui/useImeEnterSubmit.ts，由 ChatCapsuleInput 使用）。
+describe('胶囊输入框 compositionend timer 清理（#42 接线不变式）', () => {
   it('onCompositionEnd 保存 handle、起新 timer 前 clearTimeout 旧 handle', async () => {
     const { readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
     const src = readFileSync(
-      join(process.cwd(), 'src/components/chat/AiWorkspace.vue'),
+      join(process.cwd(), 'src/composables/ui/useImeEnterSubmit.ts'),
       'utf8',
     )
     const start = src.indexOf('function onCompositionEnd')

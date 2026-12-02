@@ -65,10 +65,13 @@ export function manualChunks(id: string): string | undefined {
   // search.ts（data 分包）→ semanticSearch → evolvingGraph / knowledge，slim → crypto，
   // 这些模块同时被懒加载的 localRAG / searchCore 引擎分包引用，任其自动拆分会在首屏多出
   // crypto / knowledge / text 三个共享分包（首屏请求 29 → 31，顶到预算线）。合并后与改造前持平。
+  // knowledge 数据已按消费方拆到 lib/ai/knowledge/（同日）：目录整体仍归 core-shared，
+  // 否则各数据表会被打进 app 分包（实测 app 102KB → 107KB 超预算）。
   const norm = id.replace(/\\/g, '/')
   if (
     norm.endsWith('/src/crypto.ts') ||
     norm.endsWith('/src/lib/ai/knowledge.ts') ||
+    norm.includes('/src/lib/ai/knowledge/') ||
     norm.endsWith('/src/lib/ai/secretFilter.ts') ||
     norm.endsWith('/src/lib/searchCore/text.ts')
   ) {

@@ -83,7 +83,7 @@ describe('移动端让位与层级（审计 #11/#12）', () => {
   })
 
   it('历史抽屉遮罩用 sheet 层级（高于移动导航 rail 的 2000）', () => {
-    const s = readCode('src/components/chat/AiWorkspace.vue')
+    const s = readCode('src/components/chat/ChatHistoryDrawer.vue')
     const block = cssBlock(s, '.ai-history-drawer-overlay {')
     expect(block).not.toBe('')
     expect(block).toMatch(/z-index:\s*var\(--z-sheet/)
@@ -134,10 +134,10 @@ describe('测量时机（审计 #29/#30）', () => {
 
 describe('morph 收尾（审计 #14/#15）', () => {
   it('morphCapsule 用 transitionend 收尾、带代次防重入、卸载统一清理', () => {
-    const s = readCode('src/components/chat/AiWorkspace.vue')
+    const s = readCode('src/composables/ui/useCapsuleMorph.ts')
     const idx = s.indexOf('async function morphCapsule')
     expect(idx).toBeGreaterThanOrEqual(0)
-    const block = s.slice(idx, s.indexOf('function submitQuery', idx))
+    const block = s.slice(idx, s.indexOf('onUnmounted(', idx))
     expect(block).toContain('morphToken')
     expect(block).toContain("addEventListener('transitionend'")
     // 固定 420ms 收尾已废弃（与真实动画时长脱节，inline 样式覆盖过久）

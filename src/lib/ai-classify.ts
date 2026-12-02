@@ -4,7 +4,8 @@
  * 后续可替换为 Transformers.js 本地模型。
  */
 import type { Category } from '../types.js'
-import { DOMAIN_KEYWORDS, TITLE_KEYWORDS, ATTR_KEYWORDS, CATEGORY_SYNONYMS } from './ai/knowledge.js'
+import { DOMAIN_KEYWORDS, TITLE_KEYWORDS, ATTR_KEYWORDS } from './ai/knowledge/classifyKeywords.js'
+import { CATEGORY_SYNONYMS } from './ai/knowledge/categorySynonyms.js'
 
 /** 纯 ASCII 短词判定 + 词边界正则缓存：关键词是模块级常量，编译结果按 kw 复用免每次 new RegExp */
 const _ASCII_KW = /^[a-z0-9.+#-]{1,12}$/i

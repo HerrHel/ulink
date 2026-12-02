@@ -13,7 +13,7 @@ import { aiApiUrl } from '../../config/urls.js'
 import { isPrivateUrl } from './urlGuard.js'
 import { fetchPageContentViaJina } from './jinaReader.js'
 import { suggestCategory, suggestAttributes } from '../ai-classify.js'
-import { CATEGORY_SYNONYMS } from './knowledge.js'
+import { CATEGORY_SYNONYMS } from './knowledge/categorySynonyms.js'
 import { buildCfHeaders } from './cfHeaders.js'
 import { isAiEnabled } from './aiEnabled.js'
 // 与提示词侧同一组上限常量，保证「发送侧截断」和「prompt 侧截断」口径一致

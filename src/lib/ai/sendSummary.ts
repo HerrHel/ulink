@@ -168,3 +168,81 @@ export function buildSendSummary(input: AiSendSummaryInput): AiSendSummary {
       systemPromptChars + userPromptChars + historyChars + vaultKnowledgeChars + toolsSchemaChars + mediaChars,
   }
 }
+
+/** 摘要渲染用的翻译函数签名（与 i18n 的 t 同构） */
+export type SummaryTranslate = (key: string, params?: Record<string, string | number>) => string
+
+/**
+ * 发送摘要展示行（i18n 渲染，按实际注入字段动态拼装；截断情况如实标注）。
+ * t 由调用方注入（组件内 useI18n().t），本模块保持不依赖 i18n 运行时。
+ */
+export function formatSendSummaryLines(summary: AiSendSummary, t: SummaryTranslate): string[] {
+  const lines: string[] = []
+  lines.push(t('ai.sendSummaryTaxonomy', { cats: summary.categoriesCount, attrs: summary.attributesCount }))
+  // 分类/标签名单有注入上限：如实披露「实际注入 vs 库内总数」，避免大库下摘要失真
+  if (typeof summary.categoriesInjected === 'number') {
+    const truncated =
+      summary.categoriesInjected < summary.categoriesCount ||
+      summary.attributesInjected < summary.attributesCount
+    lines.push(
+      t('ai.sendSummaryTaxonomyInjected', {
+        cats: summary.categoriesInjected,
+        attrs: summary.attributesInjected,
+      }) + (truncated ? t('ai.sendSummaryTruncated') : ''),
+    )
+  }
+  // 按提问关键词触发的隐式情境注入：过去是静默外发，现在必须逐条披露
+  if (summary.untaggedInjected > 0) {
+    lines.push(t('ai.sendSummaryUntagged', { n: summary.untaggedInjected }))
+  }
+  if (summary.trashedInjected > 0) {
+    lines.push(t('ai.sendSummaryTrashed', { n: summary.trashedInjected }))
+  }
+  if (summary.hasMentalModel) {
+    lines.push(t('ai.sendSummaryMentalModel', { chars: summary.mentalModelChars }))
+  }
+  if (summary.hasHabits) {
+    lines.push(t('ai.sendSummaryHabits', { chars: summary.habitChars ?? 0 }))
+  }
+  // 每轮必发的 tools schema 与媒体块：旧版 estimatedTotalChars 完全没算，这里补上
+  if (typeof summary.toolsSchemaChars === 'number') {
+    lines.push(
+      t('ai.sendSummaryTools', { chars: summary.toolsSchemaChars, media: summary.mediaPartsCount || 0 }),
+    )
+  }
+  if (summary.focusedGroup) {
+    const trunc = summary.focusedGroup.shown < summary.focusedGroup.total ? t('ai.sendSummaryTruncated') : ''
+    lines.push(
+      t('ai.sendSummaryWorkspace', {
+        name: summary.focusedGroup.name,
+        shown: summary.focusedGroup.shown,
+        total: summary.focusedGroup.total,
+      }) + trunc,
+    )
+  }
+  if (summary.selected) {
+    const trunc = summary.selected.shown < summary.selected.total ? t('ai.sendSummaryTruncated') : ''
+    lines.push(
+      t('ai.sendSummarySelected', { shown: summary.selected.shown, total: summary.selected.total }) + trunc,
+    )
+  }
+  lines.push(t('ai.sendSummaryCards', { n: summary.attachedCardsCount }))
+  lines.push(
+    summary.vaultKnowledgeChars > 0
+      ? t('ai.sendSummaryRagOn', { chars: summary.vaultKnowledgeChars })
+      : t('ai.sendSummaryRagOff'),
+  )
+  // 个人记忆注入条数（旧持久化摘要无此字段时如实缺省不显示）
+  if (typeof summary.profileEntries === 'number') {
+    lines.push(t('ai.sendSummaryMemory', { n: summary.profileEntries }))
+  }
+  lines.push(t('ai.sendSummaryHistory', { n: summary.historyTurnsIncluded }))
+  lines.push(
+    t('ai.sendSummaryChars', {
+      prompt: summary.userPromptChars,
+      system: summary.systemPromptChars,
+      total: summary.estimatedTotalChars,
+    }),
+  )
+  return lines
+}

@@ -89,7 +89,7 @@ Store 按"数据 / UI / 覆盖层 / 同步 / 安全"分多块，`app.ts` 为 Fac
 
 composables 按职责分三组：
 
-- `composables/domain/` — 业务逻辑，按域分组：书签/组/批量/属性/导入导出/分享（useBookmark、useGroup、useBatch、useAttrFilter、useDataIO、useDataShare、useUndo、useMention、useSpaceMove、attrSlug、useImageUpload）；同步（useCloudSync、useSyncMapping、useSyncConflict、useSyncRealtime、useSyncHistory + 子模块 syncPush/syncPull/syncMergeCore/syncLocalMerge/syncMappingTables/syncPending/syncRemotePort/syncPortCore/syncRemotePort.cloudbase/syncShare/syncDedup/syncCircuit——熔断器：连续失败退避 + half-open 探活 + 恢复自动补推死信）；安全与账号（useAuth、useE2E、useVault、useVaultBiometric、useBiometric、useAccountDeletion、useSharePassword）；AI 工作台（useAiChat、useAiChatSubmit、useAiChatAgent、useAiChatSessions、useAiActionCards）；计费会员（usePayment、usePurchasePlans、useRedeem、useEntitlement、useTransactions）；死链检测（useDeadLinkChecker）
+- `composables/domain/` — 业务逻辑，按域分组：书签/组/批量/属性/导入导出/分享（useBookmark、useGroup、useBatch、useAttrFilter、useDataIO、useDataShare、useUndo、useMention、useSpaceMove、attrSlug、useImageUpload）；同步（useCloudSync、useSyncMapping、useSyncConflict、useSyncRealtime、useSyncHistory + 子模块 syncPush/syncPull/syncMergeCore/syncLocalMerge/syncMappingTables/syncPending/syncRemotePort/syncPortCore/syncRemotePort.cloudbase/syncShare/syncDedup/syncCircuit——熔断器：连续失败退避 + half-open 探活 + 恢复自动补推死信）；安全与账号（useAuth、useE2E、useVault、useVaultBiometric、useBiometric、useAccountDeletion、useSharePassword）；AI 工作台（useAiChat、useAiChatSubmit（分支拆在 aiChatSubmit/：quickBranches / mimoBranch / agentLoop / vaultRetrieval / turnOutcome）、useAiChatAgent、useAiChatSessions、useAiActionCards）；计费会员（usePayment、usePurchasePlans、useRedeem、useEntitlement、useTransactions）；死链检测（useDeadLinkChecker）
 - `composables/interaction/` — 交互行为：useKeyboard、useDragDrop、useMobileDragReorder、useResize、useScrollHeader、useLongPress、useKeyboardOps、listCardKeyboard
 - `composables/ui/` — UI 辅助：useUI、useEditorFormat、useInlineRename、useInlineEdit、useIconPreview、usePasswordVisibility、useSyncStatus、useCardOverflow、useMaskClose、useRotatingPlaceholder；聊天面板（useChatDisplay、useChatInputInteraction、useChatPanelDom、useChatPanelShell）
 
@@ -148,9 +148,9 @@ composables 按职责分三组：
 ### 组件结构
 
 - `components/cards/` — BookmarkCard、GroupCard、CardGrid、AiInlineCard（AI 候选卡片）
-- `components/chat/` — AI 工作台：AiWorkspace（`activeView === 'ai'` 时的异步加载主视图）、ChatStream、ChatInputDock、ChatTopBar、ChatDagPlan、ChatDraftDiff
+- `components/chat/` — AI 工作台：AiWorkspace（`activeView === 'ai'` 时的异步加载主视图；胶囊形变 / 锚点滚动 / 拖放附件分别在 useCapsuleMorph / useTurnScrollSpy / useAiDropAttach）、ChatCapsuleInput（首问与 dock 共用输入框，回车防误发 useImeEnterSubmit）、ChatHistoryDrawer、ChatStream（逐轮子块在 `stream/`：ChatUserTurn / ChatThinkingBox / ChatTraceBox / ChatReplyFooter / ChatActionCard）、ChatInputDock（ChatSlashSuggest / ChatAttachmentTray，附件元信息 `lib/ai/attachmentMeta.ts`）、ChatConvHeader、ChatTurnRail、ChatTopBar、ChatDagPlan、ChatDraftDiff、AiQuotaChip
 - `components/editor/` — GroupEditor、FormatToolbar、ColorPalette
-- `components/modals/` — BookmarkModal、ChildBookmarkEditModal、CategoryModal、AttributeModal、GroupEditModal、ConfirmModal、ChoiceModal、AuthModal、HistoryPanel（版本历史 diff）、TrashPanel（回收站）、E2ESetupModal、E2EUnlockModal、E2ECanaryConflictModal、VaultSetupModal、VaultUnlockModal、SetPasswordModal、SetupGuide、ShareModal、PurchaseModal（购买/续费：选套餐 → 二维码 → 轮询 → 到账）、AiEnrichModal；辅助纯函数模块：bookmarkFormFilters.ts、formatTimeEpoch.ts、groupEditUrl.ts、trashOps.ts、e2eHintText.ts、validatePwResetInput.ts
+- `components/modals/` — BookmarkModal、ChildBookmarkEditModal、CategoryModal、AttributeModal、GroupEditModal、ConfirmModal、ChoiceModal、AuthModal、HistoryPanel（版本历史 diff）、TrashPanel（回收站）、E2ESetupModal、E2EUnlockModal、E2ECanaryConflictModal、VaultSetupModal、VaultUnlockModal、SetPasswordModal、SetupGuide、ShareModal、PurchaseModal（购买/续费：选套餐 → 二维码 → 轮询 → 到账；子视图 `purchase/` 下 PurchaseTierCard / PurchaseCompareTable / PurchaseCheckoutDialog，卡片模型 `lib/purchasePlans.ts`，渠道图标 `config/payBrands.ts`）、AiEnrichModal；辅助纯函数模块：bookmarkFormFilters.ts、formatTimeEpoch.ts、groupEditUrl.ts、trashOps.ts、e2eHintText.ts、validatePwResetInput.ts
 - `components/overlays/` — ContextMenu、ActionSheet、BatchPopover、SearchSuggest、ToastContainer、MentionDropdown、AddPopover、AttrDropdown、CommandPalette、DeadLinksPopover、SyncConflictBanner、SyncStatusPopover、UserPopover、ShortcutHelpPanel
 - `components/shell/` — AppHeader、AppNav、FilterBar、BatchBar、BatchBottom、DetailPanel、SettingsPanel、AttrChips、CornerInspectorCard、EdgeStagingSidebar
 - 分享功能（**`views/ShareView.vue` 已于 2026-08-31 删除，不要按旧文档去找**）：公开分享与 Fork 逻辑在 `composables/domain/useDataShare.ts`（分享/Fork + 链接生成）+ `composables/domain/syncShare.ts`（云端公开读写）；**只读态 UI 在主应用内**（`stores/share.ts` + `stores/shareShadow.ts`，App.vue 按 `ui.shareMode` 渲染只读大组/分类网格）；后端公开读走 `get_public_group` RPC。
@@ -176,7 +176,7 @@ composables 按职责分三组：
 - 入口：`ui.activeView = 'ai'`；`App.vue` 异步加载 `components/chat/AiWorkspace.vue`（不进首屏 bundle）
 - 内核 `src/lib/ai/`（约 45 个模块，按职责）：
   - 主链路：mimoClient / mimoStream / mimoPrompt / mimoReply（经 `mimo-chat` 云函数 SSE 流式，**前端不直连模型**）；候选寻站与网页元数据提取经 `ai-api` 云函数（`action=candidates|extract`）
-  - 智能体：universalAgent、tools、siteCommander / siteActions / siteIntents / siteHitl / siteUndoStack、taskPlanner
+  - 智能体：universalAgent（barrel；实现按领域在 `agent/`：shared / categories / tags / bookmarks / workspaces / settings）、tools、siteCommander / siteActions / siteIntents / siteHitl / siteUndoStack、taskPlanner
   - 检索与知识：knowledge、localRAG、evolvingGraph、semanticSearch、localClustering、mentalModel、queryExpand、serendipityEngine、ambientInsights / ambientGrooming
   - 录入与整理：smartIntake、smartPrefill、bookmarkEnrich、candidateSave、cloudCandidates、similarWebsites、noteWriteback、draftDiff
   - 卡片与场景：cardReader、cardLocator、chatSessions、chatStreamParser、attachmentHelper、sendSummary

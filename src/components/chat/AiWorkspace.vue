@@ -9,6 +9,16 @@
     @drop.prevent="onWorkspaceDrop"
     :class="{ 'drop-active': isDragOver }"
   >
+    <!-- 文件选择（首问胶囊与 dock 胶囊共用；放在根级，两种形态下都在 DOM 里） -->
+    <input
+      ref="fileInputRef"
+      type="file"
+      multiple
+      accept="image/*,video/*,text/*,.pdf,.doc,.docx,.md,.json,.csv,.txt"
+      style="display: none;"
+      @change="handleFileInputChange"
+    />
+
     <!-- 主滚动区域 -->
     <div class="ai-scroll-view" ref="scrollContainerRef">
       <!-- 1. 空态：纯粹居中大看板（态势概况 + 纯净大输入框 + 动态卡片 + 最近会话） -->
@@ -22,110 +32,55 @@
           </div>
 
           <!-- 核心胶囊输入框（对齐 Gemini 浑然一体大圆角胶囊形态） -->
-          <div
-            class="ai-capsule-input-container"
-            :class="{ focused: isInputFocused, 'drag-over': isDragOver }"
-            @click="focusTextarea"
-            @dragover.prevent="onWorkspaceDragOver"
-            @drop.prevent="onWorkspaceDrop"
+          <ChatCapsuleInput
+            ref="heroInputRef"
+            v-model="aiQuery"
+            v-model:focused="isInputFocused"
+            :placeholder="isDragOver ? (isZh ? '松开鼠标以添加引用…' : 'Drop to attach reference...') : rotatingHeroPlaceholder"
+            :drag-over="isDragOver"
+            :loading="aiLoading"
+            :can-submit="hasSubmittableContent"
+            @submit="submitQuery"
+            @stop="handleStopGenerating"
+            @attach="triggerFileInput"
+            @key="handleKeyDown"
+            @dragover="onWorkspaceDragOver"
+            @drop="onWorkspaceDrop"
           >
-            <!-- 真实附件胶囊条（若有附加的卡片或文件） -->
-            <div v-if="hasAttachments" class="ai-attachments-pill-row">
-              <div
-                v-for="card in attachedCardsList"
-                :key="card.id"
-                class="ai-attach-pill"
-                :class="card.type"
-              >
-                <span class="pill-dot"></span>
-                <span v-if="card.type === 'cat'" class="pill-cat-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-                  </svg>
-                </span>
-                <span class="pill-title">{{ displayText(card.title) }}</span>
-                <button class="pill-close" @click.stop="ui.removeAiAttachedCard(card.id)">&times;</button>
+            <template #top>
+              <!-- 真实附件胶囊条（若有附加的卡片或文件） -->
+              <div v-if="hasAttachments" class="ai-attachments-pill-row">
+                <div
+                  v-for="card in attachedCardsList"
+                  :key="card.id"
+                  class="ai-attach-pill"
+                  :class="card.type"
+                >
+                  <span class="pill-dot"></span>
+                  <span v-if="card.type === 'cat'" class="pill-cat-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                    </svg>
+                  </span>
+                  <span class="pill-title">{{ displayText(card.title) }}</span>
+                  <button class="pill-close" @click.stop="ui.removeAiAttachedCard(card.id)">&times;</button>
+                </div>
+                <div
+                  v-for="file in ui.aiAttachedFiles"
+                  :key="file.id"
+                  class="ai-attach-pill file"
+                >
+                  <span class="pill-file-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                    </svg>
+                  </span>
+                  <span class="pill-title">{{ file.name }}</span>
+                  <button class="pill-close" @click.stop="ui.removeAiAttachedFile(file.id)">&times;</button>
+                </div>
               </div>
-              <div
-                v-for="file in ui.aiAttachedFiles"
-                :key="file.id"
-                class="ai-attach-pill file"
-              >
-                <span class="pill-file-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-                  </svg>
-                </span>
-                <span class="pill-title">{{ file.name }}</span>
-                <button class="pill-close" @click.stop="ui.removeAiAttachedFile(file.id)">&times;</button>
-              </div>
-            </div>
-
-            <!-- 胶囊核心主行（左侧附件 + 中间单行/多行输入 + 右侧发送大按钮） -->
-            <div class="ai-capsule-main-row">
-              <button
-                type="button"
-                class="capsule-icon-btn attach-btn"
-                @click.stop="triggerFileInput"
-                :title="t('ai.attachFile')"
-                :aria-label="t('ai.attachFile')"
-              >
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
-              </button>
-              <input
-                ref="fileInputRef"
-                type="file"
-                multiple
-                accept="image/*,video/*,text/*,.pdf,.doc,.docx,.md,.json,.csv,.txt"
-                style="display: none;"
-                @change="handleFileInputChange"
-              />
-
-              <div class="capsule-textarea-wrap">
-                <textarea
-                  ref="aiTextareaRef"
-                  v-model="aiQuery"
-                  class="capsule-minimal-textarea ai-minimal-textarea"
-                  :placeholder="isDragOver ? (isZh ? '松开鼠标以添加引用…' : 'Drop to attach reference...') : rotatingHeroPlaceholder"
-                  rows="1"
-                  @focus="isInputFocused = true"
-                  @blur="isInputFocused = false"
-                  @compositionstart="onCompositionStart"
-                  @compositionend="onCompositionEnd"
-                  @keydown="onTextareaKeyDown"
-                  @input="onTextareaInput"
-                  @dragover.prevent="onWorkspaceDragOver"
-                  @drop.prevent="onWorkspaceDrop"
-                ></textarea>
-              </div>
-
-              <!-- 圆形发送 / 停止大按钮 -->
-              <button
-                v-if="aiLoading"
-                class="capsule-send-btn stop active"
-                @click.stop="handleStopGenerating"
-                :title="t('ai.stopGenerating')"
-                :aria-label="t('ai.stopGenerating')"
-              >
-                <span class="stop-box"></span>
-              </button>
-              <button
-                v-else
-                class="capsule-send-btn"
-                :class="{ active: hasSubmittableContent }"
-                :disabled="!hasSubmittableContent"
-                @click.stop="submitQuery"
-                :title="t('ai.searchAction') + ' (Enter)'"
-                :aria-label="t('ai.searchAction')"
-              >
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M5 12h14M12 5l7 7-7 7" />
-                </svg>
-              </button>
-            </div>
-          </div>
+            </template>
+          </ChatCapsuleInput>
 
           <!-- AI 额度标签（免费试用剩余 / 未登录引导；PRO 不显示） -->
           <AiQuotaChip />
@@ -201,218 +156,82 @@
 
     <!-- 对话态悬浮居中输入框 -->
     <div v-if="!isCurrentSessionEmpty" class="ai-dock-floating-container">
-      <div
-        class="ai-capsule-input-container dock-capsule"
-        :class="{ focused: isInputFocused, 'drag-over': isDragOver }"
-        @click="focusTextarea"
-        @dragover.prevent="onWorkspaceDragOver"
-        @drop.prevent="onWorkspaceDrop"
-      >
-        <div class="ai-capsule-main-row">
-          <button
-            type="button"
-            class="capsule-icon-btn attach-btn"
-            @click.stop="triggerFileInput"
-            :title="t('ai.attachFile')"
-            :aria-label="t('ai.attachFile')"
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-          </button>
-
-          <div class="capsule-textarea-wrap">
-            <textarea
-              ref="aiTextareaDockRef"
-              v-model="aiQuery"
-              class="capsule-minimal-textarea ai-minimal-textarea"
-              :placeholder="isDragOver ? (isZh ? '松开鼠标以添加引用…' : 'Drop to attach reference...') : (isZh ? '继续向与链提问…' : 'Follow up with ulink...')"
-              rows="1"
-              @focus="isInputFocused = true"
-              @blur="isInputFocused = false"
-              @compositionstart="onCompositionStart"
-              @compositionend="onCompositionEnd"
-              @keydown="onTextareaKeyDown"
-              @input="onTextareaInput"
-              @dragover.prevent="onWorkspaceDragOver"
-              @drop.prevent="onWorkspaceDrop"
-            ></textarea>
-          </div>
-
-          <button
-            v-if="aiLoading"
-            class="capsule-send-btn stop active"
-            @click.stop="handleStopGenerating"
-            :title="t('ai.stopGenerating')"
-            :aria-label="t('ai.stopGenerating')"
-          >
-            <span class="stop-box"></span>
-          </button>
-          <button
-            v-else
-            class="capsule-send-btn"
-            :class="{ active: hasSubmittableContent }"
-            :disabled="!hasSubmittableContent"
-            @click.stop="submitQuery"
-            :title="t('ai.searchAction') + ' (Enter)'"
-            :aria-label="t('ai.searchAction')"
-          >
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M5 12h14M12 5l7 7-7 7" />
-            </svg>
-          </button>
-        </div>
-      </div>
+      <ChatCapsuleInput
+        ref="dockInputRef"
+        class="dock-capsule"
+        v-model="aiQuery"
+        v-model:focused="isInputFocused"
+        :placeholder="isDragOver ? (isZh ? '松开鼠标以添加引用…' : 'Drop to attach reference...') : (isZh ? '继续向与链提问…' : 'Follow up with ulink...')"
+        :drag-over="isDragOver"
+        :loading="aiLoading"
+        :can-submit="hasSubmittableContent"
+        @submit="submitQuery"
+        @stop="handleStopGenerating"
+        @attach="triggerFileInput"
+        @key="handleKeyDown"
+        @dragover="onWorkspaceDragOver"
+        @drop="onWorkspaceDrop"
+      />
       <AiQuotaChip dock />
     </div>
 
-    <!-- 历史会话滑动抽屉（Raycast / Perplexity 级滑出抽屉） -->
-    <Teleport to="body">
-      <Transition name="drawer-fade">
-        <div
-          v-if="isHistoryDrawerOpen"
-          class="ai-history-drawer-overlay"
-          @mousedown="onDrawerMaskMouseDown" @click="onDrawerMaskClick"
-        >
-          <div class="ai-history-drawer" role="dialog" aria-modal="true">
-            <!-- 抽屉头部 -->
-            <div class="history-drawer-header">
-              <div class="header-title-row">
-                <span class="drawer-title">{{ isZh ? '历史会话' : 'Chat History' }}</span>
-                <span class="drawer-count-badge">{{ historySessions.length }}</span>
-              </div>
-              <div class="header-action-row">
-                <button
-                  class="drawer-new-chat-btn"
-                  @click="createSessionFromDrawer"
-                  :title="isZh ? '开启新对话' : 'New Chat'"
-                >
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
-                  <span>{{ isZh ? '新对话' : 'New' }}</span>
-                </button>
-                <button
-                  class="drawer-close-btn"
-                  @click="isHistoryDrawerOpen = false"
-                  :title="t('common.close')"
-                  :aria-label="t('common.close')"
-                >
-                  &times;
-                </button>
-              </div>
-            </div>
-
-            <!-- 搜索框 -->
-            <div class="history-drawer-search-box">
-              <svg class="search-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2">
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.35-4.35" />
-              </svg>
-              <input
-                v-model="historySearchQuery"
-                type="text"
-                class="history-search-input"
-                :placeholder="isZh ? '搜索历史对话内容…' : 'Search chat history...'"
-              />
-              <button
-                v-if="historySearchQuery"
-                class="search-clear-btn"
-                @click="historySearchQuery = ''"
-              >
-                &times;
-              </button>
-            </div>
-
-            <!-- 会话滚动列表 -->
-            <div class="history-drawer-scroll">
-              <div v-if="filteredHistorySessions.length === 0" class="history-drawer-empty">
-                {{ historySearchQuery ? (isZh ? '无匹配会话' : 'No matches found') : (isZh ? '暂无历史会话' : 'No chat history') }}
-              </div>
-              <div
-                v-for="(s, rowIdx) in filteredHistorySessions"
-                :key="s.id"
-                class="drawer-session-card"
-                :class="{ active: s.id === currentSessionId }"
-                :style="{ '--row-i': Math.min(rowIdx, 9) }"
-                @click="selectSessionFromDrawer(s.id)"
-              >
-                <div class="session-card-main">
-                  <div class="session-card-title-row">
-                    <span class="session-active-dot" v-if="s.id === currentSessionId"></span>
-                    <span class="session-card-title">{{ sessionItemTitle(s) }}</span>
-                  </div>
-                  <div class="session-card-meta">
-                    <span>{{ formatTimeAgo(s.updatedAt) }}</span>
-                    <span class="meta-dot">·</span>
-                    <span>{{ s.turns.length }} {{ isZh ? '条消息' : 'messages' }}</span>
-                  </div>
-                </div>
-                <button
-                  class="session-card-del-btn"
-                  @click.stop="deleteSessionFromDrawer(s.id)"
-                  :title="t('common.delete')"
-                  :aria-label="t('common.delete')"
-                >
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                    <path d="M18 6 6 18M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-
-            <!-- 抽屉底部 -->
-            <div v-if="historySessions.length > 1" class="history-drawer-footer">
-              <button class="drawer-clear-all-btn" @click="clearAllFromDrawer">
-                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                  <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                </svg>
-                <span>{{ isZh ? '清空所有历史' : 'Clear all history' }}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
+    <!-- 历史会话滑动抽屉 -->
+    <ChatHistoryDrawer
+      v-model:open="isHistoryDrawerOpen"
+      :sessions="historySessions"
+      :current-session-id="currentSessionId"
+      :session-item-title="sessionItemTitle"
+      :format-time-ago="formatTimeAgo"
+      @select="selectSessionFromDrawer"
+      @create="onNewConversation"
+      @delete="handleDeleteSession"
+      @clear-all="handleClearAllSessions"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, watch, onMounted, onUnmounted } from 'vue'
+/**
+ * AI 工作台（主视图）：首问居中看板 ↔ 多轮对话态，外加常驻顶栏、左侧消息锚点、历史抽屉。
+ * 拆分（2026-12-01）：
+ * - 胶囊输入框 → ChatCapsuleInput.vue（回车 / 输入法防误发 → useImeEnterSubmit）
+ * - 历史抽屉 → ChatHistoryDrawer.vue
+ * - 胶囊形变动画 → useCapsuleMorph；锚点滚动高亮 / 跳转 → useTurnScrollSpy；拖放附件 → useAiDropAttach
+ */
+import { ref, computed, nextTick, watch } from 'vue'
 import { useUIStore } from '../../stores/ui.js'
-import { useDataStore } from '../../stores/data.js'
 import { t, isZh } from '../../i18n/index.js'
 import ChatStream from './ChatStream.vue'
 import { createChatStreamController } from './chatStreamController.js'
 import ChatConvHeader from './ChatConvHeader.vue'
 import ChatTurnRail from './ChatTurnRail.vue'
+import ChatCapsuleInput from './ChatCapsuleInput.vue'
+import ChatHistoryDrawer from './ChatHistoryDrawer.vue'
 import AiQuotaChip from './AiQuotaChip.vue'
-import { buildTurnAnchors } from '../../lib/ai/turnAnchors.js'
 import { extractSessionTitle, isDefaultSessionTitle } from '../../lib/ai/chatSessions.js'
-import { matchesSessionQuery } from '../../lib/ai/sessionSearch.js'
 import { useAiChat } from '../../composables/domain/useAiChat.js'
 import { useChatDisplay } from '../../composables/ui/useChatDisplay.js'
 import { useChatInputInteraction } from '../../composables/ui/useChatInputInteraction.js'
 import { useChatPanelShell } from '../../composables/ui/useChatPanelShell.js'
 import { useChatAutoScroll } from '../../composables/ui/useChatAutoScroll.js'
+import { useCapsuleMorph, findCapsule } from '../../composables/ui/useCapsuleMorph.js'
+import { useTurnScrollSpy } from '../../composables/ui/useTurnScrollSpy.js'
+import { useAiDropAttach } from '../../composables/ui/useAiDropAttach.js'
 import { attachFilesToAi } from '../../lib/ai/attachFiles.js'
-import { toast } from '../../lib/toast.js'
 import { useRotatingPlaceholder } from '../../composables/ui/useRotatingPlaceholder.js'
-import { PAYLOAD_KEY } from '../../config/constants.js'
 import { displayText } from '../../utils.js'
-import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 
 const ui = useUIStore()
-const dataStore = useDataStore()
 
 const workspaceRef = ref<HTMLElement | null>(null)
 const scrollContainerRef = ref<HTMLElement | null>(null)
-const aiTextareaRef = ref<HTMLTextAreaElement | null>(null)
-const aiTextareaDockRef = ref<HTMLTextAreaElement | null>(null)
+const heroInputRef = ref<InstanceType<typeof ChatCapsuleInput> | null>(null)
+const dockInputRef = ref<InstanceType<typeof ChatCapsuleInput> | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
-const isDragOver = ref(false)
 
-const activeTa = computed(() => aiTextareaRef.value || aiTextareaDockRef.value)
+const heroTextarea = computed(() => heroInputRef.value?.textareaEl ?? null)
+const dockTextarea = computed(() => dockInputRef.value?.textareaEl ?? null)
+const activeTa = computed(() => heroTextarea.value || dockTextarea.value)
 
 const {
   isInputFocused,
@@ -436,11 +255,6 @@ const {
 } = useChatAutoScroll({
   scrollRef: scrollContainerRef,
 })
-
-function focusTextarea() {
-  const ta = activeTa.value
-  if (ta) ta.focus()
-}
 
 function adjustTextareaHeight() {
   const ta = activeTa.value
@@ -530,92 +344,26 @@ const {
   tempInput,
 })
 
-const isComposing = ref(false)
-const compositionJustEnded = ref(false)
-// 多次 compositionend 各起一个 60ms timer 且不 clear 时，旧 timer 会提前把
-// compositionJustEnded 复位，导致尾随 Enter 误提交。保存 handle 并清除上一个 timer。
-let compositionEndTimer: ReturnType<typeof setTimeout> | null = null
-
-function onCompositionStart() {
-  isComposing.value = true
-  compositionJustEnded.value = false
-  if (compositionEndTimer) { clearTimeout(compositionEndTimer); compositionEndTimer = null }
-}
-
-function onCompositionEnd(e: CompositionEvent) {
-  isComposing.value = false
-  compositionJustEnded.value = true
-  if (compositionEndTimer) clearTimeout(compositionEndTimer)
-  compositionEndTimer = setTimeout(() => {
-    compositionJustEnded.value = false
-    compositionEndTimer = null
-  }, 60)
-
-  const target = e.target as HTMLTextAreaElement
-  if (target && target.value !== undefined) {
-    aiQuery.value = target.value
-  }
-  nextTick(() => {
-    adjustTextareaHeight()
-  })
-}
-
-function onTextareaInput(e: Event) {
-  const target = e.target as HTMLTextAreaElement
-  if (target && target.value !== undefined) {
-    aiQuery.value = target.value
-  }
-  adjustTextareaHeight()
-}
-
-function onTextareaKeyDown(e: KeyboardEvent) {
-  // 1. 中文/输入法正在拼写中：放行给 IME 选词，绝不触发提交
-  if (isComposing.value || e.isComposing || e.keyCode === 229) {
-    return
-  }
-
-  const isEnter = e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.keyCode === 13
-
-  // 2. 防 Chrome on Windows 缺陷：刚通过 Enter 确认拼音的瞬间（compositionend 刚触发），
-  // Chrome 会伴生一个尾随 Enter keydown，此时既不应发送，也不应产生空行
-  if (compositionJustEnded.value) {
-    if (isEnter) {
-      e.preventDefault()
-    }
-    return
-  }
-
-  // 3. Shift + Enter：允许换行
-  if (isEnter && e.shiftKey && !e.ctrlKey && !e.metaKey) {
-    return
-  }
-
-  // 4. 单击 Enter 或 Ctrl/Cmd + Enter：发送消息
-  if (isEnter) {
-    e.preventDefault()
-    e.stopPropagation()
-
-    // 强行同步 DOM 当前值，防御极端场景下 v-model 尚未 flush 导致 hasSubmittableContent 为空
-    const ta = activeTa.value
-    if (ta && ta.value && !aiQuery.value) {
-      aiQuery.value = ta.value
-    }
-
-    submitQuery()
-    return
-  }
-
-  // 其他按键（Esc、Tab、上下方向键等）交由 useChatInputInteraction 处理
-  handleKeyDown(e)
-}
+const { morphCapsule } = useCapsuleMorph()
+const { activeTurnId, jumpToTurn } = useTurnScrollSpy({
+  scrollRef: scrollContainerRef,
+  chatTurns,
+  isEmpty: isCurrentSessionEmpty,
+  notifyManualScroll,
+})
+const {
+  isDragOver,
+  onDragEnter: onWorkspaceDragEnter,
+  onDragOver: onWorkspaceDragOver,
+  onDragLeave: onWorkspaceDragLeave,
+  onDrop: onWorkspaceDrop,
+} = useAiDropAttach()
 
 const hasAttachments = computed(() => attachedCardsList.value.length > 0 || ui.aiAttachedFiles.length > 0)
 const hasSubmittableContent = computed(() => !!aiQuery.value.trim() || hasAttachments.value)
 
 // 最近历史会话（最多取前 5 条，方便一键续聊）
-const recentSessionsList = computed(() => {
-  return historySessions.value.slice(0, 5)
-})
+const recentSessionsList = computed(() => historySessions.value.slice(0, 5))
 
 /**
  * 顶栏标题：自定义/自动标题 > 首句提炼 > 中性兜底。
@@ -635,212 +383,16 @@ function onSelectRecentSession(sid: string) {
   })
 }
 
-// ── 历史会话滑动抽屉（Raycast / Perplexity 级弹层） ──
+// ── 历史会话抽屉（组件 ChatHistoryDrawer，打开态 v-model:open） ──
 const isHistoryDrawerOpen = ref(false)
-const { onMaskMouseDown: onDrawerMaskMouseDown, onMaskClick: onDrawerMaskClick } = useMaskClose(() => { isHistoryDrawerOpen.value = false })
-const historySearchQuery = ref('')
-
-const filteredHistorySessions = computed(() => {
-  const q = historySearchQuery.value
-  if (!q.trim()) return historySessions.value
-  // 匹配逻辑抽到 lib/ai/sessionSearch（类型收窄 + 可单测，审计 #17）：
-  // 坏数据里的非字符串 content/title 不再让整个抽屉列表渲染中断。
-  return historySessions.value.filter((s) => matchesSessionQuery(s, q))
-})
 
 function openHistoryDrawer() {
-  historySearchQuery.value = ''
   isHistoryDrawerOpen.value = true
 }
 
 function selectSessionFromDrawer(id: string) {
   switchSession(id)
-  isHistoryDrawerOpen.value = false
   scrollToBottom({ force: true })
-}
-
-function createSessionFromDrawer() {
-  onNewConversation()
-  isHistoryDrawerOpen.value = false
-}
-
-function deleteSessionFromDrawer(id: string) {
-  handleDeleteSession(id)
-}
-
-function clearAllFromDrawer() {
-  handleClearAllSessions()
-  isHistoryDrawerOpen.value = false
-}
-
-function onDrawerKeyDown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    isHistoryDrawerOpen.value = false
-  }
-}
-
-watch(isHistoryDrawerOpen, (open) => {
-  if (open) {
-    window.addEventListener('keydown', onDrawerKeyDown)
-  } else {
-    window.removeEventListener('keydown', onDrawerKeyDown)
-  }
-})
-
-// ── 左侧消息锚点：滚动高亮 + 点击跳转 ──
-const activeTurnId = ref<string | null>(null)
-let spyRafId = 0
-
-function updateActiveTurnId() {
-  spyRafId = 0
-  const container = scrollContainerRef.value
-  if (!container) return
-  if (isCurrentSessionEmpty.value) return
-  const els = Array.from(container.querySelectorAll<HTMLElement>('[data-turn-id]'))
-  if (els.length === 0) {
-    activeTurnId.value = null
-    return
-  }
-  // 让出常驻会话顶栏：只有滚过这条线的提问才算「当前轮」
-  const threshold = container.getBoundingClientRect().top + 88
-  let current: string | null = null
-  for (const el of els) {
-    if (el.getBoundingClientRect().top > threshold) break
-    current = el.dataset.turnId || null
-  }
-  activeTurnId.value = current || els[0].dataset.turnId || null
-}
-
-function onScrollSpy() {
-  if (spyRafId || typeof requestAnimationFrame !== 'function') return
-  spyRafId = requestAnimationFrame(updateActiveTurnId)
-}
-
-function jumpToTurn(id: string) {
-  const container = scrollContainerRef.value
-  if (!container) return
-  // 用 dataset 比对而不是拼 CSS 选择器，避免 turn.id 里出现特殊字符导致选择器异常
-  const el = Array.from(container.querySelectorAll<HTMLElement>('[data-turn-id]'))
-    .find(node => node.dataset.turnId === id)
-  if (!el) return
-  activeTurnId.value = id
-  // 只滚内层 .ai-scroll-view：scrollIntoView 会连带滚动外层 .panel-content / 页面，
-  // 用户实测「定位一条消息却把整个页面上移」（左侧导航与标题一起跑掉）。
-  const delta = el.getBoundingClientRect().top - container.getBoundingClientRect().top
-  const target = Math.max(0, container.scrollTop + delta - 56) // 让出常驻会话顶栏（46px）
-  notifyManualScroll(target)
-  if (typeof container.scrollTo === 'function') {
-    container.scrollTo({ top: target, behavior: 'smooth' })
-  } else {
-    container.scrollTop = target
-  }
-}
-
-// 会话切换 / 新消息后重算高亮；首次渲染给一个默认值，避免所有点都不亮
-watch(chatTurns, () => {
-  nextTick(() => {
-    updateActiveTurnId()
-    if (!activeTurnId.value) {
-      const anchors = buildTurnAnchors(chatTurns.value)
-      activeTurnId.value = anchors.length ? anchors[anchors.length - 1].id : null
-    }
-  })
-})
-
-onMounted(() => {
-  window.addEventListener('dragend', resetDragState)
-  window.addEventListener('drop', resetDragState)
-  scrollContainerRef.value?.addEventListener('scroll', onScrollSpy, { passive: true })
-  updateActiveTurnId()
-})
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', onDrawerKeyDown)
-  window.removeEventListener('dragend', resetDragState)
-  window.removeEventListener('drop', resetDragState)
-  scrollContainerRef.value?.removeEventListener('scroll', onScrollSpy)
-  if (spyRafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(spyRafId)
-  // 在途 morph 的收尾统一执行：清掉 inline transform/transition 与兜底 timer（审计 #14）
-  for (const cleanup of [...morphCleanups]) cleanup()
-  morphCleanups.clear()
-})
-
-/**
- * 输入胶囊的形态迁移（FLIP）：首问提交 / 开新对话时，输入框在「居中大胶囊」与
- * 「底部 dock」之间是一段位移，而不是两个控件硬切。
- *
- * 做法：拿到源胶囊的 rect → 等 DOM 换成目标胶囊 → 先把目标胶囊用 transform 摆回
- * 源位置，再放回原位。缩放只按宽度比（约 0.94），文字不会被拉变形。
- * 结构不同（例如带附件行导致高度差）或系统要求减少动效时直接跳过，不硬凑。
- */
-function findCapsule(el: HTMLElement | null | undefined): HTMLElement | null {
-  return (el?.closest('.ai-capsule-input-container') as HTMLElement | null) ?? null
-}
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined'
-    && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-
-/**
- * morph 的重入代次与收尾队列：
- * - 同一胶囊被连续 morph（提交后立刻开新对话）时，旧代次的 rAF 回调与收尾
- *   直接作废，避免两套 inline transform 互相覆盖（审计 #14）。
- * - 收尾任务登记进集合，卸载时统一执行，不留悬空 timer 监听。
- */
-const morphToken = new WeakMap<HTMLElement, number>()
-const morphCleanups = new Set<() => void>()
-
-async function morphCapsule(from: DOMRect | null, getTarget: () => HTMLElement | null) {
-  if (!from || prefersReducedMotion()) return
-  await nextTick()
-  const to = getTarget()
-  if (!to) return
-  const rect = to.getBoundingClientRect()
-  if (!rect.width || !rect.height) return
-  // 高度差过大说明两边结构不一样（比如一侧多了附件行），位移会在结尾「跳」一下
-  if (Math.abs(rect.height - from.height) > 10) return
-  const dy = from.top - rect.top
-  if (Math.abs(dy) < 40) return
-  const dx = from.left - rect.left
-  // 用真实宽度比做缩放，两端才能严丝合缝地接上；比例差太多说明不是同一个形态，直接跳过
-  const scale = from.width / rect.width
-  if (!Number.isFinite(scale) || scale < 0.75 || scale > 1.35) return
-  const token = (morphToken.get(to) ?? 0) + 1
-  morphToken.set(to, token)
-  to.style.transformOrigin = 'top left'
-  to.style.willChange = 'transform'
-  to.style.transition = 'none'
-  to.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`
-  void to.offsetWidth // 提交起始帧，否则浏览器会把两次赋值合并成「没有动画」
-  requestAnimationFrame(() => {
-    if (morphToken.get(to) !== token) return
-    to.style.transition = 'transform 0.34s cubic-bezier(0.4, 0, 0.2, 1)'
-    to.style.transform = 'translate(0, 0) scale(1)'
-  })
-  // 收尾用 transitionend 而不是固定 420ms timer（审计 #14/#15）：
-  // 1) 动画被打断/页面切后台时 timer 与真实结束时刻脱节，inline
-  //    transition/transform 会多覆盖一段 drag-over 与 focus 的 CSS 过渡；
-  // 2) 600ms 只是兜底保险（transitionend 万一不触发），先到先清。
-  const cleanup = () => {
-    to.removeEventListener('transitionend', onEnd)
-    window.clearTimeout(fallback)
-    morphCleanups.delete(cleanup)
-    if (morphToken.get(to) !== token) return
-    morphToken.delete(to)
-    to.style.transform = ''
-    to.style.transition = ''
-    to.style.willChange = ''
-    to.style.transformOrigin = ''
-  }
-  const onEnd = (e: TransitionEvent) => {
-    if (e.target !== to || e.propertyName !== 'transform') return
-    cleanup()
-  }
-  to.addEventListener('transitionend', onEnd)
-  const fallback = window.setTimeout(cleanup, 600)
-  morphCleanups.add(cleanup)
 }
 
 function submitQuery() {
@@ -850,17 +402,17 @@ function submitQuery() {
   }
   if (!hasSubmittableContent.value) return
   // 先记下首问胶囊的位置，等对话态渲染出来再播放位移
-  const heroRect = findCapsule(aiTextareaRef.value)?.getBoundingClientRect() ?? null
+  const heroRect = findCapsule(heroTextarea.value)?.getBoundingClientRect() ?? null
   handleAiSubmit()
-  void morphCapsule(heroRect, () => findCapsule(aiTextareaDockRef.value))
+  void morphCapsule(heroRect, () => findCapsule(dockTextarea.value))
   scrollToBottom({ force: true })
 }
 
 function onNewConversation() {
-  const dockRect = findCapsule(aiTextareaDockRef.value)?.getBoundingClientRect() ?? null
+  const dockRect = findCapsule(dockTextarea.value)?.getBoundingClientRect() ?? null
   handleCreateSession()
   aiQuery.value = ''
-  void morphCapsule(dockRect, () => findCapsule(aiTextareaRef.value))
+  void morphCapsule(dockRect, () => findCapsule(heroTextarea.value))
   nextTick(() => {
     adjustTextareaHeight()
     if (!ui.isMobile) activeTa.value?.focus()
@@ -885,73 +437,6 @@ async function handleFileInputChange(e: Event) {
   const files = target.files ? Array.from(target.files) : []
   target.value = ''
   await attachFilesToAi(files)
-}
-
-let dragEnterCount = 0
-
-function onWorkspaceDragEnter() {
-  dragEnterCount++
-  isDragOver.value = true
-}
-
-function onWorkspaceDragOver(e: DragEvent) {
-  isDragOver.value = true
-  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
-}
-
-function onWorkspaceDragLeave() {
-  dragEnterCount--
-  if (dragEnterCount <= 0) {
-    dragEnterCount = 0
-    isDragOver.value = false
-  }
-}
-
-function resetDragState() {
-  dragEnterCount = 0
-  isDragOver.value = false
-}
-
-function onWorkspaceDrop(e: DragEvent) {
-  resetDragState()
-  e.preventDefault()
-  e.stopPropagation()
-  if (!e.dataTransfer) return
-  // 从系统拖入的文件：与「+」按钮一致，作为附件引用到对话
-  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-    void attachFilesToAi(e.dataTransfer.files)
-    return
-  }
-  let payload: { type?: string; id?: string; srcGid?: string } | null = null
-  try {
-    const raw = e.dataTransfer.getData(PAYLOAD_KEY)
-    if (raw) payload = JSON.parse(raw)
-  } catch (_) {}
-
-  const rawId = payload?.id || ''
-  const type = payload?.type
-
-  if (type === 'cat' || rawId.startsWith('cat_') || dataStore.categoryMap[rawId]) {
-    ui.attachCardToAi('cat', rawId)
-    const cat = dataStore.categoryMap[rawId]
-    const catName = cat?.name ? displayText(cat.name) : ''
-    toast(t('ai.cardAttached', { title: catName || t('nav.categories') }), true)
-  } else if (type === 'group' || rawId.startsWith('group:')) {
-    const gid = rawId.replace(/^group:/, '')
-    const g = dataStore.groupMap[gid]
-    if (g && !g.deletedAt) {
-      ui.attachCardToAi('group', rawId)
-      const gName = g.name ? displayText(g.name) : ''
-      toast(t('ai.cardAttached', { title: gName || t('cards.note') }), true)
-    }
-  } else if (rawId && dataStore.bookmarkMap[rawId]) {
-    const b = dataStore.bookmarkMap[rawId]
-    if (b && !b.deletedAt) {
-      ui.attachCardToAi('bm', rawId)
-      const bTitle = b.title ? displayText(b.title) : ''
-      toast(t('ai.cardAttached', { title: bTitle || t('cards.bookmark') }), true)
-    }
-  }
 }
 
 // ChatStream 契约：展示查询 + 交互命令一次组装，引用稳定（见 chatStreamController.ts）
@@ -1106,52 +591,6 @@ watch(aiQuery, () => {
   }
 }
 
-/* ── 核心胶囊输入框（Gemini 风格浑然一体大胶囊） ── */
-.ai-capsule-input-container {
-  width: 100%;
-  border-radius: 28px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow:
-    0 1px 0 0 rgba(255, 255, 255, 0.8) inset,
-    0 4px 18px -2px rgba(0, 0, 0, 0.04),
-    0 12px 32px -4px rgba(0, 0, 0, 0.06);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  transition: border-color 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out), border-radius 0.2s ease;
-  display: flex;
-  flex-direction: column;
-  cursor: text;
-  padding: 6px 8px 6px 12px;
-}
-
-:root[data-theme="dark"] .ai-capsule-input-container {
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
-  border-color: var(--border);
-  box-shadow:
-    0 1px 0 0 rgba(255, 255, 255, 0.06) inset,
-    0 4px 20px rgba(0, 0, 0, 0.35),
-    0 16px 44px -8px rgba(0, 0, 0, 0.45);
-}
-
-.ai-capsule-input-container.focused,
-.ai-capsule-input-container:focus-within {
-  border-color: var(--accent);
-  box-shadow:
-    0 1px 0 0 rgba(255, 255, 255, 0.9) inset,
-    0 0 0 1px var(--accent),
-    0 12px 36px -4px var(--accent-glow, rgba(18, 46, 138, 0.18));
-}
-
-:root[data-theme="dark"] .ai-capsule-input-container.focused,
-:root[data-theme="dark"] .ai-capsule-input-container:focus-within {
-  border-color: var(--accent);
-  box-shadow:
-    0 1px 0 0 rgba(255, 255, 255, 0.1) inset,
-    0 0 0 1px var(--accent),
-    0 16px 48px -8px var(--accent-glow, rgba(74, 144, 247, 0.25));
-}
-
 /* 附件条 */
 .ai-attachments-pill-row {
   display: flex;
@@ -1205,128 +644,6 @@ watch(aiQuery, () => {
   color: var(--text-muted);
   cursor: pointer;
   padding: 0 2px;
-}
-
-/* 胶囊单行/多行主体行 */
-.ai-capsule-main-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 40px;
-}
-
-/* + 附件圆形按钮 */
-.capsule-icon-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: all 0.15s ease;
-}
-
-.capsule-icon-btn:hover {
-  color: var(--text);
-  background: var(--surface-hover);
-}
-
-.capsule-icon-btn:active {
-  transform: scale(0.92);
-}
-
-/* 文本域容器与文本域 */
-.capsule-textarea-wrap {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  padding: 0 4px;
-  min-width: 0;
-}
-
-.capsule-minimal-textarea {
-  width: 100%;
-  border: none !important;
-  outline: none !important;
-  box-shadow: none !important;
-  background: transparent !important;
-  color: var(--text);
-  font-size:var(--fs-md);
-  line-height: 24px;
-  resize: none;
-  font-family: inherit;
-  min-height: 24px;
-  height: 24px;
-  padding: 0 !important;
-  margin: 0 !important;
-  display: block;
-  overflow-y: hidden;
-}
-
-.capsule-minimal-textarea::placeholder {
-  color: var(--text-muted);
-  opacity: 0.55;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow: hidden;
-  line-height: 24px;
-}
-
-/* 圆形发送按钮 */
-.capsule-send-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  border: none;
-  background: var(--surface-hover);
-  color: var(--text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: all 0.2s var(--ease-out);
-}
-
-.capsule-send-btn.active {
-  background: var(--accent);
-  color: #fff;
-  transform: scale(1.02);
-  box-shadow: 0 2px 10px var(--accent-glow);
-}
-
-.capsule-send-btn.active:hover {
-  transform: scale(1.08);
-}
-
-.capsule-send-btn.active:active {
-  transform: scale(0.94);
-}
-
-.capsule-send-btn:disabled {
-  opacity: 0.28;
-  cursor: not-allowed;
-}
-
-/* 停止生成不是「危险操作」：本站红色只用于删除/清空这类不可逆动作，
-   这里沿用发送键的品牌底，仅把箭头换成方块（形状本身就是最强的停止信号）。 */
-.capsule-send-btn.stop {
-  background: var(--accent);
-  color: #fff;
-  box-shadow: 0 2px 10px var(--accent-glow);
-}
-
-.stop-box {
-  width: 8px;
-  height: 8px;
-  background: #fff;
-  border-radius: 1.5px;
 }
 
 /* ── 最近会话轻量悬浮底座（严格单行，保留续聊能力，绝不占据主舞台） ── */
@@ -1463,317 +780,6 @@ watch(aiQuery, () => {
   border-radius: var(--radius-full);
   border: 1px solid var(--border-light);
   line-height: 1.1;
-}
-
-/* ── 历史会话滑动抽屉（Raycast / Perplexity 级滑出抽屉） ── */
-.ai-history-drawer-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.42);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  /* sheet 层（2500）：必须高于移动端导航 rail 的 calc(--z-drawer + 200)=2000，
-     否则 430px 视口下导航浮在抽屉遮罩之上（审计 #12）。不用裸 1000 这种
-     脱离令牌体系的字面量——z 层级只此一处收敛在 tokens.css。 */
-  z-index: var(--z-sheet, 2500);
-  display: flex;
-  justify-content: flex-end;
-}
-
-.ai-history-drawer {
-  width: 380px;
-  max-width: 90vw;
-  height: 100%;
-  background: var(--surface);
-  border-left: 1px solid var(--border);
-  box-shadow: -8px 0 36px rgba(0, 0, 0, 0.18);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-:root[data-theme="dark"] .ai-history-drawer {
-  background: var(--surface);
-  border-left-color: var(--border);
-  box-shadow: -10px 0 44px rgba(0, 0, 0, 0.65);
-}
-
-.history-drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 18px 12px;
-  border-bottom: 1px solid var(--border-light);
-}
-
-.header-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.drawer-title {
-  font-size:var(--fs-md);
-  font-weight: 600;
-  color: var(--text);
-}
-
-.drawer-count-badge {
-  font-size:var(--fs-2xs);
-  padding: 1px 7px;
-  border-radius: var(--radius-full);
-  background: var(--surface-hover);
-  color: var(--text-muted);
-  font-weight: 500;
-}
-
-.header-action-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.drawer-new-chat-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: var(--radius-full);
-  background: var(--surface-hover);
-  border: 1px solid var(--border-light);
-  color: var(--text);
-  font-size:var(--fs-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.drawer-new-chat-btn:hover {
-  background: var(--accent);
-  color: #fff;
-  border-color: var(--accent);
-}
-
-.drawer-close-btn {
-  background: transparent;
-  border: none;
-  font-size:var(--fs-xl);
-  line-height: 1;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: var(--radius-xs, 4px);
-  transition: color 0.15s ease;
-}
-
-.drawer-close-btn:hover {
-  color: var(--text);
-}
-
-.history-drawer-search-box {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  margin: 12px 18px 6px;
-  border-radius: var(--radius-md, 8px);
-  background: var(--surface-hover);
-  border: 1px solid var(--border-light);
-}
-
-.history-drawer-search-box .search-icon {
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.history-search-input {
-  flex: 1;
-  border: none;
-  background: transparent;
-  outline: none;
-  font-size:var(--fs-sm);
-  color: var(--text);
-}
-
-.history-search-input::placeholder {
-  color: var(--text-muted);
-  opacity: 0.6;
-}
-
-.search-clear-btn {
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: 1rem;
-  line-height: 1;
-  padding: 0 4px;
-}
-
-.history-drawer-scroll {
-  flex: 1;
-  overflow-y: auto;
-  padding: 10px 14px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.history-drawer-empty {
-  padding: 40px 10px;
-  text-align: center;
-  font-size:var(--fs-sm);
-  color: var(--text-muted);
-}
-
-.drawer-session-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px;
-  border-radius: var(--radius-md, 8px);
-  background: transparent;
-  border: 1px solid transparent;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  /* 行比容器慢半拍：抽屉先滑到位，列表再依次浮现（与点带同一套节奏） */
-  animation: drawerRowIn 0.24s cubic-bezier(0.4, 0, 0.2, 1) both;
-  animation-delay: calc(var(--row-i, 0) * 18ms);
-}
-
-@keyframes drawerRowIn {
-  from {
-    opacity: 0;
-    transform: translateX(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-.drawer-session-card:hover {
-  background: var(--surface-hover);
-  border-color: var(--border-light);
-}
-
-.drawer-session-card.active {
-  background: var(--surface-hover);
-  border-color: var(--accent);
-}
-
-.session-card-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.session-card-title-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.session-active-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex-shrink: 0;
-}
-
-.session-card-title {
-  font-size:var(--fs-sm);
-  font-weight: 500;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-card-meta {
-  font-size:var(--fs-2xs);
-  color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.meta-dot {
-  opacity: 0.5;
-}
-
-.session-card-del-btn {
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 5px;
-  border-radius: var(--radius-xs, 4px);
-  opacity: 0;
-  transition: all 0.15s ease;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.drawer-session-card:hover .session-card-del-btn {
-  opacity: 0.7;
-}
-
-.session-card-del-btn:hover {
-  opacity: 1 !important;
-  color: var(--rose, var(--danger));
-  background: rgba(239, 68, 68, 0.1);
-}
-
-.history-drawer-footer {
-  padding: 10px 18px 14px;
-  border-top: 1px solid var(--border-light);
-  display: flex;
-  justify-content: flex-end;
-}
-
-.drawer-clear-all-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  background: transparent;
-  border: none;
-  font-size:var(--fs-xs);
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 4px 8px;
-  border-radius: var(--radius-xs, 4px);
-  transition: all 0.15s ease;
-}
-
-.drawer-clear-all-btn:hover {
-  color: var(--rose, var(--danger));
-  background: rgba(239, 68, 68, 0.08);
-}
-
-.drawer-fade-enter-active,
-.drawer-fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.drawer-fade-enter-active .ai-history-drawer,
-.drawer-fade-leave-active .ai-history-drawer {
-  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.drawer-fade-enter-from,
-.drawer-fade-leave-to {
-  opacity: 0;
-}
-
-.drawer-fade-enter-from .ai-history-drawer,
-.drawer-fade-leave-to .ai-history-drawer {
-  transform: translateX(100%);
 }
 
 @media (max-width: 768px) {

@@ -8,8 +8,8 @@
 import type { Bookmark, SiblingGroup } from '../../types.js'
 import { domain } from '../../utils.js'
 import { isThreePartCipher } from '../../crypto.js'
-import type { ConceptCluster } from './knowledge.js'
-import { CONCEPT_ONTOLOGY } from './knowledge.js'
+import type { ConceptCluster } from './knowledge/types.js'
+import { CONCEPT_ONTOLOGY } from './knowledge/conceptOntology.js'
 import { evolvingGraph } from './evolvingGraph.js'
 
 function _plain(v?: string): string {
