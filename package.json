@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.e2e.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:db": "vitest run --config vitest.db.config.ts",
     "test:ai-eval": "vitest run --config vitest.ai-eval.config.ts",
     "test:ai-audit": "vitest run src/__tests__/ai-eval/tokenAudit.test.ts",
     "test:e2e": "playwright test",
@@ -30,6 +31,7 @@
   },
   "devDependencies": {
     "@cloudbase/manager-node": "^5.9.2",
+    "@electric-sql/pglite": "^0.6.1",
     "@playwright/test": "^1.61.1",
     "@types/node": "^26.1.1",
     "@typescript-eslint/eslint-plugin": "^8.65.0",

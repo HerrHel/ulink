@@ -61,7 +61,8 @@ export default defineConfig({
     // 是各云函数自带的依赖目录（构建期 --bundle 用，CI 不安装），其中 core-js-pure 自带
     // 名为 es.regexp.test.js 的源文件，会被当成测试文件扫出「7 个 suite 失败」——
     // 本地基线因此长期红、而 CI 绿，两边结论对不上。用 ** 一次覆盖所有层级。
-    exclude: ['e2e/**', '**/node_modules/**', '.claude/worktrees/**', '.workbuddy/**'],
+    // cloudbase/tests/**：数据库契约断言集走独立配置 vitest.db.config.ts（npm run test:db，node 环境 + PGlite）
+    exclude: ['e2e/**', '**/node_modules/**', '.claude/worktrees/**', '.workbuddy/**', 'cloudbase/tests/**'],
     coverage: {
       provider: 'v8',
       reporter: isCoverageShard ? [] : ['text', 'json', 'html'],

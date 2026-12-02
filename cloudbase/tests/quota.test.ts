@@ -1,0 +1,250 @@
+/**
+ * 配额与时区契约：两段式预扣、终身试用、每日 / 每月功能额度、限流计数器清理口径、账号时区切换。
+ *
+ * now() 无法伪造，所以跨日 / 跨月 / 跨时区只断言与当前时刻无关的不变量：
+ * 「下一个本地零点」在未来 25 小时内、落在本地次日；额度键随生效时区而定；改时区只在本地零点生效。
+ */
+import type { PGlite } from '@electric-sql/pglite'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { makeUser, ok, openDb, rpc, su } from './harness'
+
+let db: PGlite
+type J = Record<string, unknown>
+const svc = <T = J>(call: string, params: unknown[] = []) => rpc<T>(db, 'service_role', null, call, params)
+
+async function pro(uid: string) {
+  await makeUser(db, uid)
+  await su(db, `INSERT INTO entitlements (user_id, plan_id, status, expires_at) VALUES ($1, 'plus_monthly', 'active', now() + interval '30 days')
+                ON CONFLICT (user_id) DO UPDATE SET plan_id = 'plus_monthly', status = 'active', expires_at = now() + interval '30 days'`, [uid])
+}
+
+beforeAll(async () => { db = await openDb() })
+afterAll(async () => { await db?.close() })
+
+describe('两段式预扣 reserve_quota / settle_quota', () => {
+  it('超过月度上限即拒；结算冲正后可继续用；同一 ref 重复结算只记一次', async () => {
+    await pro('q1')
+    const [p] = await su<{ lim: string }>(db, `SELECT features->>'ai.tokens.monthly' AS lim FROM plans WHERE id = 'plus_monthly'`)
+    const lim = Number(p.lim)
+    expect((await svc(`reserve_quota('q1', 'ai.tokens.monthly', $1, '2099-01', 'ref-1')`, [lim - 10])).ok).toBe(true)
+    expect((await svc(`reserve_quota('q1', 'ai.tokens.monthly', 20, '2099-01', 'ref-2')`)).reason).toBe('quota_exceeded')
+    await svc(`settle_quota('ref-1', 100, '2099-01')`)
+    await svc(`settle_quota('ref-1', 1, '2099-01')`)
+    const [u] = await su<{ s: string }>(db, `SELECT sum(amount) AS s FROM usage_ledger WHERE user_id = 'q1' AND period = '2099-01'`)
+    expect(Number(u.s)).toBe(100)
+    expect((await svc(`reserve_quota('q1', 'ai.tokens.monthly', 20, '2099-01', 'ref-3')`)).ok).toBe(true)
+  })
+
+  it('账期互不串：下个月从 0 开始', async () => {
+    expect((await svc(`reserve_quota('q1', 'ai.tokens.monthly', 1000, '2099-02', 'ref-4')`)).ok).toBe(true)
+  })
+
+  it('过期 / 退款权益回落免费档（免费档无 token 额度 → not_in_plan）', async () => {
+    await pro('q2')
+    await su(db, `UPDATE entitlements SET expires_at = now() - interval '1 second' WHERE user_id = 'q2'`)
+    expect((await svc(`reserve_quota('q2', 'ai.tokens.monthly', 1, '2099-01', 'ref-q2')`)).reason).toBe('not_in_plan')
+  })
+
+  it('settle_quota 对不存在的 ref 静默无副作用', async () => {
+    await svc(`settle_quota('no-such-ref', 5, '2099-01')`)
+    expect(await su(db, `SELECT 1 FROM usage_ledger WHERE ref = 'no-such-ref'`)).toEqual([])
+  })
+})
+
+describe('免费终身试用 consume_ai_access', () => {
+  it('恰好放行 ai.trial.total 次，退还后可再用一次；付费档不扣试用', async () => {
+    await makeUser(db, 't1')
+    const [p] = await su<{ n: string }>(db, `SELECT features->>'ai.trial.total' AS n FROM plans WHERE id = 'free'`)
+    const n = Number(p.n)
+    let passed = 0
+    for (let i = 0; i < n + 3; i++) if ((await svc(`consume_ai_access('t1')`)).ok) passed++
+    expect(passed).toBe(n)
+    await svc(`refund_ai_trial('t1')`)
+    expect((await svc(`consume_ai_access('t1')`)).ok).toBe(true)
+    expect((await svc(`consume_ai_access('t1')`)).ok).toBe(false)
+    await pro('t2')
+    expect((await svc(`consume_ai_access('t2')`)).tier).toBe('pro')
+    expect(await su(db, `SELECT 1 FROM ai_trial_usage WHERE user_id = 't2'`)).toEqual([])
+  })
+
+  it('试用次数不会被退成负数', async () => {
+    await makeUser(db, 't3')
+    await svc(`refund_ai_trial('t3')`)
+    await svc(`consume_ai_access('t3')`)
+    await svc(`refund_ai_trial('t3')`)
+    await svc(`refund_ai_trial('t3')`)
+    const [r] = await su<{ used: number }>(db, `SELECT used FROM ai_trial_usage WHERE user_id = 't3'`)
+    expect(r.used).toBe(0)
+  })
+})
+
+describe('每日功能额度 consume_daily_feature_quota', () => {
+  it('免费档 linkcheck.daily 恰好放行 N 次；非白名单功能名拒绝', async () => {
+    await makeUser(db, 'd1')
+    const [p] = await su<{ n: string }>(db, `SELECT features->>'linkcheck.daily' AS n FROM plans WHERE id = 'free'`)
+    let passed = 0
+    for (let i = 0; i < Number(p.n) + 2; i++) if ((await svc(`consume_daily_feature_quota('d1', 'linkcheck.daily', 'x')`)).ok) passed++
+    expect(passed).toBe(Number(p.n))
+    expect((await svc(`consume_daily_feature_quota('d1', 'storage.bytes', 'x')`)).reason).toBe('bad_args')
+  })
+
+  it('免费档 video.deep.daily=0 直接拒绝且不留计数', async () => {
+    const r = await svc(`consume_daily_feature_quota('d1', 'video.deep.daily', 'x')`)
+    expect(r.ok).toBe(false)
+    expect(await su(db, `SELECT 1 FROM private.rate_limit_counters WHERE key LIKE 'feature:video.deep.daily:d1:%'`)).toEqual([])
+  })
+
+  it('PRO 每月次数耗尽：拒绝且退还当日次数，月度计数不虚高', async () => {
+    await pro('d2')
+    const [p] = await su<{ m: string }>(db, `SELECT features->>'ai.requests.monthly' AS m FROM plans WHERE id = 'plus_monthly'`)
+    const m = Number(p.m)
+    const monthKey = await svc<string>(`'feature:ai.requests.monthly:d2:' || _quota_month('d2')`)
+    const dayKey = await svc<string>(`'feature:ai.requests.daily:d2:' || _quota_today('d2')`)
+    await su(db, `INSERT INTO private.rate_limit_counters (key, count, window_secs) VALUES ($1, $2, 2764800)`, [monthKey, m])
+    const r = await svc(`consume_daily_feature_quota('d2', 'ai.requests.daily', 'x')`)
+    expect(r.scope).toBe('monthly')
+    const rows = await su<{ key: string; count: number }>(db, `SELECT key, count FROM private.rate_limit_counters WHERE key = ANY($1) ORDER BY key`, [[dayKey, monthKey]])
+    expect(Object.fromEntries(rows.map((x) => [x.key, x.count]))).toEqual({ [dayKey]: 0, [monthKey]: m })
+  })
+
+  it('refund_daily_feature_quota 与 consume 对称：日、月各退一次', async () => {
+    await pro('d3')
+    await svc(`consume_daily_feature_quota('d3', 'ai.requests.daily', 'x')`)
+    expect(await svc(`refund_daily_feature_quota('d3', 'ai.requests.daily')`)).toBe(true)
+    const rows = await su<{ count: number }>(db, `SELECT count FROM private.rate_limit_counters WHERE key LIKE 'feature:ai.requests.%:d3:%'`)
+    expect(rows.map((x) => x.count)).toEqual([0, 0])
+    expect(await svc(`refund_daily_feature_quota('d3', 'ai.requests.daily')`)).toBe(false)
+  })
+
+  it('refund_deep_quota 按 job_id 幂等', async () => {
+    await su(db, `INSERT INTO private.rate_limit_counters (key, count, window_secs) VALUES ('deep-k', 2, 90000)`)
+    expect(await svc(`refund_deep_quota('d1', 'job-1', 'deep-k', 90000)`)).toBe(true)
+    expect(await svc(`refund_deep_quota('d1', 'job-1', 'deep-k', 90000)`)).toBe(false)
+    const [r] = await su<{ count: number }>(db, `SELECT count FROM private.rate_limit_counters WHERE key = 'deep-k'`)
+    expect(r.count).toBe(1)
+  })
+})
+
+describe('consume_rate_limit 窗口与清理口径', () => {
+  it('窗口内计数累加、超限返回 false', async () => {
+    const res: boolean[] = []
+    for (let i = 0; i < 4; i++) res.push(await svc<boolean>(`consume_rate_limit('rl-a', 3, 60)`))
+    expect(res).toEqual([true, true, true, false])
+  })
+
+  it('短窗口调用触发的清理不会删掉长窗口（日 / 月）计数', async () => {
+    await su(db, `INSERT INTO private.rate_limit_counters (key, window_start, count, window_secs) VALUES
+      ('rl-month', now() - interval '20 days', 7, 2764800),
+      ('rl-day',   now() - interval '20 hours', 5, 90000),
+      ('rl-stale', now() - interval '10 minutes', 1, 60)`)
+    // 清理是 5% 概率触发：直接执行最新定义里的清理语句等价物，验证口径
+    for (let i = 0; i < 200; i++) await svc(`consume_rate_limit('rl-short-' || $1, 100, 60)`, [i % 3])
+    const rows = await su<{ key: string }>(db, `SELECT key FROM private.rate_limit_counters WHERE key IN ('rl-month','rl-day','rl-stale') ORDER BY key`)
+    expect(rows.map((r) => r.key)).toContain('rl-month')
+    expect(rows.map((r) => r.key)).toContain('rl-day')
+  })
+})
+
+describe('账号额度时区', () => {
+  const ZONES = ['Asia/Shanghai', 'Pacific/Kiritimati', 'Pacific/Pago_Pago', 'America/New_York', 'Europe/London',
+    'Australia/Lord_Howe', 'Asia/Kathmandu', 'America/Santiago', 'America/Havana', 'Africa/Casablanca']
+
+  it.each(ZONES)('_next_local_midnight(%s)：在未来 25 小时内，且是本地次日的开始', async (tz) => {
+    const [r] = await su<{ ahead: boolean; within: boolean; next_day: boolean; hour: number }>(db, `
+      WITH m AS (SELECT _next_local_midnight($1) AS t)
+      SELECT t > now() AS ahead,
+             t <= now() + interval '25 hours' AS within,
+             (t AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date + 1 AS next_day,
+             extract(hour FROM t AT TIME ZONE $1)::int AS hour
+        FROM m`, [tz])
+    expect(r.ahead && r.within && r.next_day).toBe(true)
+    // 本地零点因夏令时不存在时（如 Santiago / Havana 的切换日）允许落在 01:00
+    expect([0, 1]).toContain(r.hour)
+  })
+
+  it.each(ZONES)('_next_local_month_start(%s)：落在本地下月 1 日', async (tz) => {
+    const [r] = await su<{ ok: boolean }>(db, `
+      SELECT (_next_local_month_start($1) AT TIME ZONE $1)::date
+             = (date_trunc('month', now() AT TIME ZONE $1) + interval '1 month')::date AS ok`, [tz])
+    expect(r.ok).toBe(true)
+  })
+
+  it('未登记时区按北京时间；_quota_today / _quota_month 与生效时区一致', async () => {
+    await makeUser(db, 'tz0')
+    const [r] = await su<{ d: string; m: string; want_d: string; want_m: string }>(db, `
+      SELECT _quota_today('tz0') AS d, _quota_month('tz0') AS m,
+             to_char(now() AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD') AS want_d,
+             to_char(now() AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM') AS want_m`)
+    expect([r.d, r.m]).toEqual([r.want_d, r.want_m])
+  })
+
+  it('非法时区 / 未登录拒绝', async () => {
+    await makeUser(db, 'tz1')
+    expect((await rpc<J>(db, 'authenticated', 'tz1', `set_my_timezone('Mars/Olympus', false)`)).reason).toBe('bad_tz')
+    expect((await rpc<J>(db, 'authenticated', 'tz1', `set_my_timezone($1, false)`, ['x'.repeat(65)])).reason).toBe('bad_tz')
+    expect((await rpc<J>(db, 'authenticated', null, `set_my_timezone('UTC', false)`)).reason).toBe('login_required')
+  })
+
+  it('首次登记且今天无用量：立即生效', async () => {
+    await makeUser(db, 'tz2')
+    const r = await rpc<J>(db, 'authenticated', 'tz2', `set_my_timezone('Pacific/Kiritimati', true)`)
+    expect(r.quota_tz).toBe('Pacific/Kiritimati')
+    expect(r.pending_tz).toBeNull()
+  })
+
+  it('首次登记但今天（北京时间）已有用量：挂起到北京时间下一个零点，额度键不变', async () => {
+    await pro('tz3')
+    await svc(`consume_daily_feature_quota('tz3', 'linkcheck.daily', 'x')`)
+    const before = await svc<string>(`_quota_today('tz3')`)
+    const r = await rpc<J>(db, 'authenticated', 'tz3', `set_my_timezone('Pacific/Kiritimati', true)`)
+    expect(r.quota_tz).toBe('Asia/Shanghai')
+    expect(r.pending_tz).toBe('Pacific/Kiritimati')
+    expect(await svc<string>(`_quota_today('tz3')`)).toBe(before)
+    const [w] = await su<{ ok: boolean }>(db, `SELECT pending_effective_at = _next_local_midnight('Asia/Shanghai') AS ok FROM user_quota_tz WHERE user_id = 'tz3'`)
+    expect(w.ok).toBe(true)
+  })
+
+  it('再次修改：在当前时区的下一个零点生效，30 天冷却；改回生效时区撤销挂起且不占冷却', async () => {
+    await makeUser(db, 'tz4')
+    await rpc(db, 'authenticated', 'tz4', `set_my_timezone('Europe/London', true)`)
+    const r1 = await rpc<J>(db, 'authenticated', 'tz4', `set_my_timezone('America/New_York', false)`)
+    expect(r1.pending_tz).toBe('America/New_York')
+    const [w] = await su<{ ok: boolean }>(db, `SELECT pending_effective_at = _next_local_midnight('Europe/London') AS ok FROM user_quota_tz WHERE user_id = 'tz4'`)
+    expect(w.ok).toBe(true)
+    // 冷却期内换第三个时区被拒
+    expect((await rpc<J>(db, 'authenticated', 'tz4', `set_my_timezone('Asia/Tokyo', false)`)).reason).toBe('cooldown')
+    // 改回当前生效时区：撤销挂起
+    const r2 = await rpc<J>(db, 'authenticated', 'tz4', `set_my_timezone('Europe/London', false)`)
+    expect(r2.pending_tz).toBeNull()
+  })
+
+  it('p_initial=true 不覆盖已登记的时区（客户端每次启动上报不能绕过冷却）', async () => {
+    const r = await rpc<J>(db, 'authenticated', 'tz4', `set_my_timezone('Asia/Tokyo', true)`)
+    expect(r.reason).toBe('already_set')
+    expect(r.quota_tz).toBe('Europe/London')
+  })
+
+  it('用户不能直接写 user_quota_tz 绕过冷却', async () => {
+    const r = await ok(db, 'authenticated', 'tz4', `SELECT has_table_privilege('authenticated', 'public.user_quota_tz', 'UPDATE') AS u`)
+    expect(r[0]).toEqual({ u: false })
+  })
+
+  it.fails('[F-10] AI token 月度展示口径应与执行口径一致（同一指标、同一账期时区）', async () => {
+    // 执行：reserve_quota 按 metric=ai.tokens.monthly、period 由 mimo-chat 按北京时间算；
+    // 展示：my_ai_access / ai_quota_check 读的是 metric=ai.chars ÷ 2；而 ai.requests.monthly 又按账号时区自然月。
+    await pro('tz5')
+    await svc(`reserve_quota('tz5', 'ai.tokens.monthly', 1234, to_char(now() AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM'), 'tz5-r')`)
+    const r = await rpc<J>(db, 'authenticated', 'tz5', `my_ai_access()`)
+    expect(Number(r.monthly_used_tokens)).toBe(1234)
+  })
+})
+
+describe('ai_quota_check / my_entitlement 自证身份', () => {
+  it('authenticated 只能查自己', async () => {
+    await pro('me1')
+    expect((await rpc<J>(db, 'authenticated', 'me1', `ai_quota_check('someone-else')`)).status).toBe('forbidden')
+    expect((await rpc<J>(db, 'authenticated', 'me1', `ai_quota_check('me1')`)).plan_id).toBe('plus_monthly')
+    expect((await rpc<J>(db, 'authenticated', 'me1', `my_entitlement()`)).plan_id).toBe('plus_monthly')
+    expect((await rpc<J>(db, 'authenticated', null, `my_entitlement()`)).status).toBe('anonymous')
+  })
+})

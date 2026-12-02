@@ -29,10 +29,35 @@ export async function setGroupPublic(gid: string, isPublic: boolean): Promise<bo
     const { error } = await dbFrom('sibling_groups')
       .update({ is_public: isPublic }).eq('id', gid).eq('user_id', userId)
     if (error) { console.warn('[share] setGroupPublic failed:', error); return false }
+    if (isPublic && !(await _confirmPublic(gid, userId))) {
+      // 库端触发器拒绝：该 gid 已被别的账号公开（如全库固定 id 的种子组 sg_welcome），
+      // 链接 /s/<gid> 指向的不是本人内容 → 回滚本地态并报失败（20261201000003，审计 F-02）
+      ds.updateGroup(gid, { isPublic: false })
+      saveAppData()
+      return false
+    }
     return true
   } catch (err) {
     console.warn('[share] setGroupPublic error:', err)
     return false
+  }
+}
+
+/**
+ * 公开后读回库里的 is_public：只有明确读到 false 才判定被拒；
+ * 读回失败（网络 / 旧后端）不推翻刚成功的写入，保持原有行为。
+ */
+async function _confirmPublic(gid: string, userId: string): Promise<boolean> {
+  try {
+    const { data, error } = await dbFrom('sibling_groups')
+      .select('is_public')
+      .eq('id', gid)
+      .eq('user_id', userId)
+      .maybeSingle()
+    if (error || !data) return true
+    return (data as { is_public?: boolean }).is_public !== false
+  } catch {
+    return true
   }
 }
 

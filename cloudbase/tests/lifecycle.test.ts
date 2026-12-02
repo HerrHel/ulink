@@ -1,0 +1,229 @@
+/**
+ * 账号与数据生命周期：注销清理是否覆盖每张带用户归属的表、每日备份是否覆盖每张业务表、
+ * 旧身份认领、迁移链能否从零重建生产配置，以及 PGlite 单连接测不了的加锁序（静态断言）。
+ */
+import type { PGlite } from '@electric-sql/pglite'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { makeUser, ok, openDb, rpc, run, su } from './harness'
+
+let db: PGlite
+type J = Record<string, unknown>
+const svc = <T = J>(call: string, params: unknown[] = []) => rpc<T>(db, 'service_role', null, call, params)
+
+beforeAll(async () => { db = await openDb() })
+afterAll(async () => { await db?.close() })
+
+/** 所有带用户归属列的表（public + private），以及归属列名 */
+async function ownedTables(): Promise<{ t: string; col: string }[]> {
+  return su(db, `
+    SELECT table_schema || '.' || table_name AS t, column_name AS col
+      FROM information_schema.columns
+     WHERE table_schema IN ('public','private') AND column_name IN ('user_id','uid','cb_sub')
+       AND table_name NOT LIKE '\\_%'
+     ORDER BY 1`)
+}
+
+async function seedEverything(uid: string) {
+  await makeUser(db, uid)
+  await ok(db, 'authenticated', uid, `INSERT INTO bookmarks (user_id, id, title, url) VALUES ($1, 'b', 't', 'u')`, [uid])
+  await ok(db, 'authenticated', uid, `INSERT INTO categories (user_id, id, name) VALUES ($1, 'c', 'n')`, [uid])
+  await ok(db, 'authenticated', uid, `INSERT INTO sibling_groups (user_id, id, name) VALUES ($1, 'g', 'n')`, [uid])
+  await ok(db, 'authenticated', uid, `INSERT INTO custom_attributes (user_id, id, name) VALUES ($1, 'a', 'n')`, [uid])
+  await ok(db, 'authenticated', uid, `INSERT INTO data_history (user_id, item_id, item_type, data) VALUES ($1, 'b', 'bookmark', '{}')`, [uid])
+  await ok(db, 'authenticated', uid, `INSERT INTO link_check_history (user_id, bookmark_id, url) VALUES ($1, 'b', 'u')`, [uid])
+  await ok(db, 'authenticated', uid, `INSERT INTO user_security (user_id, master_canary) VALUES ($1, '{}')`, [uid])
+  await rpc(db, 'authenticated', uid, `upsert_public_category_share('c')`)
+  await rpc(db, 'authenticated', uid, `set_my_timezone('Europe/Paris', true)`)
+  await rpc(db, 'authenticated', uid, `audit_log_event('test.event', NULL, NULL, NULL)`)
+  await su(db, `INSERT INTO error_logs (user_id, message) VALUES ($1, 'e')`, [uid])
+  await su(db, `INSERT INTO entitlements (user_id, plan_id) VALUES ($1, 'plus_monthly')`, [uid])
+  await svc(`record_usage($1, 'ai.chars', 10, 'r', '2099-01')`, [uid])
+  await su(db, `INSERT INTO ai_trial_usage (user_id, used) VALUES ($1, 3)`, [uid])
+  await svc(`consume_daily_feature_quota($1, 'linkcheck.daily', 'x')`, [uid])
+  await su(db, `INSERT INTO private.deep_quota_refunds (job_id, uid) VALUES ('job-' || $1, $1)`, [uid])
+  await su(db, `INSERT INTO legacy_identity_map (legacy_uuid, email, cb_sub) VALUES ('legacy-' || $1, $1 || '@x.test', $1)`, [uid])
+  const o = await svc(`create_payment_order($1, 'plus_monthly', 'wechat', 30)`, [uid])
+  await svc(`attach_pay_payload($1, '{"qrCode":"weixin://x"}', NULL)`, [o.order_id])
+}
+
+describe('注销 purge_user_data', () => {
+  const UID = 'purge-me'
+  beforeAll(async () => {
+    await seedEverything(UID)
+    await seedEverything('keep-me')
+    await svc(`purge_user_data($1)`, [UID])
+  })
+
+  it('订单保留但去标识化，且清掉支付载荷', async () => {
+    const rows = await su<{ user_id: string; pay_payload: unknown }>(db, `SELECT user_id, pay_payload FROM orders WHERE user_id LIKE 'deleted:%'`)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].pay_payload).toBeNull()
+    expect(rows[0].user_id).not.toContain(UID)
+  })
+
+  it('未登记豁免的表里不再有该用户任何一行', async () => {
+    // 有意保留：orders（法定留存，已去标识化）
+    const EXEMPT = new Set(['public.orders'])
+    const leftovers: string[] = []
+    for (const { t, col } of await ownedTables()) {
+      if (EXEMPT.has(t)) continue
+      const rows = await su(db, `SELECT 1 FROM ${t} WHERE ${col} = $1 LIMIT 1`, [UID])
+      if (rows.length) leftovers.push(t)
+    }
+    // [F-06] 已知残留：ai_trial_usage、user_quota_tz（purge 函数写于这两张表之前，后来没补）。
+    // 这里刻意写成快照而非 it.fails：再有新表漏清会立刻变红；修掉 F-06 后把期望改成 []。
+    expect(leftovers.sort()).toEqual(['public.ai_trial_usage', 'public.user_quota_tz'])
+  })
+
+  it('限流计数器按键清理，不误伤其他用户', async () => {
+    expect(await su(db, `SELECT key FROM private.rate_limit_counters WHERE key LIKE '%' || $1 || '%'`, [UID])).toEqual([])
+    expect((await su(db, `SELECT 1 FROM private.rate_limit_counters WHERE key LIKE '%keep-me%'`)).length).toBeGreaterThan(0)
+  })
+
+  it.fails('[F-06] uid 互为子串时，清理不应删掉另一个账号的额度计数', async () => {
+    await makeUser(db, 'abc'); await makeUser(db, 'xabcx')
+    await svc(`consume_daily_feature_quota('xabcx', 'linkcheck.daily', 'x')`)
+    await svc(`purge_user_data('abc')`)
+    expect((await su(db, `SELECT 1 FROM private.rate_limit_counters WHERE key LIKE '%:xabcx:%'`)).length).toBe(1)
+  })
+
+  it('其他用户的数据原封不动', async () => {
+    for (const t of ['bookmarks', 'sibling_groups', 'categories', 'entitlements', 'user_security']) {
+      expect((await su(db, `SELECT 1 FROM ${t} WHERE user_id = 'keep-me'`)).length, t).toBeGreaterThan(0)
+    }
+  })
+
+  it('备份快照里该用户的行同步抹掉', async () => {
+    await seedEverything('in-backup')
+    await svc(`fn_create_db_backup(30)`)
+    await svc(`purge_user_data('in-backup')`)
+    const [b] = await su<{ p: string }>(db, `SELECT payload::text AS p FROM db_backup ORDER BY day DESC LIMIT 1`)
+    expect(b.p).not.toContain('"in-backup"')
+    expect(b.p).toContain('"keep-me"')
+  })
+})
+
+describe('每日备份 fn_dump_all_tables 覆盖面', () => {
+  it.fails('[F-05] 每张 public 业务表都进快照（db_backup 自身除外）', async () => {
+    const dump = await svc<{ tables: Record<string, unknown> }>(`fn_dump_all_tables()`)
+    const all = await su<{ t: string }>(db, `
+      SELECT c.relname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname NOT IN ('db_backup')`)
+    const missing = all.map((r) => r.t).filter((t) => !(t in dump.tables)).sort()
+    // 当前缺：ai_trial_usage（恢复后全员试用次数清零）、user_quota_tz（时区与冷却丢失）
+    expect(missing).toEqual([])
+  })
+
+  it('快照行数统计与表实际行数一致（jsonb 编码往返不丢行）', async () => {
+    const dump = await svc<{ tables: Record<string, unknown[]>; row_counts: Record<string, number> }>(`fn_dump_all_tables()`)
+    for (const [t, n] of Object.entries(dump.row_counts)) {
+      const [r] = await su<{ n: string }>(db, `SELECT count(*) AS n FROM public.${t}`)
+      expect(Number(r.n), t).toBe(n)
+    }
+  })
+
+  it('快照可按 jsonb_populate_recordset 原样灌回（恢复脚本的前提）', async () => {
+    const dump = await svc<{ tables: Record<string, unknown[]> }>(`fn_dump_all_tables()`)
+    for (const t of ['bookmarks', 'orders', 'entitlements', 'sibling_groups']) {
+      const r = await run(db, 'postgres', null,
+        `SELECT count(*) AS n FROM jsonb_populate_recordset(NULL::public.${t}, $1::jsonb)`, [JSON.stringify(dump.tables[t])])
+      expect(r.error, t).toBeNull()
+    }
+  })
+})
+
+describe('旧身份认领 claim_legacy_identity', () => {
+  it('按邮箱（大小写不敏感）认领一次，搬走旧 uuid 名下的数据；重复认领短路', async () => {
+    await su(db, `INSERT INTO legacy_identity_map (legacy_uuid, email) VALUES ('old-uuid-1', 'Legacy@Example.test')`)
+    await su(db, `INSERT INTO bookmarks (user_id, id, title, url) VALUES ('old-uuid-1', 'lb', 't', 'u')`)
+    await makeUser(db, 'new-sub-1')
+    const r = await ok<{ v: J }>(db, 'authenticated', 'new-sub-1', `SELECT claim_legacy_identity() AS v`, [], { email: 'legacy@example.test' })
+    expect(r[0].v.claimed).toBe(true)
+    expect(await su(db, `SELECT user_id FROM bookmarks WHERE id = 'lb'`)).toEqual([{ user_id: 'new-sub-1' }])
+    const again = await ok<{ v: J }>(db, 'authenticated', 'new-sub-1', `SELECT claim_legacy_identity() AS v`, [], { email: 'legacy@example.test' })
+    expect(again[0].v.reason).toBe('already_claimed')
+  })
+
+  it('已被认领的映射不能被另一个同邮箱账号再认领', async () => {
+    await makeUser(db, 'new-sub-2')
+    const r = await ok<{ v: J }>(db, 'authenticated', 'new-sub-2', `SELECT claim_legacy_identity() AS v`, [], { email: 'legacy@example.test' })
+    expect(r[0].v.reason).toBe('no_pending_mapping')
+  })
+
+  it('没有 email claim 直接拒绝', async () => {
+    const r = await run(db, 'authenticated', 'new-sub-3', `SELECT claim_legacy_identity()`)
+    expect(r.error?.code).toBe('28000')
+  })
+})
+
+describe('迁移链可重建性', () => {
+  it.fails('[F-07] 从零回放后 plans 与线上一致（月付 ¥15 / 季付 ¥36 / 年付 ¥108）', async () => {
+    // 线上 pro_quarterly 行、plus_monthly 调价 1200→1500 都是在控制台手工改的，迁移只有 UPDATE 没有 INSERT
+    const rows = await su<{ id: string; price_cents: number }>(db, `SELECT id, price_cents FROM plans WHERE active AND price_cents > 0 ORDER BY price_cents`)
+    expect(rows).toEqual([
+      { id: 'plus_monthly', price_cents: 1500 },
+      { id: 'pro_quarterly', price_cents: 3600 },
+      { id: 'plus_yearly', price_cents: 10800 },
+    ])
+  })
+
+  it('plans.features 不含被约束禁止的分享类开关', async () => {
+    const r = await run(db, 'postgres', null, `UPDATE plans SET features = features || '{"share.max": 1}' WHERE id = 'free'`)
+    expect(r.error?.code).toBe('23514')
+  })
+})
+
+describe('加锁序与并发（静态断言：PGlite 单连接测不了真并发）', () => {
+  async function body(fn: string): Promise<string> {
+    const [r] = await su<{ src: string }>(db, `SELECT prosrc AS src FROM pg_proc WHERE proname = $1 AND pronamespace = 'public'::regnamespace`, [fn])
+    return r.src
+  }
+
+  it('结算 / 退款 / 兑换都先 FOR UPDATE 锁订单行，再写 entitlements（全局一致的 orders → entitlements 顺序）', async () => {
+    for (const fn of ['settle_paid_order', 'mark_order_refunded', 'redeem_code']) {
+      const src = await body(fn)
+      const lockAt = src.search(/FROM public\.orders[\s\S]{0,120}FOR UPDATE/i)
+      const entAt = src.search(/(INSERT INTO|UPDATE) public\.entitlements/i)
+      expect(lockAt, fn).toBeGreaterThanOrEqual(0)
+      expect(entAt, fn).toBeGreaterThan(lockAt)
+    }
+  })
+
+  it('reserve_quota 在读余额之前取 (uid, metric, period) 事务级咨询锁', async () => {
+    const src = await body('reserve_quota')
+    expect(src.search(/pg_advisory_xact_lock/)).toBeLessThan(src.search(/sum\(amount\)/))
+  })
+
+  it.fails('[F-08] consume_rate_limit 的概率清理不得在持有本行锁时对全表加行锁等待（需 SKIP LOCKED / 独立任务）', async () => {
+    // 事务 T1 刚 upsert 了 key A（持锁）、T2 刚 upsert 了 key B；两者各自抽中 5% 清理时，
+    // DELETE 会扫到对方未提交的旧版本并等待对方 → 互等死锁（PG 检出后随机杀一个，调用方 500）。
+    const src = await body('consume_rate_limit')
+    expect(src).toMatch(/SKIP LOCKED/i)
+  })
+
+  it('consume_ai_access 用单条 INSERT … ON CONFLICT … WHERE 原子扣减，不先读后写', async () => {
+    const src = await body('consume_ai_access')
+    expect(src).toMatch(/ON CONFLICT \(user_id\) DO UPDATE[\s\S]*WHERE t\.used < v_limit/)
+    expect(src).not.toMatch(/SELECT used INTO/i)
+  })
+})
+
+describe('其他已登记的低危项', () => {
+  it.fails('[F-11] 新建即公开（INSERT is_public=true）也应写审计', async () => {
+    await makeUser(db, 'aud-1')
+    await ok(db, 'authenticated', 'aud-1', `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ($1, 'g-aud', 'n', true)`, ['aud-1'])
+    expect((await su(db, `SELECT 1 FROM audit_log WHERE uid = 'aud-1' AND action = 'share_on'`)).length).toBe(1)
+  })
+
+  it.fails('[F-12] 普通用户不能探测他人的封禁状态', async () => {
+    await su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ('victim-ban', now() + interval '3 days') ON CONFLICT DO NOTHING`)
+    const r = await run(db, 'authenticated', 'aud-1', `SELECT fn_assert_not_banned('victim-ban')`)
+    expect(r.error).toBeNull()
+  })
+
+  it.fails('[F-13] 单个来源刷满错误日志不应挡住其他用户的上报（当前为全局 200/分钟）', async () => {
+    await su(db, `INSERT INTO error_logs (user_id, message) SELECT 'spammer', 'x' FROM generate_series(1, 200)`)
+    const r = await run(db, 'service_role', null, `INSERT INTO error_logs (user_id, message) VALUES ('innocent', 'real error')`)
+    expect(r.error).toBeNull()
+  })
+})

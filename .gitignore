@@ -37,6 +37,8 @@ task_plan.md
 !docs/**/*.md
 # 视频解析 worker 的部署/接口/安全说明是运维必需文档，必须入库（.md 全局忽略需显式豁免）
 !scripts/video-worker/README.md
+# 数据库契约断言集的使用说明（npm run test:db）
+!cloudbase/tests/README.md
 # Python 本地自测产物
 __pycache__/
 *.pyc

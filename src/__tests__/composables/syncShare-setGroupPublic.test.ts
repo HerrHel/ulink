@@ -43,6 +43,8 @@ const _supa = vi.hoisted(() => ({
   updateSpy: vi.fn(),
   eqCalls: [] as Array<{ col: string; val: unknown }>,
   setReturn: { error: null } as { error: unknown },
+  // 公开后读回 is_public（20261201000003 触发器可能把它改回 false）
+  selectReturn: { data: { is_public: true }, error: null } as { data: unknown; error: unknown } | 'throw',
   fromTable: '',
   buildChain: function () {
     const self: any = {
@@ -76,6 +78,15 @@ const fakeDbModule = vi.hoisted(() => ({
           _supa.updateSpy(setObj)
           return _supa.buildChain()
         },
+        select: () => {
+          const sel: any = {
+            eq: () => sel,
+            maybeSingle: () => (_supa.selectReturn === 'throw'
+              ? Promise.reject(new Error('network'))
+              : Promise.resolve(_supa.selectReturn)),
+          }
+          return sel
+        },
       }
     },
     auth: {
@@ -92,6 +103,7 @@ beforeEach(async () => {
   _supa.updateSpy.mockClear()
   _supa.eqCalls = []
   _supa.setReturn = { error: null }
+  _supa.selectReturn = { data: { is_public: true }, error: null }
   _supa.fromTable = ''
 })
 
@@ -202,5 +214,37 @@ describe('setGroupPublic 行为契约护栏', () => {
     expect(eqCalls.map(c => c.col)).toContain('id')
     expect(eqCalls.map(c => c.col)).toContain('user_id')
     expect(eqCalls.find(c => c.col === 'user_id')?.val).toBe('user-xyz')
+  })
+})
+
+describe('setGroupPublic 读回校验（审计 F-02：同 gid 已被他人公开）', () => {
+  it('库端把 is_public 改回 false → 回滚本地并 return false', async () => {
+    const ds = await seedGroup('sg_welcome', false)
+    _supa.selectReturn = { data: { is_public: false }, error: null }
+    const { setGroupPublic } = await import('../../composables/domain/syncShare.js')
+
+    const ok = await setGroupPublic('sg_welcome', true)
+
+    expect(ok).toBe(false)
+    expect(ds.groupMap['sg_welcome'].isPublic).toBe(false)
+    expect(_app.saveAppDataSpy).toHaveBeenCalledTimes(2) // 先落盘公开、再落盘回滚
+  })
+
+  it('读回失败（网络 / 无行）不推翻刚成功的写入', async () => {
+    const ds = await seedGroup('g-readback', false)
+    _supa.selectReturn = 'throw'
+    const { setGroupPublic } = await import('../../composables/domain/syncShare.js')
+    expect(await setGroupPublic('g-readback', true)).toBe(true)
+    expect(ds.groupMap['g-readback'].isPublic).toBe(true)
+
+    _supa.selectReturn = { data: null, error: null }
+    expect(await setGroupPublic('g-readback', true)).toBe(true)
+  })
+
+  it('关闭公开不读回', async () => {
+    await seedGroup('g-off', true)
+    _supa.selectReturn = { data: { is_public: true }, error: null }
+    const { setGroupPublic } = await import('../../composables/domain/syncShare.js')
+    expect(await setGroupPublic('g-off', false)).toBe(true)
   })
 })

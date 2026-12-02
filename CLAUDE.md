@@ -17,6 +17,7 @@ npm run preview      # 预览生产构建
 npm run lint         # ESLint 检查 src/（--max-warnings 0，warn 也阻断）
 npm run typecheck    # TypeScript 类型检查
 npm run test         # 单元测试（vitest run）；test:watch 监听、coverage 覆盖率
+npm run test:db      # 数据库契约 / RLS 断言集（PGlite 本地回放全部迁移，无需 Docker，见 cloudbase/tests/README.md）
 npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 ```
 

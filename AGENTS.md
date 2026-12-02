@@ -42,6 +42,7 @@ npm run lint        # ESLint 检查 src/
 npm run typecheck   # TypeScript 类型检查
 npm run test        # 运行所有单元测试（vitest run）
 npm run test:watch  # 监听模式运行单元测试
+npm run test:db     # 数据库契约 / RLS 断言集（PGlite 本地回放 cloudbase/migrations 全部迁移，无需 Docker；见 cloudbase/tests/README.md）
 npm run test:ai-eval # AI 真模型 golden 回归评测（手动触发，需 AI_EVAL_TOKEN 或 AI_EVAL_EMAIL/PASSWORD，不进默认 CI）
 npm run test:e2e    # Playwright E2E 测试（e2e/，自动起 dev server，端口 5173）
 npm run test:e2e:prod # E2E 测试（生产构建模式：build+preview 起 5174，覆盖 PurgeCSS/minify 等仅生产构建生效的回归）
