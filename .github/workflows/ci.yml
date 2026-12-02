@@ -69,7 +69,7 @@ jobs:
           ULINK_BUILD_STRICT: '1'
       - name: Upload build reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-reports
           path: node_modules/.cache/ulink-build/
