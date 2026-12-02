@@ -114,13 +114,8 @@ describe('只读 / 只写一侧的表', () => {
       plans: `UPDATE plans SET price_cents = 1 WHERE id <> 'free'`,
     }[t]!
     const r = await run(db, 'authenticated', A, ins)
-    if (t === 'plans') {
-      // RLS 没有 UPDATE 策略 → 0 行；价格必须不变
-      const rows = await su(db, `SELECT 1 FROM plans WHERE price_cents = 1`)
-      expect(rows).toEqual([])
-    } else {
-      expect(r.error?.code).toBe('42501')
-    }
+    // plans / usage_ledger 的写授权已于 20261201000009 收回（F-09），四张表一律 42501
+    expect(r.error?.code).toBe('42501')
   })
 
   it('私有 schema 的计数器表对 authenticated 完全不可达', async () => {

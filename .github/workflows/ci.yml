@@ -33,6 +33,10 @@ jobs:
       # F2-006：类型检查进入门禁（现串联主 tsconfig 与 e2e/config 专用 tsconfig.e2e.json）
       - name: Typecheck
         run: npm run typecheck
+      # 数据库契约 / RLS 断言集：PGlite 进程内回放 cloudbase/migrations 全部迁移再逐条断言（约 5 秒，无需 Docker）。
+      # 任何迁移回放失败、权限白名单漂移、越权回归都在这里红。见 cloudbase/tests/README.md、docs/DB_AUDIT_20261201.md。
+      - name: DB contract tests
+        run: npm run test:db
       # 单测 + 覆盖率门槛已拆到 unit（3 分片并行）+ coverage（合并判门槛）两个 job，见下方。
       # F2-001：audit 必须 blocking；豁免请用正式 allowlist，禁止 || true 吞错。
       # 拆两步：原 --omit=dev --audit-level=high 放过整条 dev 工具链漏洞与 prod moderate，

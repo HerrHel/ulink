@@ -70,9 +70,8 @@ describe('注销 purge_user_data', () => {
       const rows = await su(db, `SELECT 1 FROM ${t} WHERE ${col} = $1 LIMIT 1`, [UID])
       if (rows.length) leftovers.push(t)
     }
-    // [F-06] 已知残留：ai_trial_usage、user_quota_tz（purge 函数写于这两张表之前，后来没补）。
-    // 这里刻意写成快照而非 it.fails：再有新表漏清会立刻变红；修掉 F-06 后把期望改成 []。
-    expect(leftovers.sort()).toEqual(['public.ai_trial_usage', 'public.user_quota_tz'])
+    // 刻意写成快照：再有新表漏清会立刻变红（F-06 的 ai_trial_usage / user_quota_tz 已于 20261201000007 补上）
+    expect(leftovers.sort()).toEqual([])
   })
 
   it('限流计数器按键清理，不误伤其他用户', async () => {
@@ -80,7 +79,7 @@ describe('注销 purge_user_data', () => {
     expect((await su(db, `SELECT 1 FROM private.rate_limit_counters WHERE key LIKE '%keep-me%'`)).length).toBeGreaterThan(0)
   })
 
-  it.fails('[F-06] uid 互为子串时，清理不应删掉另一个账号的额度计数', async () => {
+  it('[F-06] uid 互为子串时，清理不删另一个账号的额度计数（20261201000007）', async () => {
     await makeUser(db, 'abc'); await makeUser(db, 'xabcx')
     await svc(`consume_daily_feature_quota('xabcx', 'linkcheck.daily', 'x')`)
     await svc(`purge_user_data('abc')`)
@@ -104,13 +103,12 @@ describe('注销 purge_user_data', () => {
 })
 
 describe('每日备份 fn_dump_all_tables 覆盖面', () => {
-  it.fails('[F-05] 每张 public 业务表都进快照（db_backup 自身除外）', async () => {
+  it('[F-05] 每张 public 业务表都进快照（db_backup 自身除外，20261201000007）', async () => {
     const dump = await svc<{ tables: Record<string, unknown> }>(`fn_dump_all_tables()`)
     const all = await su<{ t: string }>(db, `
       SELECT c.relname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
        WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname NOT IN ('db_backup')`)
     const missing = all.map((r) => r.t).filter((t) => !(t in dump.tables)).sort()
-    // 当前缺：ai_trial_usage（恢复后全员试用次数清零）、user_quota_tz（时区与冷却丢失）
     expect(missing).toEqual([])
   })
 
@@ -157,8 +155,8 @@ describe('旧身份认领 claim_legacy_identity', () => {
 })
 
 describe('迁移链可重建性', () => {
-  it.fails('[F-07] 从零回放后 plans 与线上一致（月付 ¥15 / 季付 ¥36 / 年付 ¥108）', async () => {
-    // 线上 pro_quarterly 行、plus_monthly 调价 1200→1500 都是在控制台手工改的，迁移只有 UPDATE 没有 INSERT
+  it('[F-07] 从零回放后 plans 与线上一致（月付 ¥15 / 季付 ¥36 / 年付 ¥108，20261201000008）', async () => {
+    // 以后改价一律写迁移；控制台手改会让线上与迁移链再次漂移
     const rows = await su<{ id: string; price_cents: number }>(db, `SELECT id, price_cents FROM plans WHERE active AND price_cents > 0 ORDER BY price_cents`)
     expect(rows).toEqual([
       { id: 'plus_monthly', price_cents: 1500 },
@@ -194,11 +192,12 @@ describe('加锁序与并发（静态断言：PGlite 单连接测不了真并发
     expect(src.search(/pg_advisory_xact_lock/)).toBeLessThan(src.search(/sum\(amount\)/))
   })
 
-  it.fails('[F-08] consume_rate_limit 的概率清理不得在持有本行锁时对全表加行锁等待（需 SKIP LOCKED / 独立任务）', async () => {
+  it('[F-08] consume_rate_limit 的概率清理不在持有本行锁时等待别人（SKIP LOCKED，20261201000009）', async () => {
     // 事务 T1 刚 upsert 了 key A（持锁）、T2 刚 upsert 了 key B；两者各自抽中 5% 清理时，
-    // DELETE 会扫到对方未提交的旧版本并等待对方 → 互等死锁（PG 检出后随机杀一个，调用方 500）。
+    // 不跳过被锁行的 DELETE 会等待对方 → 互等死锁（PG 检出后随机杀一个，调用方 500）。
     const src = await body('consume_rate_limit')
-    expect(src).toMatch(/SKIP LOCKED/i)
+    expect(src).toMatch(/FOR UPDATE SKIP LOCKED/i)
+    expect(src).toMatch(/LIMIT \d+/)
   })
 
   it('consume_ai_access 用单条 INSERT … ON CONFLICT … WHERE 原子扣减，不先读后写', async () => {
@@ -209,21 +208,23 @@ describe('加锁序与并发（静态断言：PGlite 单连接测不了真并发
 })
 
 describe('其他已登记的低危项', () => {
-  it.fails('[F-11] 新建即公开（INSERT is_public=true）也应写审计', async () => {
+  it('[F-11] 新建即公开（INSERT is_public=true）也写审计（20261201000006）', async () => {
     await makeUser(db, 'aud-1')
     await ok(db, 'authenticated', 'aud-1', `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ($1, 'g-aud', 'n', true)`, ['aud-1'])
     expect((await su(db, `SELECT 1 FROM audit_log WHERE uid = 'aud-1' AND action = 'share_on'`)).length).toBe(1)
   })
 
-  it.fails('[F-12] 普通用户不能探测他人的封禁状态', async () => {
+  it('[F-12] 普通用户不能探测他人的封禁状态 / 全局迁移统计（20261201000006）', async () => {
     await su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ('victim-ban', now() + interval '3 days') ON CONFLICT DO NOTHING`)
-    const r = await run(db, 'authenticated', 'aud-1', `SELECT fn_assert_not_banned('victim-ban')`)
-    expect(r.error).toBeNull()
+    for (const call of [`fn_assert_not_banned('victim-ban')`, `legacy_identity_status()`]) {
+      const r = await run(db, 'authenticated', 'aud-1', `SELECT ${call}`)
+      expect(r.error?.code, call).toBe('42501')
+    }
+    // 自己开分类分享仍走得通（upsert_public_category_share 改为定义者后内部照常做封禁检查）
+    await ok(db, 'authenticated', 'aud-1', `INSERT INTO categories (user_id, id, name) VALUES ('aud-1', 'c-aud', 'n')`)
+    expect(await rpc(db, 'authenticated', 'aud-1', `upsert_public_category_share('c-aud')`)).toMatch(/^cat_/)
   })
 
-  it.fails('[F-13] 单个来源刷满错误日志不应挡住其他用户的上报（当前为全局 200/分钟）', async () => {
-    await su(db, `INSERT INTO error_logs (user_id, message) SELECT 'spammer', 'x' FROM generate_series(1, 200)`)
-    const r = await run(db, 'service_role', null, `INSERT INTO error_logs (user_id, message) VALUES ('innocent', 'real error')`)
-    expect(r.error).toBeNull()
-  })
+  // F-13（error_logs 全局 200 条/分钟）按设计保留：report-error 故意用全局固定限流键（请求头 IP 可伪造），
+  // 云函数侧先按全局阈值拦截，库端按来源分桶并无效果。见 docs/DB_AUDIT_20261201.md。
 })

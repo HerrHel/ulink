@@ -229,13 +229,18 @@ describe('账号额度时区', () => {
     expect(r[0]).toEqual({ u: false })
   })
 
-  it.fails('[F-10] AI token 月度展示口径应与执行口径一致（同一指标、同一账期时区）', async () => {
+  it('[F-10] AI token 月度展示与执行同口径（ai.tokens.monthly 账本，20261201000010）', async () => {
     // 执行：reserve_quota 按 metric=ai.tokens.monthly、period 由 mimo-chat 按北京时间算；
     // 展示：my_ai_access / ai_quota_check 读的是 metric=ai.chars ÷ 2；而 ai.requests.monthly 又按账号时区自然月。
     await pro('tz5')
     await svc(`reserve_quota('tz5', 'ai.tokens.monthly', 1234, to_char(now() AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM'), 'tz5-r')`)
     const r = await rpc<J>(db, 'authenticated', 'tz5', `my_ai_access()`)
     expect(Number(r.monthly_used_tokens)).toBe(1234)
+    // 结算冲正后展示随之变化；影子计量 ai.chars 不再计入
+    await svc(`settle_quota('tz5-r', 1000, to_char(now() AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM'))`)
+    await svc(`record_usage('tz5', 'ai.chars', 99999, 'tz5-r:usage', to_char(now() AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM'))`)
+    expect(Number((await rpc<J>(db, 'authenticated', 'tz5', `my_ai_access()`)).monthly_used_tokens)).toBe(1000)
+    expect(Number((await rpc<J>(db, 'authenticated', 'tz5', `ai_quota_check('tz5')`)).used_tokens)).toBe(1000)
   })
 })
 

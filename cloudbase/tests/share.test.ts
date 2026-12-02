@@ -92,8 +92,8 @@ describe('get_public_category（anon）', () => {
     expect(r.bookmarks.map((b) => b.id)).not.toContain('b-locked')
   })
 
-  // 子书签默认继承父书签分类（useBookmark.addSub），且组的 bookmark_ids 只列父书签 → 直属分支把它放出去了
-  it.fails('[F-03a] 带密码组内书签的子书签也不能出现在分类分享里', async () => {
+  // 子书签默认继承父书签分类（useBookmark.addSub），且组的 bookmark_ids 只列父书签（20261201000005 修复）
+  it('[F-03a] 带密码组内书签的子书签也不能出现在分类分享里', async () => {
     const r = await rpc<{ bookmarks: { id: string }[] }>(db, 'anon', null, `get_public_category($1)`, [shareId])
     expect(r.bookmarks.map((b) => b.id)).not.toContain('b-locked-child')
   })
@@ -110,7 +110,7 @@ describe('get_public_category（anon）', () => {
     expect(await rpc(db, 'anon', null, `get_public_category($1)`, [sid])).toBeNull()
   })
 
-  it.fails('[F-03b] 分类软删除后分享应立即失效', async () => {
+  it('[F-03b] 分类软删除后分享立即失效（20261201000005）', async () => {
     await su(db, `UPDATE categories SET deleted_at = now() WHERE user_id = $1 AND id = 'cat1'`, [A])
     try {
       expect(await rpc(db, 'anon', null, `get_public_category($1)`, [shareId])).toBeNull()
@@ -215,7 +215,7 @@ describe('[F-02] 存量重复清理（迁移内 ② 段的口径）', () => {
   })
 })
 
-describe('[F-04] 封禁对分享入口的约束', () => {
+describe('[F-04] 封禁对分享入口的约束（20261201000006 修复）', () => {
   beforeAll(async () => {
     await makeUser(db, 'banned-c')
     await su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ('banned-c', now() + interval '30 days')`)
@@ -228,16 +228,33 @@ describe('[F-04] 封禁对分享入口的约束', () => {
     expect(r.error?.message).toMatch(/account_banned_until/)
   })
 
-  it.fails('被封账号不能直接改表把组设为公开', async () => {
+  it('被封账号不能直接改表把组设为公开（静默改回不公开）', async () => {
     const r = await run(db, 'authenticated', 'banned-c', `UPDATE sibling_groups SET is_public = true WHERE id = 'g-banned'`)
     const [row] = await su<{ is_public: boolean }>(db, `SELECT is_public FROM sibling_groups WHERE user_id = 'banned-c' AND id = 'g-banned'`)
     expect(r.error !== null || row.is_public === false).toBe(true)
   })
 
-  it.fails('被封账号不能直接插表开分类分享', async () => {
+  it('被封账号不能直接插表开分类分享', async () => {
     const r = await run(db, 'authenticated', 'banned-c', `
       INSERT INTO public_category_shares (id, user_id, category_id) VALUES ('cat_direct', 'banned-c', 'cat-banned')`)
-    expect(r.error).not.toBeNull()
+    expect(r.error?.message).toMatch(/account_banned_until/)
+  })
+
+  it('被封账号同步时新建即公开的组也被改回不公开，且不留 share_on 审计', async () => {
+    const r = await run(db, 'authenticated', 'banned-c', `
+      INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ('banned-c', 'g-banned-new', 'x', true)`)
+    expect(r.error).toBeNull()
+    const [row] = await su<{ is_public: boolean }>(db, `SELECT is_public FROM sibling_groups WHERE user_id = 'banned-c' AND id = 'g-banned-new'`)
+    expect(row.is_public).toBe(false)
+    expect(await su(db, `SELECT 1 FROM audit_log WHERE object_id = 'g-banned-new' AND action = 'share_on'`)).toEqual([])
+  })
+
+  it('解封后可以正常公开', async () => {
+    await su(db, `UPDATE user_security SET banned_until = now() - interval '1 second' WHERE user_id = 'banned-c'`)
+    await ok(db, 'authenticated', 'banned-c', `UPDATE sibling_groups SET is_public = true WHERE id = 'g-banned'`)
+    const [row] = await su<{ is_public: boolean }>(db, `SELECT is_public FROM sibling_groups WHERE user_id = 'banned-c' AND id = 'g-banned'`)
+    expect(row.is_public).toBe(true)
+    await su(db, `UPDATE user_security SET banned_until = now() + interval '30 days' WHERE user_id = 'banned-c'`)
   })
 })
 

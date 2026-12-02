@@ -25,11 +25,9 @@ const AUTH_EXEC = [
   'ai_quota_check(p_uid text)',
   'audit_log_event(p_action text, p_object_type text, p_object_id text, p_detail jsonb)',
   'claim_legacy_identity()',
-  'fn_assert_not_banned(p_uid text)',
   'get_my_share_stats(p_days integer)',
   'get_public_category(p_share_id text)',
   'get_public_group(p_gid text)',
-  'legacy_identity_status()',
   'list_purchase_plans()',
   'my_ai_access()',
   'my_entitlement()',
@@ -106,7 +104,7 @@ describe('表级授权', () => {
     for (const r of rows) expect({ t: r.relname, rls: r.rls, force: r.force }).toEqual({ t: r.relname, rls: true, force: true })
   })
 
-  it.fails('[F-09] 只开了 SELECT 策略的计费表不该留 authenticated 写授权（纵深防御）', async () => {
+  it('[F-09] 只开了 SELECT 策略的计费表不留 authenticated 写授权（纵深防御，20261201000009）', async () => {
     // 计费三表 + plans：写入只走 service_role / 定义者 RPC。RLS 目前兜底挡住了写，
     // 但授权本身不该存在——一旦哪天有人补一条宽松策略就直接越权。
     const rows = await su<{ relname: string; priv: string }>(db, `
@@ -187,8 +185,7 @@ describe('SECURITY DEFINER 卫生', () => {
        WHERE n.nspname = 'public' AND p.prosecdef
          AND 'p_uid' = ANY(p.proargnames)
          AND has_function_privilege('authenticated', p.oid, 'EXECUTE')`)
-    // fn_assert_not_banned 只读一个布尔事实，登记豁免（见审计 F-12：可探测他人封禁状态）
-    const offenders = rows.filter((r) => r.f !== 'fn_assert_not_banned' && !/auth\.uid\(\)/.test(r.body))
+    const offenders = rows.filter((r) => !/auth\.uid\(\)/.test(r.body))
     expect(offenders.map((r) => r.f)).toEqual([])
   })
 })

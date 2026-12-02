@@ -355,7 +355,14 @@ const ORDER = [
   'public_category_shares', 'user_security', 'entitlements', 'usage_ledger',
   'orders', 'feedback_messages', 'error_logs', 'link_check_history',
   'data_history', 'deleted_item_graveyard', 'legacy_identity_map', 'audit_log',
+  // 20261201000007（审计 F-05）起进快照；无外键，放最后
+  'ai_trial_usage', 'user_quota_tz',
 ]
+// 后加进快照的表 → 首次出现在哪一天的备份（北京时间，fn_create_db_backup 按北京日期落 day）。
+// 早于该日的旧备份里缺这些表是正常的：恢复时不 DELETE 也不 INSERT，保持现状（试用计数 / 时区保持当前值，
+// 比清零更安全），并在输出里明确提示；该日及之后的备份缺表仍按 #16 一律拒绝。
+// 20261201000007 于 2026-12-02（北京时间）白天上线，当天 03:00 的备份已先跑完，故从 12-03 起才有。
+const LATE_TABLES = { ai_trial_usage: '2026-12-03', user_quota_tz: '2026-12-03' }
 // GENERATED ALWAYS AS IDENTITY：显式写 id 的 INSERT 必须带 OVERRIDING SYSTEM VALUE
 const IDENTITY_ALWAYS = new Set(['audit_log'])
 // BIGSERIAL / identity 表：补显式 id 后必须把序列推进到 max(id)，否则后续自增撞主键
@@ -406,9 +413,16 @@ for (const t of Object.keys(tables)) {
   if (!known.has(t)) { skipped.push(`未知表 ${t}`); continue }
   if (!Array.isArray(tables[t])) { skipped.push(`非数组 ${t}`); continue }
 }
-// #16 核心：ORDER 每张表都必须在快照里出现，缺一即拒绝
+// #16 核心：ORDER 每张表都必须在快照里出现，缺一即拒绝（LATE_TABLES 在其首次入快照之前的备份除外）
+const keptCurrent = []
 for (const t of ORDER) {
-  if (!present.has(t)) skipped.push(`缺表 ${t}（ORDER 全集要求，快照缺失会导致跨时点不一致）`)
+  if (present.has(t)) continue
+  const since = LATE_TABLES[t]
+  if (since && String(backupDay) < since) { keptCurrent.push(t); continue }
+  skipped.push(`缺表 ${t}（ORDER 全集要求，快照缺失会导致跨时点不一致）`)
+}
+if (keptCurrent.length) {
+  console.warn(`⚠ 备份 ${backupDay} 早于以下表进入快照的日期，这些表不恢复、保持当前数据：${keptCurrent.join(', ')}`)
 }
 // 校验 snapshot.row_counts（若存在）与实际行数一致
 if (rowCounts && typeof rowCounts === 'object') {
@@ -427,7 +441,7 @@ if (skipped.length) {
 }
 
 // DELETE 逆序（子表先删，避免违反外键）、INSERT 正序（父表先插）。
-// 上面的 #16 校验已保证 ORDER 全集都在快照里，故 .filter(present.has) 此时是恒真的防御式写法，
+// 上面的 #16 校验已保证 ORDER 全集都在快照里（LATE_TABLES 在其入快照前的备份除外，靠这里的 filter 跳过、保持现状），
 // 不会再静默跳过任何缺表；保留它是为了在校验被误改后仍不逐出多余表。
 const deleteOrder = ORDER.slice().reverse().filter((t) => present.has(t))
 const insertOrder = ORDER.filter((t) => present.has(t))
