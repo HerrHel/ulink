@@ -3,3 +3,5 @@
 # 网关回 x-cloudbase-upstream-status-code: 443（2026-11-30 从 worktree 部署时实际发生过）。
 scf_bootstrap text eol=lf
 *.sh text eol=lf
+# 云函数代码在 Linux 上运行，且由生成脚本以 LF 写出：统一 LF，避免 autocrlf 下长期误报“已修改”
+cloudbase/functions/**/*.js text eol=lf
