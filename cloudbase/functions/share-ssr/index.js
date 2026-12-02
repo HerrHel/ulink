@@ -17,6 +17,8 @@
  * 3) 路由：网关 path=/s + enablePathTransmission 前缀透传，函数内按路径分流两种分享。
  */
 
+// 客户端 IP 弱信号（真源 cloudbase/_shared/weak-ip.ts，派生件勿手改；可伪造，只作产品限额与日志）
+const { weakClientIp } = require('./weak-ip.js')
 const http = require('http')
 const crypto = require('crypto')
 const {
@@ -60,15 +62,6 @@ const PASS_TRY_GID_HARD_LIMIT = 300
 // 匿名 PoW 通行证（真源 cloudbase/_shared/abuse-guard.ts，派生件勿手改；签发在 account 云函数）
 const { readPassSecrets, verifyPass, consumePass } = require('./abuse-guard.js')
 const PASS_SECRETS = readPassSecrets(process.env)
-
-function clientIp(req) {
-  const real = req.headers['x-real-ip']
-  if (typeof real === 'string' && real.trim()) return real.trim()
-  const xff = String(req.headers['x-forwarded-for'] || '')
-  const hops = xff.split(',').map((s) => s.trim()).filter(Boolean)
-  if (hops.length) return hops[hops.length - 1]
-  return req.headers['cf-connecting-ip'] || req.socket?.remoteAddress || 'unknown'
-}
 
 /** 当前密码摘要 → 票据签名版本。hash 本身绝不出函数，也不进 cookie。 */
 function ticketVersion(passwordHash) {
@@ -449,7 +442,7 @@ const server = http.createServer(async (req, res) => {
       //  2) gid 免费额度 30 次 / 10 分钟 —— 与 IP 无关；用完后**不锁门**，改为每次提交须附 PoW 通行证；
       //  3) gid 硬上限 300 次 / 10 分钟 —— 只在通行证路径计数，兜底验密计算成本。
       // 网关不回填可信客户端 IP，X-Real-IP / X-Forwarded-For 可伪造，所以第 1 层只是弱约束。
-      const ipHash = sha256Hex(clientIp(req) + '|' + IP_HASH_SALT)
+      const ipHash = sha256Hex(weakClientIp(req) + '|' + IP_HASH_SALT)
       const consumeWin = async (key, limit, windowSecs) => {
         const rl = await db.rpc('consume_rate_limit', { p_key: key, p_limit: limit, p_window_secs: windowSecs })
         if (rl.error) throw new Error('consume_rate_limit failed')

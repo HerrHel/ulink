@@ -201,3 +201,56 @@ describe('Worker 形态的 Origin 门槛', () => {
     expect(bad.status).toBe(403)
   })
 })
+
+describe('签名通道（2026-12-01，P-3：只接受 check-link 服务端签名请求）', () => {
+  const SECRET = 'p'.repeat(48)
+
+  async function signed(url: string, opts: { secret?: string; ts?: number } = {}) {
+    const { buildSignedProbeUrl } = await import('../../../functions/_lib/probe-sign.js')
+    const href = await buildSignedProbeUrl('https://ulink-probe.test/api/check-link', opts.secret ?? SECRET, url, opts.ts)
+    return new Request(href, { method: 'GET' })
+  }
+
+  it('签名正确 → 正常探测（无 Origin、不带 CORS 头）', async () => {
+    stubFetch(() => new Response('ok', { status: 200 }))
+    const res = await handleProbe(await signed('https://example.com/'), { signatureSecret: SECRET })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('access-control-allow-origin')).toBeNull()
+    await expect(res.json()).resolves.toMatchObject({ outcome: 'alive', status: 200 })
+  })
+
+  it('缺签名 / 错密钥 / 过期 / 篡改 URL → 403，且不发出探测请求', async () => {
+    const calls = stubFetch(() => new Response('ok', { status: 200 }))
+    const bare = new Request('https://ulink-probe.test/api/check-link?url=https%3A%2F%2Fexample.com%2F', {
+      headers: { Origin: 'https://ulink.ren' },
+    })
+    expect((await handleProbe(bare, { signatureSecret: SECRET })).status).toBe(403)
+    expect((await handleProbe(await signed('https://example.com/', { secret: 'q'.repeat(48) }), { signatureSecret: SECRET })).status).toBe(403)
+    expect((await handleProbe(await signed('https://example.com/', { ts: Date.now() - 120_000 }), { signatureSecret: SECRET })).status).toBe(403)
+    const good = await signed('https://example.com/')
+    const tampered = new Request(good.url.replace('example.com', 'evil.example'))
+    expect((await handleProbe(tampered, { signatureSecret: SECRET })).status).toBe(403)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('密钥未配置（空 / 过短）→ 一律 403（fail-closed），Origin 通道也不再可用', async () => {
+    const calls = stubFetch(() => new Response('ok', { status: 200 }))
+    expect((await handleProbe(await signed('https://example.com/'), { signatureSecret: '' })).status).toBe(403)
+    expect((await handleProbe(probeRequest('https://example.com/'), { signatureSecret: 'short' })).status).toBe(403)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('签名请求不受按 IP 的软限流影响（调用方是少数 CloudBase 出口 IP）', async () => {
+    stubFetch(() => new Response('ok', { status: 200 }))
+    for (let i = 0; i < 80; i++) {
+      const res = await handleProbe(await signed(`https://example.com/${i}`), { signatureSecret: SECRET })
+      expect(res.status).toBe(200)
+    }
+  })
+
+  it('签名通道照样做 SSRF 拦截', async () => {
+    stubFetch(() => new Response('ok', { status: 200 }), { doh: dohPrivate })
+    const res = await handleProbe(await signed('https://internal.example/'), { signatureSecret: SECRET })
+    expect(res.status).toBe(400)
+  })
+})

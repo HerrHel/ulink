@@ -1,15 +1,15 @@
 /**
  * deadLinkDecision.ts — 死链判定纯函数（从 composables/domain/useDeadLinkChecker.ts 抽取）
  *
- * 融合 Edge evidence + 本机直连 + 本机网络健康 → LinkVerdict 的全部纯逻辑，
+ * 融合上海证据（含海外复核）+ 本机 favicon 正面证据 + 检测视角 → LinkVerdict 的全部纯逻辑，
  * 无 fetch / store / 定时器副作用，便于单测直测与 useDeadLinkChecker.ts 瘦身
  * （TECH_DEBT A 类：探活/调度 vs 结果判定分层）。
  */
 
 export type LinkVerdict = 'alive' | 'dead' | 'gfw' | 'inconclusive'
 export type DeadLinkReason =
-  | 'head_mismatch'   // Edge 判死但本机 no-cors 仍可达（旧 0.45 双补偿的显式化）
-  | 'offline'         // 本机基线离线，不敢定
+  | 'head_mismatch'   // 旧版：Edge 判死但本机 no-cors 仍可达（2026-12-01 起不再产出，保留类型兼容历史记录）
+  | 'offline'         // 本机离线 / 调用 check-link 网络失败，不敢定
   | 'timeout'         // Edge 超时
   | 'edge_unknown'    // Edge 回 unknown HTTP
   | 'connect_err'     // Edge 连接失败
@@ -19,6 +19,8 @@ export type DeadLinkReason =
   | 'gfw_blocked'     // 命中被墙/受限特征（RST/受限大站）
   | 'recent_alive'    // 历史上曾可达，本次判死 → 软化（见 softenByHistory）
   | 'intranet'        // 内网/局域网地址：浏览器与服务端都无法可靠探测，不参与检测（不落标）
+  | 'service_busy'    // 服务端限流 / 繁忙（429 / 503），与站点无关（不落标、不重试）
+  | 'no_overseas'     // 境外视角下上海失败、海外给不出结论（不落标）
 
 export interface CheckResult {
   alive: boolean          // verdict === 'alive'
@@ -31,7 +33,13 @@ export interface CheckResult {
   reason?: DeadLinkReason
 }
 
-export type LocalNetwork = 'online' | 'degraded' | 'offline'
+/** 海外复核（check-link 服务端带签名调用 ulink-probe 的结果） */
+export type OverseasEvidence = {
+  outcome: 'alive' | 'dead' | 'error' | 'timeout' | 'unavailable'
+  status: number
+  /** 如 dns_nxdomain */
+  reason?: string
+}
 
 /** Edge evidence：fetch_outcome 决策依据；http_status 仅在 fetch_outcome==='ok' 有效。 */
 export type EdgeEvidence = {
@@ -45,14 +53,16 @@ export type EdgeEvidence = {
     | 'gfw_blocked'
     | null
   http_status: number
+  /** 上海失败时的海外复核（未触发 / 未配置为 null） */
+  overseas?: OverseasEvidence | null
+  /** 调用 check-link 本身失败的类型：network（离线 / 断网）、busy（429 / 503）；成功时为空 */
+  failure?: 'network' | 'busy' | null
 }
 
 /** 鉴权/限流/网关类状态：偏可活，不当死链 */
 const HTTP_SOFT_ALIVE = new Set([401, 402, 403, 405, 408, 418, 425, 429, 500, 502, 503, 504])
 const HTTP_DEAD = new Set([404, 410])
 
-const LOCAL_ONLINE_MS = 2000
-export const BASELINE_OFFLINE_MS = 4000
 
 /**
  * 境内公认受限的海外站点后缀（用于把「被墙」与「真死链」区分开，避免误删用户数据）
@@ -183,33 +193,54 @@ export function makeCheckResult(p: {
   }
 }
 
-/** 基线耗时 → 本机网络健康分级。offline 时一切远端结论都不落 dead/gfw。 */
-export function gradeLocalNetwork(baselineMs: number): LocalNetwork {
-  if (baselineMs >= BASELINE_OFFLINE_MS) return 'offline'
-  if (baselineMs >= LOCAL_ONLINE_MS) return 'degraded'
-  return 'online'
+/**
+ * 检测视角（2026-12-01，P3：docs/CSP_ANTIABUSE_DESIGN.md §3.5.1）
+ * - cn：境内网络（默认用于大陆时区 + 中文界面）；
+ * - global：境外，或在境内开着代理。此时「上海连不上」不说明问题，以海外视角为准。
+ * 设备级设置，取决于这台设备当前的网络，不随账号同步。
+ */
+export type DetectionPerspective = 'cn' | 'global'
+
+/** 大陆时区（IANA 历史别名一并算上） */
+const CN_TIMEZONES = new Set(['Asia/Shanghai', 'Asia/Urumqi', 'Asia/Chongqing', 'Asia/Chungking', 'Asia/Harbin', 'Asia/Kashgar', 'PRC'])
+
+/** 默认视角推断：大陆时区 **且** 中文界面 → cn，否则 global。只是默认值，用户可手动改。 */
+export function inferPerspective(timeZone: string | undefined, language: string | undefined): DetectionPerspective {
+  const tz = (timeZone || '').trim()
+  const lang = (language || '').trim().toLowerCase()
+  return CN_TIMEZONES.has(tz) && lang.startsWith('zh') ? 'cn' : 'global'
 }
 
-/**
- * 单一决策表：融合 Edge evidence + 本机直连 + 本机网络健康 → LinkVerdict。
- * - HTTP 分类只在 Edge 侧拿到响应（fetch_outcome==='ok'）时发生。
- * - GFW 只在「本机网络不 offline + Edge 远端 alive + 本机直连不可达」或捕获到受限特征时产出。
- * - 本机 offline 时一切映射 inconclusive，绝不落 dead/gfw（重构 #4）。
- * - Edge dead + 本机可达 → inconclusive(head_mismatch)，不再用 0.45 弱存活（重构 #6）。
- * - 明确 DNS NXDOMAIN → dead(dns_not_found)，不再当 SSRF 拒成 inconclusive。
- */
+/** 判定输入：所有证据都来自服务端或不占 connect-src 的 <img>，浏览器不再直连任意 URL */
+export interface DecisionInput {
+  url: string
+  /** 上海视角（check-link），含可选的海外复核与调用失败类型 */
+  edge: EdgeEvidence
+  /** 本机 <img> 加载 favicon 成功（只采信成功；失败 / 未测都为 false） */
+  localAlive: boolean
+  perspective: DetectionPerspective
+  /** 本机是否在线（navigator.onLine）；离线时一切不落标 */
+  online: boolean
+}
+
 /** 判定上下文：所有信号先算好，规则只做条件判断——避免重复计算，也避免「某条分支漏判断某个条件」 */
 interface DecisionContext {
   url: string
   edge: EdgeEvidence
   /** 仅在 edge.fetch_outcome === 'ok' 时有意义 */
   http: 'alive' | 'dead' | 'unknown'
-  localReachable: boolean
-  localNetwork: LocalNetwork
-  /** 命中 GFW 已知受限名单 */
+  /** 上海视角失败：连接失败 / 超时 / 受限特征 */
+  edgeFailed: boolean
+  overseas: OverseasEvidence | null
+  /** 海外可达且状态 2xx/3xx（403/5xx 是反爬或故障，不算） */
+  overseasAlive: boolean
+  /** 海外权威 NXDOMAIN（海外 404 不算：可能只是探针被拒，不能当站点消失） */
+  overseasNx: boolean
+  localAlive: boolean
+  perspective: DetectionPerspective
+  online: boolean
+  /** 命中 GFW 已知受限名单（只在境内视角下作为降级先验） */
   isGfwHost: boolean
-  /** 是否墙内（名单只在墙内有意义，见 decide 的 restrictedNetwork 说明） */
-  restrictedNetwork: boolean
   isIntranet: boolean
 }
 
@@ -220,164 +251,129 @@ interface DecisionRule {
   then: (c: DecisionContext) => CheckResult
 }
 
+const EDGE_FAIL_OUTCOMES: ReadonlySet<string> = new Set(['connect_error', 'timeout', 'gfw_blocked'])
+
+/** 上海失败时的 reason（沿用旧口径，重试与软化逻辑依赖它） */
+function edgeFailReason(c: DecisionContext): DeadLinkReason {
+  if (c.edge.fetch_outcome === 'timeout') return 'timeout'
+  if (c.edge.fetch_outcome === 'gfw_blocked') return 'gfw_blocked'
+  return 'connect_err'
+}
+
 /**
  * 死链判定规则表（**顺序即优先级**，自上而下第一条命中即返回）
  *
- * 之所以改成表驱动：原先是 20 多个嵌套 if/else 分支，加一个信号要改多处，
- * 曾出现「`case 'ok'` 里忘了加 restrictedNetwork 判断」这类遗漏（墙外用户被误判被墙）。
- * 表驱动后每条规则自带**完整条件**，加规则 = 加一项，不会漏改别处。
+ * 2026-12-01 重写（P3）：浏览器不再直连任意 URL（为收窄 CSP connect-src），本机信号只剩
+ * 「<img> 加载 favicon 成功」这一条正面证据；「被墙」改由两地服务端证据判定，并按检测视角取舍：
+ * 海外 / 代理用户（global）以海外视角为准，不会再把他们能打开的站标成「境内无法直连」。
+ * 与旧版的逐格对照见设计文档 §3.6，单测锁在 deadLinkRules.test.ts。
  *
  * 修改规则时的铁律：
  *   1. 新规则的插入位置决定其优先级，务必显式想清楚要覆盖谁；
  *   2. 每条规则的 when 必须写全前置条件（不要依赖「前面的规则已经排除了」）；
- *   3. 删除/调整规则前先看 `deadLinkDecision.test.ts` 的决策矩阵护栏。
+ *   3. 删除/调整规则前先看 deadLinkRules.test.ts 的决策矩阵护栏。
  */
 const RULES: readonly DecisionRule[] = [
-  // ── ⓪ 本机离线：远端/内网直连结论都不可信，绝不落标 ──
-  // 排在 intranet 之前：离线时统一给 offline 原因（两者都是 inconclusive、不落标）。
+  // ── ⓪ 本机离线 / 调用失败：一切不落标 ──
   {
-    id: 'local.offline',
-    when: (c) => c.localNetwork === 'offline',
+    id: 'client.offline',
+    when: (c) => !c.online || c.edge.failure === 'network',
     then: () => makeCheckResult({ verdict: 'inconclusive', reason: 'offline' }),
   },
-  // ── ① 内网/局域网设备：不参与检测（2026-11-30，CSP_ANTIABUSE_DESIGN P-1）──
-  // 旧规则凭本机 no-cors 直连定生死，但生产页面是 https：`http://` 内网地址先被
-  // CSP connect-src（不含 http:）拦、再被混合内容策略拦，fetch 必然 reject →
-  // 路由器 / NAS 等书签全部被误标死链。服务端探测内网又是 SSRF，故两端都不测。
+  // ── ① 服务繁忙（429 / 503）：不是站点的问题，不落标、不重试 ──
+  {
+    id: 'service.busy',
+    when: (c) => c.edge.failure === 'busy',
+    then: () => makeCheckResult({ verdict: 'inconclusive', reason: 'service_busy' }),
+  },
+  // ── ② 内网 / 局域网：不参与检测（P-1）──
   {
     id: 'intranet',
     when: (c) => c.isIntranet,
     then: () => makeCheckResult({ verdict: 'inconclusive', reason: 'intranet' }),
   },
-  // ── ② Edge 无响应：仅凭本机直连 ──
-  {
-    id: 'edge.none.reachable',
-    when: (c) => c.edge.fetch_outcome === null && c.localReachable,
-    then: (c) => makeCheckResult({ verdict: 'alive', finalUrl: c.url, reason: 'no_edge' }),
-  },
-  {
-    id: 'edge.none.gfw',
-    when: (c) =>
-      c.edge.fetch_outcome === null && !c.localReachable && c.isGfwHost && c.restrictedNetwork,
-    then: () => makeCheckResult({ verdict: 'gfw', reason: 'gfw_blocked' }),
-  },
-  {
-    id: 'edge.none.unknown',
-    when: (c) => c.edge.fetch_outcome === null,
-    then: () => makeCheckResult({ verdict: 'inconclusive', reason: 'no_edge' }),
-  },
-
-  // ── ③ Edge 有响应且状态码判活 ──
-  {
-    id: 'edge.ok.alive.reachable',
-    when: (c) => c.edge.fetch_outcome === 'ok' && c.http === 'alive' && c.localReachable,
-    then: (c) =>
-      makeCheckResult({ verdict: 'alive', status: c.edge.http_status || 200, finalUrl: c.url }),
-  },
-  {
-    id: 'edge.ok.alive.gfw',
-    // 服务端拿到 2xx/3xx 而本机不可达：墙内是「被墙」的典型特征
-    when: (c) => c.edge.fetch_outcome === 'ok' && c.http === 'alive' && !c.localReachable && c.restrictedNetwork,
-    then: (c) => makeCheckResult({ verdict: 'gfw', status: c.edge.http_status }),
-  },
-  {
-    id: 'edge.ok.alive.noLocal',
-    // 墙外却本机不可达 → 是本机网络/代理问题，服务端证据更强，判活
-    when: (c) => c.edge.fetch_outcome === 'ok' && c.http === 'alive' && !c.localReachable,
-    then: (c) =>
-      makeCheckResult({ verdict: 'alive', status: c.edge.http_status || 200, finalUrl: c.url }),
-  },
-
-  // ── ④ Edge 状态码判死 ──
-  {
-    id: 'edge.ok.dead.reachable',
-    // 服务端说死、本机却连得上 → 信号冲突，保守不定性
-    when: (c) => c.edge.fetch_outcome === 'ok' && c.http === 'dead' && c.localReachable,
-    then: (c) =>
-      makeCheckResult({ verdict: 'inconclusive', status: c.edge.http_status, reason: 'head_mismatch' }),
-  },
-  {
-    id: 'edge.ok.dead.confirmed',
-    when: (c) => c.edge.fetch_outcome === 'ok' && c.http === 'dead',
-    then: (c) => makeCheckResult({ verdict: 'dead', status: c.edge.http_status }),
-  },
-
-  // ── ⑤ Edge 状态码无法分类（偏宁可 unknown 也不误杀）──
-  {
-    id: 'edge.ok.unknown.reachable',
-    when: (c) => c.edge.fetch_outcome === 'ok' && c.localReachable,
-    then: (c) =>
-      makeCheckResult({
-        verdict: 'alive',
-        status: c.edge.http_status,
-        finalUrl: c.url,
-        reason: 'edge_unknown',
-      }),
-  },
-  {
-    id: 'edge.ok.unknown',
-    when: (c) => c.edge.fetch_outcome === 'ok',
-    then: () => makeCheckResult({ verdict: 'inconclusive', reason: 'edge_unknown' }),
-  },
-
-  // ── ⑥ 权威结论 ──
-  {
-    id: 'edge.dns_not_found',
-    // 权威 DNS 查无记录（NXDOMAIN）：确定性死链，不受本机可达性影响
-    when: (c) => c.edge.fetch_outcome === 'dns_not_found',
-    then: () => makeCheckResult({ verdict: 'dead', reason: 'dns_not_found' }),
-  },
-  {
-    id: 'edge.gfw_blocked',
-    // 云端捕获阻断或受限特征
-    when: (c) => c.edge.fetch_outcome === 'gfw_blocked',
-    then: () => makeCheckResult({ verdict: 'gfw', reason: 'gfw_blocked' }),
-  },
-
-  // ── ⑦ 连接失败 ──
-  {
-    id: 'edge.connect_error.reachable',
-    // 服务端在上海，访问境外站必然连不上；用户自己打得开就是活的
-    when: (c) => c.edge.fetch_outcome === 'connect_error' && c.localReachable,
-    then: (c) => makeCheckResult({ verdict: 'alive', finalUrl: c.url, reason: 'connect_err' }),
-  },
-  {
-    id: 'edge.connect_error.gfw',
-    when: (c) => c.edge.fetch_outcome === 'connect_error' && c.isGfwHost && c.restrictedNetwork,
-    then: () => makeCheckResult({ verdict: 'gfw', reason: 'gfw_blocked' }),
-  },
-  {
-    id: 'edge.connect_error.dead',
-    when: (c) => c.edge.fetch_outcome === 'connect_error',
-    then: () => makeCheckResult({ verdict: 'dead', reason: 'connect_err' }),
-  },
-
-  // ── ⑧ 超时 ──
-  {
-    id: 'edge.timeout.reachable',
-    // 本机可达 = 用户能打开，不该因为服务端超时就判「不确定」
-    when: (c) => c.edge.fetch_outcome === 'timeout' && c.localReachable,
-    then: (c) => makeCheckResult({ verdict: 'alive', finalUrl: c.url, reason: 'timeout' }),
-  },
-  {
-    id: 'edge.timeout.gfw',
-    when: (c) => c.edge.fetch_outcome === 'timeout' && c.isGfwHost && c.restrictedNetwork,
-    then: () => makeCheckResult({ verdict: 'gfw', reason: 'gfw_blocked' }),
-  },
-  {
-    id: 'edge.timeout',
-    when: (c) => c.edge.fetch_outcome === 'timeout',
-    then: () => makeCheckResult({ verdict: 'inconclusive', reason: 'timeout' }),
-  },
-
-  // ── ⑩ 安全拒绝：与用户端死/墙无关 ──
+  // ── ③ 安全拒绝：与站点死活无关 ──
   {
     id: 'edge.security_reject',
     when: (c) => c.edge.fetch_outcome === 'ssrf_reject' || c.edge.fetch_outcome === 'redirect_denied',
     then: () => makeCheckResult({ verdict: 'inconclusive', reason: 'ssrf' }),
   },
-
-  // ── ⑩ 兜底：未知 outcome 一律不落标（防御性）──
+  // ── ④ 无服务端视角（未登录 / 未知错误）──
+  {
+    id: 'edge.none',
+    when: (c) => c.edge.fetch_outcome === null,
+    then: () => makeCheckResult({ verdict: 'inconclusive', reason: 'no_edge' }),
+  },
+  // ── ⑤ 上海权威 NXDOMAIN：确定性死链 ──
+  {
+    id: 'edge.dns_not_found',
+    when: (c) => c.edge.fetch_outcome === 'dns_not_found',
+    then: () => makeCheckResult({ verdict: 'dead', reason: 'dns_not_found' }),
+  },
+  // ── ⑥ 上海拿到响应：按状态码 ──
+  {
+    id: 'edge.ok.alive',
+    when: (c) => c.edge.fetch_outcome === 'ok' && c.http === 'alive',
+    then: (c) => makeCheckResult({ verdict: 'alive', status: c.edge.http_status || 200, finalUrl: c.url }),
+  },
+  {
+    // 404 / 410：页面没了。favicon 只证明站点在、证明不了这个页面在，所以不用它救回（仍过重试与历史软化）
+    id: 'edge.ok.dead',
+    when: (c) => c.edge.fetch_outcome === 'ok' && c.http === 'dead',
+    then: (c) => makeCheckResult({ verdict: 'dead', status: c.edge.http_status }),
+  },
+  {
+    id: 'edge.ok.unknown',
+    when: (c) => c.edge.fetch_outcome === 'ok',
+    then: (c) => makeCheckResult({ verdict: 'inconclusive', status: c.edge.http_status, reason: 'edge_unknown' }),
+  },
+  // ── ⑦ 上海失败：本机正面证据优先（两种视角都成立：用户自己能打开）──
+  {
+    id: 'edge.fail.local_alive',
+    when: (c) => c.edgeFailed && c.localAlive,
+    then: (c) => makeCheckResult({ verdict: 'alive', finalUrl: c.url, reason: edgeFailReason(c) }),
+  },
+  // ── ⑧ 上海失败 + 海外能通：境外视角判活，境内视角判「境内无法直连」──
+  {
+    id: 'edge.fail.global.overseas_alive',
+    when: (c) => c.edgeFailed && c.overseasAlive && c.perspective === 'global',
+    then: (c) => makeCheckResult({ verdict: 'alive', status: c.overseas?.status || 200, finalUrl: c.url }),
+  },
+  {
+    id: 'edge.fail.cn.overseas_alive',
+    when: (c) => c.edgeFailed && c.overseasAlive && c.perspective === 'cn',
+    then: (c) => makeCheckResult({ verdict: 'gfw', status: c.overseas?.status || 200, reason: 'gfw_blocked' }),
+  },
+  // ── ⑨ 上海失败 + 海外权威 NXDOMAIN：死链（两种视角都成立）──
+  {
+    id: 'edge.fail.overseas_dead',
+    when: (c) => c.edgeFailed && c.overseasNx,
+    then: () => makeCheckResult({ verdict: 'dead', reason: 'dns_not_found' }),
+  },
+  // ── ⑩ 境外视角 + 海外给不出结论：上海失败不足以判死，保守不落标 ──
+  {
+    id: 'edge.fail.global.unknown',
+    when: (c) => c.edgeFailed && c.perspective === 'global',
+    then: () => makeCheckResult({ verdict: 'inconclusive', reason: 'no_overseas' }),
+  },
+  // ── ⑪ 境内视角：名单降级先验 / 受限特征 → 被墙；否则判死（进重试与软化）──
+  {
+    id: 'edge.fail.cn.gfw',
+    when: (c) => c.edgeFailed && c.perspective === 'cn' && (c.isGfwHost || c.edge.fetch_outcome === 'gfw_blocked'),
+    then: () => makeCheckResult({ verdict: 'gfw', reason: 'gfw_blocked' }),
+  },
+  {
+    id: 'edge.fail.cn.timeout',
+    // 超时比连接失败更可能是瞬时问题：保持旧口径，不落标、交给重试争取确定结论
+    when: (c) => c.edgeFailed && c.perspective === 'cn' && c.edge.fetch_outcome === 'timeout',
+    then: () => makeCheckResult({ verdict: 'inconclusive', reason: 'timeout' }),
+  },
+  {
+    id: 'edge.fail.cn.dead',
+    when: (c) => c.edgeFailed && c.perspective === 'cn',
+    then: (c) => makeCheckResult({ verdict: 'dead', reason: edgeFailReason(c) }),
+  },
+  // ── 兜底：未知 outcome 一律不落标（防御性）──
   {
     id: 'fallback.unresolved',
     when: () => true,
@@ -385,63 +381,50 @@ const RULES: readonly DecisionRule[] = [
   },
 ]
 
+/** 规则 id 全集（供单测断言「每条规则都可达」） */
+export const DECISION_RULE_IDS: readonly string[] = RULES.map((r) => r.id)
+
 /** 判定结果 + 命中的规则 id（便于追踪「这个结论是谁给出的」） */
-export function decideWithRule(
-  edge: EdgeEvidence,
-  direct: { reachable: boolean },
-  local: LocalNetwork,
-  url: string,
-  restrictedNetwork = true,
-): { result: CheckResult; ruleId: string } {
+export function decideWithRule(input: DecisionInput): { result: CheckResult; ruleId: string } {
   let isGfwHost = false
   let isIntranet = false
   try {
-    const raw = (url || '').trim()
-    const parsed = new URL(/^https?:\/\//i.test(raw) ? raw : 'http://' + raw)
-    const host = parsed.hostname
+    const raw = (input.url || '').trim()
+    const host = new URL(/^https?:\/\//i.test(raw) ? raw : 'http://' + raw).hostname
     isGfwHost = isKnownGfwHost(host)
     isIntranet = isPrivateOrLocalHost(host)
   } catch {
     /* invalid url：按非受限站点处理 */
   }
-
+  const edge = input.edge
+  const overseas = edge.overseas ?? null
   const ctx: DecisionContext = {
-    url,
+    url: input.url,
     edge,
     http: edge.fetch_outcome === 'ok' ? classifyHttpStatus(edge.http_status) : 'unknown',
-    localReachable: direct.reachable,
-    localNetwork: local,
+    edgeFailed: edge.fetch_outcome !== null && EDGE_FAIL_OUTCOMES.has(edge.fetch_outcome),
+    overseas,
+    overseasAlive: !!overseas && overseas.outcome === 'alive' && overseas.status >= 200 && overseas.status < 400,
+    overseasNx: !!overseas && overseas.outcome === 'dead' && overseas.reason === 'dns_nxdomain',
+    localAlive: input.localAlive,
+    perspective: input.perspective,
+    online: input.online,
     isGfwHost,
-    restrictedNetwork,
     isIntranet,
   }
-
   const rule = RULES.find((r) => r.when(ctx)) ?? RULES[RULES.length - 1]
   return { result: rule.then(ctx), ruleId: rule.id }
 }
 
 /**
- * 单一决策表：融合 Edge evidence + 本机直连 + 本机网络健康 → LinkVerdict。
- *
- * 规则与优先级见上面的 `RULES`。几条贯穿始终的原则：
- * - 本机 offline 时一切映射 inconclusive，绝不落 dead/gfw。
- * - `inconclusive` 不落标也不抹标（保留上次状态，避免抖动）。
- * - 判断「被墙」必须同时满足：双端失败 + 命中名单 + **墙内网络**（`restrictedNetwork`）。
- *
- * @param restrictedNetwork 本机是否处于受限网络（中国大陆）。
- *   名单 `GFW_KNOWN_HOST_SUFFIXES` 是**地域性先验知识**，只在墙内成立。
- *   墙外用户（含开代理者）若本机探测因代理配置/CSP/抖动失败，
- *   无条件套用名单会把他能打开的站点判成「被墙」。
- *   由调用方探测「能否直连纯境外端点」决定：能直连 → false；连不上 → true（保守）。
+ * 单一决策表：上海证据（含海外复核）+ 本机 favicon 正面证据 + 检测视角 → LinkVerdict。
+ * 规则与优先级见上面的 `RULES`。贯穿始终的原则：
+ * - 离线 / 服务繁忙一律 inconclusive，绝不落 dead/gfw；
+ * - `inconclusive` 不落标也不抹标（保留上次状态，避免抖动）；
+ * - 「境内无法直连（gfw）」只在境内视角下产出；境外 / 代理视角下海外可达即判活。
  */
-export function decide(
-  edge: EdgeEvidence,
-  direct: { reachable: boolean },
-  local: LocalNetwork,
-  url: string,
-  restrictedNetwork = true,
-): CheckResult {
-  return decideWithRule(edge, direct, local, url, restrictedNetwork).result
+export function decide(input: DecisionInput): CheckResult {
+  return decideWithRule(input).result
 }
 
 /** 历史衰减窗口：该时间窗内曾判定过 alive，则本次「判死」只作参考、不落标 */

@@ -1,6 +1,6 @@
 # CSP connect-src 收窄 × 「无可信 IP」防刷体系 统一设计（SEC-05 / D9）
 
-> **状态**（2026-11-30 晚更新）：**P0、P1、P2（check-link / extract-video）已合并并上线**（PR #105–#107；account / ai-api / check-link / extract-video 四个函数已部署，`ABUSE_PASS_SECRET` 已配置，两个 `*_ANON_PASS` 均为默认 optional）。下一步：观察 1~2 天后把 `CHECK_LINK_ANON_PASS`、`EXTRACT_VIDEO_ANON_PASS` 切到 required；海外探针影子测量尚未开启。P2 其余函数与 P3–P5 未开始。实施按 §7 分阶段推进，每阶段可独立回滚。
+> **状态**（2026-12-01 更新）：P0–P2 已上线（PR #105–#107、#113–#115：死链与 AI 只对登录用户开放）。**P3（死链服务端化 + 海外探针签名直连）、P4/P5（CSP connect-src 收窄 + 违规遥测）、`clientIp()` 收口与全局日预算**代码完成，见 §7.6。网关 Report-Only 未做（meta CSP 不支持，改为白名单直接收紧 + 页内遥测兜底，理由见 §7.6）。
 > **取代**：`vite.config.ts` SEC-05 注释里「死链改走 Edge 后收窄 connect-src」的 L1 待办；
 > `docs/VIDEO_GO_LIVE_CHECKLIST.md` D9-1「其它函数 XFF 加固」；`docs/AI_BACKEND_SPLIT.md` 中海外探针「浏览器直连」的形态。
 > **相关**：`docs/QUOTA_ENFORCEMENT.md`（额度口径）、`docs/VIDEO_DEEP_EXTRACT.md` §8（XFF 实测）、`probe-pages/README.md`（海外探针安全边界）。
@@ -508,11 +508,36 @@ P2 余下：ai-api/mimo-chat（按 D-3）→ 其余函数，以及全局日预�
 - **测试**：`views/share-pass-gate.test.ts`（ES5 SHA-256 与 node:crypto 对拍含中文 / emoji / 填充边界；解真实服务端挑战换证可验；两种密码门渲染）；`share-ssr-pass-gate.test.ts`（子进程真实启动：伪造 IP 刷满 30 次后 428、带通行证解锁、错 scope / 伪造 / 用满 3 次均 428）。
 - **部署**：share-ssr 需配与 account 相同的 `ABUSE_PASS_SECRET`（部署脚本已注入），`node scripts/deploy-cloudbase-fn.mjs share-ssr`，部署后核对 `x-cloudbase-upstream-status-code`。
 
+### 7.6 P3–P5 实施记录（2026-12-01）
+
+**海外探针签名直连（P-3 / D-1 定为服务端）**
+- 新真源 `functions/_lib/probe-sign.ts`（Web Crypto，CF 与 Node 共用）：`sig = HMAC-SHA256(PROBE_SHARED_SECRET, ts + "
+" + url)`，±60s。
+- 探针 `probe-core` 新增签名模式：配置即启用、不再接受 Origin 通道、不走按 IP 软限流；密钥缺失一律 403。Pages 薄壳读 `env.PROBE_SHARED_SECRET`，去掉 CORS 预检。
+- check-link：上海视角失败（connect_error / timeout / gfw_blocked）时带签名问一次探针，结果随响应 `overseas` 下发；样本照旧按天计入 `shadow:` 计数（§7.1 的 SQL 仍可用）。新环境变量 `OVERSEAS_PROBE_URL`、`PROBE_SHARED_SECRET`（与 CF secret 同值）。
+
+**死链判定内核重写（§3.5 / §3.6）**
+- `deadLinkDecision.ts`：输入改为 `{ url, edge（含 overseas / failure）, localAlive, perspective, online }`，规则表按 §3.6 重写并新增 `inferPerspective`；`service_busy`、`no_overseas` 两个新 reason。
+- `useDeadLinkChecker.ts`：删除 `checkDirect` / 网络基线 / 墙内探测 / 浏览器直连探针（及 `lv_deadLinkBaseline` 本地键，启动时清理）；新增检测视角（`lv_deadLinkPerspective`，设备级、不同步）与 `<img>` favicon 正面证据（只在上海失败时等，4s 超时，只采信成功）；check-link 调用改 30s 超时、区分网络失败（offline）与 429/503（service_busy）。
+- 设置页新增「检测视角」（自动 / 境内网络 / 境外或使用代理）；「被墙」文案改为「境内无法直连」。
+- `urls.ts` 删 `NETWORK_PROBE_URLS` / `CF_FN_BASE` / `OVERSEAS_PROBE_URL`，`.env.production` 删 `VITE_OVERSEAS_PROBE_URL`。
+- 测试：`deadLinkRules.test.ts` 全量重写（每条规则可达 + §3.6 对照表逐格断言，含「gfw 只在境内视角产出」）；checker / branches / gfw-host-list 改用假 Image 与视角桩，并断言浏览器不再 fetch 书签 URL。
+
+**CSP 收窄（P4/P5）**
+- 白名单唯一真源 `src/config/cspSources.ts`；`build/plugins/securityHeaders.ts` 的生产与开发 CSP 都由它生成（开发另放行 HMR 的 ws）；三个静态页（privacy / terms / extension-guide）收窄为 `'self'`。
+- 主机清单来自 `@cloudbase/js-sdk` 构建产物静态分析：`*.api.tcloudbasegateway.com`（网关）、`*.tcb-api.tencentcloudapi.com`（认证 / CLOUD_API）、存储直传 `*.myqcloud.com` / `*.tcb.qcloud.la`；云函数基址 `https://ulink.ren`、`https://*.ulink.ren`（e2e dev 用 test.ulink.ren）。
+- **为什么没走 Report-Only 灰度**：生产 CSP 在 `<meta>` 里，meta 不支持 Report-Only 与 report-uri；网关 Report-Only 头需要控制台操作且只能覆盖部分入口。改为：白名单直接收紧 + 页内 `securitypolicyviolation` 遥测（`src/lib/cspTelemetry.ts` → error_logs，component=`csp`，只记源不记路径，同类每会话一次）兜底，漏掉的主机在错误日志里可见后补进白名单。存储直传（上传图片）主机未能登录实测，是最可能漏的一类。
+- 守卫：`infra/csp-connect.test.ts`（无 `https:` 通配、无 no-cors、字面量 fetch 只指向白名单）。
+
+**`clientIp()` 收口**：新真源 `cloudbase/_shared/weak-ip.ts`（`weakClientIp` / `weakIpHash`，与原副本逐位一致），extract-video / send-feedback / share-ssr 改用它；pay / redeem 删除未被调用的副本；mimo-chat 匿名已在入口拒绝，限流只按 uid，删除 IP 哈希与匿名全局桶；check-link 已于 #115 删除。
+
+**全局日预算（D-5）**：新真源 `cloudbase/_shared/daily-budget.ts`，按「函数 + 北京时间日」计数，通过个人额度后、外呼前扣；触顶 503 `budget_exhausted`，每个函数每天第一次触顶往 error_logs 写一条 component=`budget` 告警。默认值（环境变量可覆盖，0 关闭）：check-link 50000、extract-video 3000、ai-api 5000、mimo-chat 5000、jina-proxy 3000——**按单用户上限的若干倍给得偏宽，等你按可承受成本调整**。
+
 ## 8. 待决策项
 
 | 编号 | 问题 | 建议 |
 |---|---|---|
-| **D-1** | 海外复核放服务端（多一跳、需实测）还是浏览器持票直连（connect-src 多一个主机） | 先实测；P95 < 3s 且成功率 > 98% 则服务端 |
+| **D-1** | ~~海外复核放服务端还是浏览器持票直连~~ | **已定（2026-12-01）**：服务端签名直连（§7.6）。影子测量样本仅 2 条（均可达、<2s），按指示先上线，`shadow:` 计数继续积累以观察可用率 |
 | **D-2** | ~~开代理的用户，「被墙站」从 alive 变 gfw，是否接受~~ | **已定（2026-11-30）**：不接受这种退化。改为检测视角设置（默认按时区 + 语言推断，可手动改）+ `<img>` favicon 正面证据，见 §3.5；境外视角下被墙站仍判 alive |
 | **D-3** | ~~mimo-chat / ai-api 是否彻底关闭匿名通道~~ | **已定（2026-12-01）**：关闭。mimo-chat 匿名在入口即 401（此前 enforce 计费下本就 401，只是在扣限流之后）；ai-api 匿名 401 `login_required`、无效令牌 401 `invalid_token`，包括不调模型的 extract noAi（它同样是代用户外呼的抓取器）——代价：未登录用户添加书签时不再有服务端标题预填，退回本地规则 |
 | **D-4** | ~~匿名用户是否还能用死链检测~~ | **已定（2026-12-01）**：不能。check-link 匿名 401 `login_required`，匿名通行证 / IP 桶 / 匿名日额度代码移除；前端设置页「检测死链」未登录时提示并打开登录框，composable 未登录不发请求。`check-link` 不再需要 `ABUSE_PASS_SECRET` |

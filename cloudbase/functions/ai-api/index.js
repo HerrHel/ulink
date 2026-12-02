@@ -16,6 +16,10 @@ const http = require('http')
 const { verifyCbToken } = require('./cb-auth.js')
 // 身份分层 + 分池全局桶（真源 cloudbase/_shared/tier-gate.ts，派生件勿手改）
 const { resolveIdentity, consumeBuckets, globalKey, rpcConsume } = require('./tier-gate.js')
+// 全局日预算（真源 cloudbase/_shared/daily-budget.ts，派生件勿手改）
+const { readDailyBudget, consumeDailyBudget, BUDGET_EXHAUSTED_BODY } = require('./daily-budget.js')
+/** 全局日预算（两个 action 合计）：触顶当天 503，0 = 关闭 */
+const DAILY_BUDGET = readDailyBudget(process.env.AIAPI_DAILY_BUDGET, 5000)
 
 // 2026-11-14 审计 #8：ai-api 直耗 MIMO_API_KEY，原先没有任何全局配额，
 // 且 cf-guard 的限流键取的是客户端可伪造的 CF-Connecting-IP（换头即绕过）。
@@ -68,6 +72,9 @@ async function admit(req, action) {
     if (gate.status === 503) console.error('[ai-api] rate limit rpc failed (fail-closed)')
     return gate
   }
+  // 全局日预算：与身份无关的最后一道闸
+  const budget = await consumeDailyBudget(getDb(), 'ai-api', DAILY_BUDGET)
+  if (budget !== 'ok') return { ok: false, status: 503, error: budget === 'exhausted' ? 'budget_exhausted' : 'quota_unavailable' }
   return { ok: true, uid }
 }
 

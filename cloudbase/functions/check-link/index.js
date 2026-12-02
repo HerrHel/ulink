@@ -38,6 +38,10 @@ const {
 
 // 身份分层 + 分池全局桶（真源 cloudbase/_shared/tier-gate.ts，派生件勿手改）
 const { resolveIdentity, consumeBuckets, globalKey, rpcConsume } = require('./tier-gate.js')
+// 全局日预算（真源 cloudbase/_shared/daily-budget.ts，派生件勿手改）
+const { readDailyBudget, consumeDailyBudget, BUDGET_EXHAUSTED_BODY } = require('./daily-budget.js')
+/** 全局日预算（检测次数，含自动巡检）：触顶当天 503，0 = 关闭 */
+const DAILY_BUDGET = readDailyBudget(process.env.CHECK_LINK_DAILY_BUDGET, 50000)
 
 // 可选鉴权：仅用于「带 token 的登录用户」执行 linkcheck.daily，匿名调用不要求 token
 let verifyCbToken = null
@@ -66,39 +70,50 @@ const RATE_LIMIT_UNVERIFIED_PER_MIN = parseInt(process.env.CHECK_LINK_UNVERIFIED
 const MAX_REDIRECTS = 5
 
 /**
- * 海外探针「影子测量」（2026-11-30 P0-③，默认关闭）
+ * 海外复核（2026-12-01，P3：docs/CSP_ANTIABUSE_DESIGN.md §3.3）
  *
- * 目的：决定海外复核能否从浏览器挪到服务端（docs/CSP_ANTIABUSE_DESIGN.md §3.3 / D-1），
- * 先要知道上海云函数 → ulink-probe.pages.dev 的成功率与耗时。开启后，对「上海视角失败」的
- * 请求按比例抽样调一次探针，**只打日志、不改返回结果**。
- *   OVERSEAS_SHADOW_PROBE_URL  探针端点（如 https://ulink-probe.pages.dev/api/check-link）
- *   OVERSEAS_SHADOW_RATE       抽样比例 0~1，默认 0 = 关闭
- * 日志只记结果与耗时，**不记目标 URL**（用户书签属隐私）。
- * 抽样请求会多等最多 OVERSEAS_SHADOW_TIMEOUT_MS；测量结束后把 RATE 置 0 即可。
+ * 上海视角探测失败（connect_error / timeout / gfw_blocked）时，由本函数带 HMAC 签名调一次
+ * 海外探针 ulink-probe（CF Pages），结果随响应的 `overseas` 字段下发，前端按检测视角取舍。
+ * 浏览器不再直连探针（探针也已只认签名，不再接受 Origin 通道）。
+ *   OVERSEAS_PROBE_URL   探针端点（https://ulink-probe.pages.dev/api/check-link）
+ *   PROBE_SHARED_SECRET  与 CF Pages secret 同值（≥32 字符），只在服务端
+ * 未配置任一项时不复核（overseas 缺省），前端按「海外视角缺失」处理。
+ * 每条样本仍按天计入计数表（原影子测量的口径，键前缀 shadow: 不变），便于持续观察探针可用率。
  */
-const OVERSEAS_SHADOW_PROBE_URL = process.env.OVERSEAS_SHADOW_PROBE_URL || ''
-const OVERSEAS_SHADOW_RATE = Math.min(1, Math.max(0, Number(process.env.OVERSEAS_SHADOW_RATE || 0) || 0))
-const OVERSEAS_SHADOW_TIMEOUT_MS = 4500
-/** 探针要求白名单 Origin；服务端调用固定带主站 Origin（P3 改为 HMAC 签名后移除） */
-const OVERSEAS_SHADOW_ORIGIN = 'https://ulink.ren'
+const { buildSignedProbeUrl, isProbeSecretUsable } = require('./probe-sign.js')
+const OVERSEAS_PROBE_URL = process.env.OVERSEAS_PROBE_URL || process.env.OVERSEAS_SHADOW_PROBE_URL || ''
+const PROBE_SHARED_SECRET = process.env.PROBE_SHARED_SECRET || ''
+/** 探针自身 3.5s 收口；这里留出网络往返余量 */
+const OVERSEAS_TIMEOUT_MS = 4500
+const OVERSEAS_TRIGGERS = ['connect_error', 'timeout', 'gfw_blocked']
 
-async function shadowProbeOverseas(targetUrl, domesticOutcome) {
-  if (!OVERSEAS_SHADOW_PROBE_URL || !(OVERSEAS_SHADOW_RATE > 0)) return
-  if (!['connect_error', 'timeout', 'gfw_blocked'].includes(domesticOutcome)) return
-  if (Math.random() >= OVERSEAS_SHADOW_RATE) return
+/**
+ * 返回 { outcome, status, reason? }：outcome ∈ alive | dead | error | timeout | unavailable。
+ * unavailable = 探针本身连不上 / 拒绝（403 等），与「探针连上了但目标站报错」区分开。
+ * 未触发或未配置时返回 null。
+ */
+async function probeOverseas(targetUrl, domesticOutcome) {
+  if (!OVERSEAS_PROBE_URL || !isProbeSecretUsable(PROBE_SHARED_SECRET)) return null
+  if (!OVERSEAS_TRIGGERS.includes(domesticOutcome)) return null
   const started = Date.now()
   const ac = new AbortController()
-  const timer = setTimeout(() => ac.abort(), OVERSEAS_SHADOW_TIMEOUT_MS)
+  const timer = setTimeout(() => ac.abort(), OVERSEAS_TIMEOUT_MS)
+  let result
   let line
   try {
-    const r = await fetch(`${OVERSEAS_SHADOW_PROBE_URL}?url=${encodeURIComponent(targetUrl)}`, {
-      headers: { Origin: OVERSEAS_SHADOW_ORIGIN, Accept: 'application/json' },
-      signal: ac.signal,
-    })
-    let outcome = null
-    try { outcome = (await r.json()).outcome || null } catch { /* 非 JSON */ }
-    line = { reached: true, http: r.status, outcome, ms: Date.now() - started, domestic: domesticOutcome }
+    const href = await buildSignedProbeUrl(OVERSEAS_PROBE_URL, PROBE_SHARED_SECRET, targetUrl)
+    const r = await fetch(href, { headers: { Accept: 'application/json' }, signal: ac.signal })
+    let body = null
+    try { body = await r.json() } catch { /* 非 JSON */ }
+    const outcome = r.ok && body && typeof body.outcome === 'string' ? body.outcome : 'unavailable'
+    result = {
+      outcome: ['alive', 'dead', 'error', 'timeout'].includes(outcome) ? outcome : 'unavailable',
+      status: Number(body && body.status) || 0,
+      ...(body && typeof body.reason === 'string' ? { reason: body.reason.slice(0, 32) } : {}),
+    }
+    line = { reached: r.ok, http: r.status, outcome: result.outcome, ms: Date.now() - started, domestic: domesticOutcome }
   } catch (e) {
+    result = { outcome: 'unavailable', status: 0 }
     line = {
       reached: false,
       err: isAbortError(e) ? 'timeout' : String((e && e.code) || (e && e.name) || 'error'),
@@ -108,31 +123,30 @@ async function shadowProbeOverseas(targetUrl, domesticOutcome) {
   } finally {
     clearTimeout(timer)
   }
-  console.log('[check-link] overseas_shadow ' + JSON.stringify(line))
-  await recordShadowStats(line)
+  await recordOverseasStats(line)
+  return result
 }
 
 /**
- * 影子测量结果按天计入 rate_limit_counters（只做计数，不存 URL）。
+ * 海外复核样本按天计入 rate_limit_counters（只做计数，不存 URL）。
  * 本环境的函数日志进不了可检索的日志服务（2026-12-01 实测 tcb logs search 恒为 0 条），
- * 只写 console 结果拿不回来；借现成的计数表落盘，用一条 SQL 即可汇总（见设计文档 §7.1）。
- * 键：shadow:<上海日期>:<维度>:<值>；窗口 8 天（日期在键里，计数按天自然分桶）。
+ * 借计数表落盘，用一条 SQL 即可汇总（见设计文档 §7.1）。键前缀沿用 shadow:，窗口 8 天。
  * 计数失败不影响主流程。
  */
-const SHADOW_STATS_WINDOW_SECS = 8 * 24 * 3600
-function shadowMsBucket(ms) {
+const OVERSEAS_STATS_WINDOW_SECS = 8 * 24 * 3600
+function overseasMsBucket(ms) {
   if (ms < 1000) return 'lt1000'
   if (ms < 2000) return 'lt2000'
   if (ms < 3000) return 'lt3000'
   return 'ge3000'
 }
-async function recordShadowStats(line) {
+async function recordOverseasStats(line) {
   const day = shanghaiDateKey()
   const keys = [
     'total',
     'reached:' + (line.reached ? '1' : '0'),
     'outcome:' + (line.reached ? String(line.outcome || 'none') : 'err-' + String(line.err || 'error')),
-    'ms:' + shadowMsBucket(Number(line.ms) || 0),
+    'ms:' + overseasMsBucket(Number(line.ms) || 0),
     'domestic:' + String(line.domestic || 'unknown'),
   ]
   try {
@@ -140,10 +154,10 @@ async function recordShadowStats(line) {
     await Promise.all(keys.map((k) => db.rpc('consume_rate_limit', {
       p_key: 'shadow:' + day + ':' + k.replace(/[^a-zA-Z0-9:_-]/g, '_').slice(0, 64),
       p_limit: 1000000000,
-      p_window_secs: SHADOW_STATS_WINDOW_SECS,
+      p_window_secs: OVERSEAS_STATS_WINDOW_SECS,
     })))
   } catch (e) {
-    console.warn('[check-link] shadow stats failed:', e && e.message)
+    console.warn('[check-link] overseas stats failed:', e && e.message)
   }
 }
 /** 窗口略大于 1 天；key 带日期 → 自然日固定桶（自动巡检日上限用） */
@@ -471,6 +485,13 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
+    // 全局日预算：通过个人额度之后、真正外呼之前扣
+    const budget = await consumeDailyBudget(db, 'check-link', DAILY_BUDGET)
+    if (budget !== 'ok') {
+      sendJson(res, 503, budget === 'exhausted' ? BUDGET_EXHAUSTED_BODY : { error: 'Service temporarily unavailable' }, cors)
+      return
+    }
+
     const startTime = Date.now()
     let parsedUrl
     try {
@@ -545,7 +566,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 影子测量（默认关闭；只打日志，结果不影响本次返回）
-    try { await shadowProbeOverseas(parsedUrl.href, fetch_outcome) } catch { /* 测量失败不影响主流程 */ }
+    // 海外复核：上海失败时带签名问一次海外探针（失败不影响主流程，overseas 缺省即可）
+    let overseas = null
+    try { overseas = await probeOverseas(parsedUrl.href, fetch_outcome) } catch { overseas = null }
+    if (overseas) details = { ...details, overseas }
 
     // fetch_outcome 为 history 唯一契约列；user_id 暂落 NULL（见文件头）
     const ins = await db.from('link_check_history').insert({
@@ -561,7 +585,7 @@ const server = http.createServer(async (req, res) => {
 
     // E2：安全拒绝保持 400（客户端解析不变），其余 200
     const isSecurityReject = fetch_outcome === 'ssrf_reject' || fetch_outcome === 'redirect_denied'
-    sendJson(res, isSecurityReject ? 400 : 200, { fetch_outcome, http_status, details }, cors)
+    sendJson(res, isSecurityReject ? 400 : 200, { fetch_outcome, http_status, details, ...(overseas ? { overseas } : {}) }, cors)
   } catch (error) {
     console.error('[check-link] internal error:', error)
     sendJson(res, 500, { error: 'Internal server error' }, cors)

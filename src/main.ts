@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import './styles/main.css'
 import App from './App.vue'
 import { vueErrorHandler, unhandledRejectionHandler } from './lib/errorReporter.js'
+import { installCspTelemetry } from './lib/cspTelemetry.js'
 import { t, tN, ensureLocaleReady } from './i18n/index.js'
 import { installChunkLoadRecovery } from './lib/chunkLoadRecovery.js'
 
@@ -45,6 +46,8 @@ app.config.errorHandler = (err, instance, info) => {
 // 全局未捕获 Promise 错误
 if (typeof window !== 'undefined') {
   window.addEventListener('unhandledrejection', unhandledRejectionHandler)
+  // CSP 违规遥测：connect-src 已收窄为白名单，漏掉的主机经错误上报暴露（不带路径，见 cspTelemetry.ts）
+  installCspTelemetry()
 }
 
 // Mount Vue app：先等当前语言字典就绪（英文包按需加载；中文用户立即 resolve），加载失败也照常挂载（按中文回退）

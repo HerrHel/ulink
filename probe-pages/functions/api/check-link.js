@@ -109,6 +109,42 @@ async function guardCfRequest(request, opts = {}) {
   return null;
 }
 
+// functions/_lib/probe-sign.ts
+var PROBE_SIG_MAX_SKEW_MS = 6e4;
+var PROBE_SECRET_MIN_LEN = 32;
+var enc = new TextEncoder();
+function toHex(buf) {
+  const b = new Uint8Array(buf);
+  let s = "";
+  for (let i = 0; i < b.length; i++) s += b[i].toString(16).padStart(2, "0");
+  return s;
+}
+async function hmacHex(secret, payload) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return toHex(await crypto.subtle.sign("HMAC", key, enc.encode(payload)));
+}
+function safeEqualHex(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+function isProbeSecretUsable(secret) {
+  return typeof secret === "string" && secret.trim().length >= PROBE_SECRET_MIN_LEN;
+}
+async function signProbe(secret, ts, url) {
+  return hmacHex(secret, `${ts}
+${url}`);
+}
+async function verifyProbeSignature(secret, url, tsRaw, sig, now = Date.now()) {
+  if (!isProbeSecretUsable(secret)) return "not_configured";
+  if (!tsRaw || !sig || !/^[0-9]{10,16}$/.test(tsRaw) || !/^[a-f0-9]{64}$/.test(sig)) return "missing";
+  const ts = Number(tsRaw);
+  if (!Number.isFinite(ts) || Math.abs(now - ts) > PROBE_SIG_MAX_SKEW_MS) return "expired";
+  const expected = await signProbe(secret, ts, url);
+  return safeEqualHex(expected, sig) ? null : "bad_signature";
+}
+
 // cloudbase/_shared/ssrf-guard.ts
 var PRIVATE_LITERAL_HOSTS = /* @__PURE__ */ new Set([
   "localhost",
@@ -277,6 +313,13 @@ async function handleProbe(request, opts = {}) {
   if (request.method === "OPTIONS") {
     return cfPreflightResponse(request);
   }
+  if (opts.signatureSecret !== void 0) {
+    if (request.method !== "GET") return jsonResponse({ error: "method_not_allowed" }, 405, null);
+    const q = new URL(request.url).searchParams;
+    const failure = await verifyProbeSignature(opts.signatureSecret, q.get("url") || "", q.get("ts"), q.get("sig"));
+    if (failure) return jsonResponse({ error: "forbidden" }, 403, null);
+    return probeTarget(q.get("url") || "", null, opts);
+  }
   if (opts.requireOrigin && !request.headers.get("Origin")) {
     return jsonResponse({ error: "origin_required" }, 403, null);
   }
@@ -294,6 +337,9 @@ async function handleProbe(request, opts = {}) {
     const parsed = new URL(request.url);
     rawUrl = parsed.searchParams.get("url") || "";
   }
+  return probeTarget(rawUrl, cors, opts);
+}
+async function probeTarget(rawUrl, cors, opts) {
   if (!rawUrl || !rawUrl.startsWith("http")) {
     return jsonResponse({ error: "invalid_url", outcome: "dead", status: 0 }, 400, cors);
   }
@@ -393,22 +439,15 @@ async function handleProbe(request, opts = {}) {
 }
 
 // functions/api/check-link.ts
-function onRequestOptions(context) {
-  return cfPreflightResponse(context.request);
-}
 async function onRequest(context) {
   return handleProbe(context.request, {
-    // 探针只服务浏览器（前端跨站 fetch 必带 Origin）。拒绝无 Origin 的脚本直连，
-    // 避免这个无鉴权端点被当成免费开放代理刷。Origin 可伪造、限流是单 isolate
-    // 软闸，属纵深防御而非硬边界（见 cf-guard 注释）。
-    requireOrigin: true,
-    // 客户端 probeOverseas 在 4500ms 自行 abort（useDeadLinkChecker.ts）。
-    // 服务端必须更早收口，否则客户端放弃后 Worker 还在跑，白耗一次出网探测。
-    // 与 probe-worker 的取值保持一致，避免两个形态行为漂移。
+    // 2026-12-01 起只接受 check-link 云函数带 HMAC 签名的请求（P-3：原 Origin 门槛可伪造、
+    // 软限流跨节点不共享，等于公开的出海探测器）。密钥未配置时全部拒绝（fail-closed）。
+    signatureSecret: context.env?.PROBE_SHARED_SECRET ?? "",
+    // check-link 等待探针结果的上限是 4500ms，服务端必须更早收口，避免调用方放弃后白跑一次出网探测
     timeoutMs: 3500
   });
 }
 export {
-  onRequest,
-  onRequestOptions
+  onRequest
 };

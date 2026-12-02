@@ -63,13 +63,20 @@ cd probe-pages && npx --yes wrangler@4.161.0 pages project create ulink-probe --
 部署后自测（务必带 Origin，无 Origin 会被 403）：
 
 ```bash
-curl "https://ulink-probe.pages.dev/api/check-link?url=https://example.com" -H "Origin: https://ulink.ren"
+# 2026-12-01 起只认签名请求：不带签名一律 403（用 functions/_lib/probe-sign.ts 生成签名地址再请求）
+curl -i "https://ulink-probe.pages.dev/api/check-link?url=https://example.com"   # → 403
 ```
+
+签名密钥：`npx wrangler pages secret put PROBE_SHARED_SECRET --project-name ulink-probe`（值与 check-link 的
+`PROBE_SHARED_SECRET` 相同，存在 `.env.local`）。
 
 ## 安全边界（务必了解）
 
-- **Origin 只是门槛，不是鉴权**：Origin 头可伪造；`cf-guard` 的限流是**单 isolate 软闸**
-  （60 次/分钟/键），跨边缘节点不共享。真正的硬限流需要 Durable Objects / KV / CF Rate Limiting 规则。
+- **只接受 check-link 服务端的 HMAC 签名请求（2026-12-01，P3）**：`?url=&ts=&sig=`，
+  `sig = HMAC-SHA256(PROBE_SHARED_SECRET, ts + "
+" + url)`，±60s 有效（`functions/_lib/probe-sign.ts`）。
+  原先的 Origin 门槛可伪造、软限流跨节点不共享，等于公开的出海探测器，已移除；浏览器不再直连本端点。
+  密钥未配置时一律 403（fail-closed）。签名请求不走按 IP 的软限流（调用方是 CloudBase 少数出口 IP）。
 - **只做探测，不返回目标内容**：响应里只有 `outcome` 与状态码，不能当代理用来抓页面。
 - **SSRF 防护**：协议白名单、私有段字面量、DoH A/AAAA 校验、每跳重定向重校验、最多 3 跳。
   DNS 解析失败判「死链」而非「私网」，两者语义分开（`reason: dns_nxdomain`）。

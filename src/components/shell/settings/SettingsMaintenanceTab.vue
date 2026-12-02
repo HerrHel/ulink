@@ -19,6 +19,24 @@
           </button>
         </div>
       </div>
+      <div class="sp-card-row">
+        <div class="sp-row-meta">
+          <span class="sp-row-title">{{ t('settings.dlPerspective') }}</span>
+          <span class="sp-row-desc">{{ t('settings.dlPerspectiveDesc') }}</span>
+        </div>
+        <div class="sp-row-ctrl">
+          <select
+            class="form-select sp-perspective-select"
+            :aria-label="t('settings.dlPerspective')"
+            :value="dlPerspectiveChoice"
+            @change="onPerspectiveChange"
+          >
+            <option value="auto">{{ t('settings.dlPerspectiveAuto', { v: dlAutoPerspectiveLabel }) }}</option>
+            <option value="cn">{{ t('settings.dlPerspectiveCn') }}</option>
+            <option value="global">{{ t('settings.dlPerspectiveGlobal') }}</option>
+          </select>
+        </div>
+      </div>
       <div v-if="dlChecking && dlProgress.total > 0" class="sp-progress-box">
         <div class="sp-progress-track">
           <div class="sp-progress-bar" :style="{ width: (dlProgress.done / dlProgress.total * 100) + '%' }"></div>
@@ -140,6 +158,7 @@ import { toast, showConfirm } from '../../../lib/toast.js'
 import { copyToClipboard } from '../../../utils.js'
 import { stopShareGroup, stopShareCategory, stopAllUserShares } from '../../../composables/domain/useDataShare.js'
 import { t, tN } from '../../../i18n/index.js'
+import { inferPerspective } from '../../../lib/deadLinkDecision.js'
 import { useSettingsContext, type PublicShareItem } from './settingsContext.js'
 
 const { loadUserCategoryShares, auth, allPublicShares, dl, showPurchase, blockedCount, deadCount } = useSettingsContext()
@@ -155,6 +174,20 @@ const dlProgress = computed(() => dl.progress.value)
 const dlAutoEnabled = computed(() => dl.autoCheckEnabled.value)
 
 const dlAutoAllowed = computed(() => dl.autoCheckAllowed.value)
+
+// 检测视角：auto = 未手动设置（按时区 + 语言推断）
+const dlPerspectiveChoice = computed(() => (dl.perspectiveIsManual.value ? dl.detectionPerspective.value : 'auto'))
+// 「自动」后面显示的是按本机时区 + 语言推断出的视角（与当前是否手动选择无关）
+const dlAutoPerspectiveLabel = computed(() => {
+  let tz = ''
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '' } catch { tz = '' }
+  return inferPerspective(tz, navigator.language) === 'cn' ? t('settings.dlPerspectiveCn') : t('settings.dlPerspectiveGlobal')
+})
+
+function onPerspectiveChange(e: Event) {
+  const v = (e.target as HTMLSelectElement).value
+  dl.setDetectionPerspective(v === 'cn' || v === 'global' ? v : null)
+}
 
 function onCheckDeadLinks() {
   if (dl.checking.value) return

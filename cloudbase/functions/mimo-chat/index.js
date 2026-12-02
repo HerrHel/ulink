@@ -49,7 +49,10 @@ const ENV_ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
 const ALLOWED_ORIGINS = ENV_ALLOWED_ORIGINS.length ? ENV_ALLOWED_ORIGINS : DEFAULT_ALLOWED_ORIGINS
 const RATE_LIMIT_PER_MIN = parseInt(process.env.MIMO_CHAT_RATE_LIMIT_PER_MIN || '30', 10)
 /** 匿名全局限流：与 IP 无关，兜底 XFF 可伪造（AGENTS.md 2026-10-30 实测），默认 120/min */
-const ANON_GLOBAL_LIMIT_PER_MIN = parseInt(process.env.MIMO_CHAT_ANON_GLOBAL_PER_MIN || '120', 10)
+// 全局日预算（真源 cloudbase/_shared/daily-budget.ts，派生件勿手改）
+const { readDailyBudget, consumeDailyBudget, BUDGET_EXHAUSTED_BODY } = require('./daily-budget.js')
+/** 全局日预算（AI 请求次数）：触顶当天 503，0 = 关闭 */
+const DAILY_BUDGET = readDailyBudget(process.env.MIMO_CHAT_DAILY_BUDGET, 5000)
 /**
  * 上游超时（ms）。AbortSignal 会覆盖整个流式 body：一旦超时，正在输出的回答会被掐断。
  * 默认 115s 留 5s 余量给函数 120s 上限（scripts/deploy-cloudbase-fn.mjs 的 FN_PROFILE），
@@ -67,15 +70,6 @@ const MAX_AUDIO_FETCH_BYTES = parseInt(process.env.MIMO_CHAT_MAX_AUDIO_BYTES || 
 const AUDIO_FETCH_TIMEOUT_MS = parseInt(process.env.MIMO_CHAT_AUDIO_FETCH_TIMEOUT_MS || '25000', 10)
 /** 允许代拉的存储域名（防 SSRF：客户端给的 URL 不得指向任意/内网主机） */
 const AUDIO_URL_HOSTS = ['tcloudbasegateway.com', 'tcb.qcloud.la', 'myqcloud.com', 'tencentcloudbase.com']
-/**
- * IP 哈希盐：未注入时启用进程级随机盐（每次冷启动变化、多实例不一致 → IP 限流随之重置），
- * 不再使用仓库公开常量。生产应注入环境变量；IP 限流仅作辅助，匿名另有全局兜底。
- */
-const IP_HASH_SALT = process.env.IP_HASH_SALT || (() => {
-  const generated = crypto.randomBytes(16).toString('hex')
-  console.warn('[mimo-chat] IP_HASH_SALT 未配置：已启用进程级随机盐，请在云函数环境变量注入 IP_HASH_SALT')
-  return generated
-})()
 /**
  * 计费模式：
  *   shadow  —— 只记录用量、不做任何额度判断（默认，绝不影响用户体验）
@@ -237,19 +231,6 @@ function readJsonBody(req) {
     })
     req.on('error', reject)
   })
-}
-
-function clientIp(req) {
-  const real = req.headers['x-real-ip']
-  if (typeof real === 'string' && real.trim()) return real.trim()
-  const xff = String(req.headers['x-forwarded-for'] || '')
-  const hops = xff.split(',').map((s) => s.trim()).filter(Boolean)
-  if (hops.length) return hops[hops.length - 1]
-  return req.headers['cf-connecting-ip'] || req.socket?.remoteAddress || 'unknown'
-}
-
-function sha256Hex(s) {
-  return crypto.createHash('sha256').update(s, 'utf8').digest('hex')
 }
 
 let _db = null
@@ -620,11 +601,10 @@ const server = http.createServer(async (req, res) => {
     // 每个长 await 后检查连接是否已关闭：断连则尽早收口，不再继续预扣/空耗上游
     if (await bailIfDisconnected()) return
 
-    // 限流 fail-closed：转发计费通道宁可暂时不可用，也不无限放行
-    const ipHash = sha256Hex(clientIp(req) + '|' + IP_HASH_SALT)
+    // 限流 fail-closed：转发计费通道宁可暂时不可用，也不无限放行。
+    // 匿名请求已在入口 401（2026-12-01），这里只有登录用户，按 uid 限流（跨设备统一口径）
     const rl = await db.rpc('consume_rate_limit', {
-      // 已登录按用户限流（跨设备统一口径，也是未来计费的主体键）
-      p_key: uid ? 'mimo-chat:uid:' + uid : 'mimo-chat:ip:' + ipHash,
+      p_key: 'mimo-chat:uid:' + uid,
       p_limit: RATE_LIMIT_PER_MIN,
       p_window_secs: 60,
     })
@@ -640,25 +620,13 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 匿名全局限流（与 IP 无关）：CloudBase 网关不回填可信 IP、XFF 可伪造，
-    // 单靠上面的 IP 限流可被绕过，故对 uid=null 叠加一道全局兜底（默认 120/min）。
-    if (!uid) {
-      const ag = await db.rpc('consume_rate_limit', {
-        p_key: 'mimo-chat:anon-global',
-        p_limit: ANON_GLOBAL_LIMIT_PER_MIN,
-        p_window_secs: 60,
-      })
-      if (await bailIfDisconnected()) return
-      if (ag.error) {
-        logEvent('error', 'anon_rate_limit_rpc_failed', { status: 503, errorKind: 'rate_limit_rpc_failed' })
-        sendJson(res, 503, { error: 'AI 服务暂时不可用，请稍后再试' }, cors)
-        return
-      }
-      if (ag.data !== true) {
-        logEvent('warn', 'anon_rate_limit_rejected', { status: 429, errorKind: 'rate_limited' })
-        sendJson(res, 429, { error: 'Rate limit exceeded' }, { ...cors, 'Retry-After': '60' })
-        return
-      }
+    // 全局日预算：与身份无关的最后一道闸，防模型成本被刷爆
+    const budget = await consumeDailyBudget(db, 'mimo-chat', DAILY_BUDGET)
+    if (await bailIfDisconnected()) return
+    if (budget !== 'ok') {
+      logEvent(budget === 'exhausted' ? 'warn' : 'error', 'daily_budget', { status: 503, errorKind: budget === 'exhausted' ? 'budget_exhausted' : 'rate_limit_rpc_failed' })
+      sendJson(res, 503, budget === 'exhausted' ? BUDGET_EXHAUSTED_BODY : { error: 'AI 服务暂时不可用，请稍后再试' }, cors)
+      return
     }
 
     let body

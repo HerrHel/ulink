@@ -18,6 +18,8 @@
  * 凭据：HTTP 云函数必须显式凭证（CLOUDBASE_APIKEY，绝不进代码/响应）。
  */
 
+// 客户端 IP 弱信号（真源 cloudbase/_shared/weak-ip.ts，派生件勿手改；可伪造，只作产品限额与日志）
+const { weakClientIp } = require('./weak-ip.js')
 const http = require('http')
 const crypto = require('crypto')
 const { SmtpSession, buildMime, withTimeout } = require('./smtp.js')
@@ -130,15 +132,6 @@ function readJsonBody(req) {
   })
 }
 
-function clientIp(req) {
-  const real = req.headers['x-real-ip']
-  if (typeof real === 'string' && real.trim()) return real.trim()
-  const xff = String(req.headers['x-forwarded-for'] || '')
-  const hops = xff.split(',').map((s) => s.trim()).filter(Boolean)
-  if (hops.length) return hops[hops.length - 1]
-  return req.headers['cf-connecting-ip'] || req.socket?.remoteAddress || 'unknown'
-}
-
 function sha256Hex(s) {
   return crypto.createHash('sha256').update(s, 'utf8').digest('hex')
 }
@@ -241,7 +234,7 @@ const server = http.createServer(async (req, res) => {
     return
   }
 
-  const ip = clientIp(req)
+  const ip = weakClientIp(req)
   const ipHash = sha256Hex(ip + '|' + IP_HASH_SALT)
 
   const db = getDb()

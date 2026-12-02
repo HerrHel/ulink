@@ -5,54 +5,26 @@ import { invokeCbFunction } from '../../lib/cloudbase.js'
 import { getApiToken } from '../../lib/authDriver.js'
 import { safeGetItem, safeSetItem, safeRemoveItem, safeJsonParse } from '../../lib/storageSafe.js'
 import { fetchMyEntitlement, type MyEntitlement } from './useRedeem.js'
-import { NETWORK_PROBE_URLS, OVERSEAS_PROBE_URL } from '../../config/urls.js'
-import { buildCfHeaders } from '../../lib/ai/cfHeaders.js'
 import type { Bookmark } from '../../types.js'
 
 
 import {
   classifyHttpStatus,
   makeCheckResult,
-  gradeLocalNetwork,
   decide,
   softenByHistory,
   isPrivateOrLocalHost,
+  inferPerspective,
   STALE_ALIVE_WINDOW_MS,
-  BASELINE_OFFLINE_MS,
   type CheckResult,
   type LinkVerdict,
   type DeadLinkReason,
   type EdgeEvidence,
+  type OverseasEvidence,
+  type DetectionPerspective,
 } from '../../lib/deadLinkDecision.js'
-export { classifyHttpStatus, makeCheckResult, gradeLocalNetwork, decide }
-export type { LinkVerdict, DeadLinkReason, EdgeEvidence }
-
-/** 存储在 localStorage 的基线缓存结构 */
-interface StoredBaseline {
-  value: number
-  at: number
-  ua: string
-}
-
-const BASELINE_STORAGE_KEY = 'lv_deadLinkBaseline'
-
-/** 从 localStorage 加载基线缓存；UA 变更时视为失效 */
-function loadBaselineCache(): BaselineCache | null {
-  try {
-    const raw = safeGetItem(BASELINE_STORAGE_KEY)
-    if (!raw) return null
-    const parsed = safeJsonParse<StoredBaseline | null>(raw, null)
-    if (!parsed) return null
-    // UA 变更视为网络环境变更，缓存失效
-    if (parsed.ua !== navigator.userAgent) return null
-    return { value: parsed.value, at: parsed.at }
-  } catch {
-    return null
-  }
-}
-
-
-
+export { classifyHttpStatus, makeCheckResult, decide }
+export type { LinkVerdict, DeadLinkReason, EdgeEvidence, DetectionPerspective }
 
 const results = reactive<Record<string, CheckResult>>({})
 const checking = ref(false)
@@ -209,211 +181,86 @@ const RETRY_MAX = 120
 const RETRY_DELAY_MS = 2000
 const RETRY_CONCURRENCY = 3
 
-// 网络基线缓存，5分钟内复用（比原来 30s 更长）；in-flight 合并避免 checkAll 冷启动探针风暴
-const BASELINE_PROBES = NETWORK_PROBE_URLS
-const BASELINE_TTL_MS = 5 * 60 * 1000 // 5 分钟，减少重复探测
-const BASELINE_PROBE_TIMEOUT_MS = 4000
+// ── 检测视角（2026-12-01，P3：docs/CSP_ANTIABUSE_DESIGN.md §3.5.1）──
+// 设备级设置（取决于这台设备当前的网络），只存本机 localStorage，不随账号同步、不进 ACCOUNT_SCOPED_KEYS。
+// 未设置时按「大陆时区 + 中文界面」推断默认值；取代旧的直连 gstatic 推断墙内墙外。
+const PERSPECTIVE_KEY = 'lv_deadLinkPerspective'
 
-interface BaselineCache {
-  value: number
-  at: number
+function _browserPerspective(): DetectionPerspective {
+  let tz = ''
+  try {
+    tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+  } catch {
+    tz = ''
+  }
+  const lang = typeof navigator !== 'undefined' ? navigator.language || '' : ''
+  return inferPerspective(tz, lang)
 }
-let _baselineCache: BaselineCache | null = null
-let _baselineInflight: Promise<number> | null = null
 
-// 启动时尝试从 localStorage 恢复基线
-const loadedBaseline = loadBaselineCache()
-if (loadedBaseline) _baselineCache = loadedBaseline
-/** no-cors 限时 fetch；成功 resolve，超时/网络失败 reject */
-function fetchNoCorsWithTimeout(
-  url: string,
-  opts: { method?: 'GET' | 'HEAD'; timeoutMs: number; signal?: AbortSignal } = { timeoutMs: 5000 },
-): Promise<Response> {
-  const { method = 'GET', timeoutMs, signal } = opts
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new Error('aborted'))
+function _loadPerspective(): DetectionPerspective {
+  const v = safeGetItem(PERSPECTIVE_KEY)
+  return v === 'cn' || v === 'global' ? v : _browserPerspective()
+}
+
+const detectionPerspective = ref<DetectionPerspective>(_loadPerspective())
+/** 用户是否手动设置过（未设置时界面显示「自动」） */
+const perspectiveIsManual = ref(safeGetItem(PERSPECTIVE_KEY) === 'cn' || safeGetItem(PERSPECTIVE_KEY) === 'global')
+
+/** 设置检测视角；传 null 恢复自动推断 */
+export function setDetectionPerspective(v: DetectionPerspective | null): void {
+  if (v === 'cn' || v === 'global') {
+    safeSetItem(PERSPECTIVE_KEY, v)
+    detectionPerspective.value = v
+    perspectiveIsManual.value = true
+  } else {
+    safeRemoveItem(PERSPECTIVE_KEY)
+    detectionPerspective.value = _browserPerspective()
+    perspectiveIsManual.value = false
+  }
+}
+
+// 旧版网络基线缓存键（2026-12-01 起不再使用，启动时顺手清掉）
+safeRemoveItem('lv_deadLinkBaseline')
+
+// ── 本机正面证据：<img> 加载 favicon（§3.5.2）──
+// 走 img-src（本来就放行），不占 connect-src。**只采信成功**：onload 说明本机网络能连上该站点；
+// onerror / 超时什么也不说明（很多站点没有 /favicon.ico），所以只能把结论往「可用」救，永远不会推向「死链」。
+const FAVICON_TIMEOUT_MS = 4000
+
+export function probeFaviconAlive(url: string, timeoutMs = FAVICON_TIMEOUT_MS): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (typeof Image === 'undefined') {
+      resolve(false)
       return
     }
-    const ac = new AbortController()
-    const timer = setTimeout(() => {
-      ac.abort()
-      reject(new Error('timeout'))
-    }, timeoutMs)
-    const onAbort = () => {
-      clearTimeout(timer)
-      ac.abort()
-      reject(new Error('aborted'))
+    let origin = ''
+    try {
+      origin = new URL(url).origin
+    } catch {
+      resolve(false)
+      return
     }
-    signal?.addEventListener('abort', onAbort, { once: true })
-    fetch(url, { method, mode: 'no-cors', cache: 'no-store', signal: ac.signal })
-      .then((res) => {
-        clearTimeout(timer)
-        signal?.removeEventListener('abort', onAbort)
-        resolve(res)
-      })
-      .catch((err) => {
-        clearTimeout(timer)
-        signal?.removeEventListener('abort', onAbort)
-        reject(err)
-      })
+    const img = new Image()
+    let done = false
+    const finish = (ok: boolean) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      img.onload = null
+      img.onerror = null
+      img.src = ''
+      resolve(ok)
+    }
+    const timer = setTimeout(() => finish(false), timeoutMs)
+    img.referrerPolicy = 'no-referrer'
+    img.onload = () => finish(true)
+    img.onerror = () => finish(false)
+    img.src = `${origin}/favicon.ico`
   })
 }
 
-
-/**
- * 纯境外探测点：Google 的静态资源域。境内直连必然失败（DNS 污染 + SNI 阻断），
- * 墙外（含代理）可正常返回。
- */
-const OVERSEAS_ONLY_PROBE = 'https://www.gstatic.com/generate_204'
-let _restrictedNetCache: { value: boolean; at: number } | null = null
-let _restrictedNetInflight: Promise<boolean> | null = null
-
-/**
- * 判断本机是否处于「受限网络」（中国大陆）。
- *
- * 存在的意义：`GFW_KNOWN_HOST_SUFFIXES` 是**地域性先验**，只在墙内成立。
- * 墙外用户把 google.com 收进书签，若此刻本机探测因代理配置/CSP/网络抖动失败，
- * 会被误判成「被墙」。所以要显式确认自己在墙内，名单才启用。
- *
- * 探测失败一律按「受限」处理（保守）——这样最坏情况是退回原有行为，
- * 不会因为探测不准而削弱墙内用户的判定能力。
- */
-async function detectRestrictedNetwork(signal?: AbortSignal): Promise<boolean> {
-  const now = Date.now()
-  if (_restrictedNetCache && now - _restrictedNetCache.at < BASELINE_TTL_MS) {
-    return _restrictedNetCache.value
-  }
-  if (_restrictedNetInflight) return _restrictedNetInflight
-  _restrictedNetInflight = (async () => {
-    let reachable = false
-    try {
-      await fetchNoCorsWithTimeout(OVERSEAS_ONLY_PROBE, {
-        method: 'HEAD',
-        timeoutMs: BASELINE_PROBE_TIMEOUT_MS,
-        signal,
-      })
-      reachable = true
-    } catch {
-      reachable = false
-    }
-    const value = !reachable
-    _restrictedNetCache = { value, at: Date.now() }
-    return value
-  })()
-  try {
-    return await _restrictedNetInflight
-  } finally {
-    _restrictedNetInflight = null
-  }
-}
-
-/**
- * RE-10：no-cors 仅作「网络可达」弱信号，opaque 响应读不到 status，
- * 404/5xx 也会 ok=true。不得单独据此判存活。
- */
-async function checkDirect(url: string, timeoutMs = 5000): Promise<{ reachable: boolean; duration: number }> {
-  const start = Date.now()
-  try {
-    await fetchNoCorsWithTimeout(url, { method: 'GET', timeoutMs })
-    return { reachable: true, duration: Date.now() - start }
-  } catch {
-    return { reachable: false, duration: Date.now() - start }
-  }
-}
-
-/** 返回基线耗时（ms）。全探针失败时返回 BASELINE_OFFLINE_MS（>= offline 阈值，
- *  使下方 gradeLocalNetwork 判为 offline）。 */
-async function measureNetworkBaseline(): Promise<number> {
-  if (_baselineCache && Date.now() - _baselineCache.at < BASELINE_TTL_MS) return _baselineCache.value
-  if (_baselineInflight) return _baselineInflight
-
-  _baselineInflight = (async () => {
-    const start = Date.now()
-    const ac = new AbortController()
-    try {
-      // 不用 Promise.any（tsconfig lib 未含 ES2021）；任一探针成功即 resolve 并 abort 其余
-      await new Promise<void>((resolve, reject) => {
-        let pending = BASELINE_PROBES.length
-        let settled = false
-        for (const u of BASELINE_PROBES) {
-          fetchNoCorsWithTimeout(u, {
-            method: 'HEAD',
-            timeoutMs: BASELINE_PROBE_TIMEOUT_MS,
-            signal: ac.signal,
-          }).then(() => {
-            if (!settled) {
-              settled = true
-              ac.abort()
-              resolve()
-            }
-          }).catch(() => {
-            pending -= 1
-            if (pending === 0 && !settled) reject(new Error('all probes failed'))
-          })
-        }
-      })
-    } catch {
-      // 全探针失败 → 本机网络离线；返回 >= offline 阈值使 gradeLocalNetwork 判 offline
-      _baselineCache = { value: BASELINE_OFFLINE_MS, at: Date.now() }
-      persistBaselineCache()
-      return BASELINE_OFFLINE_MS
-    }
-    const duration = Date.now() - start
-    _baselineCache = { value: duration, at: Date.now() }
-    persistBaselineCache()
-    return duration
-  })()
-
-  try {
-    return await _baselineInflight
-  } finally {
-    _baselineInflight = null
-  }
-}
-
-/** 将基线缓存持久化到 localStorage，跨页面加载复用 */
-function persistBaselineCache(): void {
-  if (!_baselineCache) return
-  const stored: StoredBaseline = {
-    value: _baselineCache.value,
-    at: _baselineCache.at,
-    ua: navigator.userAgent,
-  }
-  safeSetItem(BASELINE_STORAGE_KEY, JSON.stringify(stored))
-}
-
-
-
-/**
- * 路线 A：向海外 Cloudflare Pages 边缘探活端点发送请求
- * 仅在境内 CloudBase 判定 inconclusive 存疑时发起二次复核
- */
-export async function probeOverseas(
-  url: string,
-): Promise<{ outcome: 'alive' | 'dead' | 'timeout' | 'error'; status: number }> {
-  try {
-    const probeEndpoint = OVERSEAS_PROBE_URL
-    // CF 跳板退役后无海外第二视角；直接返回 error，让调用方保持国内原判
-    if (!probeEndpoint) return { outcome: 'error', status: 0 }
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 4500)
-    const res = await fetch(`${probeEndpoint}?url=${encodeURIComponent(url)}`, {
-      method: 'GET',
-      headers: await buildCfHeaders(),
-      signal: controller.signal,
-    })
-    clearTimeout(timer)
-    if (!res.ok) return { outcome: 'error', status: res.status }
-    const data = (await res.json()) as { outcome?: string; status?: number }
-    return {
-      outcome: (data.outcome as 'alive' | 'dead' | 'timeout' | 'error') || 'error',
-      status: Number(data.status) || 0,
-    }
-  } catch {
-    return { outcome: 'error', status: 0 }
-  }
-}
+/** 调用 check-link 的总等待：上海探测（HEAD+GET 各 10s 上限）+ 海外复核 4.5s */
+const EDGE_CALL_TIMEOUT_MS = 30_000
 
 async function callEdgeFunction(
   url: string,
@@ -425,31 +272,60 @@ async function callEdgeFunction(
     // 死链检测只对登录用户开放（2026-12-01：服务端匿名请求一律 401），未登录不发请求
     const token = await getApiToken().catch(() => null)
     if (!token) return { fetch_outcome: null, http_status: 0 }
-    const res = await invokeCbFunction('check-link', { url, bookmark_id: bookmarkId, mode }, undefined, { token })
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), EDGE_CALL_TIMEOUT_MS)
+    let res: Awaited<ReturnType<typeof invokeCbFunction>>
+    try {
+      res = await invokeCbFunction('check-link', { url, bookmark_id: bookmarkId, mode }, ac.signal, { token })
+    } finally {
+      clearTimeout(timer)
+    }
+    const code = res.error?.code
     // 遇到限流 429 时，退避 800ms 后自动重试 1 次，避免批量扫描瞬时打爆导致大面积未确认
-    if (res.error?.code === '429' && retry429) {
+    if (code === '429' && retry429) {
       await new Promise(r => setTimeout(r, 800))
       return callEdgeFunction(url, bookmarkId, false, mode)
     }
+    // 调用本身失败：无 HTTP 状态码 = 网络层失败（离线 / 断网）；429 / 503 = 服务繁忙
+    if (res.error && !code) return { fetch_outcome: null, http_status: 0, failure: 'network' }
+    if (code === '429' || code === '503') return { fetch_outcome: null, http_status: 0, failure: 'busy' }
     const { data, error } = res
     // 安全拒绝（ssrf_reject / redirect_denied）服务端回 400，但 body 里带 evidence，
     // 所以「有 error 但也有 data」时继续解析，不要直接抛。
-    if (error && !data) throw error
+    if (error && !data) return { fetch_outcome: null, http_status: 0 }
     if (!data || typeof data !== 'object') return { fetch_outcome: null, http_status: 0 }
-    const fo = (data as Record<string, unknown>).fetch_outcome
+    const d = data as Record<string, unknown>
+    const fo = d.fetch_outcome
     return {
       fetch_outcome:
         typeof fo === 'string' &&
         ['ok', 'timeout', 'connect_error', 'ssrf_reject', 'redirect_denied', 'dns_not_found', 'gfw_blocked'].includes(fo)
           ? (fo as EdgeEvidence['fetch_outcome'])
           : null,
-      http_status: Number((data as Record<string, unknown>).http_status) || 0,
+      http_status: Number(d.http_status) || 0,
+      overseas: parseOverseas(d.overseas),
     }
   } catch {
     return { fetch_outcome: null, http_status: 0 }
   }
 }
 
+function parseOverseas(raw: unknown): OverseasEvidence | null {
+  if (!raw || typeof raw !== 'object') return null
+  const o = raw as Record<string, unknown>
+  const outcome = o.outcome
+  if (outcome !== 'alive' && outcome !== 'dead' && outcome !== 'error' && outcome !== 'timeout' && outcome !== 'unavailable') {
+    return null
+  }
+  return {
+    outcome,
+    status: Number(o.status) || 0,
+    ...(typeof o.reason === 'string' ? { reason: o.reason } : {}),
+  }
+}
+
+/** 上海视角失败的几种 outcome：只有这时才值得等 favicon 证据 */
+const EDGE_FAIL_OUTCOMES: ReadonlySet<string> = new Set(['connect_error', 'timeout', 'gfw_blocked'])
 
 export function useDeadLinkChecker() {
   async function checkUrl(
@@ -471,45 +347,15 @@ export function useDeadLinkChecker() {
       return makeCheckResult({ verdict: 'dead' })
     }
 
-    // 基线 / 直连 / Edge 互不依赖，三者并行以降低 wall-clock
-    // 国内慢网/gstatic 抖动不再整批跳过，始终走 Edge
-    const [baselineMs, direct, edgeResult] = await Promise.all([
-      measureNetworkBaseline(),
-      checkDirect(url, 4000),
-      callEdgeFunction(url, bookmarkId, true, mode),
-    ])
-
-    const localGrade = gradeLocalNetwork(baselineMs)
-    // 名单纯属地域性先验：墙外用户不启用（详见 deadLinkDecision.decide 的注释）
-    const restrictedNetwork = await detectRestrictedNetwork()
-    let verdictResult = decide(edgeResult, direct, localGrade, url, restrictedNetwork)
-
-    // ── 路线 A：海外轻量探针存疑复核（Second Opinion）──
-    // 当且仅当国内 CloudBase 上海机房判定为 inconclusive（未确认），且本机未全面离线时：
-    // 由海外 Cloudflare 边缘自由节点做一次复测，精准终结未确认：
-    // - 海外可达 (alive) + 国内不可达 = 100% 确认「被墙 (gfw)」！
-    // - 海外明确不可达 (dead) = 100% 确认「死链 (dead)」！
-    const shouldProbeOverseas =
-      localGrade !== 'offline' &&
-      (verdictResult.verdict === 'inconclusive' ||
-        (verdictResult.verdict === 'dead' &&
-          (verdictResult.reason === 'connect_err' || verdictResult.reason === 'timeout')))
-
-    if (shouldProbeOverseas) {
-      const overseas = await probeOverseas(url)
-      // 只有明确 2xx/3xx 才证明海外可达；403/429/5xx 是反爬或临时故障，不能改判被墙
-      const overseasAlive = overseas.outcome === 'alive' &&
-        overseas.status >= 200 && overseas.status < 400
-      if (overseasAlive) {
-        verdictResult = makeCheckResult({
-          verdict: 'gfw',
-          status: overseas.status || 200,
-          reason: 'gfw_blocked',
-        })
-      }
-      // 海外 404/410 不等于权威 NXDOMAIN：旧逻辑复用 dns_not_found 会让
-      // _retryTransientFailures 永久跳过复核。此处保持国内原判，不改判。
-    }
+    // 离线就不必发请求：一切结论都是「未确认」
+    const online = typeof navigator === 'undefined' || navigator.onLine !== false
+    const edge = online ? await callEdgeFunction(url, bookmarkId, true, mode) : { fetch_outcome: null, http_status: 0 }
+    // favicon 正面证据只在上海视角失败时才值得等（其余情况它改变不了结论）
+    const localAlive =
+      online && edge.fetch_outcome !== null && EDGE_FAIL_OUTCOMES.has(edge.fetch_outcome)
+        ? await probeFaviconAlive(url)
+        : false
+    const verdictResult = decide({ url, edge, localAlive, perspective: detectionPerspective.value, online })
 
     // 历史软化：7 天内曾可达却本次判死 → 多半是临时故障，降级为「不落标」
     if (bookmarkId && verdictResult.verdict === 'dead') {
@@ -547,10 +393,10 @@ export function useDeadLinkChecker() {
       'no_edge',
       'edge_unknown',
       'recent_alive', // 首次判死但因历史被软化，值得再争取一次
-      'head_mismatch', // 两端信号冲突，复核可能收敛
+      'no_overseas', // 境外视角下海外暂时给不出结论，复核可能拿到
     ])
     /** 与站点死活无关、重试无意义的原因 */
-    const NON_RETRYABLE: ReadonlySet<string> = new Set(['offline', 'ssrf', 'intranet'])
+    const NON_RETRYABLE: ReadonlySet<string> = new Set(['offline', 'ssrf', 'intranet', 'service_busy'])
 
     const targets = toCheck.filter((bm) => {
       const r = results[bm.id]
@@ -976,15 +822,11 @@ export function useDeadLinkChecker() {
     autoCheckEnabled.value = !!safeGetItem(AUTO_CHECK_ENABLED_KEY)
     autoCheckAllowed.value = false
     autoScanLimit.value = 500
-    _baselineCache = null
-    _baselineInflight = null
-    _restrictedNetCache = null
-    _restrictedNetInflight = null
+    detectionPerspective.value = _loadPerspective()
+    perspectiveIsManual.value = safeGetItem(PERSPECTIVE_KEY) === 'cn' || safeGetItem(PERSPECTIVE_KEY) === 'global'
     _histCache = null
     _histCacheLoaded = false
     Object.keys(results).forEach(k => delete results[k])
-    // 清除持久化的基线缓存
-    safeRemoveItem(BASELINE_STORAGE_KEY)
   }
 
   return {
@@ -993,6 +835,7 @@ export function useDeadLinkChecker() {
     getResult, isDead, isBlocked, isUnconfirmed, deadCount, blockedCount, inconclusiveCount,
     toastDeadCount, toastBlockedCount,
     autoCheckEnabled, autoCheckAllowed, refreshAutoCheckAllowed, startAutoCheck, stopAutoCheck,
+    detectionPerspective, perspectiveIsManual, setDetectionPerspective,
     getWhitelist: getDeadLinkWhitelist,
     addToWhitelist: addToDeadLinkWhitelist,
     removeFromWhitelist: removeFromDeadLinkWhitelist,

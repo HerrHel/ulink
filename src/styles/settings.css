@@ -1610,3 +1610,6 @@
   background: var(--surface);
   border-top: 1px solid var(--border-light);
 }
+
+/* 死链检测视角下拉（2026-12-01）：不撑满整行 */
+.sp-perspective-select{width:auto;min-width:150px;max-width:220px}

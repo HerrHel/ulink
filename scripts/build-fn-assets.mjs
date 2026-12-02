@@ -61,6 +61,11 @@ const JOBS = [
     from: 'cloudbase/_shared/cb-auth.ts',
     to: 'cloudbase/functions/mimo-chat/cb-auth.js',
   },
+  // check-link：海外复核的探针签名（真源 functions/_lib/probe-sign.ts，与 CF Pages 探针共用）
+  {
+    from: 'functions/_lib/probe-sign.ts',
+    to: 'cloudbase/functions/check-link/probe-sign.js',
+  },
   // check-link：可选鉴权（带 token 才按用户执行 linkcheck.daily，匿名仍走 IP 限流）
   {
     from: 'cloudbase/_shared/cb-auth.ts',
@@ -154,6 +159,39 @@ const JOBS = [
   {
     from: 'cloudbase/_shared/tier-gate.ts',
     to: 'cloudbase/functions/account/tier-gate.js',
+  },
+  // 2026-12-01：全局日预算与客户端 IP 弱信号收口（docs/CSP_ANTIABUSE_DESIGN.md §4.5 / D-5）
+  {
+    from: 'cloudbase/_shared/daily-budget.ts',
+    to: 'cloudbase/functions/check-link/daily-budget.js',
+  },
+  {
+    from: 'cloudbase/_shared/daily-budget.ts',
+    to: 'cloudbase/functions/extract-video/daily-budget.js',
+  },
+  {
+    from: 'cloudbase/_shared/daily-budget.ts',
+    to: 'cloudbase/functions/ai-api/daily-budget.js',
+  },
+  {
+    from: 'cloudbase/_shared/daily-budget.ts',
+    to: 'cloudbase/functions/mimo-chat/daily-budget.js',
+  },
+  {
+    from: 'cloudbase/_shared/daily-budget.ts',
+    to: 'cloudbase/functions/jina-proxy/daily-budget.js',
+  },
+  {
+    from: 'cloudbase/_shared/weak-ip.ts',
+    to: 'cloudbase/functions/extract-video/weak-ip.js',
+  },
+  {
+    from: 'cloudbase/_shared/weak-ip.ts',
+    to: 'cloudbase/functions/send-feedback/weak-ip.js',
+  },
+  {
+    from: 'cloudbase/_shared/weak-ip.ts',
+    to: 'cloudbase/functions/share-ssr/weak-ip.js',
   },
   // 支付请求/响应契约：前端 usePayment 直接 import 同一份 TS
   {

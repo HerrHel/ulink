@@ -48,6 +48,12 @@ const {
 } = require('./routing.js')
 const { isOriginAllowed, buildCorsHeaders, SsrfRejectError } = require('./ssrf-guard.js')
 const { verifyCbToken } = require('./cb-auth.js')
+// 客户端 IP 弱信号（真源 cloudbase/_shared/weak-ip.ts，派生件勿手改；可伪造，只作产品限额与日志）
+const { weakClientIp } = require('./weak-ip.js')
+// 全局日预算（真源 cloudbase/_shared/daily-budget.ts，派生件勿手改）
+const { readDailyBudget, consumeDailyBudget, BUDGET_EXHAUSTED_BODY } = require('./daily-budget.js')
+/** 全局日预算（同步解析次数）：触顶当天 503，0 = 关闭 */
+const DAILY_BUDGET = readDailyBudget(process.env.EXTRACT_VIDEO_DAILY_BUDGET, 3000)
 // 身份分层 + 分池全局桶、匿名 PoW 通行证（真源 cloudbase/_shared/tier-gate.ts / abuse-guard.ts，派生件勿手改）
 const { resolveIdentity, consumeBuckets, globalKey, rpcConsume } = require('./tier-gate.js')
 const { PASS_HEADER, readPassSecrets, readAnonPassMode, admitAnonPass } = require('./abuse-guard.js')
@@ -168,22 +174,6 @@ function readJsonBody(req) {
     })
     req.on('error', reject)
   })
-}
-
-/**
- * 调用方真实 IP（配额/限流键的来源）。
- *
- * 安全：客户端可以自行注入 `X-Forwarded-For`，若取「第一跳」就能伪造 IP 绕过日配额与每分钟限流
- * （2026-10-30 线上实测：带 `X-Forwarded-For: 203.0.113.77` 可让已耗尽额度的匿名调用再次成功）。
- * 网关会把真实来源追加到链尾，因此优先 `x-real-ip`，其次取 XFF 的**最后一跳**。
- */
-function clientIp(req) {
-  const real = req.headers['x-real-ip']
-  if (typeof real === 'string' && real.trim()) return real.trim()
-  const xff = String(req.headers['x-forwarded-for'] || '')
-  const hops = xff.split(',').map((s) => s.trim()).filter(Boolean)
-  if (hops.length) return hops[hops.length - 1]
-  return req.headers['cf-connecting-ip'] || 'unknown'
 }
 
 function sha256Hex(s) {
@@ -990,7 +980,7 @@ const server = http.createServer(async (req, res) => {
   })
 
   try {
-    const ipHash = sha256Hex(clientIp(req) + '|' + IP_HASH_SALT)
+    const ipHash = sha256Hex(weakClientIp(req) + '|' + IP_HASH_SALT)
     const db = getDb()
     const signal = upstreamAbort.signal
 
@@ -1112,6 +1102,13 @@ const server = http.createServer(async (req, res) => {
         { error: message, quota: { limit: quota.limit, scope: quota.scope || null } },
         status === 429 ? { ...cors, 'Retry-After': '3600' } : cors,
       )
+      return
+    }
+
+    // 全局日预算：通过个人额度之后、真正外呼之前扣（与身份无关的最后一道闸）
+    const budget = await consumeDailyBudget(db, 'extract-video', DAILY_BUDGET)
+    if (budget !== 'ok') {
+      sendJson(res, 503, budget === 'exhausted' ? BUDGET_EXHAUSTED_BODY : { error: '提取服务暂时不可用，请稍后再试' }, cors)
       return
     }
 

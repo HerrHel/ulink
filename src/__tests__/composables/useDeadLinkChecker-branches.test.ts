@@ -5,7 +5,7 @@
  * checkUrl 决策矩阵/checkOne 写标/checkAll progress 收敛。本轮补**未覆盖的内部函数分支**：
  *
  * ① callEdgeFunction：data 非对象→fetch_outcome=null / fo 非法字符串→null / error 抛→null 兜底
- * ② measureNetworkBaseline：缓存命中复用 / 全探针失败→OFFLINE 持久化 / 成功→持久化
+ * ② （measureNetworkBaseline 已于 2026-12-01 随浏览器直连移除）
  * ③ checkAll：checking 早退 / 空书签早退 / URL 解析失败 ungrouped / 最短 URL 选代表 / abort 中断 break
  * ④ checkOne：bm 无 url→null
  * ⑤ _nextDeadAttrs（经 checkOne 间接）：clear/alive 清双标 / blocked 置换 dead-link / dead 置换 gfw / 无变化 null
@@ -14,8 +14,8 @@
  * ⑧ 各 computed：blockedCount（result 优先 attributes 兜底）+ inconclusiveCount/toastDeadCount/toastBlockedCount
  * ⑨ autoCheck：startAutoCheck 持久化 enabled + 到期触发 checkAll + 未到期不触发 / stopAutoCheck 清 timer
  *
- * 同构桩口径：vi.mock supabase（hoisted invokeMock）+ vi.mock app.js + vi.stubGlobal fetch
- * （探针/目标 no-cors 区分）+ useDataStore 真实 store + setActivePinia。
+ * 同构桩口径：vi.mock cloudbase（hoisted invokeMock）+ vi.mock app.js + 假 Image（favicon 正面证据）
+ * + 检测视角固定 + useDataStore 真实 store + setActivePinia。
  *
  * 每条测配一句「锁住什么行为」。
  */
@@ -43,7 +43,7 @@ vi.mock('../../lib/cloudbase.js', async (importOriginal) => {
   return { ...mod, invokeCbFunction: invokeMock }
 })
 
-import { useDeadLinkChecker } from '../../composables/domain/useDeadLinkChecker.js'
+import { useDeadLinkChecker, setDetectionPerspective } from '../../composables/domain/useDeadLinkChecker.js'
 import { useDataStore } from '../../stores/data.js'
 import { localStorageMock } from '../setup.js'
 
@@ -70,50 +70,70 @@ function seedBm(ds: ReturnType<typeof useDataStore>, partial: Record<string, unk
   return bm.id as string
 }
 
-/** 基线探针成功、目标书签 no-cors 也可达（默认基线健康 + 直连可达） */
-function stubProbeOkTargetOk() {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 200 })))
-}
 /**
- * 模拟**墙内网络 + 目标不可达**（最典型的 GFW 场景）
- *
- * 注意不能笼统地让所有探针都成功：`gstatic.com` 本身就是被墙的境外端点，
- * 而它同时被当作「地区判定」探针——若在 stub 里让它可达，会被判成「墙外」，
- * 与「模拟墙内」的意图自相矛盾（实测会导致本该判 gfw 的用例变成 alive）。
+ * 2026-12-01 P3：浏览器不再直连书签 URL，本机信号只剩「<img> 加载 favicon 成功」。
+ * 下面几个桩沿用旧名字，语义换成新信号：
+ *   - stubProbeOkTargetOk：favicon 加载成功（本机能打开）
+ *   - stubProbeOkTargetFail：境内视角 + favicon 加载失败（典型「境内连不上」场景）
+ *   - stubOverseasNetworkTargetFail：境外 / 代理视角 + favicon 加载失败
+ *   - stubAllProbesFail：本机离线（navigator.onLine = false）
  */
+const imageState = vi.hoisted(() => ({ mode: 'load' as 'load' | 'error' }))
+class FakeImage {
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  referrerPolicy = ''
+  private _src = ''
+  get src() {
+    return this._src
+  }
+  set src(v: string) {
+    this._src = v
+    if (!v) return
+    setTimeout(() => (imageState.mode === 'load' ? this.onload?.() : this.onerror?.()), 0)
+  }
+}
+let onlineSpy: { mockRestore: () => void } | null = null
+
+function stubProbeOkTargetOk() {
+  imageState.mode = 'load'
+}
 function stubProbeOkTargetFail() {
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    const u = String(url)
-    if (/baidu/.test(u)) return new Response(null, { status: 200 }) // 境内探针可达 → baseline online
-    throw new Error('network fail') // 境外端点 + 目标均不可达 → 墙内
-  }))
+  setDetectionPerspective('cn')
+  imageState.mode = 'error'
 }
-/** 模拟**墙外网络**（境外端点可达）但目标站点不可达 */
 function stubOverseasNetworkTargetFail() {
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    const u = String(url)
-    if (/baidu|gstatic|cloudflare/.test(u)) return new Response(null, { status: 200 })
-    throw new Error('network fail')
-  }))
+  setDetectionPerspective('global')
+  imageState.mode = 'error'
 }
-/** 基线探针全部失败（模拟本机离线） */
 function stubAllProbesFail() {
-  vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
+  onlineSpy = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
 }
 /** Edge evidence mock 构造器 */
-function edge(fo: string, http_status = 0) {
-  return { data: { fetch_outcome: fo, http_status }, error: null }
+function edge(fo: string, http_status = 0, overseas?: Record<string, unknown>) {
+  return { data: { fetch_outcome: fo, http_status, ...(overseas ? { overseas } : {}) }, error: null }
+}
+/** 境内视角下判「境内无法直连」的典型证据：上海连不上 + 海外 200 */
+function edgeGfw() {
+  return edge('connect_error', 0, { outcome: 'alive', status: 200 })
 }
 
 beforeEach(() => {
   setActivePinia(createPinia())
   invokeMock.mockReset()
-  stubProbeOkTargetOk()
+  vi.stubGlobal('Image', FakeImage)
+  // 浏览器不再直连：任何 fetch 都直接失败，确保结论只来自服务端证据与 favicon
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('browser must not fetch bookmark urls') }))
   useDeadLinkChecker()._resetDeadLinkCache()
+  setDetectionPerspective('cn')
+  stubProbeOkTargetOk()
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  onlineSpy?.mockRestore()
+  onlineSpy = null
+  setDetectionPerspective(null)
   // 清 autoCheck 定时器残留 + 持久键，防跨测污染
   const { stopAutoCheck } = useDeadLinkChecker()
   stopAutoCheck()
@@ -126,7 +146,7 @@ describe('callEdgeFunction data 形态契约', () => {
     invokeMock.mockResolvedValue({ data: 'not-an-object', error: null })
     const { checkUrl } = useDeadLinkChecker()
     const r = await checkUrl('https://x.example')
-    expect(r.verdict).toBe('alive')
+    expect(r.verdict).toBe('inconclusive')
     expect(r.reason).toBe('no_edge')
   })
 
@@ -134,7 +154,7 @@ describe('callEdgeFunction data 形态契约', () => {
     invokeMock.mockResolvedValue({ data: null, error: null })
     const { checkUrl } = useDeadLinkChecker()
     const r = await checkUrl('https://y.example')
-    expect(r.verdict).toBe('alive')
+    expect(r.verdict).toBe('inconclusive')
     expect(r.reason).toBe('no_edge')
   })
 
@@ -147,69 +167,24 @@ describe('callEdgeFunction data 形态契约', () => {
     expect(r.reason).toBe('no_edge')
   })
 
-  it('error 非 null（Edge 抛错）→ fetch_outcome=null 兜底不崩', async () => {
+  it('error 非 null 且无状态码（网络层失败）→ offline，不落标', async () => {
     invokeMock.mockResolvedValue({ data: null, error: new Error('edge boom') })
     const { checkUrl } = useDeadLinkChecker()
     const r = await checkUrl('https://err.example')
-    expect(r.verdict).toBe('alive')
-    expect(r.reason).toBe('no_edge')
+    expect(r.verdict).toBe('inconclusive')
+    expect(r.reason).toBe('offline')
   })
 
   it('invoke 整体 reject（catch 路径）→ fetch_outcome=null', async () => {
     invokeMock.mockRejectedValue(new Error('invoke reject'))
     const { checkUrl } = useDeadLinkChecker()
     const r = await checkUrl('https://rej.example')
-    expect(r.verdict).toBe('alive')
+    expect(r.verdict).toBe('inconclusive')
     expect(r.reason).toBe('no_edge')
   })
 })
 
-describe('measureNetworkBaseline 基线契约', () => {
-  it('全探针失败→值=BASELINE_OFFLINE_MS(4000) 并持久化到 localStorage（跨页面复用）', async () => {
-    // 锁：本机离线时基线值置 offline 阈值并写盘，下次加载可恢复离线判定
-    stubAllProbesFail()
-    const { checkUrl } = useDeadLinkChecker()
-    await checkUrl('https://offline.example')
-    const raw = localStorageMock.getItem('lv_deadLinkBaseline')
-    expect(raw).not.toBeNull()
-    const stored = JSON.parse(raw!)
-    expect(stored.value).toBe(4000)
-    expect(stored).toHaveProperty('ua')
-  })
-
-  it('探针成功→基线耗时持久化（ua 字段含 navigator.userAgent）', async () => {
-    // 锁：探针成功时基线耗时与 UA 写盘，UA 变更视为网络环境变更使缓存失效
-    stubProbeOkTargetOk()
-    const { checkUrl } = useDeadLinkChecker()
-    await checkUrl('https://ok.example')
-    const raw = localStorageMock.getItem('lv_deadLinkBaseline')
-    expect(raw).not.toBeNull()
-    const stored = JSON.parse(raw!)
-    expect(typeof stored.value).toBe('number')
-    expect(stored.value).toBeGreaterThanOrEqual(0)
-    expect(stored.at).toBeGreaterThan(0)
-  })
-
-  it('基线缓存命中（5min TTL 内）→ 复用不重测探针', async () => {
-    // 锁：5min TTL 内基线缓存命中跳过探针阶段，避免冷启动探针风暴
-    const fetchSpy = vi.fn(async () => new Response(null, { status: 200 }))
-    vi.stubGlobal('fetch', fetchSpy)
-    const { checkUrl } = useDeadLinkChecker()
-    await checkUrl('https://first.example')
-    const afterFirst = fetchSpy.mock.calls.filter((c: unknown[]) =>
-      /baidu|gstatic|cloudflare/.test(String(c[0]))
-    ).length
-    // 3 个网络基线探针 + 1 次「地区判定」探测（gstatic，同样是境外端点）。
-    // 地区判定带 5 分钟缓存 + in-flight 合并，缓存命中后不会再发，不构成探针风暴。
-    expect(afterFirst).toBe(4)
-    await checkUrl('https://second.example')
-    const afterSecond = fetchSpy.mock.calls.filter((c: unknown[]) =>
-      /baidu|gstatic|cloudflare/.test(String(c[0]))
-    ).length
-    // 探针增量=0（缓存命中跳过 measureNetworkBaseline 的探针阶段）
-    expect(afterSecond).toBe(afterFirst)
-  })
-})
+// measureNetworkBaseline 基线契约：2026-12-01 随浏览器直连探针一并移除。
 
 describe('重试扩展：为「未测通」争取确定结论', () => {
   it('首次 inconclusive（超时）+ 复核可达 → 采用 alive（不留「未确定」）', async () => {
@@ -429,7 +404,8 @@ describe('checkAll 边界与中断契约', () => {
     // 锁：inconclusive（persist=false）经 _applyDeadLinkAttributes 跳过，旧 dead-link 标保留不变
     const ds = useDataStore()
     seedBm(ds, { id: 'inc', url: 'https://inc.example', attributes: { 'dead-link': true } })
-    invokeMock.mockResolvedValue(edge('ok', 404)) // 直连可达 → head_mismatch inconclusive
+    invokeMock.mockResolvedValue(edge('timeout')) // 境内视角 + favicon 失败 + 上海超时 → inconclusive
+    stubProbeOkTargetFail()
     const { checkAll, isUnconfirmed } = useDeadLinkChecker()
     await checkAll(10, 0)
     expect(isUnconfirmed('inc')).toBe(true)
@@ -440,7 +416,7 @@ describe('checkAll 边界与中断契约', () => {
     // 锁：gfw verdict 经 _applyDeadLinkAttributes 落 gfw-blocked 标
     const ds = useDataStore()
     seedBm(ds, { id: 'gfw', url: 'https://gfw.example' })
-    invokeMock.mockResolvedValue(edge('ok', 403)) // 403 软活 + 直连失败 → gfw
+    invokeMock.mockResolvedValue(edgeGfw()) // 境内视角：上海连不上 + 海外 200 → gfw
     stubProbeOkTargetFail()
     const { checkAll, isBlocked } = useDeadLinkChecker()
     await checkAll(10, 0)
@@ -472,7 +448,7 @@ describe('checkOne 边界契约', () => {
     // 锁：blocked mode 删 dead-link 置 gfw-blocked（_nextDeadAttrs blocked 分支单向置换）
     const ds = useDataStore()
     seedBm(ds, { id: 'to-gfw', url: 'https://gfw.example', attributes: { 'dead-link': true } })
-    invokeMock.mockResolvedValue(edge('ok', 403))
+    invokeMock.mockResolvedValue(edgeGfw())
     stubProbeOkTargetFail()
     const { checkOne, isBlocked, isDead } = useDeadLinkChecker()
     await checkOne('to-gfw')
@@ -512,7 +488,8 @@ describe('checkOne 边界契约', () => {
     // 锁：inconclusive persist=false 经 checkOne 早退返回，不调 updateBookmark 不动标
     const ds = useDataStore()
     seedBm(ds, { id: 'inc', url: 'https://inc.example' })
-    invokeMock.mockResolvedValue(edge('ok', 404))
+    invokeMock.mockResolvedValue(edge('timeout'))
+    stubProbeOkTargetFail()
     const spy = vi.spyOn(ds, 'updateBookmark')
     const { checkOne, isUnconfirmed } = useDeadLinkChecker()
     await checkOne('inc')
@@ -589,7 +566,7 @@ describe('computed 计数契约', () => {
     const ds = useDataStore()
     seedBm(ds, { id: 'gfw', url: 'https://gfw.example' })
     seedBm(ds, { id: 'soft', url: 'https://soft.example', deletedAt: Date.now(), attributes: { 'gfw-blocked': true } })
-    invokeMock.mockResolvedValue(edge('ok', 403))
+    invokeMock.mockResolvedValue(edgeGfw())
     stubProbeOkTargetFail()
     const { checkOne, blockedCount } = useDeadLinkChecker()
     await checkOne('gfw')
@@ -600,7 +577,8 @@ describe('computed 计数契约', () => {
     // 锁：inconclusiveCount 仅遍历 in-session results（不读 attributes）
     const ds = useDataStore()
     seedBm(ds, { id: 'inc', url: 'https://inc.example' })
-    invokeMock.mockResolvedValue(edge('ok', 404))
+    invokeMock.mockResolvedValue(edge('timeout'))
+    stubProbeOkTargetFail()
     const { checkOne, inconclusiveCount } = useDeadLinkChecker()
     await checkOne('inc')
     expect(inconclusiveCount.value).toBe(1)
@@ -621,7 +599,7 @@ describe('computed 计数契约', () => {
   it('toastBlockedCount 仅计 in-session gfw result', async () => {
     const ds = useDataStore()
     seedBm(ds, { id: 'gfw', url: 'https://gfw.example' })
-    invokeMock.mockResolvedValue(edge('ok', 403))
+    invokeMock.mockResolvedValue(edgeGfw())
     stubProbeOkTargetFail()
     const { checkOne, toastBlockedCount } = useDeadLinkChecker()
     await checkOne('gfw')
