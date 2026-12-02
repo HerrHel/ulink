@@ -53,7 +53,9 @@ export const pwaOptions: Partial<VitePWAOptions> = {
     // 自托管 Google Fonts 切片（public/fonts/gf/，208 个 / ~10MB，含思源黑体与思源宋体）不进预缓存：
     // 否则每个用户安装 SW 都被强制下载全部切片。改由下方运行时 CacheFirst 按需缓存。
     // 宣传页素材（public/landing/：截图 + 标题宋体子集）只给 /about 用，应用的 SW 不必预下载
-    globIgnores: ['fonts/gf/**', 'landing/**'],
+    // 检索 Worker（~330KB，内含拼音词典）只在书签达到大规模阈值时才创建，不必让所有用户预下载；
+    // 离线且未缓存时 Worker 加载失败 → searchClient 自动降级为同进程引擎（其分包与拼音分包均已预缓存）。
+    globIgnores: ['fonts/gf/**', 'landing/**', 'assets/search.worker-*.js'],
     // 必须显式覆盖 VitePWA 默认 navigateFallback:"index.html"——HTML 已不 precache，
     // 默认值会让 workbox 生成指向不存在 precache 条目的 NavigationRoute（SW 顶层抛错失效）。
     // 置 undefined 后导航统一走下方 NetworkFirst（网络优先 + pages-cache 离线兜底）。

@@ -119,7 +119,14 @@ composables 按职责分三组：
 
 ### 其他 lib 模块
 
-- `search.ts` — Fuse.js 模糊搜索 + pinyin-pro 拼音匹配，统一搜索书签和组
+- `search.ts` — 统一检索入口（书签和组）：小库走 Fuse.js 模糊搜索 + pinyin-pro 拼音匹配；书签 ≥ 3000（组按 ×4 折算，阈值见 `searchClient.ts`）切到大规模引擎
+- `searchClient.ts` — 大规模引擎主线程客户端（2026-12-01）：懒创建常驻 `searchCore/search.worker.ts`，按 `_searchVersion` + 字段指纹只发增量补丁；同步 getter 通过响应式 `resultTick` 读结果缓存，回包后自动重算；回包前沿用同查询上一版 / 同形态上一次结果，首次查询才 includes 降级（按词 AND）；Worker 不可用或出错时降级为同进程引擎（`hybridIndex`/`ragIndex` 动态 import）
+- `searchCore/` — 纯计算检索核心（Worker / 主线程通用，**不得引入 Vue / DOM / localStorage / utils.ts**）：
+  - `hybridIndex.ts` — 增量 unigram/bigram 倒排（墓碑 + 追加保证有序，墓碑 >30% 压实）+ indexOf 校验零假阳性 + 字段权重 × 位置加成 × IDF；字段含原文、全拼、首字母、去空白标题（拼音/去空白命中经回映射表把高亮落回原文）；≥4 字符全落空时 bigram 重合率容错；组的成员标题随书签变更只重建受影响组
+  - `tagGraph.ts` — 精确计数的标签共现图谱（属性 / 分类 / 所属组为概念，cosine 相关度），参与混合打分，`expandGraph` 可召回无关键词命中的文档（过滤路径禁用）
+  - `ragIndex.ts` — 增量 BM25 知识切片（RagCore，口径与旧 VaultKnowledgeEngine 一致），查询只对倒排候选打分；`localRAG.ts` 是其主线程门面（自进化图谱 evolvingGraph 依赖 localStorage，留在主线程按签名门控挖掘，邻居随查询传入）
+  - `slim.ts` — 主线程 Store → Slim 文档脱水（滤 E2E 锁定态密文、属性名解析）+ 元组指纹差量；位于首屏 data 分包，**不得引入 `searchCore/text.ts`**（首屏会多一个共享分包，`build/manualChunks.ts` 的 `core-shared` 即为此而设）
+  - 万级实测（桌面）：热查询 56–114ms → 0.1–8.6ms；单条 CRUD 594ms 整表重建 → Worker 内 0.6ms + 主线程差量 ~3.5ms；RAG 查询 70ms → Worker 内 ~20–30ms 且不占主线程。复测 `npm run bench:search`（`LV_BENCH_N=50000` 调规模）
 - `ai-classify.ts` — 基于域名关键词的轻量分类器（本地兜底，不调模型）
 - `ai/` — **AI 工作台内核（约 45 个模块）**，见下方「AI 工作台」小节
 - `authDriver.ts` — 认证驱动分流（CloudBase / 历史 Supabase），`stores/auth.ts` 消费

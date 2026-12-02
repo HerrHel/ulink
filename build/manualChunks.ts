@@ -60,5 +60,19 @@ export function manualChunks(id: string): string | undefined {
     // 一起塞进首屏包。交给打包器按实际引用关系就近放置。
     return undefined
   }
+
+  // 首屏共享的检索/AI 基础小模块合成一个分包（2026-12-01）：
+  // search.ts（data 分包）→ semanticSearch → evolvingGraph / knowledge，slim → crypto，
+  // 这些模块同时被懒加载的 localRAG / searchCore 引擎分包引用，任其自动拆分会在首屏多出
+  // crypto / knowledge / text 三个共享分包（首屏请求 29 → 31，顶到预算线）。合并后与改造前持平。
+  const norm = id.replace(/\\/g, '/')
+  if (
+    norm.endsWith('/src/crypto.ts') ||
+    norm.endsWith('/src/lib/ai/knowledge.ts') ||
+    norm.endsWith('/src/lib/ai/secretFilter.ts') ||
+    norm.endsWith('/src/lib/searchCore/text.ts')
+  ) {
+    return 'core-shared'
+  }
   return undefined
 }

@@ -22,447 +22,94 @@
  */
 
 import type { Bookmark, SiblingGroup, Category, CustomAttribute } from '../../types.js'
-import { domain } from '../../utils.js'
-import { isThreePartCipher } from '../../crypto.js'
-import { CONCEPT_ONTOLOGY, type ConceptCluster } from './knowledge.js'
 import { redactSensitivePatterns } from './secretFilter.js'
 import { evolvingGraph } from './evolvingGraph.js'
+import { tokenizeText } from '../searchCore/text.js'
+import { RagCore } from '../searchCore/ragIndex.js'
+import { SlimDiffer, buildSlimContext } from '../searchCore/slim.js'
+import type { DataPatch, RagChunk } from '../searchCore/types.js'
+import { largeScaleSearch } from '../searchClient.js'
 
-export interface KnowledgeChunk {
-  id: string
-  sourceType: 'bookmark' | 'group_note' | 'group_item'
-  sourceId: string
-  title: string
-  url?: string
-  content: string
-  tags: string[]
-  category: string
-  score?: number
-  matchedReason?: string
-}
+// 纯文本工具已下沉到 searchCore/text.ts（Worker 共用），此处保持原导出路径兼容
+export { htmlToPlainText, tokenizeText } from '../searchCore/text.js'
 
-/** 停用词表（中英常见虚词、助词、连词） */
-const STOP_WORDS = new Set([
-  '的', '了', '和', '是', '就', '都', '而', '及', '与', '着',
-  '或', '一个', '没有', '我们', '你们', '他们', '这个', '那个',
-  '自己', '之', '在', '上', '下', '里', '到', '去', '把', '被',
-  '让', '给', '但', '但是', '如果', '虽然', '因为', '所以',
-  '找', '搜', '帮我', '我想', '请问', '有没有', '推荐', '相关',
-  'a', 'an', 'the', 'and', 'or', 'in', 'on', 'at', 'to', 'for',
-  'of', 'with', 'by', 'from', 'as', 'is', 'are', 'was', 'were',
-  'it', 'its', 'this', 'that', 'these', 'those', 'how', 'what',
-])
+export type KnowledgeChunk = RagChunk
 
-/**
- * 清除富文本 HTML 标签并保留可读换行与文本
- */
-export function htmlToPlainText(html?: string): string {
-  if (!html) return ''
-  return html
-    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
-    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, '\n')
-    .replace(/<li[^>]*>/gi, '• ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/\r/g, '')
-    .replace(/\n\s*\n+/g, '\n')
-    .trim()
+/** 廉价数据签名：条数 + 最大 updatedAt + 分类/属性名 */
+function dataSignature(
+  bookmarks: Bookmark[], groups: SiblingGroup[], categories: Category[], customAttributes: CustomAttribute[],
+): string {
+  let maxUp = 0
+  for (const b of bookmarks) if ((b.updatedAt || 0) > maxUp) maxUp = b.updatedAt || 0
+  for (const g of groups) if ((g.updatedAt || 0) > maxUp) maxUp = g.updatedAt || 0
+  for (const c of categories) if (((c as { updatedAt?: number }).updatedAt || 0) > maxUp) maxUp = (c as { updatedAt?: number }).updatedAt || 0
+  for (const a of customAttributes) if (((a as { updatedAt?: number }).updatedAt || 0) > maxUp) maxUp = (a as { updatedAt?: number }).updatedAt || 0
+  return [
+    bookmarks.length, groups.length, categories.length, customAttributes.length, maxUp,
+    categories.map((c) => c.name || '').join(''),
+    customAttributes.map((a) => a.name || '').join(''),
+  ].join('')
 }
 
 /**
- * 轻量中英混合分词器：
- * - 英文/数字：单词按非字母数字字符切分，转小写；
- * - CJK 汉字：双字滑窗切分 (2-gram) + 单字（对于短查询补充）；
- * - 自动滤除单字符与停用词。
- */
-export function tokenizeText(text: string): string[] {
-  if (!text) return []
-  const clean = text.toLowerCase()
-  const tokens: string[] = []
-
-  // 1. 提取英文/代码词条
-  const latinMatches = clean.match(/[a-z0-9_\-\.]{2,}/g)
-  if (latinMatches) {
-    for (const word of latinMatches) {
-      if (!STOP_WORDS.has(word) && word.length >= 2) {
-        tokens.push(word)
-      }
-    }
-  }
-
-  // 2. 提取 CJK 字符并进行 2-gram 切分
-  const cjkChars = clean.match(/[\u4e00-\u9fa5]/g)
-  if (cjkChars && cjkChars.length >= 2) {
-    for (let i = 0; i < cjkChars.length - 1; i++) {
-      const gram = cjkChars[i] + cjkChars[i + 1]
-      if (!STOP_WORDS.has(gram)) {
-        tokens.push(gram)
-      }
-    }
-  } else if (cjkChars && cjkChars.length === 1) {
-    tokens.push(cjkChars[0])
-  }
-
-  return tokens
-}
-
-/**
- * 校验并提取明文字符串（忽略加密密文）
- */
-function _plain(v?: string): string {
-  if (!v) return ''
-  return isThreePartCipher(v) ? '' : v
-}
-
-/**
- * 笔记文本分块（针对长笔记按段落/换行切分为合理语义单元）
- */
-function chunkNoteText(text: string, maxChunkLen = 350): string[] {
-  if (!text) return []
-  if (text.length <= maxChunkLen) return [text]
-
-  const paragraphs = text.split('\n').filter(p => p.trim().length > 0)
-  const chunks: string[] = []
-  let current = ''
-
-  for (const para of paragraphs) {
-    if (current && (current.length + para.length > maxChunkLen)) {
-      chunks.push(current.trim())
-      current = ''
-    }
-    current += (current ? '\n' : '') + para
-  }
-
-  if (current.trim()) {
-    chunks.push(current.trim())
-  }
-
-  return chunks.length ? chunks : [text.slice(0, maxChunkLen)]
-}
-
-/**
- * 端侧知识库 BM25 + 关系拓扑检索引擎
+ * 端侧知识库检索引擎（主线程门面）
+ *
+ * 计算内核是 searchCore/ragIndex.ts 的增量 RagCore：数据变化时只按指纹差量替换变动来源的
+ * 切片，查询只对倒排候选打分。本类负责：差量喂数据 + 自进化图谱（evolvingGraph，依赖
+ * localStorage 只能在主线程）挖掘与邻居扩散 + 提示词格式化与脱敏。
+ * 万级规模时请用下方 queryVaultContext()：同一内核跑在常驻 Worker 里。
  */
 export class VaultKnowledgeEngine {
-  private chunks: KnowledgeChunk[] = []
-  private chunkTokens: string[][] = []
-  private docFrequencies: Map<string, number> = new Map()
-  private avgDocLength = 0
-  private isIndexed = false
-  /** 上次建索引的数据签名：无数据变化时跳过全量重建（避免每条消息都 O(n²) 重扫） */
+  private core = new RagCore()
+  private differ = new SlimDiffer()
   private _lastSignature = ''
+  private _graphSignature = ''
 
-  /**
-   * 将全库书签与笔记结构化切片并构建倒排统计索引
-   */
+  /** 增量同步全库切片；数据签名未变时直接跳过 */
   public buildIndex(
     bookmarks: Bookmark[],
     groups: SiblingGroup[],
     categories: Category[] = [],
-    customAttributes: CustomAttribute[] = []
+    customAttributes: CustomAttribute[] = [],
   ): void {
-    // 廉价签名：条数 + 最大 updatedAt + 分类/属性名。数据未变直接复用现有索引，
-    // 避免每次提交都全量重建 + 重跑图谱挖掘。
-    let maxUp = 0
-    for (const b of bookmarks) if ((b.updatedAt || 0) > maxUp) maxUp = b.updatedAt || 0
-    for (const g of groups) if ((g.updatedAt || 0) > maxUp) maxUp = g.updatedAt || 0
-    for (const c of categories) if (((c as { updatedAt?: number }).updatedAt || 0) > maxUp) maxUp = (c as { updatedAt?: number }).updatedAt || 0
-    for (const a of customAttributes) if (((a as { updatedAt?: number }).updatedAt || 0) > maxUp) maxUp = (a as { updatedAt?: number }).updatedAt || 0
-    const signature = [
-      bookmarks.length, groups.length, categories.length, customAttributes.length, maxUp,
-      categories.map((c) => c.name || '').join('\u0001'),
-      customAttributes.map((a) => a.name || '').join('\u0001'),
-    ].join('\u0002')
-    if (this.isIndexed && signature === this._lastSignature) return
-
-    // id → bookmark：父站点与组内成员查找不再对每个元素做 O(n) find
-    const bmById = new Map(bookmarks.map((b) => [b.id, b] as const))
-
-    const catMap = new Map<string, string>()
-    for (const c of categories) {
-      if (c && !c.deletedAt && c.id) catMap.set(c.id, c.name)
-    }
-
-    const attrMap = new Map<string, string>()
-    for (const a of customAttributes) {
-      if (a && !a.deletedAt && a.id) attrMap.set(a.id, a.name)
-    }
-
-    const allChunks: KnowledgeChunk[] = []
-
-    // 1. 构建书签切片
-    for (const b of bookmarks) {
-      if (b.deletedAt) continue
-      const title = _plain(b.title)
-      const url = _plain(b.url)
-      const notes = htmlToPlainText(_plain(b.notes))
-      if (!title && !url) continue
-
-      const tags: string[] = []
-      if (b.attributes && typeof b.attributes === 'object') {
-        for (const [attrId, val] of Object.entries(b.attributes)) {
-          if (val && attrMap.has(attrId)) {
-            tags.push(attrMap.get(attrId)!)
-          }
-        }
-      }
-
-      const catName = (b.categoryId && catMap.get(b.categoryId)) || '未分类'
-      const host = domain(url)
-
-      allChunks.push({
-        id: `bm-${b.id}`,
-        sourceType: 'bookmark',
-        sourceId: b.id,
-        title,
-        url,
-        content: (() => {
-          const parentBm = b.parentId ? bmById.get(b.parentId) : null
-          const hierarchy = parentBm && !parentBm.deletedAt ? `从属父站点: ${_plain(parentBm.title)}; ` : ''
-          return `${hierarchy}${notes ? `简介/笔记: ${notes}` : `域名: ${host}`}`
-        })(),
-        tags,
-        category: catName,
-      })
-    }
-
-    // 2. 构建笔记组切片
-    for (const g of groups) {
-      if (g.deletedAt) continue
-      const name = _plain(g.name)
-      const rawNotes = _plain(g.notes)
-      const plainNotes = htmlToPlainText(rawNotes)
-      if (!name && !plainNotes) continue
-
-      const catName = (g.categoryId && catMap.get(g.categoryId)) || '未分类'
-      const tags: string[] = []
-      if (g.attributes && typeof g.attributes === 'object') {
-        for (const [attrId, val] of Object.entries(g.attributes)) {
-          if (val && attrMap.has(attrId)) {
-            tags.push(attrMap.get(attrId)!)
-          }
-        }
-      }
-
-      // 获取组内关联书签的概览
-      const memberBms = (g.bookmarkIds || [])
-        .map(id => bmById.get(id))
-        .filter((b): b is Bookmark => !!b && !b.deletedAt)
-
-      const memberSummary = memberBms
-        .slice(0, 8)
-        .map(b => `${_plain(b.title)} (${domain(_plain(b.url))})`)
-        .join('、')
-
-      const noteChunks = chunkNoteText(plainNotes)
-      if (noteChunks.length === 0) {
-        allChunks.push({
-          id: `grp-${g.id}-summary`,
-          sourceType: 'group_note',
-          sourceId: g.id,
-          title: `笔记组: ${name}`,
-          content: memberSummary ? `包含工具: ${memberSummary}` : '暂无详细描述',
-          tags,
-          category: catName,
-        })
-      } else {
-        noteChunks.forEach((chunkText, idx) => {
-          allChunks.push({
-            id: `grp-${g.id}-p${idx}`,
-            sourceType: 'group_note',
-            sourceId: g.id,
-            title: `笔记组: ${name}${noteChunks.length > 1 ? ` (段落 ${idx + 1})` : ''}`,
-            content: memberSummary ? `${chunkText}\n关联工具: ${memberSummary}` : chunkText,
-            tags,
-            category: catName,
-          })
-        })
-      }
-    }
-
-    this.chunks = allChunks
-    this.chunkTokens = allChunks.map(c => tokenizeText(`${c.title} ${c.content} ${c.category} ${c.tags.join(' ')} ${c.url || ''}`))
-
-    // 3. 计算文档词频与全局统计量
-    this.docFrequencies.clear()
-    let totalLength = 0
-
-    for (const tokens of this.chunkTokens) {
-      totalLength += tokens.length
-      const seen = new Set(tokens)
-      for (const t of seen) {
-        this.docFrequencies.set(t, (this.docFrequencies.get(t) || 0) + 1)
-      }
-    }
-
-    this.avgDocLength = this.chunks.length > 0 ? totalLength / this.chunks.length : 1
-    this.isIndexed = true
-
-    // 4. 端侧自进化知识图谱拓扑学习与共现挖掘
-    try {
-      evolvingGraph.mineFromKnowledge(bookmarks, groups, categories, customAttributes)
-    } catch (graphErr) {
-      console.warn('[ulink localRAG] evolvingGraph mine failed:', graphErr)
-    }
-    // 全部成功后才记录签名：中途异常下次仍会重建
+    const signature = dataSignature(bookmarks, groups, categories, customAttributes)
+    if (signature === this._lastSignature) return
+    const ctx = buildSlimContext(customAttributes, categories)
+    const patch: DataPatch = {}
+    this.differ.diffBookmarks(bookmarks, ctx, patch)
+    const live = new Set<string>()
+    for (const b of bookmarks) if (b && !b.deletedAt) live.add(b.id)
+    this.differ.diffGroups(groups, ctx, id => live.has(id), patch)
+    this.core.applyPatch(patch)
+    this.mineGraph(bookmarks, groups, categories, customAttributes, signature)
+    // 全部成功后才记录签名：中途异常下次仍会重算
     this._lastSignature = signature
   }
 
-  /**
-   * 计算 BM25 相关度得分
-   */
-  private calculateBM25Score(queryTokens: string[], docIndex: number, k1 = 1.2, b = 0.75): number {
-    const docTokens = this.chunkTokens[docIndex]
-    const docLen = docTokens.length
-    if (docLen === 0) return 0
-
-    const tokenCounts = new Map<string, number>()
-    for (const t of docTokens) {
-      tokenCounts.set(t, (tokenCounts.get(t) || 0) + 1)
+  /** 自进化图谱挖掘（签名门控：数据不变不重挖） */
+  public mineGraph(
+    bookmarks: Bookmark[], groups: SiblingGroup[], categories: Category[], customAttributes: CustomAttribute[],
+    signature = dataSignature(bookmarks, groups, categories, customAttributes),
+  ): void {
+    if (signature === this._graphSignature) return
+    try {
+      evolvingGraph.mineFromKnowledge(bookmarks, groups, categories, customAttributes)
+      this._graphSignature = signature
+    } catch (graphErr) {
+      console.warn('[ulink localRAG] evolvingGraph mine failed:', graphErr)
     }
-
-    const N = this.chunks.length
-    let score = 0
-
-    for (const q of queryTokens) {
-      const tf = tokenCounts.get(q) || 0
-      if (tf === 0) continue
-
-      const df = this.docFrequencies.get(q) || 0
-      // IDF 平滑公式
-      const idf = Math.log((N - df + 0.5) / (df + 0.5) + 1)
-      const numerator = tf * (k1 + 1)
-      const denominator = tf + k1 * (1 - b + b * (docLen / this.avgDocLength))
-
-      score += idf * (numerator / denominator)
-    }
-
-    return score
   }
 
-  /**
-   * 混合多路语义召回：BM25 + 概念拓扑加权 + 关系图谱提权
-   */
+  /** 自进化图谱的查询邻居（交给 RagCore 做「动态图谱关联」提权） */
+  public neighborsFor(userQuery: string): Array<{ name: string; weight: number }> {
+    const tokens = tokenizeText(userQuery.trim())
+    return tokens.length ? evolvingGraph.getRelatedNeighbors(tokens, 6) : []
+  }
+
+  /** 混合多路召回：BM25 + 概念本体 + 自进化图谱 + 关系提权 */
   public queryRelevantContext(userQuery: string, maxChunks = 10): KnowledgeChunk[] {
-    if (!this.isIndexed || this.chunks.length === 0) return []
-    const raw = userQuery.trim()
-    if (!raw) return []
-
-    const queryTokens = tokenizeText(raw)
-    if (queryTokens.length === 0) return []
-
-    // 1.1 动态自进化图谱游走：探测用户的个性化概念邻居
-    const graphNeighbors = evolvingGraph.getRelatedNeighbors(queryTokens, 6)
-
-    // 1.2 静态概念集群语义探测
-    const matchedClusters: ConceptCluster[] = []
-    const qLower = raw.toLowerCase()
-    const qNormalized = qLower.replace(/\s+/g, '')
-    for (const cluster of CONCEPT_ONTOLOGY) {
-      const hitKw = cluster.keywords.some(kw => {
-        const k = kw.toLowerCase()
-        return qLower.includes(k) || qNormalized.includes(k.replace(/\s+/g, ''))
-      })
-      const hitTerm = cluster.relatedTerms.some(term => {
-        const t = term.toLowerCase()
-        return qLower.includes(t) || qNormalized.includes(t.replace(/\s+/g, ''))
-      })
-      if (hitKw || hitTerm) {
-        matchedClusters.push(cluster)
-      }
-    }
-
-    // 2. 第一阶段：全库 BM25 计算与概念加权
-    const scoredChunks: Array<{ chunk: KnowledgeChunk; score: number; reason: string }> = []
-    const graphMaxWeight = graphNeighbors.reduce((m, n) => Math.max(m, n.weight), 0)
-
-    for (let i = 0; i < this.chunks.length; i++) {
-      const chunk = this.chunks[i]
-      let score = this.calculateBM25Score(queryTokens, i)
-      const reasons: string[] = []
-
-      if (score > 0) {
-        reasons.push('关键词文本吻合')
-      }
-
-      // 标题或 URL 命中加权
-      const titleLower = chunk.title.toLowerCase()
-      if (queryTokens.some(qt => titleLower.includes(qt))) {
-        score += 3.0
-        reasons.push('标题精准匹配')
-      }
-
-      // 动态自进化概念图谱关联提权
-      if (graphNeighbors.length > 0) {
-        const titleLower = chunk.title.toLowerCase()
-        const contentLower = chunk.content.toLowerCase()
-        for (const gn of graphNeighbors) {
-          const gnLower = gn.name.toLowerCase()
-          if (titleLower.includes(gnLower) || contentLower.includes(gnLower)) {
-            // 按最强邻居归一化：图谱权重会随学习次数增长，直接用绝对权重会很快全部顶到
-            // +3 上限，使排序退化为无序；归一化后只保留相对强弱。
-            const rel = graphMaxWeight > 0 ? gn.weight / graphMaxWeight : 0
-            score += Math.min(3.0, rel * 3.0)
-            reasons.push(`动态图谱关联「${gn.name}」`)
-          }
-        }
-      }
-
-      // 概念图谱意图提权
-      if (matchedClusters.length > 0) {
-        const contentLower = chunk.content.toLowerCase()
-        const hostLower = chunk.url ? domain(chunk.url).toLowerCase() : ''
-
-        for (const cluster of matchedClusters) {
-          if (hostLower && cluster.domains.some(d => hostLower === d || hostLower.includes(d))) {
-            score += 5.0
-            reasons.push(`核心技术概念「${cluster.name}」同源站点`)
-          } else if (cluster.keywords.some(kw => titleLower.includes(kw) || contentLower.includes(kw))) {
-            score += 2.5
-            reasons.push(`命中意图概念「${cluster.name}」`)
-          }
-        }
-      }
-
-      if (score > 0.5) {
-        scoredChunks.push({
-          chunk: {
-            ...chunk,
-            score: Math.round(score * 10) / 10,
-            matchedReason: reasons.join(' · '),
-          },
-          score,
-          reason: reasons.join(' · '),
-        })
-      }
-    }
-
-    if (scoredChunks.length === 0) return []
-
-    // 3. 第二阶段：关系图谱拓扑提权 (Relational Boost)
-    // 找出高分书签归属的笔记组，以及高分笔记组关联的核心书签
-    const topSourceIds = new Set(
-      scoredChunks
-        .slice(0, 5)
-        .map(sc => sc.chunk.sourceId)
-    )
-
-    for (const item of scoredChunks) {
-      if (item.chunk.sourceType === 'group_note' && topSourceIds.has(item.chunk.sourceId)) {
-        item.score += 2.0
-      }
-    }
-
-    // 4. 排序并按最大数量截断
-    scoredChunks.sort((a, b) => b.score - a.score)
-    return scoredChunks.slice(0, maxChunks).map(sc => sc.chunk)
+    if (!userQuery.trim()) return []
+    return this.core.query(userQuery, maxChunks, this.neighborsFor(userQuery))
   }
 
   /**
@@ -512,3 +159,26 @@ export class VaultKnowledgeEngine {
 
 /** 全局单例端侧知识检索引擎 */
 export const vaultRAG = new VaultKnowledgeEngine()
+
+/**
+ * 按规模路由的 RAG 召回入口（AI 对话用）：
+ * - 万级规模：切片索引常驻 search.worker，主线程只做指纹差量 + 图谱邻居，召回在 Worker 完成；
+ * - 小库 / Worker 不可用：主线程 vaultRAG（同一增量内核）。
+ * 自进化图谱挖掘依赖 localStorage，始终在主线程按签名门控执行。
+ */
+export async function queryVaultContext(
+  userQuery: string,
+  data: { bookmarks: Bookmark[]; groups: SiblingGroup[]; categories: Category[]; customAttributes: CustomAttribute[] },
+  maxChunks = 10,
+): Promise<KnowledgeChunk[]> {
+  const { bookmarks, groups, categories, customAttributes } = data
+  if (largeScaleSearch.shouldHandle(bookmarks.length, groups.length)) {
+    largeScaleSearch.setCategories(categories)
+    largeScaleSearch.sync({ bookmarks, groups, customAttributes })
+    vaultRAG.mineGraph(bookmarks, groups, categories, customAttributes)
+    const viaWorker = await largeScaleSearch.ragQuery(userQuery, maxChunks, vaultRAG.neighborsFor(userQuery))
+    if (viaWorker) return viaWorker
+  }
+  vaultRAG.buildIndex(bookmarks, groups, categories, customAttributes)
+  return vaultRAG.queryRelevantContext(userQuery, maxChunks)
+}

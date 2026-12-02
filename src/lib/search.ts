@@ -8,6 +8,8 @@ import type { Bookmark, SiblingGroup, CustomAttribute } from '../types.js'
 import { isThreePartCipher } from '../crypto.js'
 import { searchSemanticBookmarks } from './ai/semanticSearch.js'
 import { t } from '../i18n/index.js'
+import { largeScaleSearch } from './searchClient.js'
+import type { SearchHit } from './searchCore/types.js'
 
 /**
  * E2E 锁定态遗留密文不进搜索索引 / 不参与匹配：encryptItem 加密整字段 → 整串三段
@@ -366,6 +368,48 @@ export function _fallbackGrpIds(
   )
 }
 
+/**
+ * 大规模模式首次查询（Worker 尚无任何结果可沿用）时的降级：按空白切词、各词 includes 取交集，
+ * 与增量引擎的「多词 AND」口径一致，回包时结果不跳变（整串 includes 会把「docker 部署」当一个词）。
+ */
+function _andOfTerms(q: string, match: (term: string) => Set<string>): Set<string> {
+  const terms = [...new Set(q.toLowerCase().split(/\s+/).filter(Boolean))]
+  let acc: Set<string> | undefined
+  for (const term of terms) {
+    const ids = match(term)
+    const prev: Set<string> | undefined = acc
+    acc = prev ? new Set<string>([...prev].filter((id: string) => ids.has(id))) : ids
+    if (!acc.size) break
+  }
+  return acc || new Set<string>()
+}
+
+/** bookmarkMap 条数（按引用缓存，Record 只在 CRUD 时换引用） */
+const _mapSizeCache = new WeakMap<object, number>()
+function _mapSize(map: Record<string, unknown>): number {
+  let n = _mapSizeCache.get(map)
+  if (n === undefined) { n = Object.keys(map).length; _mapSizeCache.set(map, n) }
+  return n
+}
+
+/** 大规模引擎命中 → SearchResultItem（高亮区间转成与 Fuse 路径同构的段） */
+function _hitToResultItem(h: SearchHit): SearchResultItem {
+  const highlights: Record<string, HighlightSegment[]> = {}
+  for (const [label, ranges] of Object.entries(h.highlights || {})) {
+    const text = h.texts?.[label]
+    if (text && ranges.length) highlights[label] = _buildHighlightSegments(text, ranges)
+  }
+  if (h.kind === 'grp') {
+    return {
+      id: h.id, name: h.title, _isGroup: true,
+      _displayTitle: h.title || t('cards.unnamedGroup'),
+      bookmarkIds: h.bookmarkIds,
+      _highlights: highlights,
+    }
+  }
+  return { id: h.id, title: h.title, url: h.url, _highlights: highlights }
+}
+
 // ── 公开 API ──
 
 /**
@@ -387,7 +431,14 @@ export function searchBookmarkIds(
   // 显式 forceRebuild 或版本不匹配时重建
   const needsRebuild = forceRebuild || (!!_bmFuse && version !== _bmVersion)
   let matchedIds: Set<string>
-  if (!_ensureBookmarkBase(bookmarks, customAttributes, version, needsRebuild) || !_bmFuse) {
+  if (largeScaleSearch.shouldHandle(bookmarks.length)) {
+    // 万级规模：增量倒排引擎（Worker 常驻）；结果未到时 includes 降级先顶上
+    largeScaleSearch.sync({ bookmarks, customAttributes }, version)
+    const res = largeScaleSearch.query(q, { kinds: 'bm' })
+    matchedIds = res
+      ? new Set(res.hits.map(h => h.id))
+      : _andOfTerms(q, term => _fallbackBmIds(bookmarks, term, customAttributes))
+  } else if (!_ensureBookmarkBase(bookmarks, customAttributes, version, needsRebuild) || !_bmFuse) {
     matchedIds = _fallbackBmIds(bookmarks, q, customAttributes)
   } else {
     const results = _bmFuse.search(q)
@@ -429,7 +480,13 @@ export function searchGroupIds(
   // 显式 forceRebuild 或版本不匹配时重建
   const needsRebuild = forceRebuild || (!!_grpFuse && version !== _grpVersion)
   let matchedIds: Set<string>
-  if (!_ensureGroupBase(groups, bookmarkMap, customAttributes, version, needsRebuild) || !_grpFuse) {
+  if (largeScaleSearch.shouldHandle(_mapSize(bookmarkMap), groups.length)) {
+    largeScaleSearch.sync({ groups, bookmarkMap, customAttributes }, version)
+    const res = largeScaleSearch.query(q, { kinds: 'grp' })
+    matchedIds = res
+      ? new Set(res.hits.map(h => h.id))
+      : _andOfTerms(q, term => _fallbackGrpIds(groups, term, bookmarkMap, customAttributes))
+  } else if (!_ensureGroupBase(groups, bookmarkMap, customAttributes, version, needsRebuild) || !_grpFuse) {
     matchedIds = _fallbackGrpIds(groups, q, bookmarkMap, customAttributes)
   } else {
     const results = _grpFuse.search(q)
@@ -564,7 +621,18 @@ export function searchWithHighlights(
 
   // 版本匹配则直接搜索；版本不匹配（CRUD 后）强制重建
   const needsRebuildBm = forceRebuild || (!!_bmFuse && version !== _bmVersion)
-  if (!_ensureBookmarkBase(bookmarks, customAttributes, version, needsRebuildBm) || !_bmFuse) {
+  const largeRes = largeScaleSearch.shouldHandle(bookmarks.length, groups.length)
+    ? (largeScaleSearch.sync({ bookmarks, groups, customAttributes }, version),
+      largeScaleSearch.query(q, { kinds: 'both', limit: maxResults, groupLimit: GROUP_SUGGEST_LIMIT, highlights: true }))
+    : undefined
+  if (largeRes) {
+    // 万级规模：引擎已按混合分排序并带回原文高亮区间（拼音命中已回映射到汉字）
+    for (const h of largeRes.hits) {
+      if (h.kind === 'grp') groupResults.push(_hitToResultItem(h))
+      else bookmarkResults.push(_hitToResultItem(h))
+    }
+  } else if (largeRes === null || !_ensureBookmarkBase(bookmarks, customAttributes, version, needsRebuildBm) || !_bmFuse) {
+    // largeRes === null：大规模模式下 Worker 结果未到，直接 includes 降级（绝不在主线程建 Fuse）
     // 降级：无高亮
     const bmIds = _fallbackBmIds(bookmarks, q, customAttributes)
     bookmarkResults = bookmarks.filter(b => bmIds.has(b.id)).slice(0, maxResults).map(b => ({
@@ -672,6 +740,7 @@ export function searchWithHighlights(
  * 数据大量变更时调用
  */
 export function clearSearchCache(): void {
+  largeScaleSearch.reset()
   _pyCache.clear()
   _pyInitialCache.clear()
   _bmBaseRef = null; _bmBaseItems = []; _bmBaseAttrs = null; _bmFuse = null; _bmVersion = -1

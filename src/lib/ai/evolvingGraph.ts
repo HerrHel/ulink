@@ -18,7 +18,7 @@
  */
 
 import { safeGetItem, safeSetItem, safeJsonParse } from '../storageSafe.js'
-import { tokenizeText } from './localRAG.js'
+import { tokenizeText } from '../searchCore/text.js'
 import { isThreePartCipher } from '../../crypto.js'
 import type { Bookmark, SiblingGroup, Category, CustomAttribute } from '../../types.js'
 
@@ -284,6 +284,9 @@ export class EvolvingKnowledgeGraph {
     }
 
     // 2. 笔记组级共现挖掘：组名与组内书签两两高度关联
+    // id → 活书签：旧实现组内每个成员 bookmarks.find，万级书签 × 千级组是 O(G·B) 的秒级卡顿
+    const liveBmById = new Map<string, Bookmark>()
+    for (const b of bookmarks) if (!b.deletedAt) liveBmById.set(b.id, b)
     for (const grp of groups) {
       if (grp.deletedAt) continue
       const groupName = grp.name?.trim()
@@ -293,7 +296,7 @@ export class EvolvingKnowledgeGraph {
 
       const memberTitles: string[] = []
       for (const bmId of grp.bookmarkIds || []) {
-        const bm = bookmarks.find((b) => b.id === bmId && !b.deletedAt)
+        const bm = liveBmById.get(bmId)
         if (bm && bm.title && !isThreePartCipher(bm.title)) {
           memberTitles.push(bm.title)
           const titleId = this.normalizeId(bm.title)

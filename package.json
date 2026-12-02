@@ -16,6 +16,7 @@
     "test:db": "vitest run --config vitest.db.config.ts",
     "test:ai-eval": "vitest run --config vitest.ai-eval.config.ts",
     "test:ai-audit": "vitest run src/__tests__/ai-eval/tokenAudit.test.ts",
+    "bench:search": "vitest run --config vitest.perf.config.ts",
     "test:e2e": "playwright test",
     "test:e2e:prod": "playwright test",
     "coverage": "vitest run --coverage",
