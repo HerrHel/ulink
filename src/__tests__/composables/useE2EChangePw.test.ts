@@ -655,3 +655,51 @@ describe('useE2E.changeMasterPassword 并发安全（2026-11-29 红队）', () =
     expect(ds.bookmarkMap['b1'].notes).toBe('旧笔记')
   }, 20000)
 })
+
+describe('万级压测回归（2026-12-06）：中断窗口与半明文半密文', () => {
+  it('改主密码：canary 在推云「之前」已落为新值——推送期间中断（关页/崩溃）重开可用新密码解锁', async () => {
+    const e2e = useE2E()
+    const ds = useDataStore()
+    await e2e.setupMasterPassword('old-master-pw')
+    const oldKey = _e2eState.cryptoKey!
+    const [salt, iv, data] = (await encrypt('p@ss', oldKey)).split('.')
+    ds.addBookmark({
+      id: 'b1', title: 't', url: 'https://a.example', username: '', password: { encrypted: true, salt, iv, data },
+      notes: '', icon: '', categoryId: CAT_UNCATEGORIZED, parentId: null,
+      order: 0, useCount: 0, attributes: {}, isExpanded: false, createdAt: 1, updatedAt: 1,
+    } as any)
+    setAuthUser()
+    // 推云开始的那一刻拍下本地 canary：模拟「推送中途页面被关」时磁盘上的状态
+    let canaryAtPush: Record<string, unknown> | null = null
+    vi.mocked(pushFromQueue).mockImplementation(async () => {
+      canaryAtPush = localCanary()
+      return false
+    })
+
+    expect(await e2e.changeMasterPassword('', 'new-master-pw-9')).toBe(true)
+    expect(canaryAtPush).not.toBeNull()
+    const c = canaryAtPush as unknown as Record<string, unknown>
+    const newKey = await deriveKey('new-master-pw-9', new Uint8Array(c.salt as number[]), c.it as number)
+    expect(await verifyCanary(c.canary as string, newKey)).toBe(true)
+    // 落盘的密码对象正是用这把新 key 加密的：中断后重开、用新密码解锁即可读
+    const pw = ds.bookmarkMap['b1'].password as { salt: string; iv: string; data: string }
+    expect(await decryptForDisplay(`${pw.salt}.${pw.iv}.${pw.data}`, newKey)).toBe('p@ss')
+  }, 20000)
+
+  it('首次开启 E2E：存量 base64 密码被封装为 EncryptedPassword（不再半明文），并标脏推云', async () => {
+    const e2e = useE2E()
+    const ds = useDataStore()
+    ds.addBookmark({
+      id: 'b-legacy', title: 't', url: 'https://a.example', username: '', password: btoa('legacy-pw'),
+      notes: '', icon: '', categoryId: CAT_UNCATEGORIZED, parentId: null,
+      order: 0, useCount: 0, attributes: {}, isExpanded: false, createdAt: 1, updatedAt: 1,
+    } as any)
+    ds._dirtyIds.clear()
+    expect(await e2e.setupMasterPassword('master-pw-1')).toBe(true)
+    const pw = ds.bookmarkMap['b-legacy'].password as unknown as { encrypted: boolean; salt: string; iv: string; data: string }
+    expect(pw.encrypted).toBe(true)
+    expect(await decryptForDisplay(`${pw.salt}.${pw.iv}.${pw.data}`, _e2eState.cryptoKey!)).toBe('legacy-pw')
+    expect(ds._dirtyIds.has('b-legacy')).toBe(true)
+    expect(vi.mocked(flushSaveAppData)).toHaveBeenCalled()
+  }, 20000)
+})

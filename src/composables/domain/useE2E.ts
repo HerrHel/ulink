@@ -329,6 +329,13 @@ export function useE2E() {
     e2eStore.setUnlocked(true)
     e2eStore.setCloudCanaryStale(false)
     e2eStore.initVisibilityLock()
+    // 存量 base64 密码封装成 EncryptedPassword（见 _sealLegacyPasswords），先落盘再推云：
+    // 推云要数分钟（万级），落盘在前保证中途关页时本地已是密文态。
+    try {
+      if ((await _sealLegacyPasswords(key)) > 0) await flushSaveAppData()
+    } catch (e) {
+      console.warn('[e2e] setup 后存量密码封装未完成（已封装部分有效，剩余保持原样可读）:', e)
+    }
     // 缺陷3：首次启用 E2E 也要把存量明文 username 重加密并推云（对齐 changeMasterPassword），
     // 否则云端历史行长期明文、UI 却显示已加密。_reencryptCloudPush 在本函数之后定义、
     // 同一闭包内（函数声明提升可用）；失败不阻断 setup 成功，仅告警并标记可重试。
@@ -602,6 +609,42 @@ export function useE2E() {
   }
 
   /**
+   * 首次启用 E2E 时把存量「旧 base64 / 明文串」密码封装为 EncryptedPassword 对象（2026-12-06）。
+   *
+   * 根因：setupMasterPassword 只重推 username（ENCRYPT_FIELDS），password 走独立链路
+   * （_serializePassword 对 string 原样上云）——开启前存的密码在本地 IDB 与云端一直是
+   * base64（可直接解码 = 明文），开启后新存的才是密文，形成「半明文半密文」且 UI 显示已加密。
+   * changeMasterPassword 的 reencryptPassword 已把 string 上锁成对象，这里对齐其规则。
+   *
+   * 中断安全：逐条 CAS 原地替换（值未被并发改动才写），每条独立可读——中途关页留下的
+   * 是「部分对象 + 部分 base64」，两种形态展示链路（decryptPasswordWithKey）都能解，零丢失；
+   * 剩余 string 在下次改主密码时由 reencryptPassword 补齐。分块 200 条让出事件循环，
+   * 万级不卡主线程。返回本次封装条数；调用方负责落盘与推云（标脏已在此完成）。
+   */
+  async function _sealLegacyPasswords(key: CryptoKey): Promise<number> {
+    const ds = useDataStore()
+    const targets = ds.bookmarks.filter(b =>
+      typeof b.password === 'string' && b.password !== '' && !isThreePartCipher(b.password))
+    let sealed = 0
+    for (let i = 0; i < targets.length; i += 200) {
+      await Promise.all(targets.slice(i, i + 200).map(async (bm) => {
+        const before = bm.password as string
+        const plain = safeDecodePassword(before)
+        if (!plain) return
+        const [salt, iv, data] = (await encrypt(plain, key)).split('.')
+        const cur = ds.bookmarkMap[bm.id] as unknown as Record<string, unknown> | undefined
+        if (!cur || cur.password !== before) return // 期间被编辑/合并：以新值为准
+        cur.password = { encrypted: true, salt, iv, data }
+        cur.updatedAt = Math.max(Number(cur.updatedAt || 0), Date.now())
+        ds._markDirty(bm.id)
+        ds._trackChange(bm.id, 'password')
+        sealed++
+      }))
+    }
+    return sealed
+  }
+
+  /**
    * 检测 store 是否存在 E2E 密文数据（EncryptedPassword 对象 / 三段 salt.iv.data 串）。
    * 换设备防呆：本机无 canary 却已有历史密文时，setupMasterPassword 会生成全新 key，
    * 旧主密码加密的数据永久解不开（用户报的换设备密码乱码的根因场景）。UI 在 setup 弹窗
@@ -788,6 +831,28 @@ export function useE2E() {
       }
     }
 
+    // 新 canaryData（步骤 7.5 写入）：无条件覆盖——即便后续 push 部分失败也必须覆盖，
+    // 否则本机下次 unlock 用旧 canary 派生旧 key，解不开已落盘的新 key 密码对象。
+    const buildNewCanaryData = (newCanary: string): Record<string, unknown> => overrideCanary
+      // 跟随迁移：云端 canary 原样覆盖（含 prev_* 等全部字段），保证多设备 canaryData 完全一致
+      //（_sameCanary 按 canary+salt 对比，不一致会被误报为多设备冲突）。
+      ? { ...overrideCanary }
+      : {
+        canary: newCanary,
+        salt: Array.from(newSalt),
+        it: newIt,
+        // prev_* 记录旧 canary：标记「这是主密码升级」供其他设备 detect 出 upgraded 场景
+        //（走跟随迁移而非误判为多设备冲突），并保留旧派生参数供其他设备派生旧 key 解本机数据。
+        prev_canary: canaryData.canary,
+        prev_salt: canaryData.salt,
+        prev_it: canaryData.it,
+        // recovery_* 全部复用旧值（changeMasterPassword 不改 recovery key）
+        recovery_canary: canaryData.recovery_canary,
+        recovery_salt: canaryData.recovery_salt,
+        recovery_it: canaryData.recovery_it,
+      }
+    let canaryOk = false
+
     // 2026-11-29 红队：步骤 4~8 全程持有 linkvault-sync 锁。
     // 旧实现只在步骤 8 内部才拿锁，步骤 4~7 期间（数秒：逐字段解密/重加密 + IDB 落盘）
     // pull / Realtime 照常合并：① 合并进 store 的远端变更随即被步骤 6 整表覆盖丢失；
@@ -835,6 +900,14 @@ export function useE2E() {
         return false
       }
 
+      // ── 步骤 7.5：IDB 落盘成功后**立刻**覆盖 canaryData（2026-12-06 万级压测）──
+      // 旧实现把 canary 写在步骤 8（全量推云）之后：万级数据推云要数分钟，期间关页/崩溃/
+      // 断电 → IDB 已是新 key 的 EncryptedPassword 对象，canary 却仍是旧值 → 重开后旧密码
+      // 能验 canary 却解不开密码、新密码验不过 canary，本地密码永久不可读（中断窗口 = 推送时长）。
+      // 前移后窗口缩到「flush 返回 → 本地 canary 同步写入」之间的一次 await，且 push 失败仍覆盖
+      // canary 的既有语义不变（推送失败的 op 留队列，重试时用的就是新 key）。
+      canaryOk = await _saveCanaryData(buildNewCanaryData(await generateCanary(newKey)))
+
       // ── 步骤 8：push 覆盖云端（整行 upsert，带新 updatedAt 覆盖远端旧密文）──
       // 缺陷#3：_reencryptCloudPush 抛异常时绝不能跳过步骤 9 的 canary 覆盖——本地/IDB
       // 已是新 key，若 canary 仍停在旧值，下次 unlock 用旧 canary 派生旧 key 验证失败 →
@@ -856,30 +929,7 @@ export function useE2E() {
     })
     if (!committed) return false
 
-    // ── 步骤 9：覆盖 canaryData（无条件，即便 push 部分失败也覆盖——否则本机下次 unlock 用旧 canary 失败）──
-    let newCanaryData: Record<string, unknown>
-    if (overrideCanary) {
-      // 跟随迁移：云端 canary 原样覆盖（含 prev_* 等全部字段），保证多设备 canaryData 完全一致
-      //（_sameCanary 按 canary+salt 对比，不一致会被误报为多设备冲突）。
-      newCanaryData = { ...overrideCanary }
-    } else {
-      // recovery_* 全部复用旧值（changeMasterPassword 不改 recovery key）
-      const newCanary = await generateCanary(newKey)
-      newCanaryData = {
-        canary: newCanary,
-        salt: Array.from(newSalt),
-        it: newIt,
-        // prev_* 记录旧 canary：标记「这是主密码升级」供其他设备 detect 出 upgraded 场景
-        //（走跟随迁移而非误判为多设备冲突），并保留旧派生参数供其他设备派生旧 key 解本机数据。
-        prev_canary: canaryData.canary,
-        prev_salt: canaryData.salt,
-        prev_it: canaryData.it,
-        recovery_canary: canaryData.recovery_canary,
-        recovery_salt: canaryData.recovery_salt,
-        recovery_it: canaryData.recovery_it,
-      }
-    }
-    const canaryOk = await _saveCanaryData(newCanaryData)
+    // ── 步骤 9：canaryData 已在步骤 7.5（落盘后、推云前）覆盖；此处只处理云端写入结果 ──
     if (!canaryOk) {
       // 本地 canary 已写（_saveCanaryData 总先写本地），本机可用；云端写失败 → 置
       // cloudCanaryStale：其他设备凭旧 canary/旧主密码能验通却解不开本设备 push 的新 key

@@ -136,6 +136,14 @@ export async function pullChanges(full = false): Promise<boolean> {
           continue
         }
         for (const row of r.data || []) remoteAllIds![type].add((row as { id: string }).id)
+        // 2026-12-06 万级压测：selectAllIds 是 offset 分页（range），分页期间他端物理删除
+        // 一条已取过页的行 → 后续行整体前移一位 → 页边界那一行「存活却未返回」→ 被下方
+        // reconcileDelete 当成云端已删软删，同轮墓碑重申再把删除推上云（真实扩散到全部设备）。
+        // full 模式 selectSince(since=0) 本就返回全表（另一条排序/分页路径），两路 id 取并集，
+        // 单路跳行不再构成「缺失」证据。
+        for (const row of (sinceResults[i].data ?? []) as Array<{ id?: unknown }>) {
+          if (typeof row?.id === 'string') remoteAllIds![type].add(row.id)
+        }
       }
     }
 
@@ -233,6 +241,8 @@ export async function pullChanges(full = false): Promise<boolean> {
     // 末尾据此决定是否 saveAppData：空 pull（远端无新变更、本地无对账删除）跳过 IDB 写入，
     // 避免每次 realtime/visible 触发的增量 pull 都无效落盘。lastSyncAt/syncStatus 不受影响。
     let localChanged = false
+    /** 本轮由全量对账推断软删的 id（墓碑重申须排除，见下） */
+    const reconciledThisRound = new Set<string>()
     for (const type of SYNC_ENTITY_ORDER) {
       _mergeIntoLocal(
         localByType[type], remotes[type], type, full,
@@ -295,6 +305,7 @@ export async function pullChanges(full = false): Promise<boolean> {
       const reconcileDelete = (type: EntityType, id: string) => {
         if (ds._dirtyIds.has(id) || _isPendingSync(id)) return
         _deleteWithoutEcho(ds, type, id)
+        reconciledThisRound.add(id)
         localChanged = true
       }
       const reconcilePermanentDelete = (type: EntityType, id: string) => {
@@ -357,6 +368,9 @@ export async function pullChanges(full = false): Promise<boolean> {
           const remoteUpdatedAt = remoteAliveAt[type].get(item.id)
           if (remoteUpdatedAt === undefined) continue
           if (ds._dirtyIds.has(item.id) || _isPendingSync(item.id)) continue
+          // 本轮对账刚软删的项不重申：它的「删除」只是「云端没返回该 id」的推断（updatedAt
+          // 被 _deleteEntity 刷成 now，必然新于远端），不是用户删除——重申会把推断升级成真删除。
+          if (reconciledThisRound.has(item.id)) continue
           if ((item.updatedAt || 0) <= remoteUpdatedAt) continue
           reassertOps.push({
             action: 'upsert', table: entityTypeToTable[type], itemId: item.id,

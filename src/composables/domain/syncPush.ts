@@ -86,6 +86,15 @@ export function _redactOpData(op: SyncOp): Record<string, unknown> | null {
   return copy
 }
 
+/**
+ * 本轮已有结果是否构成「整轮断网」：非空、无一成功、且每条失败都归类为网络错误。
+ * count=0（无匹配行）属于业务失败而非网络，不算断网。
+ */
+export function _isNetworkOutage(results: Array<{ op: SyncOp; result: SyncPortResult }>): boolean {
+  if (!results.length) return false
+  return results.every(r => !!r.result.error && classifySyncError(r.result.error.message || '') === 'network')
+}
+
 export function _mergeOps(ops: SyncOp[]): SyncOp[] {
   const byItem = new Map<string, SyncOp[]>()
   for (const op of ops) {
@@ -555,14 +564,29 @@ export async function pushFromQueue(): Promise<boolean> {
     // 分块限并发执行：整批一次性 Promise.all 会在首次全量上传（数百条）时打爆
     // 远端限流。注意 tasks.length 语义被后续「是否推送过任务」判断复用，保持同名。
     const results: Array<{ op: SyncOp; result: SyncPortResult }> = []
+    // 断网判定按「块」（PUSH_CONCURRENCY 个并发任务）做（2026-12-06 万级压测）：
+    // 一整块全是网络类失败 = 网络已断。该块的失败 op 不计重试、不进死信（outageKeys），
+    // 剩余任务不再发出——未发出的 op 原样留在 IDB 队列（drain 非破坏性）、retries 不变、
+    // pending 不释放。旧实现断网也给每条 op retries+1，3 轮断网（地铁里切几次前后台即可）
+    // 就把万级队列全部打进死信，而非 delete 死信补推记录上限只有 MAX_DEAD_UPSERTS 条，
+    // 超出部分的本地新值永久上不了云；且断网后仍会对着断开的网络打出上万个请求。
+    // 块内有任一成功或非网络错误 = 孤立失败，照原语义计数——单条「伪网络错误」（如网关 413
+    // 不带 CORS 头被浏览器报成 Failed to fetch）照常累计到死信，不会永远卡在队里。
+    const outageKeys = new Set<string>()
     for (let i = 0; i < taskFactories.length; i += PUSH_CONCURRENCY) {
       const chunk = taskFactories.slice(i, i + PUSH_CONCURRENCY)
       const chunkResults = await Promise.all(chunk.map(f => f()))
+      const flat: Array<{ op: SyncOp; result: SyncPortResult }> = []
       for (const list of chunkResults) {
-        for (const r of list) results.push(r)
+        for (const r of list) { results.push(r); flat.push(r) }
+      }
+      if (_isNetworkOutage(flat)) {
+        for (const r of flat) outageKeys.add(`${r.op.table}:${r.op.itemId}`)
+        break
       }
     }
     const tasks = results
+    const isOutageFailure = (op: SyncOp) => outageKeys.has(`${op.table}:${op.itemId}`)
 
     const failedOps: Array<{ table: string; itemId: string; error: string; op?: SyncOp }> = [
       ...encFailedOps.map(f => ({ ...f })),
@@ -578,7 +602,9 @@ export async function pushFromQueue(): Promise<boolean> {
       const noMatch = r.result.count === 0 && r.op.action !== 'delete'
       if (r.result.error || noMatch) {
         // r.op 是 _mergeOps 产出的 merged op（含 retries=max），用它做死信判定与下轮 retry 计数
-        const nextRetry = (r.op.retries || 0) + 1
+        // 断网块内的失败不计重试（见上方 outageKeys 注释）：nextRetry 停在原值，不会达到死信上限
+        const outage = isOutageFailure(r.op)
+        const nextRetry = (r.op.retries || 0) + (outage ? 0 : 1)
         const keyRaws = rawsOf(r.op.table, r.op.itemId)
         failedOps.push({
           table: r.op.table,
@@ -602,7 +628,7 @@ export async function pushFromQueue(): Promise<boolean> {
             )
           }
           for (const rw of keyRaws) if (rw.id != null) deadIds.push(rw.id)
-        } else {
+        } else if (!outage) {
           for (const rw of keyRaws) if (rw.id != null) retryUpdateOps.push({ id: rw.id, retries: nextRetry })
         }
         continue
@@ -646,7 +672,7 @@ export async function pushFromQueue(): Promise<boolean> {
       const noMatch = r.result.count === 0 && r.op.action !== 'delete'
       if (!r.result.error && !noMatch) releasedIds.add(r.op.itemId)
       else {
-        const nextRetry = (r.op.retries || 0) + 1
+        const nextRetry = (r.op.retries || 0) + (isOutageFailure(r.op) ? 0 : 1)
         if (nextRetry >= MAX_PUSH_RETRIES) releasedIds.add(r.op.itemId)
       }
     }
