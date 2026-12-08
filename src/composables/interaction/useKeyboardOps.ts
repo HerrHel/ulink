@@ -137,6 +137,17 @@ export function restoreNavState(prev: NavState) {
   }
 }
 
+const NON_TEXT_SELECT_TYPES = new Set(['checkbox', 'radio', 'button', 'submit', 'reset'])
+
+function isInEditableField(ae: Element | null, allowNonTextInput = true): boolean {
+  if (!ae) return false
+  if (ae.tagName === 'INPUT') {
+    if (allowNonTextInput) return true
+    return !NON_TEXT_SELECT_TYPES.has(((ae as HTMLInputElement).type || '').toLowerCase())
+  }
+  return ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae as HTMLElement).isContentEditable
+}
+
 export function _onGlobalKeydown(e: KeyboardEvent) {
   const ui = useUIStore()
   // 分享只读态：拦截写类快捷键（新建/撤销/格式等），保留 Esc 关闭与只读导航。
@@ -175,9 +186,7 @@ export function _onGlobalKeydown(e: KeyboardEvent) {
     // 打断当前编辑并丢失未保存内容（搜索框/BookmarkModal 表单/组 notes 编辑器均受影响）。
     // 对照同文件 Ctrl+Z/Y 的守卫（line 84-86），并补 isContentEditable 覆盖 TipTap。
     if (e.key.toLowerCase() === 'n') {
-      const ae = document.activeElement
-      const inField = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae as HTMLElement).isContentEditable)
-      if (!inField) { e.preventDefault(); openBmModal() }
+      if (!isInEditableField(document.activeElement)) { e.preventDefault(); openBmModal() }
     }
   }
   if (e.key === 'Tab') {
@@ -289,13 +298,14 @@ export function _onGlobalKeydown(e: KeyboardEvent) {
     useToastStore().resolveConfirm(false)
   }
   if (ui.batchMode) {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAllBatch(); return }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      if (isInEditableField(document.activeElement, false)) return
+      e.preventDefault(); selectAllBatch(); return
+    }
     if ((e.key === 'Delete' || e.key === 'Backspace') && ui.batchSelected.length) {
       // 输入控件聚焦时让浏览器原生删字符，不劫持为批量删除（否则搜索框/内联编辑按 Backspace
       // 误删选中项并弹确认框打断编辑）。batchDelete 内有 showConfirm 二次确认，故仅体验问题。）
-      const ae = document.activeElement as HTMLElement | null
-      const inField = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)
-      if (inField) return
+      if (isInEditableField(document.activeElement)) return
       e.preventDefault(); batchDelete(); return
     }
   }

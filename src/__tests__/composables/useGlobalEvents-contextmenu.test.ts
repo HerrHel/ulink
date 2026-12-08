@@ -39,7 +39,7 @@ vi.mock('../../utils.js', () => ({
   isMobile: () => mockUI.isMobile,
 }))
 
-import { useGlobalEvents } from '../../composables/useGlobalEvents.js'
+import { useGlobalEvents, isEditableContextTarget } from '../../composables/useGlobalEvents.js'
 
 describe('useGlobalEvents — contextmenu 右键菜单分流测试', () => {
   let container: HTMLDivElement
@@ -145,6 +145,156 @@ describe('useGlobalEvents — contextmenu 右键菜单分流测试', () => {
     expect(onShowCtxMenu).not.toHaveBeenCalled()
     expect(event.defaultPrevented).toBe(false)
 
+    wrapper.unmount()
+  })
+
+  it('移动端 / 窄屏（isMobile=true）下文本输入框、textarea、select 与 contenteditable=true 均放行原生菜单', () => {
+    mockUI.isMobile = true
+    const onShowCtxMenu = vi.fn()
+    const wrapper = createTestHarness(onShowCtxMenu)
+
+    const input = document.createElement('input')
+    input.type = 'text'
+    const pwInput = document.createElement('input')
+    pwInput.type = 'password'
+    const roInput = document.createElement('input')
+    roInput.readOnly = true
+    const textarea = document.createElement('textarea')
+    const select = document.createElement('select')
+    const ce = document.createElement('div')
+    ce.setAttribute('contenteditable', 'true')
+    const ceChild = document.createElement('p')
+    ce.appendChild(ceChild)
+    container.append(input, pwInput, roInput, textarea, select, ce)
+
+    for (const target of [input, pwInput, roInput, textarea, select, ceChild]) {
+      const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      target.dispatchEvent(ev)
+      expect(ev.defaultPrevented).toBe(false)
+    }
+    expect(onShowCtxMenu).not.toHaveBeenCalled()
+
+    // 非文本 checkbox 在移动端仍阻止默认菜单
+    const chk = document.createElement('input')
+    chk.type = 'checkbox'
+    container.appendChild(chk)
+    const chkEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    chk.dispatchEvent(chkEv)
+    expect(chkEv.defaultPrevented).toBe(true)
+
+    wrapper.unmount()
+  })
+
+  it('分享只读态下弹窗内输入框右键放行原生菜单，卡片自身仍拦截', () => {
+    mockUI.shareMode = { kind: 'group', id: 'g1' } as any
+    const onShowCtxMenu = vi.fn()
+    const wrapper = createTestHarness(onShowCtxMenu)
+
+    const input = document.createElement('input')
+    const card = document.createElement('div')
+    card.className = 'card'
+    card.dataset.id = 'b1'
+    container.append(input, card)
+
+    const inputEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    input.dispatchEvent(inputEv)
+    expect(inputEv.defaultPrevented).toBe(false)
+
+    const cardEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    card.dispatchEvent(cardEv)
+    expect(cardEv.defaultPrevented).toBe(true)
+    expect(onShowCtxMenu).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('书签卡片内 .card-notes 进入行内编辑（contenteditable="true"）时放行原生菜单，退出编辑后恢复卡片右键菜单', () => {
+    const onShowCtxMenu = vi.fn()
+    const wrapper = createTestHarness(onShowCtxMenu)
+
+    const card = document.createElement('div')
+    card.className = 'card'
+    card.dataset.id = 'b1'
+    const notes = document.createElement('div')
+    notes.className = 'card-notes'
+    notes.setAttribute('contenteditable', 'true')
+    card.appendChild(notes)
+    container.appendChild(card)
+
+    const editEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    notes.dispatchEvent(editEv)
+    expect(editEv.defaultPrevented).toBe(false)
+    expect(onShowCtxMenu).not.toHaveBeenCalled()
+
+    notes.removeAttribute('contenteditable')
+    const cardEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    notes.dispatchEvent(cardEv)
+    expect(cardEv.defaultPrevented).toBe(true)
+    expect(onShowCtxMenu).toHaveBeenCalledWith(expect.anything(), 'card', 'b1')
+
+    wrapper.unmount()
+  })
+
+  it('TipTap 笔记内嵌书签卡片（contenteditable="false"）仍触发自定义 group-card 菜单，正文文本放行原生菜单', () => {
+    const onShowCtxMenu = vi.fn()
+    const wrapper = createTestHarness(onShowCtxMenu)
+
+    const gCard = document.createElement('div')
+    gCard.className = 'group-card'
+    gCard.dataset.groupId = 'g1'
+    const body = document.createElement('div')
+    body.className = 'group-body'
+    const tiptap = document.createElement('div')
+    tiptap.className = 'group-tiptap'
+    tiptap.setAttribute('contenteditable', 'true')
+    const p = document.createElement('p')
+    const chip = document.createElement('span')
+    chip.className = 'group-inline-card'
+    chip.setAttribute('contenteditable', 'false')
+    chip.setAttribute('data-bm-id', 'b9')
+    const chipName = document.createElement('span')
+    chipName.className = 'gic-name'
+    chip.appendChild(chipName)
+    p.appendChild(chip)
+    tiptap.appendChild(p)
+    body.appendChild(tiptap)
+    gCard.appendChild(body)
+    container.appendChild(gCard)
+
+    const pEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    p.dispatchEvent(pEv)
+    expect(pEv.defaultPrevented).toBe(false)
+    expect(onShowCtxMenu).not.toHaveBeenCalled()
+
+    const chipEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    chipName.dispatchEvent(chipEv)
+    expect(chipEv.defaultPrevented).toBe(true)
+    expect(onShowCtxMenu).toHaveBeenCalledWith(expect.anything(), 'group-card', 'b9')
+
+    wrapper.unmount()
+  })
+
+  it('isEditableContextTarget 能正确处理 Text 节点并识别 #detailPanel 聊天区域', () => {
+    const ce = document.createElement('div')
+    ce.setAttribute('contenteditable', 'true')
+    const text = document.createTextNode('hello')
+    ce.appendChild(text)
+    container.appendChild(ce)
+    expect(isEditableContextTarget(text)).toBe(true)
+
+    const onShowCtxMenu = vi.fn()
+    const wrapper = createTestHarness(onShowCtxMenu)
+    const detailPanel = document.createElement('div')
+    detailPanel.id = 'detailPanel'
+    const dock = document.createElement('div')
+    dock.className = 'chat-input-dock'
+    detailPanel.appendChild(dock)
+    container.appendChild(detailPanel)
+
+    const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    dock.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(false)
+    expect(onShowCtxMenu).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

@@ -20,6 +20,39 @@ interface GlobalEventsOptions {
  * Global click/contextmenu event delegation.
  * Extracted from App.vue's inline handlers.
  */
+const NON_TEXT_INPUT_TYPES = new Set([
+  'checkbox', 'radio', 'range', 'file', 'button', 'submit', 'reset', 'image', 'hidden', 'color',
+])
+
+function resolveTargetElement(target: EventTarget | null): HTMLElement | null {
+  if (target instanceof HTMLElement) return target
+  if (target instanceof Element) return target as HTMLElement
+  return (target as Node | null)?.parentElement ?? null
+}
+
+/**
+ * 判定右键落点是否处于文本输入框或可编辑区域：
+ * - 文本类 input（含 readonly，支持右键复制）/ textarea / select
+ * - 可编辑的 contenteditable 区域，但排除显式 contenteditable="false" 的内嵌书签卡片（.group-inline-card）
+ */
+export function isEditableContextTarget(target: EventTarget | null): boolean {
+  const el = resolveTargetElement(target)
+  if (!el) return false
+
+  const input = el.closest('input') as HTMLInputElement | null
+  if (input) {
+    return !NON_TEXT_INPUT_TYPES.has((input.type || 'text').toLowerCase())
+  }
+  if (el.closest('textarea, select')) return true
+
+  const ce = el.closest('[contenteditable]')
+  if (ce) {
+    const val = (ce.getAttribute('contenteditable') ?? '').toLowerCase()
+    return val !== 'false'
+  }
+  return Boolean(el.isContentEditable)
+}
+
 export function useGlobalEvents(options: GlobalEventsOptions = {}) {
   const ui = useUIStore()
   const {
@@ -98,12 +131,15 @@ export function useGlobalEvents(options: GlobalEventsOptions = {}) {
   }
 
   function onContextMenu(e: MouseEvent) {
+    // 任何文本输入框 / 文本域 / 下拉框 / 可编辑区域（含窄屏、移动端、扩展侧边栏、分享态弹窗、
+    // 书签卡片行内编辑）：一律放行浏览器原生右键菜单，确保粘贴/复制/剪切/全选随时可用
+    if (isEditableContextTarget(e.target)) return
     // 分享只读态：一律不弹右键菜单（菜单项全是写操作），并阻止浏览器默认菜单
     if (ui.shareMode) { e.preventDefault(); return }
     if (isMobile()) { e.preventDefault(); return }
     // AI 工作台与聊天面板区域：显示浏览器原生右键菜单（复制/粘贴/划词检索等），不触发书签自定义菜单
     if (ui.activeView === 'ai' && (e.target as HTMLElement).closest('#panelContent, .ai-workspace, #aiWorkspace')) return
-    if ((e.target as HTMLElement).closest('.ai-workspace, #aiWorkspace, .chat-stream, .chat-panel-shell, .chat-dock-wrap')) return
+    if ((e.target as HTMLElement).closest('.ai-workspace, #aiWorkspace, .chat-stream, .chat-panel-shell, .chat-dock-wrap, #detailPanel, .detail-panel, .chat-input-dock')) return
     if (ui.batchMode && (e.target as HTMLElement).closest('.card, .group-card, .group-body, .sub-sites')) return
     if (!onShowCtxMenu) return
 

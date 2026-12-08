@@ -14,15 +14,15 @@ body{
   touch-action:manipulation;
 }
 button{font:inherit;cursor:pointer;border:none;background:none;color:inherit;-webkit-user-select:none;user-select:none}
-input,textarea,select{font:inherit;color:inherit;-webkit-user-select:text;user-select:text;caret-color:var(--accent)}
-[contenteditable="true"]{caret-color:var(--accent)}
+input,textarea,select{font:inherit;color:inherit;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;caret-color:var(--accent)}
+[contenteditable]:not([contenteditable="false"]){caret-color:var(--accent)}
 a{color:inherit;text-decoration:none}
 ul,ol{list-style:none}
 img{max-width:100%;display:block}
 svg{vertical-align:middle}
 
 /* 可复制/可编辑正文区显式恢复（防御性，覆盖祖先 none） */
-.group-tiptap,.group-body,[contenteditable="true"],
+.group-tiptap,.group-body,[contenteditable]:not([contenteditable="false"]),
 .card-name,.card-domain,.card-notes,.acct-val,.focus-title-input,
 .confirm-msg,.share-page,.modal-body{
   -webkit-user-select:text;user-select:text;-webkit-touch-callout:default;

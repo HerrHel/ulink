@@ -1227,6 +1227,23 @@ describe('r9 #12 _onGlobalKeydown：batchMode Ctrl+A 全选 + 批量模式开关
     expect(selectAllBatch).not.toHaveBeenCalled()
   })
 
+  it('batchMode=true + 文本输入框聚焦时 Ctrl+A 放行原生全选，不劫持为 selectAllBatch', () => {
+    mockUI.batchMode = true
+    const input = document.createElement('input')
+    input.type = 'text'
+    document.body.appendChild(input)
+    const restoreInput = setActiveElement(input)
+    try {
+      const e = makeKey('a', { ctrlKey: true, code: 'KeyA' })
+      _onGlobalKeydown(e)
+      expect(selectAllBatch).not.toHaveBeenCalled()
+      expect((e.preventDefault as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled()
+    } finally {
+      restoreInput()
+      input.remove()
+    }
+  })
+
   // 注：Delete/Backspace 批量删除分支已有现 useKeyboardOps batch describe 覆盖（inField 守卫 + batchDelete spy），
   // 本 chunk 不重复，仅补此前 0 直测的 Ctrl+A 全选分支。源码 Ctrl+A 无 inField 守卫是既有设计（批量页无输入控件场景）。
 })
