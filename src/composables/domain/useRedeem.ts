@@ -44,7 +44,7 @@ export interface MyAiAccess {
     dailyLimit: number
     monthlyUsedTokens: number
     monthlyLimitTokens: number
-    /** 本月 token 用量恢复时刻（ISO，北京时间自然月） */
+    /** 本月 token 用量恢复时刻（ISO；2026-12-08 起按账号时区自然月，与 requestsMonthResetsAt 相同） */
     monthlyResetsAt?: string
     /** 每月请求次数（PRO 主限额，账号时区自然月）；limit 0 = 未配置（旧套餐） */
     requestsMonthUsed: number

@@ -68,6 +68,13 @@ function buildAuthorization(method, urlPath, body) {
   )
 }
 
+/**
+ * 渠道 API 超时（2026-12-08 入口层审计）：原先无超时，微信网关挂起时下单 / 查单会一直等到
+ * 云函数整体超时，前端轮询的每一次查单都占住一个实例。超时抛出的错误没有 status，
+ * 查单路径按「不确定是否已付」处理（保持 pending、绝不关单），下单路径把订单置失败。
+ */
+const API_TIMEOUT_MS = Number(process.env.WXPAY_API_TIMEOUT_MS || 10000)
+
 async function apiRequest(method, urlPath, payload) {
   const body = payload ? JSON.stringify(payload) : ''
   const res = await fetch(`${API_BASE}${urlPath}`, {
@@ -79,6 +86,7 @@ async function apiRequest(method, urlPath, payload) {
       'User-Agent': 'ulink-pay/1.0',
     },
     body: body || undefined,
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
   })
   const text = await res.text()
   let json = null

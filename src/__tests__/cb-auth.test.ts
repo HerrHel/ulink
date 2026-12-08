@@ -278,6 +278,44 @@ describe('verifyCbToken — 双模式编排', () => {
     if (r.ok) expect(r.mode).toBe('userinfo')
   })
 
+  it('离线确定性否决（签名错 / 已过期）不再在线兜底：伪造令牌不能放大成网关外呼', async () => {
+    let userinfoCalls = 0
+    const userinfoFetcher = async () => {
+      userinfoCalls++
+      return { uid: 'should-not-pass', claims: {} }
+    }
+    const badSig = await verifyCbToken(`Bearer ${mint({ sub: 'u', exp: future() }).slice(0, -4)}AAAA`, {
+      envId: 'env-test',
+      jwksLoader: async () => jwks,
+      userinfoFetcher,
+    })
+    expect(badSig).toMatchObject({ ok: false, reason: 'bad_signature' })
+    const expired = await verifyCbToken(`Bearer ${mint({ sub: 'u', exp: Math.floor(Date.now() / 1000) - 3600 })}`, {
+      envId: 'env-test',
+      jwksLoader: async () => jwks,
+      userinfoFetcher,
+    })
+    expect(expired).toMatchObject({ ok: false, reason: 'expired' })
+    expect(userinfoCalls).toBe(0)
+  })
+
+  it('kid 不认识（可能是轮换中）仍允许在线兜底', async () => {
+    let userinfoCalls = 0
+    const r = await verifyCbToken(
+      `Bearer ${mint({ sub: 'u-kid', exp: future() }, { alg: 'RS256', kid: 'nobody-knows' })}`,
+      {
+        envId: 'env-test',
+        jwksLoader: async () => jwks,
+        userinfoFetcher: async () => {
+          userinfoCalls++
+          return { uid: ' u-kid ', claims: {} }
+        },
+      },
+    )
+    expect(userinfoCalls).toBe(1)
+    expect(r).toMatchObject({ ok: true, uid: 'u-kid', mode: 'userinfo' })
+  })
+
   it('关闭兜底后 opaque token 直接失败', async () => {
     const r = await verifyCbToken('Bearer opaque', {
       envId: 'env-test',

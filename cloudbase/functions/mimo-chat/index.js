@@ -77,7 +77,12 @@ const AUDIO_URL_HOSTS = ['tcloudbasegateway.com', 'tcb.qcloud.la', 'myqcloud.com
  */
 const BILLING_MODE = (process.env.BILLING_MODE || 'shadow').toLowerCase()
 
-/** 按 Asia/Shanghai 分桶（UTC+8 偏移后取 YYYY-MM），跨时区用户口径一致 */
+/**
+ * 影子计量（ai.requests / ai.chars）的兜底账期：北京时间 YYYY-MM。
+ * 2026-12-08 起 ai.tokens.monthly 的账期不再由本函数决定——reserve_quota 传 p_period=null，
+ * 由库按账号时区自然月生成并在返回值里带回（与 ai.requests.monthly 同一个「每月重置」时刻，
+ * DB_AUDIT F-10 残余）。只有没走预扣的请求（试用 / 预扣前就结束）才用这个兜底给影子计量分桶。
+ */
 function shanghaiPeriod(now) {
   return new Date((now || Date.now()) + 8 * 3600 * 1000).toISOString().slice(0, 7)
 }
@@ -99,6 +104,7 @@ async function recordUsage(db, uid, metric, amount, ref, period) {
 
 /**
  * 两段式结算：只追加冲正行（SQL 按 ref 幂等，且无 reserve 行时直接 no-op）。
+ * 冲正行一律记到预扣行的账期（20261208000001），period 参数只为兼容旧签名。
  * 返回是否成功；RPC 失败由调用方以 logEvent('warn') 输出（底层即 console.warn），不影响响应。
  */
 async function settleQuota(db, ref, actual, period) {
@@ -204,20 +210,29 @@ function sendJson(res, status, body, extraHeaders) {
   res.end(payload)
 }
 
+/** 请求体上限：网关入站本身约 512KB~1MB（见 MAX_AUDIO_FETCH_BYTES 注释），2MB 只是函数侧兜底 */
+const MAX_BODY_BYTES = 2_000_000
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     // 按 Buffer 分片收集、结束一次性 utf8 解码：`raw += chunk` 会对每个 Buffer 独立
     // utf8 解码，中文/emoji 跨 TCP 分片边界时被拆成 U+FFFD。
     const chunks = []
     let size = 0
+    let rejected = false
     req.on('data', (c) => {
+      if (rejected) return
       const buf = Buffer.isBuffer(c) ? c : Buffer.from(c)
-      chunks.push(buf)
       size += buf.length
-      if (size > 2_000_000) {
+      if (size > MAX_BODY_BYTES) {
+        // 超限后不再缓存后续分片（旧实现先 push 再判断，超限后仍会多攒一片）
+        rejected = true
+        chunks.length = 0
         reject(new Error('body_too_large'))
         req.destroy()
+        return
       }
+      chunks.push(buf)
     })
     req.on('end', () => {
       if (!chunks.length) return resolve({})
@@ -363,7 +378,10 @@ const server = http.createServer(async (req, res) => {
   // 若与两段式预扣共用 ref，settle_quota 的「按 ref 取最新 reserve 行」会命中
   // ai.requests / ai.chars 的影子行而非 ai.tokens 预扣行，导致冲正到错误账目。
   const usageRef = ref + ':usage'
-  const period = shanghaiPeriod()
+  // token 账期：预扣成功后取 reserve_quota 返回的 period（账号时区自然月）；未预扣时回落北京时间
+  let period = shanghaiPeriod()
+  let dailyDay = null           // consume_daily_feature_quota 扣在哪一天：退还时原样带回（跨零点不退错键）
+  let dailyMonth = null
   let uid = null
   let db = null
   let settled = false
@@ -440,6 +458,9 @@ const server = http.createServer(async (req, res) => {
         const refund = await db.rpc('refund_daily_feature_quota', {
           p_uid: uid,
           p_feature: 'ai.requests.daily',
+          // 扣在哪天就退回哪天：请求可能跨过账号时区零点 / 月末（上游超时 115s）
+          ...(dailyDay ? { p_day: dailyDay } : {}),
+          ...(dailyMonth ? { p_month: dailyMonth } : {}),
         })
         logEvent(refund.error ? 'warn' : 'info', 'daily_quota_refund', {
           status: effectiveStatus,
@@ -461,10 +482,15 @@ const server = http.createServer(async (req, res) => {
     // 尽量 await 而非 void fire-and-forget：SCF 可能在响应发出后冻结实例，
     // 未 await 的结算 RPC 会丢失，预扣就永远不冲正。
     if (BILLING_MODE === 'enforce' && uid && db) {
-      const ok = await settleQuota(db, ref, actualTokens, period)
+      // 服务端原因失败（上游非 2xx / 超时 / 内部错误）且一个字节都没吐给用户：按 0 结算。
+      // 旧实现照样按 inChars/2 扣 token —— 与同一出口「退还每日 / 试用次数」的口径自相矛盾，
+      // 上游 502 一次就白扣一整段上下文（长对话可达数万 token）。客户端主动断连仍按实际计（上游已开工）。
+      const serverFailedNoOutput = effectiveStatus >= 500 && outBytes === 0
+      const settleTokens = serverFailedNoOutput ? 0 : actualTokens
+      const ok = await settleQuota(db, ref, settleTokens, period)
       logEvent(ok ? 'info' : 'warn', 'settle_quota', {
         status: res.statusCode,
-        tokens: actualTokens,
+        tokens: settleTokens,
         errorKind: ok ? null : 'settle_failed',
       })
     }
@@ -515,9 +541,14 @@ const server = http.createServer(async (req, res) => {
     res.end()
     return
   }
+  // 只接受 POST：GET/PUT 等原先会一路走完验签、限流、全局日预算（白扣一次预算）才被 guard 拒绝
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'method_not_allowed' }, { ...cors, Allow: 'POST, OPTIONS' })
+    return
+  }
   // POST：带 Origin 但不在白名单 → 403（无 Origin 的非浏览器直调不拦截，避免误伤）。
   // ALLOWED_ORIGINS 未注入时已回落到内置主站列表，不再「空配置 = 放行任意 Origin」。
-  if (req.method === 'POST' && origin && !isOriginAllowed(origin, ALLOWED_ORIGINS)) {
+  if (origin && !isOriginAllowed(origin, ALLOWED_ORIGINS)) {
     logEvent('warn', 'origin_rejected', { status: 403, errorKind: 'origin_not_allowed' })
     sendJson(res, 403, { error: 'Origin not allowed' }, cors)
     return
@@ -633,8 +664,9 @@ const server = http.createServer(async (req, res) => {
     try {
       body = await readJsonBody(req)
     } catch (e) {
-      logEvent('warn', 'invalid_json', { status: 400, errorKind: 'invalid_json' })
-      sendJson(res, 400, { error: 'Invalid JSON body' }, cors)
+      const tooLarge = e && e.message === 'body_too_large'
+      logEvent('warn', tooLarge ? 'body_too_large' : 'invalid_json', { status: tooLarge ? 413 : 400, errorKind: tooLarge ? 'body_too_large' : 'invalid_json' })
+      if (!res.destroyed) sendJson(res, tooLarge ? 413 : 400, { error: tooLarge ? 'Request body too large' : 'Invalid JSON body' }, cors)
       return
     }
     if (await bailIfDisconnected()) return
@@ -729,6 +761,8 @@ const server = http.createServer(async (req, res) => {
           return
         } else {
           dailyConsumed = true
+          if (daily.data && typeof daily.data.day === 'string') dailyDay = daily.data.day
+          if (daily.data && typeof daily.data.month === 'string') dailyMonth = daily.data.month
           turnLedger.register(uid, turnId, false)
           turnRegistered = !!turnId
         }
@@ -765,11 +799,13 @@ const server = http.createServer(async (req, res) => {
     if (BILLING_MODE === 'enforce' && uid && !isTrial) {
       const reserveAmount = Math.ceil((Math.min(inChars, 60000) + 4096) / 2)
       try {
+        // p_period = null：账期由库按账号时区自然月生成（与 ai.requests.monthly 同一个重置时刻），
+        // 成功后用返回的 period 做影子计量。依赖迁移 20261208000001（先迁移、后部署本函数）。
         const r = await db.rpc('reserve_quota', {
           p_uid: uid,
           p_metric: 'ai.tokens.monthly',
           p_amount: reserveAmount,
-          p_period: period,
+          p_period: null,
           p_ref: ref,
         })
         if (r.error) {
@@ -804,6 +840,7 @@ const server = http.createServer(async (req, res) => {
         } else {
           // 预扣成功：标记 reserved，断连时 finalize 必须按 ref 结算冲正
           reserved = true
+          if (typeof r.data.period === 'string' && r.data.period) period = r.data.period
           logEvent('info', 'reserve_ok', { tokens: reserveAmount })
         }
       } catch (e) {

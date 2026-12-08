@@ -452,7 +452,7 @@ async function checkDailyQuota(req, db, ipHash, identity) {
       return { ok: false, status: 503, error: 'quota_unavailable' }
     }
     if (rl.data !== true) return { ok: false, status: 429, scope: 'user', limit }
-    return { ok: true, scope: 'user', limit }
+    return { ok: true, scope: 'user', limit, refund: { uid: auth.uid, keys: ['extract-video:uid:' + auth.uid + ':' + date] } }
   }
 
   // 带了令牌但验不过：fail-closed，不静默降级成匿名额度
@@ -487,7 +487,40 @@ async function checkDailyQuota(req, db, ipHash, identity) {
     return { ok: false, status: 503, error: 'quota_unavailable' }
   }
   if (rl.data !== true) return { ok: false, status: 429, scope: 'anonymous', limit: ANON_DAILY_LIMIT }
-  return { ok: true, scope: 'anonymous', limit: ANON_DAILY_LIMIT }
+  return {
+    ok: true,
+    scope: 'anonymous',
+    limit: ANON_DAILY_LIMIT,
+    refund: {
+      uid: 'anon:' + ipHash.slice(0, 16),
+      keys: [
+        ...(ANON_GLOBAL_DAILY > 0 ? ['extract-video:anon-global:' + date] : []),
+        'extract-video:anon:' + ipHash + ':' + date,
+      ],
+    },
+  }
+}
+
+/**
+ * 同步解析的日额度在「服务端原因失败」时退还（2026-12-08 入口层审计）：
+ * 旧实现扣完日额度后，全局日预算耗尽（503）、所有抓取通道失败（502）、内部异常（500）都不退——
+ * 免费档一天只有 1 次。按扣减时的精确键退（跨零点也退回原日子），每个键一次。
+ */
+async function refundSyncQuota(db, refund) {
+  if (!refund || !Array.isArray(refund.keys)) return
+  for (const key of refund.keys) {
+    try {
+      const r = await db.rpc('refund_deep_quota', {
+        p_uid: refund.uid,
+        p_job_id: 'sync-failed-' + Date.now() + '-' + crypto.randomBytes(5).toString('hex'),
+        p_key: key,
+        p_window_secs: QUOTA_WINDOW_SECS,
+      })
+      if (r.error) console.error('[extract-video] sync quota refund failed:', r.error)
+    } catch (e) {
+      console.error('[extract-video] sync quota refund error:', (e && e.message) || e)
+    }
+  }
 }
 
 // ─────────────────────── 深度解析代理（action=deep / deep_status）───────────────────────
@@ -550,7 +583,37 @@ async function checkDeepQuota(req, db) {
     return { ok: false, status: 503, code: 'quota_unavailable' }
   }
   if (rl.data !== true) return { ok: false, status: 429, code: 'deep_quota_exceeded', limit }
-  return { ok: true, uid: auth.uid, limit }
+  // key：本次扣的精确计数键（提交成功后登记到 job，失败时原样退回，跨零点不退错日子）
+  return { ok: true, uid: auth.uid, limit, key: 'extract-video:deep:' + auth.uid + ':' + date }
+}
+
+/** 同步失败（本请求内就知道没接单）：按刚扣的精确键退回一次；合成 job_id 保证幂等 */
+async function refundDeepQuotaExact(db, uid, key, reason) {
+  if (!QUOTA_ENFORCE || !uid || !key) return false
+  try {
+    const r = await db.rpc('refund_deep_quota', {
+      p_uid: uid,
+      p_job_id: reason + '-' + Date.now() + '-' + crypto.randomBytes(5).toString('hex'),
+      p_key: key,
+      p_window_secs: QUOTA_WINDOW_SECS,
+    })
+    if (r.error) console.error('[extract-video] exact refund rpc failed:', r.error)
+    return !r.error && r.data === true
+  } catch (e) {
+    console.error('[extract-video] exact refund error:', (e && e.message) || e)
+    return false
+  }
+}
+
+/** 深度任务提交成功：登记「扣在哪个键」，异步失败时据此精确退还（20261208000004） */
+async function registerDeepJob(db, uid, jobId, key) {
+  if (!QUOTA_ENFORCE || !uid || !jobId || !key) return
+  try {
+    const r = await db.rpc('register_deep_quota_job', { p_uid: uid, p_job_id: jobId, p_key: key })
+    if (r.error) console.error('[extract-video] register deep job failed:', r.error)
+  } catch (e) {
+    console.error('[extract-video] register deep job error:', (e && e.message) || e)
+  }
 }
 
 const DEEP_ERROR_MESSAGES = {
@@ -566,8 +629,19 @@ const DEEP_ERROR_MESSAGES = {
  */
 async function refundDeepQuota(db, uid, jobId) {
   if (!QUOTA_ENFORCE || !uid || !jobId) return false
-  // 提交与失败轮询可能跨自然日（23:5x 提交、次日 00:0x 才 failed），
-  // 退款 key 必须同时尝试今天与昨天，否则昨天的预扣永远退不掉。
+  // 2026-12-08：优先按提交时登记的精确键退（只认提交者本人、只退一次）。
+  // 下面的「今天 / 昨天」循环有缺陷：refund_deep_quota 第一次调用就把 job 记为已退并返回 true，
+  // 所以永远退不到昨天，且会退到今天的计数上。只留给登记表上线前提交、仍在跑的旧任务。
+  try {
+    const r = await db.rpc('refund_deep_quota_job', { p_uid: uid, p_job_id: jobId })
+    if (!r.error && r.data && r.data.found === true) {
+      if (r.data.refunded === true) console.log('[extract-video] deep quota refunded (registered), job=' + jobId)
+      return r.data.refunded === true
+    }
+    if (r.error) console.error('[extract-video] refund_deep_quota_job failed:', r.error)
+  } catch (e) {
+    console.error('[extract-video] refund_deep_quota_job error:', (e && e.message) || e)
+  }
   for (const offsetDays of [0, -1]) {
     try {
       const key = 'extract-video:deep:' + uid + ':' + shanghaiDateKey(Date.now() + offsetDays * 86400000)
@@ -767,12 +841,15 @@ async function handleDeepUpload(req, res, cors, body, db, signal) {
   const title = typeof upload.title === 'string' ? upload.title.trim().slice(0, 200) : ''
   if (title) client.title = title
   const job = await submitWorkerJob({ href: fileUrl }, include, signal, client)
-  if (!job) {
-    await refundDeepQuota(db, quota.uid, 'upload-failed-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10))
+  // 2026-12-08：submitWorkerJob 返回 {ok, job | ambiguous}，从不返回 null。旧判断 `if (!job)` 恒为假：
+  // worker 拒单 / 不可达时照样回 200 + {ok:false}，额度也不退（与 handleDeepSubmit 口径不一致）。
+  if (!job.ok) {
+    if (!job.ambiguous) await refundDeepQuotaExact(db, quota.uid, quota.key, 'upload-failed')
     sendDeepError(res, cors, { status: 503, code: 'deep_unavailable' })
     return
   }
-  sendJson(res, 200, job, cors)
+  await registerDeepJob(db, quota.uid, job.job.job_id, quota.key)
+  sendJson(res, 200, job.job, cors)
 }
 
 /**
@@ -915,11 +992,12 @@ async function handleDeepSubmit(req, res, cors, body, db, signal) {
   if (!job.ok) {
     // 只有 worker 明确拒绝（非 2xx）才退额度；超时/断连时任务可能已入队，退了会白送一次
     if (!job.ambiguous) {
-      await refundDeepQuota(db, quota.uid, 'submit-failed-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10))
+      await refundDeepQuotaExact(db, quota.uid, quota.key, 'submit-failed')
     }
     sendDeepError(res, cors, { status: 503, code: 'deep_unavailable' })
     return
   }
+  await registerDeepJob(db, quota.uid, job.job.job_id, quota.key)
   sendJson(res, 200, job.job, cors)
 }
 
@@ -969,6 +1047,17 @@ const server = http.createServer(async (req, res) => {
     res.end()
     return
   }
+  // CORS fail-closed（2026-12-08 入口层审计）：本函数开放匿名通道，原先只在预检时看 Origin——
+  // 任意站点用 text/plain 简单请求跳过预检即可借访客浏览器消耗匿名全局桶 / 匿名日额度并触发外呼
+  //（check-link / jina-proxy 早已在此拦截，本函数漏了）。
+  if (origin && !isOriginAllowed(origin, ALLOWED_ORIGINS)) {
+    sendJson(res, 403, { error: 'Origin not allowed' }, cors)
+    return
+  }
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'method_not_allowed' }, { ...cors, Allow: 'POST, OPTIONS' })
+    return
+  }
   if (!ENV_ID || !API_KEY) {
     sendJson(res, 500, { error: 'not_configured' }, cors)
     return
@@ -978,6 +1067,14 @@ const server = http.createServer(async (req, res) => {
   res.on('close', () => {
     if (!res.writableEnded) upstreamAbort.abort()
   })
+
+  // 已扣的同步解析日额度（checkDailyQuota 返回的精确键）；服务端原因失败时退一次
+  let syncQuotaRefund = null
+  const refundSyncOnce = async (db) => {
+    const r = syncQuotaRefund
+    syncQuotaRefund = null
+    if (r) await refundSyncQuota(db, r)
+  }
 
   try {
     const ipHash = sha256Hex(weakClientIp(req) + '|' + IP_HASH_SALT)
@@ -1105,9 +1202,12 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
+    syncQuotaRefund = quota.refund || null
+
     // 全局日预算：通过个人额度之后、真正外呼之前扣（与身份无关的最后一道闸）
     const budget = await consumeDailyBudget(db, 'extract-video', DAILY_BUDGET)
     if (budget !== 'ok') {
+      await refundSyncOnce(db)
       sendJson(res, 503, budget === 'exhausted' ? BUDGET_EXHAUSTED_BODY : { error: '提取服务暂时不可用，请稍后再试' }, cors)
       return
     }
@@ -1284,9 +1384,11 @@ const server = http.createServer(async (req, res) => {
           return
         }
       }
+      await refundSyncOnce(getDb())
       sendJson(res, 502, { error: '页面读取失败 (HTTP ' + up.status + ')' }, cors)
     } catch (e) {
-      sendJson(res, 502, { error: '页面读取超时或网络异常' }, cors)
+      await refundSyncOnce(getDb())
+      if (!res.headersSent) sendJson(res, 502, { error: '页面读取超时或网络异常' }, cors)
     }
   } catch (error) {
     // 入口 / 短链逐跳的 DNS/私网拒绝：对外统一 400，不落到「Internal server error」
@@ -1295,7 +1397,8 @@ const server = http.createServer(async (req, res) => {
       return
     }
     console.error('[extract-video] internal error:', error)
-    sendJson(res, 500, { error: 'Internal server error' }, cors)
+    await refundSyncOnce(getDb())
+    if (!res.headersSent) sendJson(res, 500, { error: 'Internal server error' }, cors)
   }
 })
 

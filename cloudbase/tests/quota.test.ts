@@ -230,8 +230,8 @@ describe('账号额度时区', () => {
   })
 
   it('[F-10] AI token 月度展示与执行同口径（ai.tokens.monthly 账本，20261201000010）', async () => {
-    // 执行：reserve_quota 按 metric=ai.tokens.monthly、period 由 mimo-chat 按北京时间算；
-    // 展示：my_ai_access / ai_quota_check 读的是 metric=ai.chars ÷ 2；而 ai.requests.monthly 又按账号时区自然月。
+    // 修复前：展示读 metric=ai.chars ÷ 2，与执行（ai.tokens.monthly）不是同一个数。
+    // 2026-12-08 起账期也统一为账号时区自然月（未登记时区 = 北京），见 boundary.test.ts。
     await pro('tz5')
     await svc(`reserve_quota('tz5', 'ai.tokens.monthly', 1234, to_char(now() AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM'), 'tz5-r')`)
     const r = await rpc<J>(db, 'authenticated', 'tz5', `my_ai_access()`)

@@ -236,7 +236,8 @@ async function checkDailyQuota(req, db, mode, identity) {
           ? { ok: false, status: 429, limit: d.limit }
           : { ok: false, status: 503, error: 'quota_unavailable' }
       }
-      return { ok: true }
+      // 记下扣在账号时区的哪一天：后续环节失败时精确退还（跨零点不退错键）
+      return { ok: true, refundable: { uid: auth.uid, day: typeof d.day === 'string' ? d.day : null } }
     }
 
     // 匿名请求已在入口 401，这里不会到达；保守起见仍拒绝
@@ -410,10 +411,35 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, 403, { error: 'Origin not allowed' }, cors)
     return
   }
+  // 只接受 POST：其余方法原先会走完验签、扣桶、扣日额度后才因空 URL 400
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'method_not_allowed' }, { ...cors, Allow: 'POST, OPTIONS' })
+    return
+  }
 
   if (!ENV_ID || !API_KEY) {
     sendJson(res, 500, { error: 'not_configured' }, cors)
     return
+  }
+
+  // 已扣的 linkcheck.daily：之后任一环节因服务端 / 输入原因没真正检测就退还（2026-12-08 入口层审计）。
+  // 旧实现扣完日额度后，全局日预算耗尽（503）、URL 非法（400）、内部异常（500）都不退——
+  // 免费档一天只有 3 次，一个拼错的 URL 就吃掉一次。
+  let quotaToRefund = null
+  const refundDailyQuota = async () => {
+    const q = quotaToRefund
+    quotaToRefund = null
+    if (!q) return
+    try {
+      const r = await getDb().rpc('refund_daily_feature_quota', {
+        p_uid: q.uid,
+        p_feature: 'linkcheck.daily',
+        ...(q.day ? { p_day: q.day } : {}),
+      })
+      if (r.error) console.error('[check-link] refund daily quota failed:', r.error)
+    } catch (e) {
+      console.error('[check-link] refund daily quota threw:', e)
+    }
   }
 
   try {
@@ -484,10 +510,12 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, status, body, status === 429 ? { ...cors, 'Retry-After': '3600' } : cors)
       return
     }
+    quotaToRefund = dailyQuota.refundable || null
 
     // 全局日预算：通过个人额度之后、真正外呼之前扣
     const budget = await consumeDailyBudget(db, 'check-link', DAILY_BUDGET)
     if (budget !== 'ok') {
+      await refundDailyQuota()
       sendJson(res, 503, budget === 'exhausted' ? BUDGET_EXHAUSTED_BODY : { error: 'Service temporarily unavailable' }, cors)
       return
     }
@@ -514,9 +542,13 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, { fetch_outcome: 'dns_not_found', http_status: 0, details }, cors)
         return
       }
+      // 输入不合法：一次都没检测，退还日额度
+      await refundDailyQuota()
       sendJson(res, 400, { error: e.message || 'Invalid URL' }, cors)
       return
     }
+    // 从这里起已经真正开始检测（含 ssrf_reject 等安全拒绝，属于有效检测结果），不再退还
+    quotaToRefund = null
 
     let fetch_outcome = 'connect_error'
     let http_status = 0
@@ -588,7 +620,8 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, isSecurityReject ? 400 : 200, { fetch_outcome, http_status, details, ...(overseas ? { overseas } : {}) }, cors)
   } catch (error) {
     console.error('[check-link] internal error:', error)
-    sendJson(res, 500, { error: 'Internal server error' }, cors)
+    await refundDailyQuota()
+    if (!res.headersSent) sendJson(res, 500, { error: 'Internal server error' }, cors)
   }
 })
 

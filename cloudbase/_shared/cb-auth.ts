@@ -232,6 +232,25 @@ const JWKS_TTL_MS = 60 * 60 * 1000
  */
 const JWKS_FORCE_MIN_INTERVAL_MS = 60 * 1000
 const JWKS_LAST_FORCED = new Map<string, number>()
+/**
+ * 鉴权外呼超时（2026-12-08 入口层审计）：拉公钥 / userinfo 原先没有任何超时，网关一旦挂起，
+ * 每个请求都会卡在鉴权这一步直到云函数整体超时（60~120s），且发生在限流之前——
+ * 一波请求即可占满实例并发。5s 足够覆盖网关正常延迟（实测百毫秒级）。
+ */
+export const AUTH_FETCH_TIMEOUT_MS = 5000
+
+/**
+ * 离线验签已给出「确定性否决」的原因：令牌是可解析的 JWT、找到了对应公钥，但签名 / 有效期 /
+ * 签发方 / 受众 / sub 不对。这类令牌 userinfo 必然同样拒绝，再去在线兜底只会把每个伪造请求
+ * 放大成一次网关外呼（且发生在限流之前）。只有「拿不到公钥 / kid 不认识 / 非 JWT / 非 RS256」
+ * 才值得在线确认。
+ */
+const DEFINITIVE_OFFLINE_FAILURES: ReadonlySet<VerifyFailReason> = new Set<VerifyFailReason>([
+  'bad_signature',
+  'expired',
+  'rejected',
+  'no_sub',
+])
 
 export function clearJwksCache(envIdPrefix?: string): void {
   if (!envIdPrefix) {
@@ -269,6 +288,7 @@ export async function fetchJwks(envId: string, force = false): Promise<CbJwk[]> 
 
   const res = await fetch(jwksUrl(envId), {
     headers: { accept: 'application/json' },
+    signal: AbortSignal.timeout(AUTH_FETCH_TIMEOUT_MS),
   })
   if (!res.ok) throw new Error(`jwks http ${res.status}`)
   const body = (await res.json()) as { keys?: unknown }
@@ -303,6 +323,7 @@ export async function resolveViaUserinfo(
 ): Promise<{ uid: string; claims: CbClaims } | null> {
   const res = await fetch(userinfoUrl(envId), {
     headers: { Authorization: `Bearer ${token}`, accept: 'application/json' },
+    signal: AbortSignal.timeout(AUTH_FETCH_TIMEOUT_MS),
   })
   if (!res.ok) return null
   const body = (await res.json()) as Record<string, unknown>
@@ -312,11 +333,12 @@ export async function resolveViaUserinfo(
     unknown
   >
   // uid 优先 sub（OIDC 标准），其次 id / user_id
-  const uid =
+  const uid = (
     (typeof user.sub === 'string' && user.sub) ||
     (typeof user.id === 'string' && user.id) ||
     (typeof user.user_id === 'string' && user.user_id) ||
     ''
+  ).trim() // 与离线路径同口径：空白不能把不同用户折叠成同一个权益主键
   if (!uid) return null
   return { uid, claims: user as CbClaims }
 }
@@ -367,6 +389,8 @@ export async function verifyCbToken(
         }
       }
       if (offline.ok) return offline
+      // 确定性否决（签名 / 有效期 / iss / aud / sub 不对）：不做在线兜底，直接 fail-closed
+      if (DEFINITIVE_OFFLINE_FAILURES.has(offline.reason)) return offline
     }
   }
 
@@ -376,8 +400,9 @@ export async function verifyCbToken(
       const info = await (opts.userinfoFetcher
         ? opts.userinfoFetcher(token)
         : resolveViaUserinfo(token, opts.envId))
-      if (info?.uid) {
-        return { ok: true, uid: info.uid, claims: info.claims, mode: 'userinfo' }
+      const uid = typeof info?.uid === 'string' ? info.uid.trim() : ''
+      if (info && uid) {
+        return { ok: true, uid, claims: info.claims, mode: 'userinfo' }
       }
     } catch {
       /* 落到统一失败 */

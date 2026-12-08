@@ -11,8 +11,12 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const { checkAiAccess, refundAiAccess, extractSkipsAi } = require('../../cloudbase/functions/ai-api/ai-access.js') as {
   extractSkipsAi: (action: string, body: Buffer | undefined) => boolean
-  checkAiAccess: (db: unknown, uid: string | null) => Promise<{ allowed: boolean; consumed: 'trial' | 'daily' | null; reason: string | null }>
-  refundAiAccess: (db: unknown, uid: string, consumed: 'trial' | 'daily' | null) => Promise<void>
+  checkAiAccess: (db: unknown, uid: string | null) => Promise<{
+    allowed: boolean; consumed: 'trial' | 'daily' | null; reason: string | null; quotaDay?: string; quotaMonth?: string
+  }>
+  refundAiAccess: (
+    db: unknown, uid: string, consumed: 'trial' | 'daily' | null, keys?: { quotaDay?: string; quotaMonth?: string },
+  ) => Promise<void>
 }
 
 type RpcResult = { data?: unknown; error?: unknown }
@@ -93,6 +97,21 @@ describe('refundAiAccess', () => {
       { fn: 'refund_ai_trial', args: { p_uid: 'u1' } },
       { fn: 'refund_daily_feature_quota', args: { p_uid: 'u1', p_feature: 'ai.requests.daily' } },
     ])
+  })
+
+  it('跨零点：退还带回扣减当天的 day / month（不按退还时刻重算）', async () => {
+    const db = fakeDb({
+      consume_ai_access: { data: { ok: true, tier: 'pro' } },
+      consume_daily_feature_quota: { data: { ok: true, limited: true, limit: 300, day: '2026-12-31', month: '2026-12' } },
+      refund_daily_feature_quota: { data: true },
+    })
+    const access = await checkAiAccess(db, 'u9')
+    expect(access).toMatchObject({ allowed: true, consumed: 'daily', quotaDay: '2026-12-31', quotaMonth: '2026-12' })
+    await refundAiAccess(db, 'u9', access.consumed, access)
+    expect(db.calls[db.calls.length - 1]).toEqual({
+      fn: 'refund_daily_feature_quota',
+      args: { p_uid: 'u9', p_feature: 'ai.requests.daily', p_day: '2026-12-31', p_month: '2026-12' },
+    })
   })
 
   it('退还失败不抛出（不影响已返回给用户的结果）', async () => {

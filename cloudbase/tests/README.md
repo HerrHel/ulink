@@ -27,6 +27,7 @@ npx vitest run --config vitest.db.config.ts cloudbase/tests/share.test.ts   # �
 | `billing.test.ts` | 22 个 service 专用 RPC 对 anon / authenticated 不可达；下单、结算、迟到回调、注销用户订单、退款、兑换码 |
 | `quota.test.ts` | 两段式预扣、终身试用、日 / 月功能额度及退还对称、限流清理口径、账号时区（10 个含夏令时 / ±14h 时区的不变量） |
 | `lifecycle.test.ts` | 注销清理覆盖面、备份覆盖面与可灌回、旧身份认领、迁移链可重建性、加锁序静态断言 |
+| `boundary.test.ts` | **零点 / 月末边界**（2026-12-08）：把 `_quota_now()` 换成固定时刻，验证 23:59:59 扣 / 00:00:01 退、月末预扣次月结算、时区 pending 到点切换、深度解析按登记键退额 |
 
 ## 约定
 
@@ -37,6 +38,10 @@ npx vitest run --config vitest.db.config.ts cloudbase/tests/share.test.ts   # �
 ## 与线上的差异（解读结果时注意）
 
 - 迁移以超级用户执行，定义者函数属主绕过 RLS。线上属主同样必须绕过（否则公开分享 RPC 读不到数据），所以行为一致。
-- PGlite 是单连接：死锁 / 加锁序只能静态断言（`lifecycle.test.ts` 末段），真并发需要在真实 PG 上另做压测。
-- `now()` 不能伪造：跨日 / 跨月 / 跨时区只断言与当前时刻无关的不变量。
+- PGlite 是单连接：死锁 / 加锁序在这里只能静态断言（`lifecycle.test.ts` 末段）。**真并发**另有
+  `npm run test:pg-stress`（`scripts/pg-stress.mjs`）：用 `embedded-postgres` 起一个与线上同版本（17.11）的真实 PG，
+  连接池 48 路打 10 个并发场景（防双花、结算幂等、F-08 死锁对照、支付回调重放、gid 抢占、零点翻转、锁等待画像），
+  结果见 `docs/HTTP_ENTRY_AUDIT_20261208.md`。也可设 `ULINK_PG_URL` 指向一个**可丢弃**的空库（绝不能是线上库）。
+- `now()` 本身不能伪造，但额度日历统一走 `public._quota_now()`（生产恒等于 `now()`，20261208000001）：
+  `boundary.test.ts` 在快照副本里替换它来模拟零点 / 月末前后一秒。权益到期、限流窗口仍用真实 `now()`。
 - 平台 `auth` / `storage` 为最小桩，只保证迁移里引用到的形态。

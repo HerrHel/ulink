@@ -153,18 +153,23 @@ const DEFAULT_CORS_ORIGINS = new Set([
   'http://127.0.0.1:5174',
 ])
 
-function wrapperCorsHeaders(req) {
+/** 带 Origin 的请求是否在白名单内（无 Origin 的服务端直调视为通过，仍需下方验签） */
+function isWrapperOriginAllowed(req) {
   const origin = req && req.headers ? req.headers.origin : ''
-  if (!origin) return {}
+  if (!origin) return true
   let parsed
   try {
     parsed = new URL(origin).origin
   } catch {
-    return {}
+    return false
   }
   const envOrigins = (process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean)
-  const allowed = envOrigins.length ? envOrigins.includes(parsed) : DEFAULT_CORS_ORIGINS.has(parsed)
-  if (!allowed) return {}
+  return envOrigins.length ? envOrigins.includes(parsed) : DEFAULT_CORS_ORIGINS.has(parsed)
+}
+
+function wrapperCorsHeaders(req) {
+  const origin = req && req.headers ? req.headers.origin : ''
+  if (!origin || !isWrapperOriginAllowed(req)) return {}
   return {
     'access-control-allow-origin': origin,
     vary: 'Origin',
@@ -196,6 +201,14 @@ const server = http.createServer(async (req, res) => {
       const webReq = toWebRequest(req)
       const preflight = extract.onRequestOptions({ request: webReq })
       await writeWebResponse(preflight, res)
+      return
+    }
+
+    // CORS fail-closed（2026-12-08 入口层审计）：白名单外的 Origin 原先要等 handler 内的 cf-guard 才 403，
+    // 那时已经读完 1MB 请求体、扣了分池全局桶 / 个人桶 / 全局日预算和 AI 次数（再靠退还补回）。
+    // text/plain 简单请求不触发预检，必须在这里先拦。
+    if (!isWrapperOriginAllowed(req)) {
+      sendJson(res, 403, { success: false, error: 'origin_not_allowed' }, req)
       return
     }
 
@@ -250,7 +263,7 @@ const server = http.createServer(async (req, res) => {
       if (access.consumed) {
         const c = access.consumed
         access.consumed = null
-        await refundAiAccess(db, uid, c)
+        await refundAiAccess(db, uid, c, access)
       }
       sendJson(res, 500, { success: false, error: 'internal_error' }, req)
       return
@@ -264,7 +277,7 @@ const server = http.createServer(async (req, res) => {
       if (access.consumed && (!data || data.ai !== 'used')) {
         const c = access.consumed
         access.consumed = null
-        await refundAiAccess(db, uid, c)
+        await refundAiAccess(db, uid, c, access)
       }
       if (data && typeof data === 'object') {
         data.aiGate = access.allowed ? null : access.reason
@@ -281,12 +294,12 @@ const server = http.createServer(async (req, res) => {
     if (access.consumed && webRes.status >= 400) {
       const c = access.consumed
       access.consumed = null
-      await refundAiAccess(db, uid, c)
+      await refundAiAccess(db, uid, c, access)
     }
     await writeWebResponse(webRes, res)
   } catch (err) {
     if (access && access.consumed && db) {
-      await refundAiAccess(db, uid, access.consumed).catch(() => {})
+      await refundAiAccess(db, uid, access.consumed, access).catch(() => {})
     }
     const message = String((err && err.message) || err)
     console.error('[ai-api] error:', message)

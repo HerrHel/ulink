@@ -30,7 +30,11 @@
 > `consume_daily_feature_quota` / `refund_daily_feature_quota` 的日期键改由 `_quota_today(uid)` 计算（两者必须同口径）。
 > 防钻空子：改时区只登记 pending，到**当前时区下一个 0 点**才生效（当天用量照算）；手动修改 30 天一次；首次上报若当天
 > 已有用量同样延后生效。未登记账号沿用 Asia/Shanghai。**不在范围**（仍按北京时间，界面不展示）：extract-video uid 日配额、
-> check-link 自动巡检上限（JS 拼日期键）、月度 token（`usage_ledger.period` 由 mimo-chat 按北京年月写入）。
+> check-link 自动巡检上限（JS 拼日期键）。~~月度 token（`usage_ledger.period` 由 mimo-chat 按北京年月写入）~~ →
+> **2026-12-08 已对齐**：`reserve_quota` 收到 `p_period = NULL` 时由库按 `_quota_month(uid)` 定账期并回传，`settle_quota`
+> 冲正一律记到预扣行的账期，`my_ai_access` / `ai_quota_check` 读同一账期；token 与次数共用一个「每月重置」时刻
+>（迁移 `20261208000001`～`000002`，见 `docs/HTTP_ENTRY_AUDIT_20261208.md`）。同批：每日 / 每月额度**扣在哪天就退回哪天**
+>（`consume_daily_feature_quota` 回传 `day` / `month`，`refund_daily_feature_quota` 接受 `p_day` / `p_month`，`000003`）。
 >
 > 同日：**额度对用户可见**。`my_ai_access` 返回额度时区状态与 `daily_resets_at`；对 PRO 还返回 `daily_used / daily_limit`
 > （`ai.requests.daily`，读当日键，取 `least(count, limit)`）与 `monthly_used_tokens / monthly_limit_tokens /

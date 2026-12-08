@@ -34,18 +34,33 @@ async function checkAiAccess(db, uid) {
       const reason = daily.data && daily.data.scope === 'monthly' ? 'monthly_exhausted' : 'daily_exhausted'
       return { allowed: false, consumed: null, reason }
     }
-    return { allowed: true, consumed: 'daily', reason: null }
+    // 记下扣在账号时区的哪一天 / 哪个月：退还时原样带回，跨零点不会退到新一天（20261208000003）
+    return {
+      allowed: true,
+      consumed: 'daily',
+      reason: null,
+      quotaDay: typeof daily.data.day === 'string' ? daily.data.day : undefined,
+      quotaMonth: typeof daily.data.month === 'string' ? daily.data.month : undefined,
+    }
   } catch (err) {
     console.error('[ai-api] ai access check threw (fail-closed):', String(err))
     return { allowed: false, consumed: null, reason: 'quota_unavailable' }
   }
 }
 
-/** 本次未真正产出 AI 结果（上游失败 / 被跳过）时退还已扣次数 */
-async function refundAiAccess(db, uid, consumed) {
+/**
+ * 本次未真正产出 AI 结果（上游失败 / 被跳过）时退还已扣次数。
+ * keys：checkAiAccess 返回的 { quotaDay, quotaMonth }，有则精确退到扣减当天（旧调用方不传时按当前时刻）。
+ */
+async function refundAiAccess(db, uid, consumed, keys) {
   try {
     if (consumed === 'trial') await db.rpc('refund_ai_trial', { p_uid: uid })
-    else if (consumed === 'daily') await db.rpc('refund_daily_feature_quota', { p_uid: uid, p_feature: 'ai.requests.daily' })
+    else if (consumed === 'daily') {
+      const args = { p_uid: uid, p_feature: 'ai.requests.daily' }
+      if (keys && typeof keys.quotaDay === 'string') args.p_day = keys.quotaDay
+      if (keys && typeof keys.quotaMonth === 'string') args.p_month = keys.quotaMonth
+      await db.rpc('refund_daily_feature_quota', args)
+    }
   } catch (err) {
     console.warn('[ai-api] refund failed:', String(err))
   }

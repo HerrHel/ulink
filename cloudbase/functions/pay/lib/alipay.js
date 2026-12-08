@@ -204,10 +204,12 @@ async function queryOrder(outTradeNo) {
   }
   params.sign = signRSA2(buildRequestSignContent(params))
 
+  // 超时（2026-12-08 入口层审计）：原先无超时；超时抛错由调用方按「不确定是否已付」处理（保持 pending）
   const res = await fetch(gateway(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
     body: new URLSearchParams(params).toString(),
+    signal: AbortSignal.timeout(Number(process.env.ALIPAY_API_TIMEOUT_MS || 10000)),
   })
   const json = await res.json()
   const node = json.alipay_trade_query_response || {}

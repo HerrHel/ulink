@@ -151,7 +151,7 @@ function getDb() {
   return _db
 }
 
-const server = http.createServer(async (req, res) => {
+const handleRequest = async (req, res) => {
   const origin = req.headers.origin || ''
   res._cors = corsHeaders(origin)
 
@@ -249,6 +249,16 @@ const server = http.createServer(async (req, res) => {
     return
   }
   sendJson(res, 200, { ok: true })
+}
+
+// 外层兜底（2026-12-08 入口层审计）：insert 等 RPC 在网络层抛异常时，async 处理器的 rejection
+// 无人接住——Node 15+ 默认直接让进程退出，客户端则挂到网关超时。统一收口成 500。
+const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch((e) => {
+    console.error('[report-error] unhandled:', e)
+    if (!res.headersSent) sendJson(res, 500, { error: 'internal_error' })
+    else res.destroy()
+  })
 })
 
 const PORT = Number(process.env.PORT) || 9000

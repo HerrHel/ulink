@@ -21,6 +21,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // cloudbase/_shared/cb-auth.ts
 var cb_auth_exports = {};
 __export(cb_auth_exports, {
+  AUTH_FETCH_TIMEOUT_MS: () => AUTH_FETCH_TIMEOUT_MS,
   clearJwksCache: () => clearJwksCache,
   extractBearer: () => extractBearer,
   fetchJwks: () => fetchJwks,
@@ -122,6 +123,13 @@ var JWKS_CACHE = /* @__PURE__ */ new Map();
 var JWKS_TTL_MS = 60 * 60 * 1e3;
 var JWKS_FORCE_MIN_INTERVAL_MS = 60 * 1e3;
 var JWKS_LAST_FORCED = /* @__PURE__ */ new Map();
+var AUTH_FETCH_TIMEOUT_MS = 5e3;
+var DEFINITIVE_OFFLINE_FAILURES = /* @__PURE__ */ new Set([
+  "bad_signature",
+  "expired",
+  "rejected",
+  "no_sub"
+]);
 function clearJwksCache(envIdPrefix) {
   if (!envIdPrefix) {
     JWKS_CACHE.clear();
@@ -152,7 +160,8 @@ async function fetchJwks(envId, force = false) {
   }
   if (force) JWKS_LAST_FORCED.set(key, now);
   const res = await fetch(jwksUrl(envId), {
-    headers: { accept: "application/json" }
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(AUTH_FETCH_TIMEOUT_MS)
   });
   if (!res.ok) throw new Error(`jwks http ${res.status}`);
   const body = await res.json();
@@ -173,12 +182,13 @@ async function fetchJwks(envId, force = false) {
 }
 async function resolveViaUserinfo(token, envId) {
   const res = await fetch(userinfoUrl(envId), {
-    headers: { Authorization: `Bearer ${token}`, accept: "application/json" }
+    headers: { Authorization: `Bearer ${token}`, accept: "application/json" },
+    signal: AbortSignal.timeout(AUTH_FETCH_TIMEOUT_MS)
   });
   if (!res.ok) return null;
   const body = await res.json();
   const user = body.user && typeof body.user === "object" ? body.user : body;
-  const uid = typeof user.sub === "string" && user.sub || typeof user.id === "string" && user.id || typeof user.user_id === "string" && user.user_id || "";
+  const uid = (typeof user.sub === "string" && user.sub || typeof user.id === "string" && user.id || typeof user.user_id === "string" && user.user_id || "").trim();
   if (!uid) return null;
   return { uid, claims: user };
 }
@@ -212,13 +222,15 @@ async function verifyCbToken(authHeader, opts) {
         }
       }
       if (offline.ok) return offline;
+      if (DEFINITIVE_OFFLINE_FAILURES.has(offline.reason)) return offline;
     }
   }
   if (opts.allowUserinfoFallback !== false) {
     try {
       const info = await (opts.userinfoFetcher ? opts.userinfoFetcher(token) : resolveViaUserinfo(token, opts.envId));
-      if (info?.uid) {
-        return { ok: true, uid: info.uid, claims: info.claims, mode: "userinfo" };
+      const uid = typeof info?.uid === "string" ? info.uid.trim() : "";
+      if (info && uid) {
+        return { ok: true, uid, claims: info.claims, mode: "userinfo" };
       }
     } catch {
     }
@@ -227,6 +239,7 @@ async function verifyCbToken(authHeader, opts) {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  AUTH_FETCH_TIMEOUT_MS,
   clearJwksCache,
   extractBearer,
   fetchJwks,

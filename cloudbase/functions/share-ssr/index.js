@@ -235,7 +235,7 @@ function trackPageView(req, url, kind, id, event) {
   track(kind, id, agent === 'preview' ? 'preview' : event, source)
 }
 
-const server = http.createServer(async (req, res) => {
+const handleRequest = async (req, res) => {
   // POST 仅用于提交访问密码（组分享）；分类分享与其它方法一律拒绝
   const isPost = req.method === 'POST'
   if (!isPost && req.method !== 'GET' && req.method !== 'HEAD') {
@@ -649,6 +649,16 @@ const server = http.createServer(async (req, res) => {
       : { 'x-share-cache': 'MISS' },
   )
   trackPageView(req, url, kind, id, 'view')
+}
+
+// 外层兜底（2026-12-08 入口层审计）：渲染核对异常数据抛错、表单读取异常等不在局部 try 里的路径，
+// 原先会成为未处理的 rejection——Node 15+ 默认直接让进程退出（同实例上的其它访客一起断）。
+const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch((e) => {
+    console.error('[share-ssr] unhandled:', e)
+    if (!res.headersSent) sendText(res, 500, 'internal error', { 'cache-control': 'no-store' })
+    else res.destroy()
+  })
 })
 
 const PORT = Number(process.env.PORT) || 9000

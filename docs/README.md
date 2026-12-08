@@ -18,6 +18,7 @@
 | `probe-pages/README.md` | **海外探针**（死链第二视角）：端点 `ulink-probe.pages.dev/api/check-link`，经 CF 境外节点；部署命令、三态判定口径、SSRF/Origin 边界 | 2026-11-13 |
 | `docs/QUOTA_ENFORCEMENT.md` | 额度强制执行现状：AI 请求/Token、视频、死链、历史天数已在服务端强制；storage 为展示值 | 2026-11-10 |
 | `docs/CSP_ANTIABUSE_DESIGN.md` | **设计稿（未实施）**：死链全量服务端化 + 海外探针改服务端 HMAC 调用 + 无可信 IP 防刷（身份分层、全局桶分池、PoW 通行证、日预算熔断）→ 收窄 CSP connect-src（SEC-05 / D9） | 2026-11-30 |
+| `docs/HTTP_ENTRY_AUDIT_20261208.md` | **HTTP 入口层总账审计**：14 个云函数逐入口核对鉴权顺序 / CORS / 方法 / 体积 / 超时 / 扣退额，修复 H-01～H-14；闭环 DB_AUDIT F-10 残余与零点边界；真实 PG 17.11 并发压测（`npm run test:pg-stress`） | 2026-12-08 |
 | `docs/PRICING.md` | 定价与额度口径（唯一真源是 `plans` 表，PRO 月付 ¥15 / 季付 ¥32 / 年付 ¥108） | 2026-11-10 |
 | `docs/BILLING_OPS.md` | 计费运维（套餐/订单/退款/迁移操作；`mimo-chat` 线上已实测 `enforce` 两段式计费） | 2026-11-10 |
 | `docs/SHARE_PASSWORD.md` | 分享访问密码实施与运维：最短 6 位，`share-admin` CORS fail-closed，票据 HMAC 绑定 | 2026-11-10 |
