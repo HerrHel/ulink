@@ -120,10 +120,10 @@ describe('get_public_category（anon）', () => {
   })
 })
 
-describe('[F-02] 组 id 跨租户碰撞（20261201000002 修复）', () => {
-  // 027 把主键改成 (user_id, id) 后 sibling_groups.id 不再全局唯一，而分享链路只按 gid 定位。
-  // 不变量：同一 gid 至多一个公开（未删除）行，由 BEFORE 触发器 guard_public_gid 维持；
-  // 冲突时静默改回不公开（不抛错，免得普通同步批量 upsert 整批失败）。
+describe('[F-02] 组 id 跨租户碰撞：分享 key 与组 id 解耦（20261208000005）', () => {
+  // 027 把主键改成 (user_id, id) 后 sibling_groups.id 不再全局唯一。链接段 /s/<key> 只经永久登记表
+  // group_share_keys 解析到 (user_id, group_id)：key 全库唯一、取消公开不释放、注销留墓碑。
+  // 撞号时后来者拿带后缀的新 key，不再被静默拒绝分享（20261201000003 的残余）。
   beforeAll(async () => {
     await su(db, `INSERT INTO private.share_stats_daily (share_kind, share_id, day, event, source, count)
                   VALUES ('g', 'g-locked', current_date, 'view', 'direct', 42)`)
@@ -131,22 +131,34 @@ describe('[F-02] 组 id 跨租户碰撞（20261201000002 修复）', () => {
 
   const pubOf = async (uid: string, gid: string) =>
     (await su<{ is_public: boolean }>(db, `SELECT is_public FROM sibling_groups WHERE user_id = $1 AND id = $2`, [uid, gid]))[0]?.is_public
+  const keyOf = async (uid: string, gid: string) =>
+    (await su<{ share_key: string }>(db, `SELECT share_key FROM group_share_keys WHERE user_id = $1 AND group_id = $2`, [uid, gid]))[0]?.share_key
+  const nameAt = async (key: string) =>
+    (await rpc<{ group: { name: string } } | null>(db, 'service_role', null, `get_public_group_verified($1)`, [key]))?.group.name ?? null
 
-  it('他人插入同 gid 的公开组：插入成功但被改回不公开（不报错，不打断同步）', async () => {
+  it('存量 / 首个公开者的 key 就是组 id（旧链接 /s/<gid> 形态不变）', async () => {
+    expect(await keyOf(A, 'g-open')).toBe('g-open')
+    expect(await keyOf(A, 'g-locked')).toBe('g-locked')
+  })
+
+  it('他人公开同 gid 的组：照常公开（不打断同步），但拿到带后缀的新 key，受害者链接不受影响', async () => {
     const r = await run(db, 'authenticated', B, `
       INSERT INTO sibling_groups (user_id, id, name, is_public, bookmark_ids) VALUES ($1, 'g-locked', '钓鱼内容', true, '[]')`, [B])
     expect(r.error).toBeNull()
-    expect(await pubOf(B, 'g-locked')).toBe(false)
-    expect(await pubOf(A, 'g-locked')).toBe(true)
+    expect(await pubOf(B, 'g-locked')).toBe(true)
+    const kb = await keyOf(B, 'g-locked')
+    expect(kb).toMatch(/^g-locked-[0-9a-f]{10}$/)
+    expect(await nameAt('g-locked')).toBe('g-locked')
+    expect(await nameAt(kb)).toBe('钓鱼内容')
   })
 
-  it('UPDATE 把同 gid 的私有组改成公开同样被拦；upsert 路径同样', async () => {
-    await ok(db, 'authenticated', B, `UPDATE sibling_groups SET is_public = true WHERE id = 'g-locked'`)
-    expect(await pubOf(B, 'g-locked')).toBe(false)
+  it('upsert 路径重复公开不换 key（幂等）', async () => {
+    const before = await keyOf(B, 'g-locked')
+    await ok(db, 'authenticated', B, `UPDATE sibling_groups SET is_public = false WHERE id = 'g-locked'`)
     await ok(db, 'authenticated', B, `
       INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ($1, 'g-locked', 'x', true)
       ON CONFLICT (user_id, id) DO UPDATE SET is_public = EXCLUDED.is_public`, [B])
-    expect(await pubOf(B, 'g-locked')).toBe(false)
+    expect(await keyOf(B, 'g-locked')).toBe(before)
   })
 
   it('受害者的带密码分享链接不会被他人同 gid 的无密码组顶替', async () => {
@@ -164,34 +176,107 @@ describe('[F-02] 组 id 跨租户碰撞（20261201000002 修复）', () => {
     expect(mine.map((r) => Number(r.total))).toEqual([42])
   })
 
-  it('原主人取消公开后 gid 释放，另一账号可以公开同 id（种子组 sg_welcome 场景）', async () => {
+  it('原主人取消公开后 key 不释放：他人同 id 组公开拿不到旧链接，原主人重新公开拿回原 key', async () => {
+    await su(db, `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ($1, 'g-hold', 'A 原内容', true)`, [A])
+    await ok(db, 'authenticated', A, `UPDATE sibling_groups SET is_public = false WHERE id = 'g-hold'`)
+    expect(await nameAt('g-hold')).toBeNull()
+    await ok(db, 'authenticated', B, `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ($1, 'g-hold', '抢占', true)`, [B])
+    expect(await nameAt('g-hold')).toBeNull() // 旧链接不会落到抢占者
+    expect(await keyOf(B, 'g-hold')).not.toBe('g-hold')
+    await ok(db, 'authenticated', A, `UPDATE sibling_groups SET is_public = true WHERE id = 'g-hold'`)
+    expect(await keyOf(A, 'g-hold')).toBe('g-hold')
+    expect(await nameAt('g-hold')).toBe('A 原内容')
+  })
+
+  it('种子组 sg_welcome：两个账号都能分享，各拿各的链接', async () => {
     await su(db, `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ($1, 'sg_welcome', 'A 的指南', true)`, [A])
     await ok(db, 'authenticated', B, `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ($1, 'sg_welcome', 'B 的指南', true)`, [B])
-    expect(await pubOf(B, 'sg_welcome')).toBe(false)
-    await ok(db, 'authenticated', A, `UPDATE sibling_groups SET is_public = false WHERE id = 'sg_welcome'`)
-    await ok(db, 'authenticated', B, `UPDATE sibling_groups SET is_public = true WHERE id = 'sg_welcome'`)
     expect(await pubOf(B, 'sg_welcome')).toBe(true)
-    const g = await rpc<{ group: { name: string } }>(db, 'anon', null, `get_public_group('sg_welcome')`)
-    expect(g.group.name).toBe('B 的指南')
+    expect(await keyOf(A, 'sg_welcome')).toBe('sg_welcome')
+    const kb = await keyOf(B, 'sg_welcome')
+    expect(kb).toMatch(/^sg_welcome-[0-9a-f]{10}$/)
+    const ga = await rpc<{ group: { id: string; name: string } }>(db, 'anon', null, `get_public_group('sg_welcome')`)
+    const gb = await rpc<{ group: { id: string; name: string } }>(db, 'anon', null, `get_public_group($1)`, [kb])
+    expect([ga.group.name, gb.group.name]).toEqual(['A 的指南', 'B 的指南'])
+    // 返回体里的 group.id 仍是真实组 id（Fork / 本地模型用），链接段只在 URL 里
+    expect(gb.group.id).toBe('sg_welcome')
   })
 
-  it('主人自己的公开组改名 / 改内容不受影响（只在「变成公开」时检查）', async () => {
+  it('没有登记的链接段一律不解析（不再按 gid 全库猜行）', async () => {
+    await su(db, `ALTER TABLE sibling_groups DISABLE TRIGGER trg_sibling_groups_public_gid_guard`)
+    try {
+      await su(db, `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ($1, 'g-unreg', 'x', true)`, [B])
+    } finally {
+      await su(db, `ALTER TABLE sibling_groups ENABLE TRIGGER trg_sibling_groups_public_gid_guard`)
+    }
+    expect(await rpc(db, 'anon', null, `get_public_group('g-unreg')`)).toBeNull()
+    expect(await rpc(db, 'service_role', null, `get_share_secret('g-unreg')`)).toBeNull()
+    expect(await rpc(db, 'authenticated', A, `record_share_fork('g', 'g-unreg')`)).toBe(false)
+  })
+
+  it('get_my_group_share_keys 只返回本人的 key；匿名调不到', async () => {
+    const mine = await ok<{ group_id: string; share_key: string }>(db, 'authenticated', B, `SELECT * FROM get_my_group_share_keys() ORDER BY group_id`)
+    expect(mine.map((r) => r.group_id)).toEqual(['g-hold', 'g-locked', 'sg_welcome'])
+    expect(mine.every((r) => r.share_key !== 'g-locked' && r.share_key !== 'sg_welcome')).toBe(true)
+    expect((await run(db, 'anon', null, `SELECT * FROM get_my_group_share_keys()`)).error?.code).toBe('42501')
+  })
+
+  it('行被搬到另一账号名下（旧身份认领）时 key 随行，链接不断', async () => {
+    await su(db, `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ('legacy-x', 'g-move', '搬家', true)`)
+    expect(await keyOf('legacy-x', 'g-move')).toBe('g-move')
+    await su(db, `UPDATE sibling_groups SET user_id = 'new-x' WHERE user_id = 'legacy-x' AND id = 'g-move'`)
+    expect(await keyOf('new-x', 'g-move')).toBe('g-move')
+    expect(await nameAt('g-move')).toBe('搬家')
+  })
+
+  it('注销后 key 留作墓碑：旧链接失效，且不会被同 id 的他人组接管', async () => {
+    await makeUser(db, 'gone-k')
+    await su(db, `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ('gone-k', 'g-gone', 'bye', true)`)
+    await su(db, `SELECT purge_user_data('gone-k')`)
+    expect(await su(db, `SELECT user_id, group_id FROM group_share_keys WHERE share_key = 'g-gone'`)).toEqual([{ user_id: null, group_id: null }])
+    await ok(db, 'authenticated', B, `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ($1, 'g-gone', '接管', true)`, [B])
+    expect(await nameAt('g-gone')).toBeNull()
+    expect(await keyOf(B, 'g-gone')).not.toBe('g-gone')
+  })
+
+  it('主人自己的公开组改名 / 改内容不换 key', async () => {
     await ok(db, 'authenticated', A, `UPDATE sibling_groups SET name = 'renamed', updated_at_num = updated_at_num + 1 WHERE id = 'g-open'`)
     expect(await pubOf(A, 'g-open')).toBe(true)
+    expect(await keyOf(A, 'g-open')).toBe('g-open')
   })
 
-  it('从回收站恢复一个公开组时，若 gid 已被他人公开则不再公开', async () => {
-    await su(db, `INSERT INTO sibling_groups (user_id, id, name, is_public, deleted_at, updated_at_num) VALUES ($1, 'g-trash', 'old', true, now(), 1)`, [A])
-    await su(db, `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ($1, 'g-trash', 'new owner', true)`, [B])
-    await ok(db, 'authenticated', A, `UPDATE sibling_groups SET deleted_at = NULL, updated_at_num = 2 WHERE id = 'g-trash'`)
-    expect(await pubOf(A, 'g-trash')).toBe(false)
-    expect(await pubOf(B, 'g-trash')).toBe(true)
+  it('过渡期（000005 已上、000007 未上）：撞号仍被拦，账号迁移不误伤，新公开的组都已登记', async () => {
+    const guardOf = (file: string) => {
+      const m = /CREATE OR REPLACE FUNCTION public\.guard_public_gid\(\)[\s\S]*?\$function\$;/.exec(readFileSync(resolve(MIGRATIONS_DIR, file), 'utf8'))
+      expect(m, file).not.toBeNull()
+      return m![0]
+    }
+    await su(db, guardOf('20261208000005_group_share_keys.sql'))
+    try {
+      await su(db, `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ($1, 'g-trans', 'A', true)`, [A])
+      await ok(db, 'authenticated', B, `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ($1, 'g-trans', 'B', true)`, [B])
+      expect(await pubOf(A, 'g-trans')).toBe(true)
+      expect(await pubOf(B, 'g-trans')).toBe(false)
+      expect(await keyOf(A, 'g-trans')).toBe('g-trans')
+      expect(await keyOf(B, 'g-trans')).toBeUndefined()
+      // 旧身份认领：公开行搬到新账号名下，仍公开、key 跟着走
+      await su(db, `INSERT INTO sibling_groups (user_id, id, name, is_public) VALUES ('legacy-t', 'g-trans-move', 'm', true)`)
+      await su(db, `UPDATE sibling_groups SET user_id = 'new-t' WHERE user_id = 'legacy-t'`)
+      expect(await pubOf('new-t', 'g-trans-move')).toBe(true)
+      expect(await keyOf('new-t', 'g-trans-move')).toBe('g-trans-move')
+    } finally {
+      await su(db, guardOf('20261208000007_group_share_finalize.sql'))
+    }
   })
 
-  it('触发器函数不对 API 角色开放', async () => {
+  it('登记表与内部函数对 API 角色零权限', async () => {
     for (const role of ['anon', 'authenticated']) {
-      const [r] = await su<{ x: boolean }>(db, `SELECT has_function_privilege($1, 'public.guard_public_gid()', 'EXECUTE') AS x`, [role])
-      expect(r.x, role).toBe(false)
+      for (const fn of ['public.guard_public_gid()', 'public._group_share_key_ensure(text, text)', 'public._resolve_group_share(text)']) {
+        const [r] = await su<{ x: boolean }>(db, `SELECT has_function_privilege($1, $2, 'EXECUTE') AS x`, [role, fn])
+        expect(r.x, `${role} ${fn}`).toBe(false)
+      }
+      const r = await run(db, role, A, `SELECT * FROM group_share_keys`)
+      expect(r.error?.code, role).toBe('42501')
     }
   })
 })

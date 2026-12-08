@@ -319,7 +319,7 @@ export const useShareStore = defineStore('share', () => {
         )
         _fillShadow()
         ui.focusedGroupId = winData.data.group.id
-        _applyGroupHead(group.value, bookmarks.value)
+        _applyGroupHead(group.value, bookmarks.value, route)
         loading.value = false
         error.value = ''
         _maybeAutosave()
@@ -362,7 +362,7 @@ export const useShareStore = defineStore('share', () => {
         )
         _fillShadow()
         ui.focusedGroupId = group.value.id
-        _applyGroupHead(group.value, bookmarks.value)
+        _applyGroupHead(group.value, bookmarks.value, route)
       }
     } catch (e) {
       if (seq !== _enterSeq) return
@@ -535,8 +535,9 @@ export const useShareStore = defineStore('share', () => {
 
 // ── head 注入：与 SSR（functions/_lib/share-render.ts）的 OG 口径保持一致 ──
 
-function _applyGroupHead(g: SiblingGroup, bms: Bookmark[]) {
-  const shareUrl = deriveShareUrl(location.pathname, location.origin, g.id)
+/** shareId：URL 里的链接段（组分享 key，撞号时 ≠ g.id，20261208000005），canonical / og:url 必须用它 */
+function _applyGroupHead(g: SiblingGroup, bms: Bookmark[], shareId: string) {
+  const shareUrl = deriveShareUrl(location.pathname, location.origin, shareId || g.id)
   const groupTitle = extractGroupTitle(g.name, g.notes) || t('shareView.defaultGroupName')
   const title = t('shareView.pageTitle', { name: groupTitle })
   const notesPlain = g.notes ? stripTags(g.notes).replace(/\s+/g, ' ').trim() : ''

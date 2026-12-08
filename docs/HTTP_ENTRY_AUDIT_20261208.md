@@ -99,6 +99,22 @@ F-08 在 DB_AUDIT 里只能做静态断言；S6 第一次给出了实测证据�
 2. 云函数（任意顺序）：`mimo-chat`、`ai-api`、`check-link`、`extract-video`、`pay`、`report-error`、`send-feedback`、`share-ssr`，以及共用 `cb-auth` 的 `account`、`jina-proxy`、`redeem`、`share-admin`。**`mimo-chat` 必须在迁移 `000001` 之后**：新版传 `p_period = null`，旧库会因账期为 NULL 写入失败（→ 503）。
 3. 部署后按 `verify-fn-after-deploy` 惯例核对上游状态码，并抽查：PRO 账号 `my_ai_access` 的 `monthly_resets_at` 与 `requests_month_resets_at` 相等。
 
+**追加：组分享 key 解耦（DB_AUDIT F-02 残余根治，同日完成）**
+
+1. 迁移 `20261208000005` → `000006` → `000007` → `000008`，每个都小于 10KB，**严格按序**执行。每一步之后的中间态都自洽：
+   - 000005 回填 key，触发器仍保留撞号拦截；
+   - 000006 起取数只认登记表；
+   - 000007 放开撞号；
+   - 000008 补备份与注销。
+
+   上线前建议先跑一次只读核查（同 F-02 部署前那条 SQL）：`SELECT count(*) FROM sibling_groups WHERE is_public AND deleted_at IS NULL`。000005 执行后，`group_share_keys` 的行数应与这个数相等。
+2. 云函数 `share-ssr`（`/go` 与接管数据改用链接段）。迁移之前或之后部署都可以：存量公开组的链接段就是 gid，行为不变。
+3. 前端随 CI 发版，必须在 000007 之后：前端靠 RPC `get_my_group_share_keys` 拼链接，旧后端上会回退 gid，不报错。
+4. 抽查：
+   - 用两个账号各公开一份「上手指南」，两条链接各自打开自己的内容；
+   - 一方取消公开后，另一方的链接不受影响，取消方的旧链接显示「分享不存在」。
+5. `scripts/restore-db-backup.mjs` 的 `LATE_TABLES.group_share_keys` 暂定 `2026-12-31`，上线后改成上线次日。
+
 ## 五、未修 / 残余
 
 - `mimo-chat` 每日次数 RPC 故障仍 **fail-open**（只记日志），`ai-api` 是 fail-closed；token 预扣（fail-closed）兜住成本，所以暂不改，但两处口径不一。

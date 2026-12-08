@@ -12,6 +12,7 @@ declare module '*functions/_lib/share-render.js' {
     appOrigin: string,
     locale?: ShareLocale,
     appAssets?: string,
+    shareId?: string,
   ): string
   export function renderShareCategoryPage(
     category: Category,

@@ -45,9 +45,11 @@ vi.mock('../../lib/toast.js', () => ({ toast: _toast.toastSpy }))
 // ── setGroupPublic mock（shareGroup 编排用，可控成功/失败）──
 // 注：需绕过 import 顺序——useDataShare 直接 import setGroupPublic from syncShare.js，
 // 此 mock 必须在 useDataShare import 前生效。分类分享新增导出一并提供（保持模块形状完整）。
-const _sgp = vi.hoisted(() => ({ returns: true as boolean }))
+const _sgp = vi.hoisted(() => ({ returns: true as boolean, keys: {} as Record<string, string> }))
 vi.mock('../../composables/domain/syncShare.js', () => ({
   setGroupPublic: vi.fn(async (_gid: string, _isPublic: boolean) => _sgp.returns),
+  // 库端登记的分享 key（20261208000005）：默认等于组 id，撞号场景由用例注入
+  resolveGroupShareKey: vi.fn(async (gid: string) => _sgp.keys[gid] || gid),
   fetchPublicGroup: vi.fn(),
   upsertPublicCategoryShare: vi.fn(async () => null),
   fetchPublicCategory: vi.fn(),
@@ -76,6 +78,7 @@ beforeEach(async () => {
   _copy.copyToClipboardSpy.mockClear()
   _toast.toastSpy.mockClear()
   _sgp.returns = true
+  _sgp.keys = {}
   // 重置 location 为洁净 base（jsdom 允许 history.pushState 改 pathname）
   history.pushState({}, '', '/')
 })
@@ -273,5 +276,13 @@ describe('shareGroup 分享编排契约', () => {
     const { shareGroup } = await import('../../composables/domain/useDataShare.js')
     await shareGroup('g-root')
     expect(_copy.copyToClipboardSpy.mock.calls[0][0]).toBe(`${SHARE_BASE}/g-root`)
+  })
+
+  it('撞号时库端发的分享 key ≠ 组 id：链接用 key（20261208000005，如种子组 sg_welcome）', async () => {
+    await seedGroup('sg_welcome', true)
+    _sgp.keys.sg_welcome = 'sg_welcome-0123456789'
+    const { shareGroup } = await import('../../composables/domain/useDataShare.js')
+    await shareGroup('sg_welcome')
+    expect(_copy.copyToClipboardSpy.mock.calls[0][0]).toBe('https://ulink.ren/s/sg_welcome-0123456789')
   })
 })

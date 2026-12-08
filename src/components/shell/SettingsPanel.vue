@@ -148,7 +148,7 @@ import { pushNavState } from '../../composables/interaction/useKeyboardOps.js'
 import { I } from '../../config/icons.js'
 import { fetchUserCategoryShares } from '../../composables/domain/useDataShare.js'
 import { SHARE_BASE } from '../../config/urls.js'
-import { CATEGORY_SHARE_PATH } from '../../composables/domain/syncShare.js'
+import { CATEGORY_SHARE_PATH, groupShareUrl, loadMyGroupShareKeys } from '../../composables/domain/syncShare.js'
 import { dbRpc } from '../../lib/dbApi.js'
 import { useEntitlement } from '../../composables/domain/useEntitlement.js'
 import { useTransactions } from '../../composables/domain/useTransactions.js'
@@ -350,6 +350,8 @@ async function loadUserCategoryShares() {
     return
   }
   loadingCategoryShares.value = true
+  // 组分享链接段是库端登记的 key（20261208000005），与分类分享列表一起刷新；失败时链接回退组 id
+  void loadMyGroupShareKeys()
   try {
     userCategoryShares.value = await fetchUserCategoryShares()
   } catch {
@@ -412,7 +414,7 @@ const publicGroupItems = computed<PublicShareItem[]>(() => {
       id: g.id,
       title: g.name || t('cards.unnamedGroup'),
       icon: g.icon,
-      url: `${SHARE_BASE}/${g.id}`,
+      url: groupShareUrl(g.id),
     }))
 })
 

@@ -143,6 +143,8 @@ import { I } from '../../config/icons.js'
 import { SHARE_BASE } from '../../config/urls.js'
 import {
   setGroupPublic,
+  groupShareUrl,
+  resolveGroupShareKey,
   upsertPublicCategoryShare,
   getCategoryShareId,
   deletePublicCategoryShare,
@@ -293,7 +295,8 @@ async function onClearPassword() {
 
 const shareUrl = computed(() => {
   if (isGroup.value) {
-    return `${SHARE_BASE}/${targetId.value}`
+    // 链接段 = 库端登记的分享 key（多数等于组 id；撞号时带后缀，20261208000005）
+    return groupShareUrl(targetId.value)
   }
   if (categoryShareId.value) {
     return `${SHARE_BASE}/${CATEGORY_SHARE_PATH}/${categoryShareId.value}`
@@ -325,6 +328,9 @@ watch(
     if (open) {
       if (!isGroup.value && targetId.value) {
         checkCategoryShare()
+      } else if (isGroup.value && targetId.value && isPublic.value && authStore.isLoggedIn) {
+        // 已公开的组：补取分享 key（缓存命中则不发请求），链接随 groupShareUrl 响应式更新
+        void resolveGroupShareKey(targetId.value)
       }
     } else {
       categoryShareGen++

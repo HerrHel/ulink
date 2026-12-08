@@ -10,7 +10,7 @@ import { copyToClipboard, isValidShareGroupId } from '../../utils.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { useCloudSync } from './useCloudSync.js'
 import {
-  setGroupPublic, fetchPublicGroup,
+  setGroupPublic, fetchPublicGroup, resolveGroupShareKey,
   upsertPublicCategoryShare, fetchPublicCategory,
   getCategoryShareId, deletePublicCategoryShare,
   fetchUserCategoryShares, deleteAllPublicCategoryShares, stopAllUserShares,
@@ -78,7 +78,8 @@ export async function shareGroup(gid: string) {
   // 分享链接指向同域 SSR 路径（https://ulink.ren/s/<gid>）：Cloudflare Pages Function
   // 在服务端渲染完整 HTML，爬虫与人类拿到同一份预渲染页，社交预览 / 搜索引擎可读 og:*。
   // 旧链接（supabase 函数域 / #share/<gid> SPA 路由）由各端保留作向后兼容兜底。
-  const url = `${SHARE_BASE}/${gid}`
+  // 链接段是库端登记的分享 key（多数 = gid；撞号时带后缀，20261208000005）
+  const url = `${SHARE_BASE}/${await resolveGroupShareKey(gid)}`
   copyToClipboard(url, t('msg.shareLinkLabel'))
 }
 

@@ -4,6 +4,7 @@
  * setGroupPublic / fetchPublicGroup / upsertPublicCategoryShare / fetchPublicCategory
  * 不经 SyncRemotePort，直接 supabase。
  */
+import { reactive } from 'vue'
 import { dbFrom, dbRpc } from '../../lib/dbApi.js'
 import { useDataStore } from '../../stores/data.js'
 import { saveAppData } from '../../stores/app.js'
@@ -30,12 +31,14 @@ export async function setGroupPublic(gid: string, isPublic: boolean): Promise<bo
       .update({ is_public: isPublic }).eq('id', gid).eq('user_id', userId)
     if (error) { console.warn('[share] setGroupPublic failed:', error); return false }
     if (isPublic && !(await _confirmPublic(gid, userId))) {
-      // 库端触发器拒绝：该 gid 已被别的账号公开（如全库固定 id 的种子组 sg_welcome），
-      // 链接 /s/<gid> 指向的不是本人内容 → 回滚本地态并报失败（20261201000003，审计 F-02）
+      // 库端触发器拒绝（账号被封禁，20261201000006 审计 F-04）→ 回滚本地态并报失败。
+      // 同 gid 撞号不再被拒：库端改发带后缀的分享 key（20261208000005）
       ds.updateGroup(gid, { isPublic: false })
       saveAppData()
       return false
     }
+    // 公开后立刻取到本组的分享 key，调用方随即要拼链接（key 永久不变，缓存一次即可）
+    if (isPublic) await resolveGroupShareKey(gid)
     return true
   } catch (err) {
     console.warn('[share] setGroupPublic error:', err)
@@ -59,6 +62,52 @@ async function _confirmPublic(gid: string, userId: string): Promise<boolean> {
   } catch {
     return true
   }
+}
+
+// ── 组分享 key（20261208000005，审计 F-02 残余）──
+// 链接段 /s/<key> 不再等于组 id：库端永久登记表 group_share_keys 把 key 映射到 (账号, 组)。
+// 绝大多数组的 key 就是组 id（存量链接不变）；同 id 已被别人登记过（如种子组 sg_welcome）时是
+// 「<组 id>-<10 位随机>」。key 一经登记永不变化，所以本地按组 id 缓存即可。
+
+const _groupShareKeys = reactive<Record<string, string>>({})
+
+/** 组分享链接：有 key 用 key；尚未取到（旧后端 / 网络失败 / 云端还没公开）回退组 id */
+export function groupShareUrl(gid: string): string {
+  return `${SHARE_BASE}/${_groupShareKeys[gid] || gid}`
+}
+
+/** 拉取本人全部组分享 key 填进缓存；成功返回 true */
+export async function loadMyGroupShareKeys(): Promise<boolean> {
+  if (!_getUserId()) return false
+  try {
+    const { data, error } = await dbRpc('get_my_group_share_keys')
+    if (error || !Array.isArray(data)) {
+      if (error) console.warn('[share] get_my_group_share_keys failed:', error)
+      return false
+    }
+    for (const row of data as Array<{ group_id?: unknown; share_key?: unknown }>) {
+      const gid = row?.group_id
+      const key = row?.share_key
+      if (typeof gid === 'string' && gid && typeof key === 'string' && isValidShareGroupId(key)) {
+        _groupShareKeys[gid] = key
+      }
+    }
+    return true
+  } catch (err) {
+    console.warn('[share] get_my_group_share_keys error:', err)
+    return false
+  }
+}
+
+/** 取某组的分享 key：缓存未命中时拉一次；仍取不到回退组 id */
+export async function resolveGroupShareKey(gid: string): Promise<string> {
+  if (!_groupShareKeys[gid]) await loadMyGroupShareKeys()
+  return _groupShareKeys[gid] || gid
+}
+
+/** 仅测试用：清空 key 缓存 */
+export function _resetGroupShareKeysForTest(): void {
+  for (const k of Object.keys(_groupShareKeys)) delete _groupShareKeys[k]
 }
 
 /** 把 RPC / share-ssr 返回的 { group, bookmarks } 转成本地模型（两条取数路径共用） */

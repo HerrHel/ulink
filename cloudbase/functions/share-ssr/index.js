@@ -632,7 +632,8 @@ const handleRequest = async (req, res) => {
     )
   } else {
     const shareUrl = `${APP_ORIGIN}/s/${encodeURIComponent(id)}`
-    html = renderSharePage(data.group, data.bookmarks || [], shareUrl, APP_ORIGIN, locale)
+    // id 是链接段（组分享 key，20261208000005），撞号时 ≠ data.group.id：跳转统计与主应用接管都按它对齐
+    html = renderSharePage(data.group, data.bookmarks || [], shareUrl, APP_ORIGIN, locale, '', id)
   }
 
   // 分类分享不写内容缓存（#28）；带密码的组也不写（凭票据可见）。

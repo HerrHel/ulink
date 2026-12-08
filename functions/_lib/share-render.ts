@@ -919,6 +919,7 @@ function buildBody(
   group: PublicGroup,
   bookmarks: PublicBookmark[],
   appOrigin: string,
+  shareId: string,
 ): string {
   const titleInfo = resolveGroupTitle(dict, group)
   const name = esc(titleInfo.name)
@@ -997,7 +998,8 @@ function buildBody(
     `</article>`,
   ].filter(Boolean).join("\n")
 
-  const go = shareGoUrl(appOrigin, 'g', group.id)
+  // 跳转统计走链接段（分享 key），不是组 id：两者在撞号时不同（20261208000005）
+  const go = shareGoUrl(appOrigin, 'g', shareId)
   return buildAppShell(dict, appOrigin, {
     hdrMeta: "",
     // 组分享本质是一篇笔记（正文 + 收录书签），保存的是整篇笔记，不只是链接
@@ -1052,14 +1054,17 @@ export function renderSharePage(
   appOrigin: string,
   locale: ShareLocale = 'zh-CN',
   appAssets = '',
+  /** 链接段 /s/<shareId>：组分享 key，撞号时 ≠ group.id（20261208000005）；缺省沿用组 id */
+  shareId: string = group.id,
 ): string {
   const dict = T[locale]
   const ogImage = `${appOrigin}/share-cover.png`
   const head = buildHead(dict, group, bookmarks, shareUrl, ogImage)
-  const body = buildBody(dict, group, bookmarks, appOrigin)
+  const body = buildBody(dict, group, bookmarks, appOrigin, shareId)
   const initDataScript = `<script id="__SHARE_DATA__">window.__INITIAL_SHARE_DATA__=${serializeScriptData({
     type: 'group',
-    id: group.id,
+    // 主应用 stores/share.ts 用它与 URL 里的路由段比对，必须是链接段而非组 id
+    id: shareId,
     data: { group, bookmarks },
   })};</script>`
   return [

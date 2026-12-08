@@ -68,6 +68,12 @@ describe('S6/S7 SSR 外壳骨架', () => {
     expect(zh).not.toContain('复制到我的库')
     expect(en).not.toContain('Open in ulink')
   })
+  it('分享 key ≠ 组 id 时（撞号后发的带后缀 key，20261208000005）：/go 与接管数据都用链接段', () => {
+    const html = renderSharePage(group as never, bms as never, 'https://ulink.ren/s/grp-demo-001-ab12cd34ef', 'https://ulink.ren', 'zh-CN', '', 'grp-demo-001-ab12cd34ef')
+    expect(html).toContain('href="https://ulink.ren/s/grp-demo-001-ab12cd34ef/go?to=save"')
+    expect(html).toContain('"type":"group","id":"grp-demo-001-ab12cd34ef"')
+    expect(html).not.toContain('/s/grp-demo-001/go')
+  })
   it('页脚引流指向宣传页 /about（访客多半还没决定用不用），双语文案', () => {
     expect(zh).toContain('<a class="share-footer-cta" href="https://ulink.ren/about">了解与链 ulink →</a>')
     expect(en).toContain('<a class="share-footer-cta" href="https://ulink.ren/about">Learn about ulink →</a>')

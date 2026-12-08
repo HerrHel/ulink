@@ -2957,7 +2957,7 @@ function buildAppShell(dict, appOrigin, opts) {
     `</div>`
   ].join("\n");
 }
-function buildBody(dict, group, bookmarks, appOrigin) {
+function buildBody(dict, group, bookmarks, appOrigin, shareId) {
   const titleInfo = resolveGroupTitle(dict, group);
   const name = esc(titleInfo.name);
   const count = bookmarks.length;
@@ -3021,7 +3021,7 @@ function buildBody(dict, group, bookmarks, appOrigin) {
     `</div>`,
     `</article>`
   ].filter(Boolean).join("\n");
-  const go = shareGoUrl(appOrigin, "g", group.id);
+  const go = shareGoUrl(appOrigin, "g", shareId);
   return buildAppShell(dict, appOrigin, {
     hdrMeta: "",
     // 组分享本质是一篇笔记（正文 + 收录书签），保存的是整篇笔记，不只是链接
@@ -3050,14 +3050,15 @@ function extractAppAssets(indexHtml) {
 function serializeScriptData(data) {
   return JSON.stringify(data).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 }
-function renderSharePage(group, bookmarks, shareUrl, appOrigin, locale = "zh-CN", appAssets = "") {
+function renderSharePage(group, bookmarks, shareUrl, appOrigin, locale = "zh-CN", appAssets = "", shareId = group.id) {
   const dict = T[locale];
   const ogImage = `${appOrigin}/share-cover.png`;
   const head = buildHead(dict, group, bookmarks, shareUrl, ogImage);
-  const body = buildBody(dict, group, bookmarks, appOrigin);
+  const body = buildBody(dict, group, bookmarks, appOrigin, shareId);
   const initDataScript = `<script id="__SHARE_DATA__">window.__INITIAL_SHARE_DATA__=${serializeScriptData({
     type: "group",
-    id: group.id,
+    // 主应用 stores/share.ts 用它与 URL 里的路由段比对，必须是链接段而非组 id
+    id: shareId,
     data: { group, bookmarks }
   })};</script>`;
   return [

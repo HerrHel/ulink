@@ -301,18 +301,31 @@ async function s7Payment(pool) {
   })
 }
 
-/** S8 组分享 gid 并发抢占（F-02 guard_public_gid 的咨询锁）：8 个账号同时公开同一 gid，只有一个成功 */
+/**
+ * S8 组分享 key 并发登记（F-02 残余根治，20261208000005）：32 个账号同时公开同一 gid。
+ * 不变量：全部公开成功、无报错；key 两两不同；恰好一个账号拿到 key = gid；每个 key 都解析回自己的组。
+ */
 async function s8PublicGid(pool) {
-  const users = Array.from({ length: 8 }, (_, i) => `st-g${i}`)
+  const users = Array.from({ length: 32 }, (_, i) => `st-g${i}`)
   for (const u of users) {
     await su(pool, `INSERT INTO auth.users (sub) VALUES ($1) ON CONFLICT DO NOTHING`, [u])
-    await su(pool, `INSERT INTO sibling_groups (user_id, id, name) VALUES ($1, 'st-shared-gid', 'n')`, [u])
+    await su(pool, `INSERT INTO sibling_groups (user_id, id, name) VALUES ($1, 'st-shared-gid', $1)`, [u])
   }
   const rs = await storm(users.length, (i) =>
     asRole(pool, 'authenticated', `UPDATE sibling_groups SET is_public = true WHERE user_id = $1 AND id = 'st-shared-gid'`, [users[i]], users[i]))
   const [{ n }] = await su(pool, `SELECT count(*)::int AS n FROM sibling_groups WHERE id = 'st-shared-gid' AND is_public AND deleted_at IS NULL`)
-  record('S8 同一 gid 并发公开只有一个账号生效', n === 1 && !Object.keys(errorCodes(rs)).length, {
-    contenders: users.length, publicRows: n, errors: errorCodes(rs),
+  const keys = await su(pool, `SELECT user_id, share_key FROM group_share_keys WHERE group_id = 'st-shared-gid'`)
+  const distinct = new Set(keys.map((k) => k.share_key)).size
+  const plain = keys.filter((k) => k.share_key === 'st-shared-gid').length
+  let mismatched = 0
+  for (const k of keys) {
+    const [{ v }] = await su(pool, `SELECT get_public_group_verified($1) AS v`, [k.share_key])
+    if (v?.group?.name !== k.user_id) mismatched++
+  }
+  record('S8 同一 gid 并发公开：人人成功、key 互不相同且各自解析回本人', n === users.length && keys.length === users.length
+    && distinct === users.length && plain === 1 && mismatched === 0 && !Object.keys(errorCodes(rs)).length, {
+    contenders: users.length, publicRows: n, keys: keys.length, distinctKeys: distinct, keyEqualsGid: plain,
+    mismatched, errors: errorCodes(rs),
   })
 }
 

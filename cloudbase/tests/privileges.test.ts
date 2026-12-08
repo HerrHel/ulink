@@ -25,6 +25,7 @@ const AUTH_EXEC = [
   'ai_quota_check(p_uid text)',
   'audit_log_event(p_action text, p_object_type text, p_object_id text, p_detail jsonb)',
   'claim_legacy_identity()',
+  'get_my_group_share_keys()',
   'get_my_share_stats(p_days integer)',
   'get_public_category(p_share_id text)',
   'get_public_group(p_gid text)',
@@ -42,7 +43,7 @@ const NO_RLS_TABLES = ['audit_log', 'db_backup']
 /** 承载用户数据、必须 FORCE RLS 的表 */
 const FORCE_RLS_TABLES = [
   'ai_trial_usage', 'bookmarks', 'categories', 'custom_attributes', 'data_history',
-  'deleted_item_graveyard', 'error_logs', 'feedback_messages', 'legacy_identity_map',
+  'deleted_item_graveyard', 'error_logs', 'feedback_messages', 'group_share_keys', 'legacy_identity_map',
   'link_check_history', 'public_category_shares', 'sibling_groups', 'user_quota_tz', 'user_security',
 ]
 

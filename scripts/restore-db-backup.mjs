@@ -357,12 +357,16 @@ const ORDER = [
   'data_history', 'deleted_item_graveyard', 'legacy_identity_map', 'audit_log',
   // 20261201000007（审计 F-05）起进快照；无外键，放最后
   'ai_trial_usage', 'user_quota_tz',
+  // 20261208000005（F-02 残余）起进快照；无外键
+  'group_share_keys',
 ]
 // 后加进快照的表 → 首次出现在哪一天的备份（北京时间，fn_create_db_backup 按北京日期落 day）。
 // 早于该日的旧备份里缺这些表是正常的：恢复时不 DELETE 也不 INSERT，保持现状（试用计数 / 时区保持当前值，
 // 比清零更安全），并在输出里明确提示；该日及之后的备份缺表仍按 #16 一律拒绝。
 // 20261201000007 于 2026-12-02（北京时间）白天上线，当天 03:00 的备份已先跑完，故从 12-03 起才有。
-const LATE_TABLES = { ai_trial_usage: '2026-12-03', user_quota_tz: '2026-12-03' }
+// group_share_keys（20261208000005）上线日未定：先按保守的 2026-12-31 放行旧备份缺表（缺表即保持现状——
+// 登记表只增不减，保留线上现状比清空安全）；上线后改成上线次日。
+const LATE_TABLES = { ai_trial_usage: '2026-12-03', user_quota_tz: '2026-12-03', group_share_keys: '2026-12-31' }
 // GENERATED ALWAYS AS IDENTITY：显式写 id 的 INSERT 必须带 OVERRIDING SYSTEM VALUE
 const IDENTITY_ALWAYS = new Set(['audit_log'])
 // BIGSERIAL / identity 表：补显式 id 后必须把序列推进到 max(id)，否则后续自增撞主键
