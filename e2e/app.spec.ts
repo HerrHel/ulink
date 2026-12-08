@@ -167,6 +167,32 @@ test.describe('LinkVault 核心功能', () => {
     await expect(page.locator('.error-boundary-fallback')).not.toBeVisible()
   })
 
+  // CSP media-src（docs/CSP_IMG_SRC_MODEL_20261208.md 第七节）：AI 附件读视频时长 / 抽帧用
+  // URL.createObjectURL(file) 喂 <video>。未声明 media-src 时回落 default-src 'self'，不匹配 blob: → 静默拦截。
+  // dev 走响应头 CSP、prod 预览走构建期 <meta> CSP，两种形态都必须放行。
+  test('CSP 放行 blob: 视频（media-src）', async ({ page }) => {
+    await page.goto('/app')
+    await expect(page.getByTestId('lv-card-grid')).toBeAttached({ timeout: 10000 })
+    const violations = await page.evaluate(async () => {
+      const seen: string[] = []
+      const onViolation = (e: SecurityPolicyViolationEvent) => seen.push(`${e.effectiveDirective} <- ${e.blockedURI.slice(0, 8)}`)
+      document.addEventListener('securitypolicyviolation', onViolation)
+      const url = URL.createObjectURL(new Blob([new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70])], { type: 'video/mp4' }))
+      const v = document.createElement('video')
+      v.preload = 'metadata'
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, 1500)
+        v.onerror = () => { clearTimeout(t); setTimeout(resolve, 100) }
+        v.onloadedmetadata = () => { clearTimeout(t); resolve() }
+        v.src = url
+      })
+      document.removeEventListener('securitypolicyviolation', onViolation)
+      URL.revokeObjectURL(url)
+      return seen
+    })
+    expect(violations.filter((s) => s.startsWith('media-src'))).toEqual([])
+  })
+
   // #57（审计 2026-11-14）：原两条空函数 test.skip 既不执行、也无原因，是「占位假绿」。
   // 已删除，不保留 skip 掩盖；相关链路的覆盖归属如下：
   //   · 云同步成功路径 → e2e/cloudbase-sync.spec.ts（双设备往返 / 不复活 / 离线 / 冲突 / 故障，

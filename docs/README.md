@@ -19,6 +19,7 @@
 | `probe-pages/README.md` | **海外探针**（死链第二视角）：端点 `ulink-probe.pages.dev/api/check-link`，经 CF 境外节点；现已改由 `check-link` 服务端 HMAC 签名调用 | 2026-12-06 |
 | `docs/QUOTA_ENFORCEMENT.md` | 额度强制执行现状：AI 月度 3000 / 日 300 / 终身试用 30、视频、死链（强制登录）、历史天数已在服务端强制；storage 为展示值 | 2026-12-06 |
 | `docs/CSP_ANTIABUSE_DESIGN.md` | **✅ 现状（P0–P5 已完成上线）**：死链全量服务端化 + 海外探针 HMAC 直连 + 无可信 IP 防刷（身份分池、PoW 通行证、日预算熔断）→ CSP `connect-src` 收窄与违规遥测（SEC-05 / D9） | 2026-12-06 |
+| `docs/CSP_IMG_SRC_MODEL_20261208.md` | **CSP `img-src https:` 收益/成本建模**（承接 CSP 设计 §5.5）：消费者清单、收窄后剩余外泄通道、favicon 同源代理量级公式；结论暂不收窄，先 Report-Only 按类别测量；附 `media-src` 缺口（blob 视频被拦，已修） | 2026-12-08 |
 | `docs/HTTP_ENTRY_AUDIT_20261208.md` | **HTTP 入口层总账审计**：14 个云函数逐入口核对鉴权顺序 / CORS / 方法 / 体积 / 超时 / 扣退额，修复 H-01～H-14；闭环 DB_AUDIT F-10 残余与零点边界；真实 PG 17.11 并发压测（`npm run test:pg-stress`） | 2026-12-08 |
 | `docs/DB_AUDIT_20261201.md` | **数据库总账审计**：92 迁移 PGlite 回放审计，修复 F-01～F-12，219 项契约/RLS 断言（`npm run test:db`）接入 CI | 2026-12-06 |
 | `docs/PRICING.md` | 定价与额度口径（唯一真源是 `plans` 表，PRO 月付 ¥15 / 季付 ¥36 / 年付 ¥108；早期 ¥12/¥32 论证仅作历史记录） | 2026-12-06 |

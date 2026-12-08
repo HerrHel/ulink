@@ -128,7 +128,7 @@
 
 1. **万级规模 Sync × E2E 加密协同**：万级检索与 RAG 已 Worker 化（`searchCore/`），但 `useE2E.ts`（989 行）与 `syncPush.ts`（703 行）/ `syncPull.ts` 的万级全量加密/同步链路尚未做系统性压测与分片审计。
 2. **14 个 CloudBase 云函数入口层契约审计**：PG 数据层已有 `test:db` 219 项断言进 CI；Node 云函数入口（`extract-video` 1306 行、`mimo-chat` 893 行、`pay` 713 行等）目前靠单模块单测覆盖，待补齐入口层统一审计与跨层时区统一（`DB_AUDIT_20261201.md` F-10 残余：`ai.tokens.monthly` 账期）。
-3. **已有审计登记的远期改进**：`DB_AUDIT_20261201.md` 中的 F-02 残余（分享 ID 与 `sibling_groups.id` 解耦）、真实 PG 并发锁等待压测、`CSP_ANTIABUSE_DESIGN.md` §5.5（`img-src https:` 同源代理评估）及 §8 D-5（全局日预算阈值调优）。
+3. **已有审计登记的远期改进**：~~`DB_AUDIT_20261201.md` 中的 F-02 残余（分享 ID 与 `sibling_groups.id` 解耦）~~（2026-12-08 已根治，`20261208000005`～`000008`）、~~真实 PG 并发锁等待压测~~（`npm run test:pg-stress`）、`CSP_ANTIABUSE_DESIGN.md` §5.5（`img-src https:`：2026-12-08 已建模，结论暂不收窄，见 `CSP_IMG_SRC_MODEL_20261208.md`，待决 Q-1～Q-4）及 §8 D-5（全局日预算阈值调优）。
 4. **轻量逐步收口**：`useE2E.ts` 拆分、剩余 17 处 `Record<string, any>` 逐步收窄为 `unknown`。
 
 ## 四、已清理项（2026-09-05 会话）

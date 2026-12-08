@@ -28,6 +28,10 @@ export const securityHeaders: Record<string, string> = {
     "worker-src 'self' blob:",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
+    // media-src 未声明时回落 default-src 'self'，而 'self' 不匹配 blob:——AI 附件读视频时长
+    // （attachmentHelper.readVideoDuration）与抽帧（videoDecompose）用 URL.createObjectURL(file) 喂 <video>，
+    // 曾被静默拦截（docs/CSP_IMG_SRC_MODEL_20261208.md 第七节）。blob: 只能由本页脚本从本地文件生成，不是外部来源。
+    "media-src 'self' blob:",
     CSP_CONNECT_DIRECTIVE,
     // 字体已自托管（public/fonts/gf/，scripts/selfhost-google-fonts.mjs），不再放行 Google Fonts
     "font-src 'self'",
@@ -89,6 +93,7 @@ export function headersPlugin(): Plugin {
           "worker-src 'self' blob:",
           "style-src 'self' 'unsafe-inline'",
           "img-src 'self' data: https:",
+          "media-src 'self' blob:",
           // 与生产同一份白名单（另放行 HMR 的 ws），本地开发就能发现新增的第三方直连
           CSP_CONNECT_DIRECTIVE_DEV,
           "font-src 'self' data:",

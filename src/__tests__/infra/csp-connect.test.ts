@@ -47,6 +47,23 @@ describe('CSP connect-src 白名单', () => {
   })
 })
 
+describe('CSP media-src（blob 视频，docs/CSP_IMG_SRC_MODEL_20261208.md 第七节）', () => {
+  // 未声明 media-src 时回落 default-src 'self'，'self' 不匹配 blob:，
+  // AI 附件读视频时长 / 抽帧（URL.createObjectURL(file) → <video>）会被静默拦截
+  const directive = (csp: string, name: string) =>
+    csp.split(';').map((d) => d.trim()).find((d) => d.startsWith(name + ' ')) || ''
+
+  it('生产 CSP 放行 blob: 媒体，且不放行任何外部来源', () => {
+    const m = directive(securityHeaders['Content-Security-Policy'], 'media-src')
+    expect(m).toBe("media-src 'self' blob:")
+  })
+
+  it('开发环境 CSP 同样声明 media-src（与生产一致，本地就能发现问题）', () => {
+    const src = readFileSync(resolve(root, 'build/plugins/securityHeaders.ts'), 'utf8')
+    expect(src.match(/"media-src 'self' blob:"/g)?.length).toBe(2)
+  })
+})
+
 describe('浏览器代码不再直连任意 URL', () => {
   function walk(dir: string, out: string[] = []): string[] {
     for (const name of readdirSync(dir)) {

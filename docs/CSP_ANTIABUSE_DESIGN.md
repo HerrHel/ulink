@@ -382,6 +382,13 @@ meta CSP 不支持 Report-Only 与 report-uri（P-5），灰度分两条腿：
 
 `img-src https:` 的消费者是第三方 favicon（`api.xinac.net`）、组图片（CloudBase 存储）与笔记里的外链图片。若要再收：favicon 走同源代理（云函数 + 长缓存，同时消除「每个书签域名都发给第三方」的隐私问题，见 `urls.ts` 注释），笔记外链图片改为「点击加载」。工作量与本设计相当，**单独立项**，不在本次范围。
 
+**2026-12-08 收益 / 成本建模见 `docs/CSP_IMG_SRC_MODEL_20261208.md`**，结论是暂不收窄，理由有三：
+- 收窄后 WebRTC / DNS 预解析两条静默外泄通道仍不受 CSP 约束；
+- 收窄会让 §3.5.2 的 favicon 正面证据失效，与 D-2 冲突；
+- 自填图标 URL 无法白名单。
+
+favicon 同源代理改按隐私理由单独评估；先上「Report-Only + 按类别聚合」的测量。同文第七节记录的 `media-src` 缺口（`blob:` 视频被拦）已于同日修复：生产与 dev CSP 都加了 `media-src 'self' blob:`。
+
 ---
 
 ## 6. 不做什么、为什么
