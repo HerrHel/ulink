@@ -1,19 +1,18 @@
 # ulink-probe — 海外探针（Cloudflare Pages）
 
-死链检测的「海外第二视角」：境内（CloudBase 上海）判定 `inconclusive` / `connect_err` /
-`timeout` 时，浏览器再问一次本端点。
+死链检测的「海外第二视角」：**2026-12-01 起（P3，见 `docs/CSP_ANTIABUSE_DESIGN.md`）由 `check-link` 云函数服务端带 HMAC 签名直连本端点**（境内上海机房出现 `connect_error` / `timeout` / `gfw_blocked` 时复核一次），**浏览器不再直接请求**。
 
-| 探针返回 | 前端处理 |
+| 探针返回 | 服务端 / 判定处理 |
 |---|---|
-| `outcome: alive`（2xx/3xx） | 国内不通 + 海外可达 → 判定**被墙** |
+| `outcome: alive`（2xx/3xx） | 国内不通 + 海外可达 → 境内视角判**境内无法直连**，境外/代理视角判可用 |
 | `outcome: dead`（404/410 / DNS 不存在） | 判定**死链** |
 | `outcome: error` / `timeout`（403/5xx/超时） | 保持国内原判，**不改判** |
 
 ## 现状
 
 - 生产端点：`https://ulink-probe.pages.dev/api/check-link`
-- 前端配置：`.env.production` 的 `VITE_OVERSEAS_PROBE_URL`
-- 真源：`functions/_lib/probe-core.ts`（本目录的 `functions/api/check-link.js` 是它派生出来的自包含 bundle）
+- 服务端配置：`check-link` 云函数环境变量 `OVERSEAS_PROBE_URL` 与 `PROBE_SHARED_SECRET`（`.env.production` 的 `VITE_OVERSEAS_PROBE_URL` 已于 2026-12-01 删除）
+- 真源：`functions/_lib/probe-core.ts` 与 `functions/_lib/probe-sign.ts`（本目录的 `functions/api/check-link.js` 是它派生出来的自包含 bundle）
 
 2026-11-13 实测（本机国内直连、不走代理）：
 
@@ -60,7 +59,7 @@ cd probe-pages && npx --yes wrangler@4.161.0 pages deploy dist --project-name ul
 cd probe-pages && npx --yes wrangler@4.161.0 pages project create ulink-probe --production-branch main
 ```
 
-部署后自测（务必带 Origin，无 Origin 会被 403）：
+部署后自测（2026-12-01 起只认 HMAC 签名，无签名一律 403）：
 
 ```bash
 # 2026-12-01 起只认签名请求：不带签名一律 403（用 functions/_lib/probe-sign.ts 生成签名地址再请求）

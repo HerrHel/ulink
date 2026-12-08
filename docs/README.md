@@ -1,6 +1,6 @@
 # 文档索引（docs/README.md）
 
-> 2026-10-31 建立，**2026-11-10 全量核实更新**。
+> 2026-10-31 建立，**2026-12-06 复核更新**。
 > 目的：让协作者与任何新接手的 agent 快速判断「哪份文档是现状、哪份是历史」，避免误入歧途。
 > 状态口径：✅ 现状（生产正在运行） · 🕓 历史记录（仅供回溯） · 📋 规划/分析 · ⚖️ 法务/合规
 > 每份文档请在自身顶部或本表标注「最后核实」日期；改动生产行为时同步更新对应文档。
@@ -11,20 +11,22 @@
 
 | 文档 | 内容与核心结论 | 最后核实 |
 |---|---|---|
-| `AGENTS.md`（根） | **核心指引**：完整架构、13 个 HTTP 云函数 + maintenance、部署与测试约定，改动前必读 | 2026-11-10 |
-| `CLAUDE.md`（根） | `AGENTS.md` 的精简版，两者同步维护 | 2026-11-10 |
+| `AGENTS.md`（根） | **核心指引**：完整架构、13 个 HTTP 云函数 + maintenance、部署与测试约定，改动前必读 | 2026-12-06 |
+| `CLAUDE.md`（根） | `AGENTS.md` 的精简版，两者同步维护 | 2026-12-06 |
 | `docs/CLOUDBASE_MIGRATION.md` | CloudBase 迁移与操作手册（生产已切 CloudBase，文内"切解析前"属历史方案记录） | 2026-11-10 |
-| `docs/AI_BACKEND_SPLIT.md` | AI 能力分布与端点迁入：CF Pages 退役，`/api/*` 迁入 CloudBase 云函数 `ai-api`（**例外：海外死链探针仍在 CF Pages，见下条**） | 2026-11-13 |
-| `probe-pages/README.md` | **海外探针**（死链第二视角）：端点 `ulink-probe.pages.dev/api/check-link`，经 CF 境外节点；部署命令、三态判定口径、SSRF/Origin 边界 | 2026-11-13 |
-| `docs/QUOTA_ENFORCEMENT.md` | 额度强制执行现状：AI 请求/Token、视频、死链、历史天数已在服务端强制；storage 为展示值 | 2026-11-10 |
-| `docs/CSP_ANTIABUSE_DESIGN.md` | **设计稿（未实施）**：死链全量服务端化 + 海外探针改服务端 HMAC 调用 + 无可信 IP 防刷（身份分层、全局桶分池、PoW 通行证、日预算熔断）→ 收窄 CSP connect-src（SEC-05 / D9） | 2026-11-30 |
+| `docs/AI_BACKEND_SPLIT.md` | AI 能力分布与端点迁入：CF Pages 退役，`/api/*` 迁入 CloudBase 云函数 `ai-api`（海外探针已改由 `check-link` 服务端签名直连） | 2026-12-06 |
+| `docs/AI_TOKEN_AUDIT.md` | AI 上下文与 Token 审计：三链路瘦身 -35%～-41%、`turn-billing` 一次提问计次、`test:ai-eval` 31 条 Golden 评测 | 2026-11-30 |
+| `probe-pages/README.md` | **海外探针**（死链第二视角）：端点 `ulink-probe.pages.dev/api/check-link`，经 CF 境外节点；现已改由 `check-link` 服务端 HMAC 签名调用 | 2026-12-06 |
+| `docs/QUOTA_ENFORCEMENT.md` | 额度强制执行现状：AI 月度 3000 / 日 300 / 终身试用 30、视频、死链（强制登录）、历史天数已在服务端强制；storage 为展示值 | 2026-12-06 |
+| `docs/CSP_ANTIABUSE_DESIGN.md` | **✅ 现状（P0–P5 已完成上线）**：死链全量服务端化 + 海外探针 HMAC 直连 + 无可信 IP 防刷（身份分池、PoW 通行证、日预算熔断）→ CSP `connect-src` 收窄与违规遥测（SEC-05 / D9） | 2026-12-06 |
 | `docs/HTTP_ENTRY_AUDIT_20261208.md` | **HTTP 入口层总账审计**：14 个云函数逐入口核对鉴权顺序 / CORS / 方法 / 体积 / 超时 / 扣退额，修复 H-01～H-14；闭环 DB_AUDIT F-10 残余与零点边界；真实 PG 17.11 并发压测（`npm run test:pg-stress`） | 2026-12-08 |
-| `docs/PRICING.md` | 定价与额度口径（唯一真源是 `plans` 表，PRO 月付 ¥15 / 季付 ¥32 / 年付 ¥108） | 2026-11-10 |
+| `docs/DB_AUDIT_20261201.md` | **数据库总账审计**：92 迁移 PGlite 回放审计，修复 F-01～F-12，219 项契约/RLS 断言（`npm run test:db`）接入 CI | 2026-12-06 |
+| `docs/PRICING.md` | 定价与额度口径（唯一真源是 `plans` 表，PRO 月付 ¥15 / 季付 ¥36 / 年付 ¥108；早期 ¥12/¥32 论证仅作历史记录） | 2026-12-06 |
 | `docs/BILLING_OPS.md` | 计费运维（套餐/订单/退款/迁移操作；`mimo-chat` 线上已实测 `enforce` 两段式计费） | 2026-11-10 |
-| `docs/SHARE_PASSWORD.md` | 分享访问密码实施与运维：最短 6 位，`share-admin` CORS fail-closed，票据 HMAC 绑定 | 2026-11-10 |
-| `docs/TECH_DEBT.md` | **技术债唯一账本**：含已修/未修/决策，记录依赖审计与架构演化 | 2026-11-10 |
+| `docs/SHARE_PASSWORD.md` | 分享访问密码实施与运维：最短 6 位、`share-admin` CORS fail-closed、票据 HMAC 绑定、三层 PoW 防爆破 | 2026-12-06 |
+| `docs/TECH_DEBT.md` | **技术债唯一账本**：含已修/未修/决策、最新模块行数、`any` 盘点与依赖审计 | 2026-12-06 |
 | `docs/BRAND.md` | **品牌视觉纪律**：四主题四色相是品牌签名，改配色/动效前必读 | 2026-10-31 |
-| `docs/sync-e2e-governance.md` | 同步协议治理与分层 E2E（`useCloudSync` 编排、Playwright L0/L1/L2） | 2026-10-31 |
+| `docs/sync-e2e-governance.md` | 同步协议治理与分层 E2E（`useCloudSync` 编排、Playwright L0/L1/L2） | 2026-11-29 |
 
 ## 2. 支付、媒体与上线手册
 
@@ -71,7 +73,6 @@
 - `docs/CODE_CRITIQUE.md` — 2026-08-17 代码审查快照（经核实成立的问题已全部修复收口）
 - `docs/BILLING_DESIGN.md` — 2026-10-25 计费早期设计草案（已实施上线，以 `BILLING_OPS.md` 为准）
 - `scripts/video-worker/README.md` — `ulink-video-worker` 容器微服务实现与归档说明（已停用）
-- `supabase/README.md` — Supabase 时代历史归档说明（双后端兼容层仍保留垫片）
 
 ---
 

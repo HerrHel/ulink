@@ -1,8 +1,23 @@
 # 与链（ulink）技术债清单
 
-> 扫描于 2026-08-17，基于 `src/` 源码静态分析。
+> 扫描于 2026-08-17，基于 `src/` 源码静态分析；**2026-12-06 全量复核收口**。
 > **2026-10-31 追加**：新增 §零（文档核对 + 线上状态发现），并修正正文中已失效的数字/结论；历史表格保留「当时快照」语义，引用前先看行内注记。
 > 重要澄清：此前统计的「106 处 TODO」为**误报**——正则把恢复密钥占位符 `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX` 里的 `XXX` 当成了 HACK 标记，加上测试文件里的同类占位符。源码内**没有任何真实的 TODO/FIXME/HACK 注释**。
+
+## 零点二、2026-12-06 全量复核与近期清零记录
+
+> 2026-11-29 ～ 2026-12-06 期间多轮专项治理已陆续落地，原技术债台账已大幅滞后，本节记录已核实完成项（均已在仓库/CI 门禁验证）：
+
+| # | 项 | 完成日期 | 验证与落脚点 |
+|---|---|---|---|
+| 18 | **Supabase 兼容层与归档彻底退役（P0–P5）** | 2026-11-30 | `b8b43d13`、`b3339770`；前端运行时零残余、`@supabase/supabase-js` 移除、`supabase/` 删除（tag `supabase-archive-final`，见 `docs/ARCHIVED_SUPABASE.md`）；CI 包体指纹归零守卫（`check-bundle-legacy.mjs`） |
+| 19 | **AI 上下文瘦身与 Golden 评测** | 2026-11-29 | `fbbed91d` / `b36bb9db`；见 `docs/AI_TOKEN_AUDIT.md`（输入 token -35%～-41%，`test:ai-eval` 31 条覆盖，一次提问计次 `turn-billing` 上线） |
+| 20 | **`vite.config.ts` 模块化拆分 + 包体硬预算** | 2026-12-01 | `b78e8480`（PR #117）；拆至 `build/`（`plugins/`、`bundleBudget.ts`、`cssAudit.ts`、`manualChunks.ts`、`pwa.ts`），CI `ULINK_BUILD_STRICT=1` 守卫 |
+| 21 | **CSP `connect-src` 收窄 × 无可信 IP 防刷（P0–P5）** | 2026-12-01 | `62d4d74a`（PR #118）；死链判定服务端化 + 海外探针 HMAC 签名直连 + `connect-src` 白名单（`src/config/cspSources.ts`）+ 页内违规遥测（`cspTelemetry.ts`）+ `clientIp` 收口与全局日预算，见 `docs/CSP_ANTIABUSE_DESIGN.md` |
+| 22 | **PG 数据库 92 迁移总账审计** | 2026-12-01 | `baf876dc`、`753e06ed`；PGlite 回放全量迁移，修复 F-01～F-12，**219 项契约/RLS 断言**（`npm run test:db`）进 CI，见 `docs/DB_AUDIT_20261201.md` |
+| 23 | **万级书签端侧检索 Worker 化** | 2026-12-01 | `b5c99996`；`src/lib/searchCore/` 增量倒排 + 标签共现图谱 + 增量 BM25 RAG，常驻 `search.worker.ts` |
+| 24 | **`PurchaseModal` 与 AI 工作台巨型模块拆分** | 2026-12-01 | `a240ddf7`（`PurchaseModal` 2108→570 行 + `purchase/` 子视图）、`cff6a1d7`（`ChatStream` 2028→679 行、`AiWorkspace` 1807→799 行、`universalAgent` 与 `knowledge` 拆子模块） |
+| 25 | **云函数派生文件 LF/CRLF 漂移修复** | 2026-12-01 | `9ba58dfc`；`.gitattributes` 统一云函数 `.js` `eol=lf`，消除 Windows `autocrlf` 误报 |
 
 ## 依赖：dev 工具链已知漏洞（2026-11-09，2026-11-09 晚更新）
 
@@ -50,35 +65,42 @@
 
 ## 一、先排除的误报（非技术债）
 
-| 项目 | 真实情况 |
+| 项目 | 真实情况（2026-12-06 复核） |
 |------|----------|
 | 源码 TODO/FIXME/HACK | **0 处**（仅 `ai-classify.ts` 关键词列表含 "todo" 字面；非待办） |
-| 源码 `@ts-nocheck`/`@ts-expect-error` | **0 处**；`@ts-ignore` 现有 **1 处**（`src/lib/errorReporter.ts`，为 `supabase.functions.invoke` 的 `signal` 字段，历史遗留） |
+| 源码 `@ts-ignore`/`@ts-nocheck`/`@ts-expect-error` | **0 处**（非测试 `src/` 已清零；原 `src/lib/errorReporter.ts` 历史 `@ts-ignore` 随 Supabase 退役移除） |
 | 源码 `console.log`/`debugger` | **0 处**（`search.test.ts` 的基准日志已改为 `if (process.env.BENCH)` 门控，属测试） |
 | 违反「禁止 var」规范 | **0 处** |
-| 测试内 `any`、`@ts-*` | 测试桩代码，不影响产品类型安全，**不算产品债**（原「1577 处」为 2026-08 快照，未重扫） |
+| 测试内 `any`、`@ts-*` | 测试桩代码，不影响产品类型安全，**不算产品债** |
 
-## 二、真正的技术债（按优先级）
+## 二、真正的技术债与现状追踪（按优先级）
 
-### A. 可维护性：巨型模块
+### A. 可维护性：大体积模块
 
-> 下表行号为 **2026-08-17 快照**。`stores/data.ts` 已于 2026-09-05 拆为 46 行组合入口 + 7 个领域文件（见 §四）；其余文件行数也已变化（如 `useBookmark` 863、`useDeadLinkChecker` 878、`useDragDrop` 744、`useE2E` 793、`useDataIO` 514），需要时以当前文件为准重扫。
+> 下表对比了 2026-08-17 初始扫描与 **2026-12-06 实测行数**。`stores/data.ts`、`PurchaseModal.vue`、`ChatStream.vue`、`AiWorkspace.vue`、`universalAgent.ts`、`knowledge.ts` 均已完成领域拆分；仍待评估模块列于下表：
 
-| 文件 | 行数（08-17） | 职责 | 建议拆分方向 |
+| 文件 | 2026-12-06 行数（原快照） | 职责 / 构成 | 状态与建议 |
 |------|------|------|--------------|
-| `src/stores/data.ts` | 1086 → **已拆（46 行）** | 书签/组/分类/属性 CRUD + 过滤 + 排序 | ✅ 已按实体拆为 `dataActions*.ts` |
-| `src/composables/domain/useE2E.ts` | 825 | E2E 加密/解密/迁移 | 加解密纯函数 vs 状态编排分离 |
-| `src/composables/domain/useDeadLinkChecker.ts` | 724 | 死链检测（批量/节流/网络） | 网络探活、批量调度、结果处理分层 |
-| `src/composables/domain/useDataIO.ts` | 653 | 导入/导出 | 格式解析 vs 持久化写入分离 |
-| `src/composables/domain/useBookmark.ts` | 639 | 书签业务逻辑 | 去重/规范化/图标派生可抽纯函数 |
-| `src/composables/interaction/useDragDrop.ts` | 588 | 拖拽排序 | 通用 DnD 内核 vs 业务绑定分离 |
+| `src/stores/data.ts` | **已拆（46 行）** ← 1086 | 书签/组/分类/属性 CRUD + 过滤 + 排序 | ✅ 已拆为 `dataActions*.ts` |
+| `src/components/modals/PurchaseModal.vue` | **570** ← 2108 | 会员购买外壳 | ✅ 已拆出 `modals/purchase/` + `lib/purchasePlans.ts` |
+| `src/components/chat/ChatStream.vue` | **679** ← 2028 | AI 对话流外壳 | ✅ 已拆出 `chat/stream/` 逐轮子块 |
+| `src/components/chat/AiWorkspace.vue` | **799** ← 1807 | AI 工作台外壳 | ✅ 已拆出胶囊形变/锚点滚动/拖放等子模块 |
+| `src/components/shell/EdgeStagingSidebar.vue` | **1437** | 侧边栏（template 231 / script 555 / **style 651**） | ⏸️ 近半为 scoped CSS；近期不大改侧边栏则无需硬拆 |
+| `src/components/shell/CornerInspectorCard.vue` | **1165** | 边角检视卡片（template 148 / script 347 / **style 670**） | ⏸️ 超半数为 scoped CSS；按需与样式一并整理即可 |
+| `src/composables/domain/useE2E.ts` | **989** ← 825 | E2E 加密/解密/迁移/金丝雀判定 | 待拆分（加解密批处理/万级压测 + 状态编排分离） |
+| `src/composables/domain/useBookmark.ts` | **982** ← 639 | 书签业务逻辑 | 去重纯函数已抽；余下弹窗编排可按需再薄化 |
+| `src/composables/domain/useDeadLinkChecker.ts` | **846** ← 724 | 死链检测（服务端调度/视角/favicon 证据） | ✅ 已删除浏览器直连探针，待后续按需瘦身 |
+| `src/composables/interaction/useDragDrop.ts` | **772** ← 588 | 拖拽排序 | 置顶换序内核已抽至 `dragSwap.ts` |
+| `src/composables/domain/useDataIO.ts` | **699** ← 653 | 导入/导出 | 解析逻辑已抽至 `importParse.ts` |
 
-### B. 类型安全缺口：源码 `any`
+### B. 类型安全：`any` 使用盘点（2026-12-06 实测）
 
-> 2026-09-05 曾把源码 any 收到 1 处；2026-10-31 复核 **又引入若干**（sync/share/图片存储等），原「13→1」结论不再成立。
+> `2026-10-31` 记录的 `stores/share.ts`、`lib/imageStorage.ts`、`stores/dataGetters.ts`、`composables/useCombinedList.ts`、`views/buildShareEntries.ts`、`lib/supabase.ts` 等已全部清零；非测试 `src/` 中 `as any` 已为 **0 处**。
 
-现存（2026-10-31，≥10 处）：`stores/share.ts`（5）、`lib/imageStorage.ts`（3）、`stores/dataGetters.ts`（1）、`composables/useCombinedList.ts`（1）、`views/buildShareEntries.ts`（1）、`lib/supabase.ts`（1，历史 mock）。
-建议：优先处理 share 与 imageStorage（外部行映射可换 `z.infer` 类型）。
+现存仅 **17 处**（分布于 9 个文件，均为 `Record<string, any>` 动态字典参数或通用存储返回值，风险低）：
+- AI 工具调用动态参数：`useAiChatAgent.ts`（6）、`lib/ai/mimoStream.ts`（4）、`lib/ai/siteActions.ts`（1）、`lib/ai/toolResult.ts`（1）
+- 其他动态载荷：`AiEnrichModal.vue`（1，`updates`）、`useSyncHistory.ts`（1，`data`）、`lib/authDriver.ts`（1，`user_metadata`）、`stores/storage.ts`（1，`idbGet`）、`src/utils.ts`（1，`attributes`）
+建议：后续仅在顺手重构对应文件时逐步替换为 `Record<string, unknown>`。
 
 ### C. 外部服务硬编码 / 魔法字符串（**已解决**）
 
@@ -100,13 +122,14 @@
 - `useSyncMapping.ts` 的 `eslint-disable no-redeclare` 已移除。
 - `search.test.ts` 的 `console.log` 已加 `if (process.env.BENCH)` 门控。
 
-## 三、修复优先级建议
+## 三、当前剩余关注点（2026-12-06 更新）
 
-1. **§零 P0**：生产安全响应头、`pay` 云函数 UpdateFailed —— 影响面最大且外部可见。
-2. **§零 P1**：视频深度迁移、订阅过期 AI 额度、未强制额度、法律文本一致性（法务）。
-3. **文档状态**：按本次审计逐篇补「最后核实/当前状态」，或直接改数字（BILLING_*、PAYMENT_INTEGRATION、ALIPAY/WXPAY、PRICING、CLOUDBASE_MIGRATION、AI_BACKEND_SPLIT、CODE_CRITIQUE、supabase 两篇 README）。
-4. **B 类 `any`**：改 A/C 时顺手把远端行映射改成 zod 推导类型。
-5. **D/E 类**：已失效/已解决，无需处理。
+> 原 §零 P0/P1、文档对齐、B 类旧 `any`、D/E 类均已全面收口（历史记录保留于 §零、§四、§六）。
+
+1. **万级规模 Sync × E2E 加密协同**：万级检索与 RAG 已 Worker 化（`searchCore/`），但 `useE2E.ts`（989 行）与 `syncPush.ts`（703 行）/ `syncPull.ts` 的万级全量加密/同步链路尚未做系统性压测与分片审计。
+2. **14 个 CloudBase 云函数入口层契约审计**：PG 数据层已有 `test:db` 219 项断言进 CI；Node 云函数入口（`extract-video` 1306 行、`mimo-chat` 893 行、`pay` 713 行等）目前靠单模块单测覆盖，待补齐入口层统一审计与跨层时区统一（`DB_AUDIT_20261201.md` F-10 残余：`ai.tokens.monthly` 账期）。
+3. **已有审计登记的远期改进**：`DB_AUDIT_20261201.md` 中的 F-02 残余（分享 ID 与 `sibling_groups.id` 解耦）、真实 PG 并发锁等待压测、`CSP_ANTIABUSE_DESIGN.md` §5.5（`img-src https:` 同源代理评估）及 §8 D-5（全局日预算阈值调优）。
+4. **轻量逐步收口**：`useE2E.ts` 拆分、剩余 17 处 `Record<string, any>` 逐步收窄为 `unknown`。
 
 ## 四、已清理项（2026-09-05 会话）
 
@@ -128,7 +151,7 @@
 
 ## 五、登记在案、有意保留（非遗漏）
 
-- **share-render 三份副本**：`functions/_lib/share-render.ts`（真源）→ `cloudbase/functions/share-ssr/share-render.js`（`build-fn-assets` 派生，生产在用）→ Deno 旧兜底 `supabase/functions/share-html/index.ts`（仅旧链接）。CF Pages 版已非生产路径，待退役。
+- **share-render 副本说明**：`supabase/` 已于 2026-11-30 归档删除（`docs/ARCHIVED_SUPABASE.md`）；现仅存真源 `functions/_lib/share-render.ts` 与派生 `cloudbase/functions/share-ssr/share-render.js`（`build-fn-assets` 生成，生产在用）；CF Pages `functions/s/[gid].ts` 仅保留历史源码、非生产路径。
 - `data_history` 无法上 pg_cron（托管实例未启用）：触发式保留 + 注释。
 - `auto-opt/*` 机器提交 169 条（总提交 1462，约 11.6%）：新提交已全部人工语义化，历史包袱不再增长。
 - ~~`docs/*.md` 被 `.gitignore` 挡在版本管理外~~：**已不成立**——`.gitignore` 现有 `!docs/**/*.md`，23 篇 docs 全部入库（2026-10-25 `8afa63d5` 起）。`cli/README.md` 仍未入库，建议补白名单。

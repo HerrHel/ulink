@@ -54,12 +54,13 @@
 
 | 额度键 | 是否强制 | 强制点 | 备注 |
 |---|---|---|---|
-| `ai.tokens.monthly` | ✅ | `mimo-chat` → `ai_quota_check`（`BILLING_MODE=enforce`） | 月度 token 总量 |
-| `ai.requests.daily` | ✅ **2026-10-31 补** | `mimo-chat` / `ai-api`（2026-11-21 起）→ `consume_daily_feature_quota` | 仅 PRO：100/日（免费档已撤下，改用 `ai.trial.total`） |
+| `ai.tokens.monthly` | ✅ | `mimo-chat` → `ai_quota_check`（`BILLING_MODE=enforce`） | 仅 PRO（300 万/月成本兜底；2026-12-08 起账期按账号时区自然月，与 `ai.requests.monthly` 同一重置时刻） |
+| `ai.requests.monthly` | ✅ **2026-11-27** | `mimo-chat` / `ai-api` → `consume_daily_feature_quota` 内连带扣月度键 | **仅 PRO 主限额：3000 次/月**（按账号时区自然月刷新；免费档无） |
+| `ai.requests.daily` | ✅ **2026-10-31 补 / 11-27 调** | `mimo-chat` / `ai-api`（2026-11-21 起）→ `consume_daily_feature_quota` | **仅 PRO 防滥用上限：300 次/日**（按账号时区 0 点刷新；免费档已撤下，改用 `ai.trial.total`） |
 | `ai.trial.total` | ✅ **2026-11-21** | `consume_ai_access`（`mimo-chat`、`ai-api` 的 extract / candidates）→ `ai_trial_usage` 原子 +1 | 仅免费档：累计 30 次不重置；上游失败退还；必须登录 |
-| `video.extract.daily` | ✅ | `extract-video`（`consume_rate_limit`） | 轻量解析 |
+| `video.extract.daily` | ✅ | `extract-video`（`consume_rate_limit`） | 轻量解析（匿名走 PoW 通行证 + 全局分池） |
 | `video.deep.daily` | ✅ | `extract-video` deep 提交 / 状态查询（失败退额度） | 2026-10-31 正式生效 |
-| `linkcheck.daily` | ✅ **2026-10-31 补** | `check-link` → 可选鉴权（`cb-auth`）+ `resolve_entitlement` + `consume_rate_limit('link-check:uid:{uid}:{date}')` | 只计**手动**检查（`mode=manual`）；自动巡检按 `linkcheck.auto.max` 另行限制 |
+| `linkcheck.daily` | ✅ **2026-10-31 补 / 12-01 收口** | `check-link` → **强制鉴权**（`cb-auth`，匿名 401 `login_required`）+ `consume_daily_feature_quota('linkcheck.daily')` | 按账号时区 0 点刷新；只计**手动**检查（`mode=manual`）；自动巡检按 `linkcheck.auto.max` 另行限制 |
 | `linkcheck.auto` / `linkcheck.auto.max` | ✅ | 客户端按权益开关自动巡检；单次巡检条数上限 | 与 `linkcheck.daily` 分离，避免巡检打满每日额度 |
 | `history.days` | ✅ **2026-10-31 补** | `cleanup_expired_data` 按用户 plan 的 `history.days` 清理 `data_history` | 由 `maintenance` 日跑；free 7 天 / PRO 365 天（2026-11-21）；仅指云端历史，本机 `lv_hist:*` 按条数保留、不受套餐影响 |
 | `storage.bytes` | ❌ **已撤下（2026-11-21）** | 无（图片直传对象存储，未做容量统计/拦截） | 从未执行，按「先有执行点再展示」从 plans 移除；实现图片配额需改上传链路，见下 |
@@ -68,17 +69,19 @@
 
 ## 二、实现说明
 
-### 1) `ai.requests.daily`
-- `mimo-chat` 在 token 月度额度检查之后、调用上游之前执行：调用 `consume_daily_feature_quota(uid, 'ai.requests.daily', 'ai:req:')`；该 SQL 函数内部解析权益（**过期/退款自动回落 free 档**）、按 UTC+8 自然日消费 `consume_rate_limit`，返回 `{ok, limited, limit}`；超额 429 `quota_exceeded`（`quota: ai.requests.daily`）。
-- RPC 失败 **fail-open**（与 token 额度一致，配额系统故障不误伤用户），日志留痕。
-- 免费档此前无该键 → 等于免费用户无每日请求上限；迁移已补 20/日。
+### 1) `ai.requests.monthly` / `ai.requests.daily` / `ai.trial.total`
+- `mimo-chat` 与 `ai-api` 入口（**2026-12-01 起均强制登录，匿名直接 401**）统一调用 `consume_ai_access` / `consume_daily_feature_quota(uid, 'ai.requests.daily', 'ai:req:')`：
+  - 免费档无日/月配额，消耗 `ai.trial.total`（30 次终身试用，写 `public.ai_trial_usage`）；
+  - PRO 档放行日上限（300 次/日）并连带扣月上限（3000 次/月），均按账号绑定时区（`user_quota_tz`）刷新，过期/退款自动回落免费档；超额返回 429 `quota_exceeded`。
+- `mimo-chat` 另检查 `ai.tokens.monthly`（300 万/月成本兜底）：两段式 `reserve_quota` → `settle_quota`，RPC 失败
+  **fail-closed**（503，2026-11-14 审计 #1 起；此前写的 fail-open 已过时）。服务端原因失败（上游非 2xx / 超时）且未向用户
+  输出任何内容时按 0 结算（2026-12-08，此前仍按输入长度扣 token）。每日次数 RPC 故障仍 fail-open（只记日志）。
 
 ### 2) `linkcheck.daily`
-- `check-link` v1 原本没有用户身份（只按 IP 哈希限流）；本次增加**可选鉴权**：请求带 `Authorization: Bearer <token>` 时用 `cb-auth` 换 uid，按用户 plan 执行每日额度；**匿名请求不要求 token**，仍走 IP 分钟限流（本地/未登录用户不受影响）。
-- 额度消费同样走 `consume_daily_feature_quota(uid, 'linkcheck.daily', 'link-check:uid:')`，与 AI 日请求共用「过期回落 free」逻辑。
-- 前端 `invokeCbFunction` 增加可选 token 参数，死链检测会附带登录 token；`mode=manual|auto` 区分手动与自动巡检。
-- 口径：手动检查计 `linkcheck.daily`；自动巡检按 `linkcheck.auto.max`（单次上限）+ 分钟限流，避免一次 500 条巡检打满 PRO 的 50 次/日。
-- 已知边界：`mode` 由客户端上报，属于**防误用/成本控制**而非对抗性强制；对抗性滥用仍依赖 IP 分钟限流与后续风控。
+- 早期曾允许匿名请求走 IP 限流；**2026-12-01 起已改为强制登录**（未带有效 token 一律 401 `login_required`，前端未登录不发请求并引导登录，见 `docs/CSP_ANTIABUSE_DESIGN.md` D-4）。
+- 额度消费统一走 `consume_daily_feature_quota(uid, 'linkcheck.daily', 'link-check:uid:')`（按账号时区 0 点刷新、过期回落 free 档），`tier-gate` 在外层按身份分池保护全局桶并叠加 `daily-budget` 兜底。
+- 前端 `invokeCbFunction` 附带登录 token；`mode=manual|auto` 区分手动与自动巡检：手动检查计 `linkcheck.daily`，自动巡检受 `linkcheck.auto.max` 单次上限控制，避免一次 500 条巡检打满每日额度。
+- 已知边界：`mode` 由客户端上报，属于防误用而非强对抗，但请求已全部绑定 uid 并受全局预算与分钟限流约束。
 
 ### 3) `history.days`
 - `cleanup_expired_data` 新增第 ③ 步：按每个用户的 plan 保留期删除 `data_history` 早期版本（`resolve_entitlement → features['history.days']`，缺省 90 天）。

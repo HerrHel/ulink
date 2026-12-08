@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 与链（ulink，原 LinkVault）— 单页书签管理器（PWA）。Vue 3 + Pinia + TipTap 编辑器，Vite + TypeScript，localStorage + IndexedDB（Dexie）持久化，云端同步/认证走**腾讯云开发 CloudBase**。**双语**：中文「与链」/英文「ulink」，UI 语言切换入口在设置面板（设置→语言）；源码注释沿用中文。
 
-> ⚠️ **后端现状（2026-11-10 核对）**：生产已全量切换 CloudBase；**2026-11-30 起前端已无 Supabase 代码**（`VITE_BACKEND` 开关、`lib/supabase.ts` 垫片、`@supabase/supabase-js` 依赖均已删除，见 `docs/SUPABASE_RETIREMENT.md`），Supabase 仅为历史迁移来源，`supabase/` 归档目录也已于 2026-11-30 删除（快照 tag `supabase-archive-final`，见 `docs/ARCHIVED_SUPABASE.md`），**不要再引入 Supabase 依赖**。13 个 HTTP 云函数 + `maintenance` 定时任务，Cloudflare Pages 退役且 `/api/*` 迁入 `ai-api` 云函数，`video-worker` 容器已下线改走 MiMo 多模态直连。部署 `node scripts/deploy-cloudbase-fn.mjs <fn>`。完整说明见 `AGENTS.md` 顶部「后端现状」区块与 `docs/CLOUDBASE_MIGRATION.md`。
+> ⚠️ **后端现状（2026-12-06 核对）**：生产已全量切换 CloudBase；**2026-11-30 起前端已无 Supabase 代码**（`VITE_BACKEND` 开关、`lib/supabase.ts` 垫片、`@supabase/supabase-js` 依赖均已删除，见 `docs/SUPABASE_RETIREMENT.md`），Supabase 仅为历史迁移来源，`supabase/` 归档目录也已于 2026-11-30 删除（快照 tag `supabase-archive-final`，见 `docs/ARCHIVED_SUPABASE.md`），**不要再引入 Supabase 依赖**。13 个 HTTP 云函数 + `maintenance` 定时任务，Cloudflare Pages 退役且 `/api/*` 迁入 `ai-api` 云函数，`video-worker` 容器已下线改走 MiMo 多模态直连。部署 `node scripts/deploy-cloudbase-fn.mjs <fn>`。完整说明见 `AGENTS.md` 顶部「后端现状」区块与 `docs/CLOUDBASE_MIGRATION.md`。
 
 > 本文档为精简版，完整架构与模块清单见根目录 `AGENTS.md`（两者需同步维护）。
 

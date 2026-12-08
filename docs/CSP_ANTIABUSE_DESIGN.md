@@ -547,9 +547,9 @@ P2 余下：ai-api/mimo-chat（按 D-3）→ 其余函数，以及全局日预�
 
 ## 9. 验收清单
 
-- [ ] 生产 `/app` 的 CSP `connect-src` 不含 `https:` 通配（`npm run check:prod` 断言）
-- [ ] `src/` 中无任何浏览器直连第三方的 fetch（单测扫描通过）
-- [ ] 7 天 CSP 违规日志无未知 host
+- [x] 生产 `/app` 的 CSP `connect-src` 不含 `https:` 通配（`npm run check:prod` 断言；2026-12-06 实测线上 `9ba58df` 全部安全头完整）
+- [x] `src/` 中无任何浏览器直连第三方的 fetch（`infra/csp-connect.test.ts` 单测扫描通过）
+- [x] 7 天 CSP 违规日志无未知自有/CloudBase host（见 §9.1 线上观测实录）
 - [ ] 伪造 `X-Forwarded-For` / `X-Real-IP` 对任一函数都拿不到新额度（脚本复测记录附在本文）
 - [ ] 匿名刷满匿名池期间，登录用户调用 check-link / extract-video 仍 200
 - [ ] 海外探针无签名请求一律 403
@@ -557,4 +557,16 @@ P2 余下：ai-api/mimo-chat（按 D-3）→ 其余函数，以及全局日预�
 - [ ] 被墙站：境内视角判「境内无法直连」，境外视角判可用；检测视角默认值按时区 + 语言推断且可手动改
 - [ ] 海外 / 代理用户对比测试：§3.6 对照表各格结论不比现状差（境内直连、开代理、海外机器各测一遍）
 - [ ] 分享验密在 gid 桶耗尽后仍可通过（需解题），爆破脚本吞吐随失败次数下降
-- [ ] `CLAUDE.md` / `AGENTS.md` / `vite.config.ts` 注释中「connect-src 有意放宽、勿收紧」的旧口径全部更新
+- [x] `CLAUDE.md` / `AGENTS.md` / `build/plugins/securityHeaders.ts` 注释中「connect-src 有意放宽、勿收紧」的旧口径全部更新
+
+### 9.1 线上观测复核（2026-12-06 只读实查）
+
+- **版本与安全头（`npm run check:prod`）**：线上 `https://ulink.ren` 提交 `9ba58df` 与本地 HEAD 一致；`/`、`/app`、`/legal`、`/privacy.html`、`/terms.html`、`/extension-guide.html`、`/about`、`/s/*` 全部安全防护校验通过。
+- **7 天 CSP 违规遥测（`public.error_logs` `component='csp'`，2026-12-02 ～ 12-06）**：共 59 条记录（同期无其他非 CSP 错误上报）；**未出现任何漏白名单的 CloudBase SDK / 对象存储 / 业务主机**。59 条明细：
+  - `script-src ← eval`：46 条
+  - `script-src-elem ← https://g.alicdn.com`：6 条（2026-12-04 集中出现）
+  - `connect-src ← https://px.wpk.quark.cn`：6 条（Quark 浏览器注入遥测）
+  - `connect-src ← https://track.uc.cn`：1 条（UC 浏览器注入遥测）
+  上述均属浏览器内核/扩展注入行为，正常被现有 CSP 拦截，无需扩白名单。
+- **海外探针影子计数（`private.rate_limit_counters` `shadow:%`）**：仅 `2026-12-01` 有 2 条样本（`total=2`、`reached:1=2`、`outcome:alive=2`、`domestic:connect_error=2`、`ms:lt1000=1`、`ms:lt2000=1`），12-02 ～ 12-06 无新影子样本。
+- **全局日预算（`component='budget'` / `budget:%`）**：0 条告警、0 次触顶记录（当前默认阈值偏宽，仍待按 §8 D-5 结合成本拍板收紧）。

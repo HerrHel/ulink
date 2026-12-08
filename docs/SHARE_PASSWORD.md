@@ -1,6 +1,6 @@
 # 分享访问密码（Share Lock）实施与运维
 
-> 状态：**已上线（2026-11-10 复核）**——`share-ssr` 密码门 + `share-admin` 均在线，密码最短 6 位，`ALLOWED_ORIGINS` fail-closed 拦截，部署/验证项见 §6。不要按「待部署」理解。
+> 状态：**已上线（2026-12-06 复核）**——`share-ssr` 密码门 + `share-admin` 均在线，密码最短 6 位，`ALLOWED_ORIGINS` fail-closed 拦截，部署/验证项见 §6。**2026-12-01（P-4，见 `docs/CSP_ANTIABUSE_DESIGN.md` §7.5）升级为三层爆破防护**：`(gid, IP)` 10 次/10 分钟 + `gid` 免费 30 次/10 分钟用完后转 **428 PoW 通行证**（不再硬锁分享）+ `gid` 硬上限 300 次/10 分钟；同时注入 `ABUSE_PASS_SECRET`。不要按「待部署」理解。
 > 目标：让分享链接具备「知道链接 + 知道密码」双重条件，支撑「私有链接」的合规定性（见 `BILLING_DESIGN.md` §8.5）
 
 ---
@@ -55,8 +55,8 @@ GET  /s/<gid>
 
 POST /s/<gid>   (form: password=xxx)
   1) get_share_secret → 无密码则 302 回原页
-  2) 限流：10 次 / 10 分钟 / (gid, IP)
-  3) scrypt 比对 → 失败 401（密码门 + 错误提示）/ 超限 429
+  2) 三层限流（2026-12-01 P-4）：`(gid, IP)` 10 次/10 分钟 → `gid` 免费 30 次/10 分钟耗尽转 428 PoW 通行证（不再硬锁分享）→ `gid` 硬上限 300 次/10 分钟才 429
+  3) scrypt 比对 → 失败 401（密码门 + 错误提示） / 缺证或超次 428 / 触及硬上限 429
   4) 成功 → Set-Cookie: ulp_<hash12>=v1.<exp>.<hmac>; HttpOnly; Secure; SameSite=Lax
           → 302 回原页
 ```
@@ -81,8 +81,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 ## 5. 部署步骤
 
 ```bash
-# 1) 迁移（新列 + 两个 RPC；均为幂等 CREATE OR REPLACE）
-bash <tcb> db execute -e ulink-d1g5srvjo54b1886a --file cloudbase/migrations/20261025000001_share_password.sql
+# 1) 迁移（新列 + 两个 RPC；均为幂等 CREATE OR REPLACE；tcb 无 --file 选项，用仓库迁移脚本）
+node scripts/apply-cloudbase-migration.mjs cloudbase/migrations/20261025000001_share_password.sql
 
 # 2) 派生云函数资产（share-render / share-lock / cb-auth）
 node scripts/build-fn-assets.mjs
@@ -130,7 +130,7 @@ curl -s https://ulink.ren/s/<gid> | grep -c 'pw-form'   # 期望 1
 |---|---|
 | 分类分享（`/s/c/<sid>`） | **尚不支持密码**，POST 返回 405 |
 | 密码强度 | 最低 6 位（`PASSWORD_MIN_LEN = 6`，防暴力猜测），最长 128 |
-| 爆破防护 | 10 次 / 10 分钟 / (gid, IP)，超限 429 |
+| 爆破防护 | 三层（2026-12-01 P-4）：`(gid, IP)` 10 次/10 分钟 + `gid` 免费 30 次/10 分钟耗尽转 428 PoW 通行证（每证试 3 次）+ `gid` 硬上限 300 次/10 分钟才 429 |
 | 票据有效期 | 24 小时，重新输密码即换新票据 |
 | 改密码后 | 旧票据**不会失效**（票据只绑定 gid，不含密码版本）。若需「改密即踢下线」，要在票据里加入密码摘要的前 8 位作为版本号 |
 | 忘记密码 | 只能清除后重设（所有者可从 ShareModal 直接改） |

@@ -1,12 +1,15 @@
 # AI 双后端架构与切解析必做项
 
+> **2026-12-01 更新（CSP 收窄 × 死链服务端化，见 `docs/CSP_ANTIABUSE_DESIGN.md`）**：
+> 前端 `CF_FN_BASE` 与 `VITE_OVERSEAS_PROBE_URL` 已删除；海外探针 `ulink-probe.pages.dev`
+> 不再接受浏览器直连与 Origin 放行，改为由 CloudBase 云函数 `check-link` 在境内探测失败时
+> 经 HMAC 签名服务端调用（`OVERSEAS_PROBE_URL` + `PROBE_SHARED_SECRET`）。
+>
 > **2026-11-09 二次更新**：两条真正需要出海的端点已**迁到 CloudBase 云函数 `ai-api`**
 > （`/ai-api?action=candidates|extract`），handler 仍复用 `functions/api/*.ts` 真源、
 > 由 `scripts/build-fn-assets.mjs` 派生到 `cloudbase/functions/ai-api/`，Node 适配层手写。
 > 前端改用 `aiApiUrl(action)`：dev 仍走 Vite 中间件模拟的 `/api/*`，生产走同域 `/ai-api`。
-> 海外探针（`OVERSEAS_PROBE_URL`）没有 CloudBase 等价物——CloudBase 上海机房无法提供
-> 海外视角，故保持"未配置即跳过"，不再伪造第二意见。CF Pages 侧 `functions/api/*` 仅作
-> 历史归档，不再承载生产流量。
+> CF Pages 侧 `functions/api/*` 仅作历史归档，不再承载生产流量。
 >
 > **状态（2026-11-09 更新）**：Cloudflare 部署已迁到国内 CloudBase，
 > `ulink.pages.dev` 不再是本站端点，方案 B 的「出海跳板」**已退役**。
@@ -29,7 +32,7 @@
 | AI 对话、AI 补齐（标题/备注/分类建议） | CloudBase 云函数 `mimo-chat` | 用户主动 | CloudBase 资源点 + MiMo API |
 | 意图寻站、类似平替（真模型） | **Cloudflare Pages Functions** `/api/ai-candidates` | 用户主动 | CF 函数调用 + CF 出网 + MiMo API |
 | 网页元数据抓取 | **Cloudflare Pages Functions** `/api/extract-metadata` | 用户主动 | 同上 |
-| 死链二次判定（海外探针） | **Cloudflare Pages**（`probe-pages/`，2026-11-13 起） | 自动（inconclusive 时） | CF 免费额度 + CF 出网 |
+| 死链二次判定（海外探针） | **Cloudflare Pages**（`probe-pages/`，2026-11-13 起） | CloudBase `check-link` 服务端 HMAC 签名直连（2026-12-01 P3 起） | CF 免费额度 + CF 出网 |
 
 > **海外探针现状（2026-11-13 更新）**：原实现是 CF Pages Functions `/api/check-link`。
 > **`ulink.pages.dev` 已不属于本项目**，机制值得记住：`*.pages.dev` 是全局命名空间

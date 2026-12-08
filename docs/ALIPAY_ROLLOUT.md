@@ -11,7 +11,7 @@
 | 层 | 状态 | 证据 |
 |---|---|---|
 | 数据层 | ✅ 已就绪 | `20261028000010_payment_flow.sql` 已应用 |
-| 套餐 | ✅ 已就绪 | `plans`：`free`(¥0) / `plus_monthly`(**¥15**, 30d) / `pro_quarterly`(¥32, 90d) / `plus_yearly`(¥108, 365d) |
+| 套餐 | ✅ 已就绪 | `plans`：`free`(¥0) / `plus_monthly`(**¥15**, 30d) / `pro_quarterly`(¥36, 90d；2026-11-23 由 ¥32 调整) / `plus_yearly`(¥108, 365d) |
 | 支付宝渠道代码 | ✅ 已升级上线 | `cloudbase/functions/pay/lib/alipay.js`：电脑网站支付（`alipay.trade.page.pay`）+ 手机网站支付（`alipay.trade.wap.pay`）+ RSA2 请求加签与回调验签 + `alipay.trade.query` 兜底 |
 | 云函数 `pay` | ✅ **已部署生效** | 2026-11-02 部署完成，注入 `ALIPAY_*` 环境变量（15 项） |
 | 网关 `/pay` 路由 | ✅ 已连通 | `POST https://ulink.ren/pay/notify/alipay` 返回 400 failure（验签机制正常生效） |
@@ -244,7 +244,7 @@ VALUES ('test_1fen', '测试档(1分)', 1, 'CNY', 1, '{"history.days":90}', true
 
 1. **退款 API**：目前只有本地 `mark_order_refunded` 留痕，未真正调 `alipay.trade.refund` / 微信 `/v3/refund/domestic/refunds`。流程建议：后台人工审核 → 调渠道 → 回调确认 → `mark_order_refunded`。
 2. **对账**：每日拉渠道账单与 `orders` 比对，差异告警（当前无）。
-3. **落地页价目**：✅ `index.html` 已上线四档价目与 JSON-LD（免费版 + PRO 月 ¥15/季 ¥32/年 ¥108）。
+3. **落地页价目**：✅ 现行由 `plans` 表驱动（PRO 月 ¥15 / 季 ¥36 / 年 ¥108；`/about` 定价区已于 2026-11-25 改为定性对比、不再硬编码具体数字）。
 4. **退款政策口径**：✅ `docs/legal/refund-policy.md` 已移除自动续费表述，明确无自动续费、到期手动续订。
 5. **自动续费**：个体工商户主体在**微信（委托代扣 2025-07-28 起排除个体户）与支付宝（周期扣款要求注册资本 ≥100 万）都无法开通**，当前设计正好规避。
 
