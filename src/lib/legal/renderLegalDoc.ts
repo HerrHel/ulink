@@ -121,6 +121,10 @@ export function stripInternalSections(markdown: string): string {
     text = text.replace(/(\s*\n\s*---\s*)+\s*$/, '\n')
   }
 
+  // 其余 HTML 注释（如「<!-- 合规修订：… -->」修订批注）同样属内部内容：
+  // markdown 渲染会把它转义成可见文字，必须在这里一并去掉
+  text = text.replace(/<!--[\s\S]*?-->/g, '')
+
   return text.replace(/\n{3,}/g, '\n\n').trim()
 }
 
