@@ -28,7 +28,7 @@
           <div class="form-group">
             <div class="pw-input-wrap">
               <input :type="showPw ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-unlock-password" v-model="masterPw" :placeholder="t('cards.password')" @keydown.enter="onUnlock" autofocus>
-              <button class="pw-toggle" @click="showPw = !showPw" v-html="showPw ? I.eyeOff : I.eye"></button>
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showPw = !showPw" v-html="showPw ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>
@@ -45,21 +45,21 @@
             <label class="form-label">{{ t('e2e.recoveryKeyLabel') }}</label>
             <div class="pw-input-wrap">
               <input :type="showRk ? 'text' : 'password'" class="form-input" v-model="recoveryKey" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" @keydown.enter="onReset" autocomplete="off">
-              <button class="pw-toggle" @click="showRk = !showRk" v-html="showRk ? I.eyeOff : I.eye"></button>
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showRk = !showRk" v-html="showRk ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('e2e.newMasterPwLabel') }}</label>
             <div class="pw-input-wrap">
               <input :type="showPw ? 'text' : 'password'" class="form-input" v-model="newPw" :placeholder="t('e2e.newMasterPwPlaceholder')" @keydown.enter="onReset">
-              <button class="pw-toggle" @click="showPw = !showPw" v-html="showPw ? I.eyeOff : I.eye"></button>
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showPw = !showPw" v-html="showPw ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('e2e.confirmNewPwLabel') }}</label>
             <div class="pw-input-wrap">
               <input :type="showPw2 ? 'text' : 'password'" class="form-input" v-model="newPw2" :placeholder="t('e2e.confirmNewPwPlaceholder')" @keydown.enter="onReset">
-              <button class="pw-toggle" @click="showPw2 = !showPw2" v-html="showPw2 ? I.eyeOff : I.eye"></button>
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showPw2 = !showPw2" v-html="showPw2 ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>
@@ -80,21 +80,21 @@
             <label class="form-label">{{ t('e2e.oldMasterPwLabel') }}</label>
             <div class="pw-input-wrap">
               <input :type="showOldPw ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-changepw-old" v-model="oldPw" :placeholder="t('e2e.currentMasterPwPlaceholder')" @keydown.enter="onChangePw" autofocus>
-              <button class="pw-toggle" @click="showOldPw = !showOldPw" v-html="showOldPw ? I.eyeOff : I.eye"></button>
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showOldPw = !showOldPw" v-html="showOldPw ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('e2e.newMasterPwLabel') }}</label>
             <div class="pw-input-wrap">
               <input :type="showPw ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-changepw-new" v-model="newPw" :placeholder="t('e2e.newMasterPwPlaceholder')" @keydown.enter="onChangePw">
-              <button class="pw-toggle" @click="showPw = !showPw" v-html="showPw ? I.eyeOff : I.eye"></button>
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showPw = !showPw" v-html="showPw ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('e2e.confirmNewPwLabel') }}</label>
             <div class="pw-input-wrap">
               <input :type="showPw2 ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-changepw-new2" v-model="newPw2" :placeholder="t('e2e.confirmNewPwPlaceholder')" @keydown.enter="onChangePw">
-              <button class="pw-toggle" @click="showPw2 = !showPw2" v-html="showPw2 ? I.eyeOff : I.eye"></button>
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showPw2 = !showPw2" v-html="showPw2 ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>

@@ -16,21 +16,21 @@
             <label class="form-label">{{ t('e2e.currentDeviceMasterPwLabel') }}</label>
             <div class="pw-input-wrap">
               <input :type="showOld ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-follow-old" v-model="oldPw" :placeholder="t('e2e.oldMasterPwPlaceholder')" @keydown.enter="onFollow">
-              <button class="pw-toggle" @click="showOld = !showOld" v-html="showOld ? I.eyeOff : I.eye"></button>
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showOld = !showOld" v-html="showOld ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('e2e.newMasterPwLabel') }}</label>
             <div class="pw-input-wrap">
               <input :type="showNew ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-follow-new" v-model="newPw" :placeholder="t('e2e.newMasterPwShortPlaceholder')" @keydown.enter="onFollow">
-              <button class="pw-toggle" @click="showNew = !showNew" v-html="showNew ? I.eyeOff : I.eye"></button>
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showNew = !showNew" v-html="showNew ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('e2e.confirmNewPwLabel') }}</label>
             <div class="pw-input-wrap">
               <input :type="showNew2 ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-follow-new2" v-model="newPw2" :placeholder="t('e2e.confirmNewPwPlaceholder')" @keydown.enter="onFollow">
-              <button class="pw-toggle" @click="showNew2 = !showNew2" v-html="showNew2 ? I.eyeOff : I.eye"></button>
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showNew2 = !showNew2" v-html="showNew2 ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>

@@ -129,6 +129,7 @@ main{position:relative;overflow-x:clip}
 .kicker .sep{margin:0 .7em;color:var(--rule)}
 .display{font-family:var(--serif);font-weight:700;letter-spacing:-.01em;line-height:1.16;color:var(--ink)}
 h1.display{font-size:clamp(2.5rem,7.2vw,5.6rem)}
+@media(max-width:480px){h1.display{font-size:clamp(1.9rem,9vw,2.5rem)}} /* 窄屏标题不再末尾孤字换行 */
 .mark{color:var(--blue);background:linear-gradient(transparent 82%,color-mix(in srgb,var(--green) 55%,transparent) 82%,color-mix(in srgb,var(--green) 55%,transparent) 94%,transparent 94%)}
 .hero-foot{display:grid;grid-template-columns:minmax(0,1.1fr) auto;gap:32px 48px;align-items:end;margin-top:clamp(28px,4vw,44px);
   padding-top:clamp(24px,3vw,32px);border-top:1px solid var(--rule)}

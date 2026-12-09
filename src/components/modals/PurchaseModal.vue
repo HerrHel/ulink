@@ -325,6 +325,7 @@ watch(effectivePlanId, () => applyPlanSelection(plans.value))
   max-width: min(940px, calc(100vw - 32px)) !important;
   min-width: min(940px, calc(100vw - 32px)) !important;
   max-height: min(92vh, 880px) !important;
+  max-height: min(92dvh, 880px) !important;
   display: flex !important;
   flex-direction: column !important;
   overflow: hidden !important;
@@ -543,6 +544,7 @@ watch(effectivePlanId, () => applyPlanSelection(plans.value))
     max-width: 100% !important;
     min-width: 100% !important;
     max-height: 92vh !important;
+    max-height: 92dvh !important;
     border-radius: var(--radius-lg, 14px) var(--radius-lg, 14px) 0 0 !important;
   }
   .pur-head {
