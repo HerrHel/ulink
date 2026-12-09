@@ -18,8 +18,8 @@ import {
   useSpaceMove,
   moveBatchSelectedToVault,
 } from '../../composables/domain/useSpaceMove.js'
-import { STORAGE_KEY_VAULT } from '../../config/constants.js'
 import { preloadSearchLibs } from '../../lib/search.js'
+import { unlockVaultForTest, decryptStoredVault, VAULT_IDB_KEY } from '../helpers/vaultTestKit.js'
 
 // 隔离 IDB（jsdom 无 IndexedDB）：vault idbKey 模拟真实 IDB 自写自读（idbGet 返回上次 idbSet 存的值），
 // 使跨多次 spaceMove 调用时私密数据集可在 IDB 层往返（loadFromIDB 走 idbGet 读回上次 saveData 的 stamped）。
@@ -40,9 +40,9 @@ beforeAll(async () => {
   await preloadSearchLibs()
 })
 
-function readVault(): any {
-  const raw = localStorage.getItem(STORAGE_KEY_VAULT)
-  return raw ? JSON.parse(raw) : null
+/** 读回私密数据集（加密 2.0：落盘是信封密文，需真实解密；不再写 localStorage） */
+async function readVault(): Promise<any | null> {
+  return decryptStoredVault(_idbStore[VAULT_IDB_KEY] ?? null)
 }
 
 describe('useSpaceMove - 分支补测', () => {
@@ -50,10 +50,11 @@ describe('useSpaceMove - 分支补测', () => {
   let uiStore: ReturnType<typeof useUIStore>
   let spaceMove: ReturnType<typeof useSpaceMove>
 
-  beforeEach(() => {
+  beforeEach(async () => {
     setActivePinia(createPinia())
     // 清 IDB 模拟存储，防跨测污染（同一进程多次 spaceMove 调用共享此存储）
     for (const k of Object.keys(_idbStore)) delete _idbStore[k]
+    await unlockVaultForTest()
     dataStore = useDataStore()
     uiStore = useUIStore()
     spaceMove = useSpaceMove()
@@ -62,13 +63,13 @@ describe('useSpaceMove - 分支补测', () => {
   describe('moveBookmarksToVault 早退 + 组全员迁入', () => {
     it('空 ids 数组直接早退：不读 vault 不删不写不 toast', async () => {
       await spaceMove.moveBookmarksToVault([])
-      expect(readVault()).toBeNull()
+      expect((await readVault())).toBeNull()
     })
 
     it('ids 全部不在 bookmarkMap：无书签收集早退（_assertMain 通过但 bms 为空）', async () => {
       await spaceMove.moveBookmarksToVault(['ghost1', 'ghost2'])
       // 无书签可移入 → 不写 vault
-      expect(readVault()).toBeNull()
+      expect((await readVault())).toBeNull()
     })
 
     it('_clean 剥离书签 `_` 前缀运行时脏字段：私密数据集不含 _changedFields', async () => {
@@ -79,7 +80,7 @@ describe('useSpaceMove - 分支补测', () => {
       ;(b as any)._dirty = true
       dataStore._syncMaps()
       await spaceMove.moveBookmarksToVault(['b1'])
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       const moved = vaultData.bookmarks.find((x: any) => x.id === 'b1')
       expect(moved._changedFields).toBeUndefined()
       expect(moved._dirty).toBeUndefined()
@@ -97,7 +98,7 @@ describe('useSpaceMove - 分支补测', () => {
       // 组主页删除
       expect(dataStore.groupMap['g1']).toBeUndefined()
       // 组迁入私密
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       expect(vaultData.siblingGroups.some((g: any) => g.id === 'g1')).toBe(true)
       const movedGroup = vaultData.siblingGroups.find((g: any) => g.id === 'g1')
       // _clean 后 bookmarkIds 保留（非 _ 前缀）
@@ -115,7 +116,7 @@ describe('useSpaceMove - 分支补测', () => {
       await spaceMove.moveBookmarksToVault(['m1'])
       // 仅 m1 移入，组留在主页
       expect(dataStore.groupMap['g1']).toBeDefined()
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       expect(vaultData.siblingGroups.some((g: any) => g.id === 'g1')).toBe(false)
     })
   })
@@ -123,12 +124,12 @@ describe('useSpaceMove - 分支补测', () => {
   describe('moveCategoryToVault 早退 + 组跨分类引用 + 删组', () => {
     it('cat 不存在早退：虚拟守门通过但 categoryMap 查无结果不改 vault', async () => {
       await spaceMove.moveCategoryToVault('nonexistent-cat')
-      expect(readVault()).toBeNull()
+      expect((await readVault())).toBeNull()
     })
 
     it('空 catId 早退（!catId 分支）', async () => {
       await spaceMove.moveCategoryToVault('')
-      expect(readVault()).toBeNull()
+      expect((await readVault())).toBeNull()
     })
 
     it('分类下含组：整组随分类迁入 + 主页删组（删组分支）', async () => {
@@ -143,7 +144,7 @@ describe('useSpaceMove - 分支补测', () => {
       await spaceMove.moveCategoryToVault('cat1')
       // 组从主页删除（line 195）
       expect(dataStore.groupMap['g1']).toBeUndefined()
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       expect(vaultData.siblingGroups.some((g: any) => g.id === 'g1')).toBe(true)
     })
 
@@ -161,7 +162,7 @@ describe('useSpaceMove - 分支补测', () => {
       await spaceMove.moveCategoryToVault('cat1')
       // 跨分类书签 b2 也从主页删除（被纳入迁入集合）
       expect(dataStore.bookmarkMap['b2']).toBeUndefined()
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       // b2 改挂未分类（CAT_UNCATEGORIZED），不归本分类 cat1
       const movedB2 = vaultData.bookmarks.find((b: any) => b.id === 'b2')
       expect(movedB2).toBeDefined()
@@ -178,7 +179,7 @@ describe('useSpaceMove - 分支补测', () => {
       ;(b2 as any).deletedAt = Date.now()
       dataStore._syncMaps()
       await spaceMove.moveCategoryToVault('cat1')
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       // 软删 b2 不进私密
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b2')).toBe(false)
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b1')).toBe(true)
@@ -188,12 +189,12 @@ describe('useSpaceMove - 分支补测', () => {
   describe('moveGroupsToVault 早退 + bookmarkIds 兜底', () => {
     it('空 ids 数组直接早退：不读 vault 不写', async () => {
       await spaceMove.moveGroupsToVault([])
-      expect(readVault()).toBeNull()
+      expect((await readVault())).toBeNull()
     })
 
     it('groupMap 查无结果早退：ids 全非法不删不写', async () => {
       await spaceMove.moveGroupsToVault(['ghostG1', 'ghostG2'])
-      expect(readVault()).toBeNull()
+      expect((await readVault())).toBeNull()
     })
 
     it('组 bookmarkIds 为 undefined 走 ||[] 兜底：不抛 TypeError，组无成员仅迁空组', async () => {
@@ -206,7 +207,7 @@ describe('useSpaceMove - 分支补测', () => {
       await spaceMove.moveGroupsToVault(['g1'])
       // 不抛错、组从主页删除并迁入私密（无成员书签）
       expect(dataStore.groupMap['g1']).toBeUndefined()
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       expect(vaultData.siblingGroups.some((g: any) => g.id === 'g1')).toBe(true)
       expect(vaultData.bookmarks.length).toBe(0)
     })
@@ -222,7 +223,7 @@ describe('useSpaceMove - 分支补测', () => {
       } as any)
       dataStore._syncMaps()
       await spaceMove.moveBookmarksToVault(['b1'])
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       // customAttributes 随迁并入
       expect(vaultData.customAttributes.some((a: any) => a.id === 'attr1')).toBe(true)
       const movedAttr = vaultData.customAttributes.find((a: any) => a.id === 'attr1')
@@ -239,7 +240,7 @@ describe('useSpaceMove - 分支补测', () => {
       } as any)
       dataStore._syncMaps()
       await spaceMove.moveGroupsToVault(['g1'])
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       expect(vaultData.customAttributes.some((a: any) => a.id === 'attr2')).toBe(true)
     })
 
@@ -259,7 +260,7 @@ describe('useSpaceMove - 分支补测', () => {
       } as any)
       dataStore._syncMaps()
       await spaceMove.moveBookmarksToVault(['b2'])
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       const attrs = vaultData.customAttributes.filter((a: any) => a.id === 'attr1')
       // 不重复并入（去重），且保留首次的 name
       expect(attrs.length).toBe(1)
@@ -269,13 +270,13 @@ describe('useSpaceMove - 分支补测', () => {
   describe('moveBatchSelectedToVault（批量按钮统一入口）', () => {
     it('空 batchSelected 早退', async () => {
       await moveBatchSelectedToVault([])
-      expect(readVault()).toBeNull()
+      expect((await readVault())).toBeNull()
     })
 
     it('私密空间内调用早退：toast 提示不移入', async () => {
       uiStore.curSpace = 'vault'
       await moveBatchSelectedToVault(['b1'])
-      expect(readVault()).toBeNull()
+      expect((await readVault())).toBeNull()
     })
 
     it('书签批量：无 group: 前缀全部走 moveBookmarksToVault', async () => {
@@ -285,7 +286,7 @@ describe('useSpaceMove - 分支补测', () => {
       await moveBatchSelectedToVault(['b1', 'b2'])
       expect(dataStore.bookmarkMap['b1']).toBeUndefined()
       expect(dataStore.bookmarkMap['b2']).toBeUndefined()
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b1')).toBe(true)
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b2')).toBe(true)
     })
@@ -300,7 +301,7 @@ describe('useSpaceMove - 分支补测', () => {
       await moveBatchSelectedToVault(['group:g1'])
       expect(dataStore.groupMap['g1']).toBeUndefined()
       expect(dataStore.bookmarkMap['b1']).toBeUndefined()
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       expect(vaultData.siblingGroups.some((g: any) => g.id === 'g1')).toBe(true)
     })
 
@@ -316,7 +317,7 @@ describe('useSpaceMove - 分支补测', () => {
       expect(dataStore.bookmarkMap['b1']).toBeUndefined()
       expect(dataStore.groupMap['g1']).toBeUndefined()
       expect(dataStore.bookmarkMap['gm1']).toBeUndefined()
-      const vaultData = readVault()
+      const vaultData = (await readVault())
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b1')).toBe(true)
       expect(vaultData.siblingGroups.some((g: any) => g.id === 'g1')).toBe(true)
       expect(vaultData.bookmarks.some((b: any) => b.id === 'gm1')).toBe(true)

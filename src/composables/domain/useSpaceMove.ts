@@ -22,6 +22,9 @@ import { useUIStore } from '../../stores/ui.js'
 import { useE2EStore } from '../../stores/e2e.js'
 import { isThreePartCipher } from '../../crypto.js'
 import * as persist from '../../stores/persist.js'
+import { useVaultStore } from '../../stores/vault.js'
+import { useVault } from './useVault.js'
+import { isVaultKeyActive } from '../../lib/vaultKeyRing.js'
 import { collectDescendantIds } from '../../lib/collectSubIds.js'
 import { toast } from '../../lib/toast.js'
 import { t, tN } from '../../i18n/index.js'
@@ -94,7 +97,7 @@ async function _persistIntoVault(
   toVaultBookmarks: Bookmark[],
   toVaultGroups: SiblingGroup[],
   toVaultCategories: Category[],
-): Promise<AppData> {
+): Promise<AppData | null> {
   vault.bookmarks = _mergeById(vault.bookmarks, toVaultBookmarks)
   vault.siblingGroups = _mergeById(vault.siblingGroups, toVaultGroups)
   // 分类：若私密空间尚无目标分类则并入手动分类（CAT_UNCATEGORIZED/CAT_ALL 是虚拟常量不进 state.categories）
@@ -104,8 +107,9 @@ async function _persistIntoVault(
   const usedAttrIds = _attrIdsUsed(toVaultBookmarks, toVaultGroups)
   const sourceAttrs = useDataStore().customAttributes.filter(a => usedAttrIds.has(a.id))
   vault.customAttributes = _mergeById(vault.customAttributes, sourceAttrs.map(_clean))
-  await persist.saveData(vault, 'vault')
-  return vault
+  // 加密 2.0：落盘失败（锁定 / IDB 不可用）必须如实返回，调用方据此中止，绝不能继续从主页删除
+  const ok = await persist.saveData(vault, 'vault')
+  return ok ? vault : null
 }
 
 export function useSpaceMove() {
@@ -121,10 +125,55 @@ export function useSpaceMove() {
     return true
   }
 
-  /** 读私密空间快照；无落库数据则空库 */
-  async function _loadVault(): Promise<AppData> {
-    const snap = await dataStore.getSpaceSnapshot('vault')
-    return snap ?? _emptyVault()
+  /** 本次移动是否由我们临时解锁（移动结束后要重新锁上） */
+  let _relockAfter = false
+
+  /**
+   * 读私密空间快照；无落库数据则空库。
+   * 加密 2.0：私密数据需要密钥才能读写——未设置密码时引导先设置；已设置但锁定时弹解锁框（不切换空间），
+   * 用户取消或读取失败返回 null，调用方中止（主页数据原样保留）。
+   */
+  async function _loadVault(): Promise<AppData | null> {
+    const vaultStore = useVaultStore()
+    if (!vaultStore.isVaultEnabled) await useVault().checkVaultStatus()
+    if (!vaultStore.isVaultEnabled) {
+      toast(t('vaultModal.setupBeforeMove'), false)
+      uiStore.modals.vaultSetup = true
+      return null
+    }
+    _relockAfter = false
+    if (!isVaultKeyActive()) {
+      const unlocked = await vaultStore.requestUnlock()
+      if (!unlocked || !isVaultKeyActive()) return null
+      _relockAfter = true
+    }
+    try {
+      const snap = await dataStore.getSpaceSnapshot('vault')
+      return snap ?? _emptyVault()
+    } catch (e) {
+      if (persist.isVaultAccessError(e)) {
+        toast(t('vaultModal.dataUnreadable'), false)
+        _release()
+        return null
+      }
+      throw e
+    }
+  }
+
+  /** 移动结束：若是为这次移动临时解锁的，立刻重新锁上 */
+  function _release(): void {
+    if (_relockAfter) { _relockAfter = false; useVaultStore().lock() }
+  }
+
+  /** 写入私密空间并释放临时解锁；失败时提示并返回 false（调用方不得再从主页删除） */
+  async function _commitIntoVault(...args: Parameters<typeof _persistIntoVault>): Promise<boolean> {
+    try {
+      const saved = await _persistIntoVault(...args)
+      if (!saved) toast(t('vaultModal.moveSaveFailed'), false)
+      return !!saved
+    } finally {
+      _release()
+    }
   }
 
   /**
@@ -170,13 +219,14 @@ export function useSpaceMove() {
     }
 
     const vault = await _loadVault()
+    if (!vault) return
     const vaultCatIds = new Set((vault.categories || []).map(c => c.id))
     for (const g of groupsFull) {
       if (!g.categoryId || !vaultCatIds.has(g.categoryId)) {
         g.categoryId = CAT_UNCATEGORIZED
       }
     }
-    await _persistIntoVault(vault, bms, groupsFull, [])
+    if (!(await _commitIntoVault(vault, bms, groupsFull, []))) return
 
     // 从主页删除：留在主页的组剔除已被移走的书签引用
     const fullGroupIds = new Set(groupsFull.map(g => g.id))
@@ -248,7 +298,8 @@ export function useSpaceMove() {
     }
 
     const vault = await _loadVault()
-    await _persistIntoVault(vault, bms, groups, [_clean(cat)])
+    if (!vault) return
+    if (!(await _commitIntoVault(vault, bms, groups, [_clean(cat)]))) return
 
     // 从主页删除：整组先删，再删书签（含子），最后删分类本身
     for (const g of groupsRaw) dataStore.permanentDeleteGroup(g.id, { keepImages: true })
@@ -298,13 +349,14 @@ export function useSpaceMove() {
     }
 
     const vault = await _loadVault()
+    if (!vault) return
     const vaultCatIds = new Set((vault.categories || []).map(c => c.id))
     for (const g of groups) {
       if (!g.categoryId || !vaultCatIds.has(g.categoryId)) {
         g.categoryId = CAT_UNCATEGORIZED
       }
     }
-    await _persistIntoVault(vault, bms, groups, [])
+    if (!(await _commitIntoVault(vault, bms, groups, []))) return
 
     // 组及其成员从主页删除：组先删，成员书签删（含子）；非该组成员不删
     for (const g of groupsRaw) dataStore.permanentDeleteGroup(g.id, { keepImages: true })

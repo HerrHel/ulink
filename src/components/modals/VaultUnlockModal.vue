@@ -2,7 +2,7 @@
   <div class="modal-mask" role="dialog" aria-modal="true" :aria-label="t('vaultModal.enterPrivateSpace')" :class="{ open }" @mousedown="onMaskMouseDown" @click="onMaskClick">
     <div class="modal modal-sm">
       <div class="modal-head">
-        <span class="modal-title"><span aria-hidden="true" v-html="I.password" class="sp-icon"></span> {{ mode === 'reset' ? t('vaultModal.resetMasterPw') : t('vaultModal.enterPrivateSpace') }}</span>
+        <span class="modal-title"><span aria-hidden="true" v-html="I.password" class="sp-icon"></span> {{ mode === 'reset' ? t('vaultModal.resetMasterPw') : mode === 'bind' ? t('vaultModal.bindTitle') : t('vaultModal.enterPrivateSpace') }}</span>
       </div>
       <div class="modal-body">
         <!-- 解锁模式 -->
@@ -28,6 +28,22 @@
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>
           <div class="e2e-link" @click="enterReset">{{ t('vaultModal.forgotRecoveryReset') }}</div>
+        </template>
+
+        <!-- 补绑恢复密钥（加密 2.0：旧版校验串升级后缺少恢复密钥包装，忘记密码时数据将无法取回） -->
+        <template v-else-if="mode === 'bind'">
+          <div class="e2e-info">
+            <p>{{ t('vaultModal.bindIntro1') }}</p>
+            <p style="margin-top:6px">{{ t('vaultModal.bindIntro2') }}</p>
+          </div>
+          <div class="form-group">
+            <label class="form-label">{{ t('e2e.recoveryKeyLabel') }}</label>
+            <div class="pw-input-wrap">
+              <input :type="showRk ? 'text' : 'password'" class="form-input" data-testid="lv-vault-bind-rk" v-model="recoveryKey" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" @keydown.enter="onBind" autocomplete="off">
+              <button class="pw-toggle" @click="showRk = !showRk" v-html="showRk ? I.eyeOff : I.eye"></button>
+            </div>
+          </div>
+          <div v-if="error" class="e2e-error">{{ error }}</div>
         </template>
 
         <!-- 重置模式 -->
@@ -57,6 +73,7 @@
               <button class="pw-toggle" @click="showPw2 = !showPw2" v-html="showPw2 ? I.eyeOff : I.eye"></button>
             </div>
           </div>
+          <div v-if="needsLossConfirm" class="e2e-error" data-testid="lv-vault-reset-loss-warning">{{ t('vaultModal.resetDataLossWarning') }}</div>
           <div v-if="error" class="e2e-error">{{ error }}</div>
           <div v-else-if="newPw.length > 0 && newPw.length < 8" class="e2e-error" style="background:transparent;padding:4px 8px;font-size:0.75rem">{{ t('e2e.pwRemaining', { n: 8 - newPw.length }) }}</div>
           <div class="e2e-link" @click="enterUnlock">← {{ t('e2e.backToUnlock') }}</div>
@@ -67,8 +84,12 @@
           <button class="btn btn-primary" data-testid="lv-vault-unlock-submit" :disabled="!masterPw" @click="onUnlock">{{ t('settings.unlock') }}</button>
           <button class="btn btn-secondary" :disabled="loading" @click="onCancel">{{ t('common.cancel') }}</button>
         </template>
+        <template v-else-if="mode === 'bind'">
+          <button class="btn btn-primary" data-testid="lv-vault-bind-submit" :disabled="!recoveryKey.trim() || loading" @click="onBind">{{ loading ? t('e2e.verifying') : t('vaultModal.bindSubmit') }}</button>
+          <button class="btn btn-secondary" :disabled="loading" @click="finishUnlock">{{ t('vaultModal.bindLater') }}</button>
+        </template>
         <template v-else>
-          <button class="btn btn-primary" :disabled="!canReset || loading" @click="onReset">{{ loading ? t('e2e.resetting') : t('e2e.resetMasterPassword') }}</button>
+          <button class="btn btn-primary" :disabled="!canReset || loading" @click="onReset">{{ loading ? t('e2e.resetting') : needsLossConfirm ? t('vaultModal.resetConfirmLoss') : t('e2e.resetMasterPassword') }}</button>
           <button class="btn btn-secondary" @click="onCancel">{{ t('common.cancel') }}</button>
         </template>
       </div>
@@ -82,12 +103,15 @@ import { useVault } from '../../composables/domain/useVault.js'
 import { recoveryKeyEmptyError, newPasswordLengthError, newPasswordMismatchError } from './validatePwResetInput.js'
 import { t } from '../../i18n/index.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
+import { toast } from '../../lib/toast.js'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: []; unlocked: [] }>()
 
 const vault = useVault()
-const mode = ref<'unlock' | 'reset'>('unlock')
+const mode = ref<'unlock' | 'reset' | 'bind'>('unlock')
+/** 恢复密钥重置会丢失私密数据（旧版升级后尚未补绑恢复密钥）：第二次点击才真正执行 */
+const needsLossConfirm = ref(false)
 const masterPw = ref('')
 const recoveryKey = ref('')
 const newPw = ref('')
@@ -139,6 +163,7 @@ watch(() => props.open, (isOpen) => {
     error.value = ''
     loading.value = false
     bioLoading.value = false
+    needsLossConfirm.value = false
     // 关闭时推进代际 token，短路在途 onBiometricUnlock 的 emit（取消语义生效）
     _bioGen++
     // 同步推进密码路径代际 token，短路在途 onUnlock/onReset 的 emit
@@ -160,6 +185,29 @@ function enterReset() {
 function enterUnlock() {
   mode.value = 'unlock'
   error.value = ''
+  needsLossConfirm.value = false
+}
+
+/** 解锁完成：交给 App.vue（切入私密空间或交还给按需解锁的等待方） */
+function finishUnlock() {
+  emit('unlocked')
+  emit('close')
+}
+
+async function onBind() {
+  if (loading.value || !recoveryKey.value.trim()) return
+  const localGen = ++_pwGen
+  loading.value = true
+  error.value = ''
+  const ok = await vault.bindRecoveryKey(masterPw.value, recoveryKey.value.trim())
+  if (localGen !== _pwGen) { loading.value = false; return }
+  loading.value = false
+  if (ok) {
+    toast(t('vaultModal.bindDone'), true)
+    finishUnlock()
+  } else {
+    error.value = t('vaultModal.bindFailed')
+  }
 }
 
 async function onUnlock() {
@@ -175,13 +223,20 @@ async function onUnlock() {
     loading.value = false
     return
   }
-  loading.value = false
-  if (ok) {
-    emit('unlocked')
-    emit('close')
-  } else {
+  if (!ok) {
+    loading.value = false
     error.value = t('vaultModal.masterPwWrong')
+    return
   }
+  // 旧版校验串刚升级、缺恢复密钥包装：趁密码还在，请用户补绑一次（可跳过，下次解锁再问）
+  const needBind = await vault.needsRecoveryBinding()
+  loading.value = false
+  if (localGen !== _pwGen) return
+  if (needBind) {
+    mode.value = 'bind'
+    return
+  }
+  finishUnlock()
 }
 
 async function onReset() {
@@ -196,20 +251,25 @@ async function onReset() {
   // 代际 token 防跨取消 await 窗口 orphan emit（重置路径含云端 upsert，弱网数秒 awaiting 窗口）
   const localGen = ++_pwGen
   loading.value = true
-  const ok = await vault.resetVaultWithRecoveryKey(recoveryKey.value.trim(), newPw.value)
+  const ok = await vault.resetVaultWithRecoveryKey(recoveryKey.value.trim(), newPw.value, { acceptDataLoss: needsLossConfirm.value })
   // await 期间用户可能已点遮罩取消（watch 负向分支已推进 _pwGen）
   if (localGen !== _pwGen) { loading.value = false; return }
   loading.value = false
-  if (ok) {
-    emit('unlocked')
-    emit('close')
-  } else {
+  if (ok === 'needs_data_loss_confirm') {
+    needsLossConfirm.value = true
+    return
+  }
+  if (ok === true) {
+    finishUnlock()
+  } else if (ok !== 'cancelled') {
     error.value = t('e2e.resetFailed')
   }
 }
 
 function onCancel() {
   if (loading.value) return
+  // 补绑步骤里已经解锁成功：关闭 = 跳过补绑，照常完成解锁
+  if (mode.value === 'bind') { finishUnlock(); return }
   emit('close')
 }
 

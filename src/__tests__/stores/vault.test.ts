@@ -43,7 +43,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
 
   describe('lock — 清仓密钥 + 解锁态 + 两 timer', () => {
     it('★lock 清 vaultCryptoKey 为 null', () => {
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       store.lock()
       expect(store.vaultCryptoKey).toBeNull()
@@ -57,7 +57,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
     })
 
     it('lock 幂等——重复调不抛', () => {
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       expect(() => { store.lock(); store.lock(); store.lock() }).not.toThrow()
       expect(store.isVaultUnlocked).toBe(false)
@@ -65,7 +65,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
     })
 
     it('lock 清两个已布置 timer（resetLockTimer + visibility hidden 布置的 preLockTimer）不随后触发', () => {
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       store.resetLockTimer()
       store.initVisibilityLock()
@@ -85,7 +85,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
 
   describe('resetLockTimer — 5 分钟无操作自动锁定', () => {
     it('★5 分钟后 lock 自动触发（vaultCryptoKey 清 null）', () => {
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       store.resetLockTimer()
       vi.advanceTimersByTime(4 * 60 * 1000) // 4 分钟未触发
@@ -97,7 +97,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
     })
 
     it('★边界：4:59 不锁，5:00 锁', () => {
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       store.resetLockTimer()
       vi.advanceTimersByTime(5 * 60 * 1000 - 1)
@@ -107,7 +107,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
     })
 
     it('重复调用重置已有 timer——clearTimeout 前一个只保留新 timer', () => {
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       store.resetLockTimer()
       vi.advanceTimersByTime(3 * 60 * 1000) // 3 分钟（剩 2 分钟就要锁）
@@ -119,7 +119,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
     })
 
     it('保险柜 LOCK_TIMEOUT=5min 不同于全局 e2e 的 15min（更短窗口更高密级，注释契约直锁）', () => {
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       store.resetLockTimer()
       vi.advanceTimersByTime(5 * 60 * 1000 - 1) // 5min-1ms 仍 unlocked
@@ -166,7 +166,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
     })
 
     it('★页面 hidden 60s 后 lock 自动触发', () => {
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       setVis('hidden')
       triggerVisibility()
@@ -178,7 +178,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
     })
 
     it('页面 hidden 不到 60s 恢复 visible → 不锁', () => {
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       setVis('hidden')
       triggerVisibility()
@@ -191,7 +191,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
     })
 
     it('页面反复 hidden→visible→hidden，preLockTimer 反复清/布不泄漏（60s 后才锁）', () => {
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       setVis('hidden'); triggerVisibility()
       vi.advanceTimersByTime(20 * 1000)
@@ -215,7 +215,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
     })
 
     it('destroyVisibilityLock 清已布置的 _preLockTimer——后续 advance 不触发 lock', () => {
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       store.initVisibilityLock()
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
@@ -246,7 +246,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
   describe('cleanup — 清所有监听 + 两 timer', () => {
     it('cleanup 调 destroyVisibilityLock + 清两 timer——后续 advance 不再触发 lock', () => {
       const removeSpy = vi.spyOn(document, 'removeEventListener')
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       store.initVisibilityLock()
       store.resetLockTimer()
@@ -264,7 +264,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
     })
 
     it('cleanup 后 resetLockTimer 可重新布置（独立 timer 互不干扰）', () => {
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.setUnlocked(true)
       store.resetLockTimer()
       store.cleanup()
@@ -282,7 +282,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
     it('isVaultBiometricEnrolled 是持久态——lock 不清零（与解锁态解耦）', () => {
       store.setBiometricEnrolled(true)
       store.setUnlocked(true)
-      store.setKey({} as CryptoKey)
+      store.setKey({ key: {} as CryptoKey, kid: 'k1' })
       store.lock()
       // lock 清解锁态 + 密钥，但 isVaultBiometricEnrolled 持久保留
       expect(store.isVaultBiometricEnrolled).toBe(true)
@@ -302,7 +302,7 @@ describe('vault store — 保险柜独立加密状态 5 函数行为契约护栏
       // （与 e2e.test.ts:61「cryptoKey 应为 readonly」既有镜像口径一致：不假设抛，
       // 只锁「setKey 是唯一改密钥 action 入口」真实契约）。
       const mockKey = { type: 'secret' } as unknown as CryptoKey
-      store.setKey(mockKey)
+      store.setKey({ key: mockKey, kid: 'k1' })
       expect(store.vaultCryptoKey).toEqual(mockKey)
       // 试图直接覆写：不抛（readonly 在 store proxy 上被静默吞），且密钥不应改变
       expect(() => { (store as any).vaultCryptoKey = null }).not.toThrow()

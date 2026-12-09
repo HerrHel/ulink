@@ -79,6 +79,27 @@ const { getSupabaseImpl, setSupabaseImpl, resetSupabaseImpl } = vi.hoisted(() =>
 // #20 双形态：SUT 的数据访问统一走 lib/dbApi（dbFrom/dbRpc）。把这一层指向同一个
 // supabase 桩，用例的主体逻辑在 Supabase / CloudBase 两种后端形态下都成立；
 // dbApi 自身的形态分支由 src/__tests__/lib/dbApi*.test.ts 专门覆盖。
+// 加密 2.0：crypto.js 已桩为快速假实现，信封层（真 WebCrypto）同样桩掉，本文件只锁分支契约；
+// 真实加解密由 persist-vault-encryption.test.ts / useVault-encryption.test.ts 覆盖。
+vi.mock('../../lib/vaultCrypto.js', async (importOriginal) => {
+  const m = await importOriginal<typeof import('../../lib/vaultCrypto.js')>()
+  return {
+    ...m,
+    generateVdek: vi.fn(async () => ({ raw: new Uint8Array(32), kid: 'kid-test', key: {} as CryptoKey })),
+    wrapVdek: vi.fn(async () => ({ iv: 'aXY=', ct: 'Y3Q=' })),
+    unwrapVdek: vi.fn(async (_k: unknown, _w: unknown, kid: string) => ({ key: {} as CryptoKey, kid })),
+    unwrapVdekRaw: vi.fn(async () => new Uint8Array(32)),
+    importVdek: vi.fn(async () => ({} as CryptoKey)),
+  }
+})
+vi.mock('../../stores/persist.js', () => ({
+  loadFromIDB: vi.fn(async () => null),
+  loadFromLocalStorage: vi.fn(),
+  saveData: vi.fn(async () => true),
+  isVaultAccessError: () => false,
+}))
+vi.mock('../../stores/storage.js', () => ({ idbGet: vi.fn(async () => null), idbSet: vi.fn(async () => true) }))
+
 const { reportErrorSpy } = vi.hoisted(() => ({ reportErrorSpy: vi.fn() }))
 vi.mock('../../lib/errorReporter.js', () => ({ reportError: reportErrorSpy }))
 
@@ -182,11 +203,9 @@ describe('useVault cancelSetup cancel token（层二守门回归门）', () => {
       upsertResult: { then: (res: (v: any) => void) => upsertResult.then(res) } as any,
     })
     const p = vault.setupVaultPassword('pw-rollback')
-    // 等前置真实桩 crypto 都 resolve（microtask 几次）后本地 canary 已 _writeLocalCanary 写入
-    await Promise.resolve()
-    await Promise.resolve()
-    // 本地 canary 在 _saveCanaryData 开头已写入（line 87 _writeLocalCanary 同步于 upsert 前）
-    expect(localStorageMock.getItem(CANARY_KEY)).toBeTruthy()
+    // 等前置桩（派生 / 生成 VDEK / 包装）都 resolve 后本地 canary 已 _writeLocalCanary 写入。
+    // 加密 2.0 多了 VDEK 生成与包装两步 await，不再按固定 microtask 次数等待，而是等条件成立。
+    await vi.waitFor(() => expect(localStorageMock.getItem(CANARY_KEY)).toBeTruthy())
     // 取消 + resolve upsert（正常 error=null，但 gen 不匹配故走 cancelled 回滚分支）
     vault.cancelSetup()
     resolveUpsert({ data: null, error: null })

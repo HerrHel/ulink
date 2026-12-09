@@ -14,14 +14,21 @@ import { ref, shallowRef, readonly } from 'vue'
 import { defineStore } from 'pinia'
 import { useUndoStore } from './undo.js'
 import { useUIStore } from './ui.js'
+import { setVaultKey, retireVaultKey } from '../lib/vaultKeyRing.js'
+import type { VaultDataKey } from '../lib/vaultCrypto.js'
 
 export const useVaultStore = defineStore('vault', () => {
   const isVaultEnabled = ref(false)
   const isVaultUnlocked = ref(false)
   /** 是否已录入保险柜指纹凭据（持久态，与解锁态解耦，lock 不清零） */
   const isVaultBiometricEnrolled = ref(false)
-  /** 缓存的保险柜独立 AES-256-GCM 密钥 — 仅在 isVaultUnlocked=true 时有效 */
+  /**
+   * 私密空间数据密钥（VDEK，加密 2.0）— 仅在 isVaultUnlocked=true 时有效。
+   * 同步镜像到 lib/vaultKeyRing（持久化层从那里取，避免 persist → store 成环）。
+   */
   const vaultCryptoKey = shallowRef<CryptoKey | null>(null)
+  /** 当前 VDEK 的 kid（与本机密文快照配对） */
+  const vaultKid = shallowRef<string | null>(null)
 
   const LOCK_TIMEOUT = 5 * 60 * 1000 // 5 分钟无操作自动锁定（区别于全局 15 分钟）
   const PRE_LOCK_DELAY = 60 * 1000 // 页面后台后 60s 锁定
@@ -33,7 +40,11 @@ export const useVaultStore = defineStore('vault', () => {
   function setEnabled(v: boolean) { isVaultEnabled.value = v }
   function setUnlocked(v: boolean) { isVaultUnlocked.value = v }
   function setBiometricEnrolled(v: boolean) { isVaultBiometricEnrolled.value = v }
-  function setKey(key: CryptoKey | null) { vaultCryptoKey.value = key }
+  function setKey(dk: VaultDataKey | null) {
+    vaultCryptoKey.value = dk?.key ?? null
+    vaultKid.value = dk?.kid ?? null
+    setVaultKey(dk)
+  }
 
   /** 启动无操作自动锁定计时器（每次解锁/操作后调用重置） */
   function resetLockTimer() {
@@ -65,9 +76,29 @@ export const useVaultStore = defineStore('vault', () => {
     if (_preLockTimer) { clearTimeout(_preLockTimer); _preLockTimer = null }
   }
 
+  /**
+   * 按需解锁（不切换空间）：如「移入私密空间」在锁定态需要密钥。打开解锁框并等待结果；
+   * App.vue 在解锁成功时 settlePendingUnlock(true) 且不切入私密空间，取消时 settle(false)。
+   */
+  const _pendingUnlock: Array<(ok: boolean) => void> = []
+  function requestUnlock(): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      _pendingUnlock.push(resolve)
+      useUIStore().modals.vaultUnlock = true
+    })
+  }
+  function hasPendingUnlock(): boolean { return _pendingUnlock.length > 0 }
+  function settlePendingUnlock(ok: boolean): void {
+    const list = _pendingUnlock.splice(0)
+    for (const r of list) { try { r(ok) } catch { /* ignore */ } }
+  }
+
   /** 锁定：清除密钥 + 停止所有定时器。离开私密空间或超时时调用。 */
   function lock() {
     vaultCryptoKey.value = null
+    vaultKid.value = null
+    // 密钥转入退役槽：切回主页时 switchSpace 还要用它把私密空间最后一次落盘（见 vaultKeyRing 注释）
+    retireVaultKey()
     try { if (useUIStore().curSpace === 'vault') useUndoStore().clearAllStacks() } catch { /* ignore */ }
     isVaultUnlocked.value = false
     if (_lockTimer) { clearTimeout(_lockTimer); _lockTimer = null }
@@ -82,8 +113,9 @@ export const useVaultStore = defineStore('vault', () => {
   }
 
   return {
-    isVaultEnabled, isVaultUnlocked, isVaultBiometricEnrolled: readonly(isVaultBiometricEnrolled), vaultCryptoKey: readonly(vaultCryptoKey),
+    isVaultEnabled, isVaultUnlocked, isVaultBiometricEnrolled: readonly(isVaultBiometricEnrolled), vaultCryptoKey: readonly(vaultCryptoKey), vaultKid: readonly(vaultKid),
     setEnabled, setUnlocked, setBiometricEnrolled, setKey, resetLockTimer,
+    requestUnlock, hasPendingUnlock, settlePendingUnlock,
     initVisibilityLock, destroyVisibilityLock,
     lock, cleanup,
   }

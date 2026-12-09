@@ -55,6 +55,9 @@ vi.mock('../../composables/domain/useVault.js', () => ({
     unlockWithBiometric: unlockWithBiometricMock,
     unlockVault: unlockVaultMock,
     resetVaultWithRecoveryKey: resetVaultWithRecoveryKeyMock,
+    // 加密 2.0：解锁成功后询问是否需补绑恢复密钥；本文件锁的是解锁 / 重置分支，默认不需要
+    needsRecoveryBinding: async () => false,
+    bindRecoveryKey: async () => true,
     generateRecoveryKey: generateRecoveryKeyMock,
   }),
 }))
@@ -252,6 +255,25 @@ describe('VaultUnlockModal onReset 三校验早退 + 成功/失败两端', () =>
     w.unmount()
   })
 
+  it('重置返回 needs_data_loss_confirm：不 emit，显示警告；第二次点击带 acceptDataLoss=true', async () => {
+    resetVaultWithRecoveryKeyMock.mockResolvedValueOnce('needs_data_loss_confirm').mockResolvedValueOnce(true)
+    const w = mountComp(true)
+    w.vm.recoveryKey = 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX'
+    w.vm.newPw = 'new-pw-12345'
+    w.vm.newPw2 = 'new-pw-12345'
+    await w.vm.enterReset()
+    await nextTick()
+    await w.vm.onReset()
+    await flush()
+    expect(w.emitted('unlocked')).toBeFalsy()
+    expect(w.vm.needsLossConfirm).toBe(true)
+    await w.vm.onReset()
+    await flush()
+    expect(resetVaultWithRecoveryKeyMock).toHaveBeenLastCalledWith('XXXX-XXXX-XXXX-XXXX-XXXX-XXXX', 'new-pw-12345', { acceptDataLoss: true })
+    expect(w.emitted('unlocked')).toBeTruthy()
+    w.unmount()
+  })
+
   it('resetVaultWithRecoveryKey 成功 → emit("unlocked")+emit("close")', async () => {
     resetVaultWithRecoveryKeyMock.mockResolvedValue(true)
     const w = mountComp(true)
@@ -262,7 +284,8 @@ describe('VaultUnlockModal onReset 三校验早退 + 成功/失败两端', () =>
     await nextTick()
     await w.vm.onReset()
     await flush()
-    expect(resetVaultWithRecoveryKeyMock).toHaveBeenCalledWith('XXXX-XXXX-XXXX-XXXX-XXXX-XXXX', 'new-pw-12345')
+    // 加密 2.0：第三参 acceptDataLoss 默认 false（只有用户确认数据丢失后的第二次点击才为 true）
+    expect(resetVaultWithRecoveryKeyMock).toHaveBeenCalledWith('XXXX-XXXX-XXXX-XXXX-XXXX-XXXX', 'new-pw-12345', { acceptDataLoss: false })
     expect(w.emitted('unlocked')).toBeTruthy()
     expect(w.emitted('close')).toBeTruthy()
     w.unmount()

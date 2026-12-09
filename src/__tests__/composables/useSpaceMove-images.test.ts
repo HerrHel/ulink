@@ -11,8 +11,8 @@ import { setActivePinia, createPinia } from 'pinia'
 import { useDataStore } from '../../stores/data.js'
 import { useSpaceMove } from '../../composables/domain/useSpaceMove.js'
 import { _permanentDeleteWithoutEcho } from '../../composables/domain/syncLocalMerge.js'
-import { STORAGE_KEY_VAULT } from '../../config/constants.js'
 import { preloadSearchLibs } from '../../lib/search.js'
+import { unlockVaultForTest, decryptStoredVault, VAULT_IDB_KEY } from '../helpers/vaultTestKit.js'
 
 const cleanupSpy = vi.hoisted(() => vi.fn(async () => {}))
 
@@ -21,11 +21,16 @@ vi.mock('../../lib/imageStorage.js', async (importOriginal) => {
   return { ...mod, cleanupGroupImagesOnDelete: cleanupSpy }
 })
 
+const _mem = vi.hoisted(() => new Map<string, unknown>())
 vi.mock('../../stores/storage.js', () => ({
-  idbGet: vi.fn(async () => null),
-  idbSet: vi.fn(async () => true),
+  idbGet: vi.fn(async (k: string) => (_mem.has(k) ? structuredClone(_mem.get(k)) : null)),
+  idbSet: vi.fn(async (k: string, v: unknown) => { _mem.set(k, structuredClone(v)); return true }),
   localHistoryKey: vi.fn(() => 'lv_history_test'),
 }))
+/** 读回私密数据集（加密 2.0：落盘是信封密文，需真实解密） */
+async function readVault(): Promise<any | null> {
+  return decryptStoredVault(_mem.get(VAULT_IDB_KEY))
+}
 
 beforeAll(async () => {
   await preloadSearchLibs()
@@ -45,8 +50,10 @@ function addGroupWithImage(ds: ReturnType<typeof useDataStore>, id = 'g1', categ
 describe('组笔记图片：只有本机主动彻底删除才清理', () => {
   let ds: ReturnType<typeof useDataStore>
 
-  beforeEach(() => {
+  beforeEach(async () => {
     setActivePinia(createPinia())
+    _mem.clear()
+    await unlockVaultForTest()
     ds = useDataStore()
     cleanupSpy.mockClear()
   })
@@ -56,7 +63,7 @@ describe('组笔记图片：只有本机主动彻底删除才清理', () => {
     await useSpaceMove().moveGroupsToVault(['g1'])
     expect(ds.groupMap['g1']).toBeUndefined()
     expect(cleanupSpy).not.toHaveBeenCalled()
-    const vault = JSON.parse(localStorage.getItem(STORAGE_KEY_VAULT)!)
+    const vault = await readVault()
     expect(vault.siblingGroups.find((g: any) => g.id === 'g1').notes).toBe(NOTES)
   })
 

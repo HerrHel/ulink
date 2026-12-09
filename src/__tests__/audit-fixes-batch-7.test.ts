@@ -1,4 +1,16 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { unlockVaultForTest } from './helpers/vaultTestKit.js'
+
+// 加密 2.0：私密空间读写需要密钥与可写的 IDB（jsdom 无 IndexedDB），用内存版自写自读
+const _mem = vi.hoisted(() => new Map<string, unknown>())
+vi.mock('../stores/storage.js', async (importOriginal) => {
+  const m = await importOriginal<typeof import('../stores/storage.js')>()
+  return {
+    ...m,
+    idbGet: async (k: string) => (_mem.has(k) ? structuredClone(_mem.get(k)) : null),
+    idbSet: async (k: string, v: unknown) => { _mem.set(k, structuredClone(v)); return true },
+  }
+})
 import { setActivePinia, createPinia } from 'pinia'
 import { useDataStore } from '../stores/data.js'
 import { useUIStore } from '../stores/ui.js'
@@ -219,6 +231,7 @@ describe('audit-fixes-batch-7: 6项深层隐患修复验证', () => {
       ds.bookmarks = [parentBm, childBm]
       ds._syncMaps()
 
+      await unlockVaultForTest()
       const { moveCategoryToVault } = useSpaceMove()
       await moveCategoryToVault('cat-move')
 

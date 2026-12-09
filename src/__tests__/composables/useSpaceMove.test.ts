@@ -6,15 +6,20 @@ import { setActivePinia, createPinia } from 'pinia'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { useSpaceMove } from '../../composables/domain/useSpaceMove.js'
-import { STORAGE_KEY_VAULT } from '../../config/constants.js'
 import { preloadSearchLibs } from '../../lib/search.js'
+import { unlockVaultForTest, decryptStoredVault, VAULT_IDB_KEY } from '../helpers/vaultTestKit.js'
 
 // 隔离 IDB（jsdom 无 IndexedDB）
+const _mem = vi.hoisted(() => new Map<string, unknown>())
 vi.mock('../../stores/storage.js', () => ({
-  idbGet: vi.fn(async () => null),
-  idbSet: vi.fn(async () => true),
+  idbGet: vi.fn(async (k: string) => (_mem.has(k) ? structuredClone(_mem.get(k)) : null)),
+  idbSet: vi.fn(async (k: string, v: unknown) => { _mem.set(k, structuredClone(v)); return true }),
   localHistoryKey: vi.fn(() => 'lv_history_test'),
 }))
+/** 读回私密数据集（加密 2.0：落盘是信封密文，需真实解密） */
+async function readVault(): Promise<any | null> {
+  return decryptStoredVault(_mem.get(VAULT_IDB_KEY))
+}
 
 beforeAll(async () => {
   await preloadSearchLibs()
@@ -25,8 +30,10 @@ describe('useSpaceMove', () => {
   let uiStore: ReturnType<typeof useUIStore>
   let spaceMove: ReturnType<typeof useSpaceMove>
 
-  beforeEach(() => {
+  beforeEach(async () => {
     setActivePinia(createPinia())
+    _mem.clear()
+    await unlockVaultForTest()
     dataStore = useDataStore()
     uiStore = useUIStore()
     spaceMove = useSpaceMove()
@@ -41,9 +48,8 @@ describe('useSpaceMove', () => {
       // 主页书签已删除（permanentDelete 使 bookmarkMap 清空）
       expect(dataStore.bookmarkMap['b1']).toBeUndefined()
       // 私密空间 localStorage 应有 vault 键数据
-      const vaultRaw = localStorage.getItem(STORAGE_KEY_VAULT)
-      expect(vaultRaw).not.toBeNull()
-      const vaultData = JSON.parse(vaultRaw!)
+      const vaultData = await readVault()
+      expect(vaultData).not.toBeNull()
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b1')).toBe(true)
       // 移入的书签应挂到未分类
       const moved = vaultData.bookmarks.find((b: any) => b.id === 'b1')
@@ -57,7 +63,7 @@ describe('useSpaceMove', () => {
       await spaceMove.moveBookmarksToVault(['b1', 'b2'])
       expect(dataStore.bookmarkMap['b1']).toBeUndefined()
       expect(dataStore.bookmarkMap['b2']).toBeUndefined()
-      const vaultData = JSON.parse(localStorage.getItem(STORAGE_KEY_VAULT)!)
+      const vaultData = await readVault()
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b1')).toBe(true)
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b2')).toBe(true)
     })
@@ -69,7 +75,7 @@ describe('useSpaceMove', () => {
       await spaceMove.moveBookmarksToVault(['p1'])
       // 子书签也应从主页删除
       expect(dataStore.bookmarkMap['c1']).toBeUndefined()
-      const vaultData = JSON.parse(localStorage.getItem(STORAGE_KEY_VAULT)!)
+      const vaultData = await readVault()
       expect(vaultData.bookmarks.some((b: any) => b.id === 'p1')).toBe(true)
       expect(vaultData.bookmarks.some((b: any) => b.id === 'c1')).toBe(true)
     })
@@ -83,7 +89,7 @@ describe('useSpaceMove', () => {
       // 当前空间数据原封不动，也不额外写私密空间存储
       expect(dataStore.bookmarkMap['b1']).toBeDefined()
       expect(dataStore.bookmarks.filter((b) => !b.deletedAt)).toHaveLength(1)
-      expect(localStorage.getItem(STORAGE_KEY_VAULT)).toBeNull()
+      expect(_mem.has(VAULT_IDB_KEY)).toBe(false)
     })
   })
 
@@ -99,7 +105,7 @@ describe('useSpaceMove', () => {
       expect(dataStore.bookmarkMap['b1']).toBeUndefined()
       expect(dataStore.bookmarkMap['b2']).toBeUndefined()
       // 私密空间：含分类和书签
-      const vaultData = JSON.parse(localStorage.getItem(STORAGE_KEY_VAULT)!)
+      const vaultData = await readVault()
       expect(vaultData.categories.some((c: any) => c.id === 'cat1')).toBe(true)
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b1')).toBe(true)
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b2')).toBe(true)
@@ -111,7 +117,7 @@ describe('useSpaceMove', () => {
       dataStore.addBookmark({ id: 'b_child_cat1', title: '子书签', url: 'cc', categoryId: 'cat1', parentId: 'b_parent_main' } as any)
       dataStore._syncMaps()
       await spaceMove.moveCategoryToVault('cat1')
-      const vaultData = JSON.parse(localStorage.getItem(STORAGE_KEY_VAULT)!)
+      const vaultData = await readVault()
       const childInVault = vaultData.bookmarks.find((b: any) => b.id === 'b_child_cat1')
       expect(childInVault).toBeDefined()
       expect(childInVault.parentId).toBeNull()
@@ -131,7 +137,7 @@ describe('useSpaceMove', () => {
       expect(dataStore.categoryMap['all']).toBeDefined()
       expect(dataStore.bookmarkMap['bA']).toBeDefined()
       expect(dataStore.bookmarkMap['bU']).toBeDefined()
-      expect(localStorage.getItem(STORAGE_KEY_VAULT)).toBeNull()
+      expect(_mem.has(VAULT_IDB_KEY)).toBe(false)
     })
   })
 
@@ -145,7 +151,7 @@ describe('useSpaceMove', () => {
       expect(dataStore.groupMap['g1']).toBeUndefined()
       expect(dataStore.bookmarkMap['b1']).toBeUndefined()
       // 私密空间含组和成员
-      const vaultData = JSON.parse(localStorage.getItem(STORAGE_KEY_VAULT)!)
+      const vaultData = await readVault()
       expect(vaultData.siblingGroups.some((g: any) => g.id === 'g1')).toBe(true)
       expect(vaultData.bookmarks.some((b: any) => b.id === 'b1')).toBe(true)
       // 组若在主页挂在未迁入私密的分类，移入私密后应回落至 uncategorized，避免在私密空间指向幽灵分类
