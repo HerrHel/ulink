@@ -16,6 +16,11 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const JOBS = [
+  // kb-api：开放 API + 远程 MCP 核心（含 searchCore 检索内核，docs/MCP_OPEN_API_DESIGN.md §2）
+  {
+    from: 'cloudbase/_shared/kb-core.ts',
+    to: 'cloudbase/functions/kb-api/kb-core.js',
+  },
   {
     from: 'cloudbase/_shared/ssrf-guard.ts',
     to: 'cloudbase/functions/check-link/ssrf-guard.js',

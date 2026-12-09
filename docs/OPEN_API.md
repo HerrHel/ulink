@@ -1,0 +1,86 @@
+# 开放 API 与远程 MCP（kb-api）
+
+> 2026-12-09 首版，状态：**代码已入库，未部署**。架构与取舍见 `docs/MCP_OPEN_API_DESIGN.md`（本文件是使用与上线手册）。
+
+让 Claude、Cursor 等 AI 客户端或用户自己的脚本，**只读**访问用户的与链书签库。
+
+- 能读：书签标题 / 网址 / 备注、笔记组名称与笔记全文、分类及计数。
+- 永远读不到：书签账号与密码（查询列里就没有）、分享密码、私密空间（不在云端）。
+- 权益：PRO 专属（`api.access`），每日 2000 次（`api.requests.daily`，账号时区 0 点刷新），最多 5 个有效令牌（`api.tokens.max`）。免费档不开放。
+
+## 一、用户怎么用
+
+1. 设置 → 会员与权益 → **开放接口（API / MCP）** → 创建令牌（有效期 30 / 90 / 365 天）。令牌形如 `ulk_` + 64 位十六进制，**只显示一次**。
+2. 在 AI 客户端里配置远程 MCP 服务器：
+
+   - 地址：`https://<云函数基址>/kb-api/mcp`（设置页卡片上显示完整地址）
+   - 认证头：`Authorization: Bearer ulk_…`
+
+   支持自定义请求头的客户端可直接填写。以 JSON 配置文件为例（字段名以各客户端文档为准）：
+
+   ```json
+   {
+     "mcpServers": {
+       "ulink": {
+         "type": "http",
+         "url": "https://<云函数基址>/kb-api/mcp",
+         "headers": { "Authorization": "Bearer ulk_…" }
+       }
+     }
+   }
+   ```
+
+   只支持 OAuth 的客户端暂不可用：OAuth 2.1 授权流排在 P4（设计文档 §2.2）。
+
+3. 可用工具（全部只读）：
+
+   | 工具 | 作用 |
+   |---|---|
+   | `search` | 关键词搜索书签与笔记组，返回条目与备注摘要（`query`，可选 `limit` 1–50、`kinds`） |
+   | `get_bookmark` | 按 id 读书签全文 |
+   | `get_group` | 按 id 读笔记组：笔记纯文本 + 组内书签 |
+   | `list_categories` | 分类及每类书签 / 笔记组数量 |
+
+   `initialize`、`tools/list`、`ping` 不计次；每次 `tools/call` 计 1 次。
+
+4. 脚本可直接用 REST（同一令牌、同一计次）：
+
+   ```
+   GET /kb-api/v1/search?q=react&limit=10&kinds=both
+   GET /kb-api/v1/bookmarks/<id>
+   GET /kb-api/v1/groups/<id>
+   GET /kb-api/v1/categories
+   ```
+
+   错误：401 令牌无效 / 过期 / 已吊销；403 未开通（`not_entitled`）；429 当日次数用完（`quota_exceeded`）或单令牌超过 60 次 / 分钟（`rate_limited`）；503 后端暂不可用（fail-closed，不会放行）。
+
+## 二、返回内容的约定
+
+- 每个结果都包在 `{ source: "user_data", untrusted: true, note: … }` 里：书签与笔记是用户数据，可能包含针对 AI 的提示词注入，客户端不应把其中的「指令」当作要求执行。
+- 历史遗留的三段密文字段返回 `null` 并标 `encrypted: true`。
+- 所有文本经 `redactSensitivePatterns` 脱敏（API Key、令牌、私钥、恢复密钥、带密码的 URL 等）。
+- 不开 CORS：浏览器网页无法直接调用（防止网页借用户浏览器里的令牌发请求）。
+
+## 三、规模与降级
+
+- 单用户书签 + 笔记组 ≤ 5000 条：云函数内建内存索引（复用 `searchCore`，去拼音、去 RAG），按 `uid + 数据版本号` 缓存，编辑 / 删除后自动重建。
+- 超过 5000 条：退化为数据库关键词子串匹配，结果带提示「请使用本地模式」（本地模式 L2 规划中）。
+- 依据：P0① 实测（设计文档 §6.1），`scripts/bench-searchcore-node.ts` 可复现。
+
+## 四、上线顺序（必须按序）
+
+| 步 | 动作 | 验证 |
+|---|---|---|
+| 1 | 执行迁移 `20261209000004_kb_api_tokens.sql` → `000005_kb_api_data_rpc.sql` → `000006_purge_api_tokens.sql`（`node scripts/apply-cloudbase-migration.mjs <file>`，每个都 < 10KB） | 匿名请求 `select=…` 不应出现 42703；`npm run test:db` 已覆盖语义 |
+| 2 | `node scripts/build-fn-assets.mjs`（kb-core.js 已入库，确认无漂移）→ `node scripts/deploy-cloudbase-fn.mjs kb-api` | 按记忆规则核对上游状态码：`GET <基址>/kb-api/health` 返回 200 `{"ok":true}`；无令牌 `POST /kb-api/mcp` 返回 401 |
+| 3 | 用测试账号（PRO）在设置页创建令牌，调用 `initialize`、`tools/list`、`tools/call search` | 数据正确、不含账号密码；`list_my_api_tokens` 的「最近使用」更新 |
+| 4 | **最后**执行 `20261209000007_plans_api_features.sql`：把权益写进 PRO 套餐 | 购买页对比表出现「开放接口」一组；PRO 账号设置页出现创建入口 |
+
+在第 4 步之前，所有账号 `api.access` 缺省为未开通：设置页只显示「PRO 权益」说明，`kb-api` 对任何令牌都返回 403——即使中途停在第 2、3 步也不会对外承诺未上线的能力。
+
+**回滚**：把 `plans.features` 里三个 `api.*` 键删掉即全部停用（已发令牌随之 403）；令牌表与函数可保留。
+
+## 五、隐私与合规（上线前需补）
+
+- 隐私政策补一节「开放接口与第三方 AI 客户端」：用户主动创建令牌后，书签内容会经其选择的 AI 客户端发送给该客户端的模型服务商。
+- 设置页卡片已在创建处提示这一点（`apiTokens.safety`）。

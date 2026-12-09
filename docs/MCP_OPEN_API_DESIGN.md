@@ -173,7 +173,7 @@ ulink-mcp ⇄ Native Messaging（stdio JSON） ⇄ 扩展 service worker
 | 期 | 内容 | 依赖与验证 |
 |---|---|---|
 | **P0 验证**（1～2 天） | ① ✅ `searchCore` 能否零改动打进云函数 / Node（2026-12-09 完成，结论见 §6.1，**修订了 §2.1 的内存方案**）；② Edge 上 Native Messaging + 扩展 → iframe 往返；③ offscreen 文档内嵌 `/app?mode=panel` 是否与普通标签页共享 IDB 与登录态（侧边栏已于 2026-11-23 实测成立，offscreen 未测）；④ 现有 `user_security` 行是否全为非 vault 数据 | 任一不成立就调整对应期 |
-| **P1 云轨只读** | `api_tokens` 表与迁移、`consume_api_access`、权益键、`kb-api` 只读工具、REST + `/mcp`、设置页令牌管理、`test:db` 断言（越权读、B 层不出、过期回落） | 最大价值、最低风险，先上 |
+| **P1 云轨只读** | `api_tokens` 表与迁移、`consume_api_access`、权益键、`kb-api` 只读工具、REST + `/mcp`、设置页令牌管理、`test:db` 断言（越权读、B 层不出、过期回落） | **代码完成（2026-12-09，分支 `feat/mcp-p1-cloud-readonly`），未部署**；使用与上线顺序见 `docs/OPEN_API.md` |
 | **P2 本地 L2** | `ulink-mcp` npm 包（stdio），PAT 拉取 + 本地索引 | 分发渠道要先想清楚：`cli/` 当年就是因无分发渠道归档的（`docs/ARCHIVED_CLI.md`） |
 | **P3 本地 L1** | 扩展 `nativeMessaging`、extPanel 协议 v2、实例路由、HITL | 扩展需重新提交商店审核（新增权限），与扩展 2.1 保存网站密码方案的排期协调 |
 | **P4 写工具 + OAuth** | `kb:write`、OAuth 2.1 授权页 | 写工具的冲突与墓地语义需加 E2E 用例（`cloudbaseMock` 多设备） |
@@ -212,8 +212,17 @@ ulink-mcp ⇄ Native Messaging（stdio JSON） ⇄ 扩展 service worker
 
 正确做法是改成信封加密：随机 DEK 加密 B 层，主密码派生的 KEK 包装 DEK；每台受信设备（含 `ulink-mcp`）生成自己的密钥对，由已解锁的端把 DEK 用设备公钥包装后写云端，设备私钥放 OS 密钥库（Windows DPAPI）。改主密码只重包 DEK，不再全量重加密；吊销设备即删其包装行并轮换 DEK。这是密钥体系层面的改造，应单独立项评审，**不应为了 MCP 顺手做**。
 
-## 8. 待产品决定
+## 8. 产品决定（2026-12-09 按推荐确定）
+
+1. 免费档**不**开放云轨 API（`api.access` 仅 PRO）；以后需要再加 `api.trial.*`。
+2. 本地检索（L1 / L2 对本机已有数据）不收费、不进 `plans.features`。
+3. B 层（账号密码）**永远不进** MCP；P3 只开放私密空间（C 层）的检索。
+
+<details><summary>原待决问题</summary>
+
 
 1. 免费档是否给云轨少量试用（如 `api.trial.total`）？
 2. 是否接受「本地检索不收费」——即免费用户也能用 L1 浏览器桥？
 3. B 层（账号密码）是否永远不进 MCP，还是 P3 后以「默认关闭 + 逐次确认」开放？本设计倾向前者，P3 只开放 vault（C 层）的检索。
+
+</details>
