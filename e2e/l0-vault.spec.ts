@@ -11,6 +11,24 @@
 import { test, expect } from '@playwright/test'
 
 const VAULT_PW = 'test-vault-pw-88' // ≥8 位
+/** 私密空间里写入的书签：标题与网址都足够独特，便于在原始存储里搜明文 */
+const SECRET_TITLE = 'E2E私密书签-QZ7X'
+const SECRET_URL = 'https://secret-e2e-qz7x.example/path'
+
+/** 直接读浏览器真实 IndexedDB（Dexie 库 linkvault / 表 data）里某个键存的原始值 */
+async function readRawIdb(page: import('@playwright/test').Page, key: string): Promise<unknown> {
+  return page.evaluate((k) => new Promise((resolve, reject) => {
+    const req = indexedDB.open('linkvault')
+    req.onerror = () => reject(req.error)
+    req.onsuccess = () => {
+      const db = req.result
+      const tx = db.transaction('data', 'readonly')
+      const get = tx.objectStore('data').get(k)
+      get.onsuccess = () => { resolve(get.result?.value ?? null); db.close() }
+      get.onerror = () => { reject(get.error); db.close() }
+    }
+  }), key)
+}
 
 /** 读 Pinia store 状态（通过 Vue app 实例） */
 async function getStoreState(page: import('@playwright/test').Page) {
@@ -141,6 +159,15 @@ test('保险柜完整链路：设置 → 解锁 → 切换 → 返回 → 存储
   expect(state3?.bookmarkCount).toBe(0)
   expect(state3?.categoryCount).toBeGreaterThanOrEqual(2) // all + uncategorized
 
+  // ── Step 4b：私密空间里写入一条书签（离开时 switchSpace 会把私密数据集加密落盘）──
+  await page.evaluate(({ title, url }) => {
+    const app = (document.querySelector('#app') as any).__vue_app__
+    const ds = app.config.globalProperties.$pinia._s.get('data')
+    ds.addBookmark({ id: 'e2e-secret-1', title, url, categoryId: 'uncategorized' })
+    ds._syncMaps()
+  }, { title: SECRET_TITLE, url: SECRET_URL })
+  expect((await getStoreState(page))?.bookmarkCount).toBe(1)
+
   // ── Step 5：返回主页 → 重锁 + 数据集还原 ──
   await page.getByTestId('btnBackToMain').click()
 
@@ -164,15 +191,31 @@ test('保险柜完整链路：设置 → 解锁 → 切换 → 返回 → 存储
   const mainKey = await page.evaluate(() => localStorage.getItem('linkvault_v2'))
   expect(mainKey, '主页 linkvault_v2 应有数据').not.toBeNull()
 
-  // 私密空间数据集键（首次进入后可能已写入空数据集）
-  const vaultKey = await page.evaluate(() => localStorage.getItem('linkvault_vault_v1'))
-  if (vaultKey !== null) {
-    expect(vaultKey, '主页与私密空间数据集键不应相同').not.toBe(mainKey)
-  }
+  // ── 加密 2.0：私密数据集在浏览器真实 IndexedDB 里只能是密文信封，且 localStorage 不留副本 ──
+  const rawVault = await readRawIdb(page, 'linkvault_vault_v1') as Record<string, unknown> | null
+  expect(rawVault, '离开私密空间后应已落盘').not.toBeNull()
+  expect(rawVault?.__ulinkVault, '私密数据集应为密文信封').toBe(2)
+  const rawText = JSON.stringify(rawVault)
+  expect(rawText, 'IndexedDB 中不得出现私密书签标题明文').not.toContain(SECRET_TITLE)
+  expect(rawText, 'IndexedDB 中不得出现私密书签网址明文').not.toContain('secret-e2e-qz7x')
+  expect(await page.evaluate(() => localStorage.getItem('linkvault_vault_v1')), 'localStorage 不得保存私密数据集').toBeNull()
+  // 主页数据集不受影响、也不含私密书签
+  expect(mainKey).not.toContain(SECRET_TITLE)
 
   // canary 键隔离
   const vaultCanary2 = await page.evaluate(() => localStorage.getItem('lv_vault_canary'))
   const e2eCanary2 = await page.evaluate(() => localStorage.getItem('lv_e2e_canary'))
   expect(vaultCanary2).not.toBeNull()
   expect(e2eCanary2).toBeNull()
+
+  // ── Step 7：再次解锁进入私密空间，密文从 IndexedDB 解回，书签仍在 ──
+  await page.locator('#btnManageCats').click(); await page.getByTestId('btnVaultEntry').click()
+  await page.getByTestId('lv-vault-unlock-password').fill(VAULT_PW)
+  await page.getByTestId('lv-vault-unlock-submit').click()
+  await expect(page.getByTestId('btnBackToMain')).toBeVisible({ timeout: 15000 })
+  const titles = await page.evaluate(() => {
+    const app = (document.querySelector('#app') as any).__vue_app__
+    return app.config.globalProperties.$pinia._s.get('data').bookmarks.map((b: { title: string }) => b.title)
+  })
+  expect(titles).toEqual([SECRET_TITLE])
 })
