@@ -202,7 +202,10 @@ export const useAppStore = defineStore('app', () => {
       if (opts !== undefined) ds().permanentDeleteBookmark(id, opts)
       else ds().permanentDeleteBookmark(id)
     },
-    permanentDeleteGroup(id: string) { ds().permanentDeleteGroup(id) },
+    permanentDeleteGroup(id: string, opts?: { keepImages?: boolean }) {
+      if (opts !== undefined) ds().permanentDeleteGroup(id, opts)
+      else ds().permanentDeleteGroup(id)
+    },
     permanentDeleteCategory(id: string) { ds().permanentDeleteCategory(id) },
     permanentDeleteAttribute(id: string, opts?: { skipPersist?: boolean }) {
       if (opts !== undefined) ds().permanentDeleteAttribute(id, opts)

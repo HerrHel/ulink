@@ -62,7 +62,7 @@
 | `video.deep.daily` | ✅ | `extract-video` deep 提交 / 状态查询（失败退额度） | 2026-10-31 正式生效 |
 | `linkcheck.daily` | ✅ **2026-10-31 补 / 12-01 收口** | `check-link` → **强制鉴权**（`cb-auth`，匿名 401 `login_required`）+ `consume_daily_feature_quota('linkcheck.daily')` | 按账号时区 0 点刷新；只计**手动**检查（`mode=manual`）；自动巡检按 `linkcheck.auto.max` 另行限制 |
 | `linkcheck.auto` / `linkcheck.auto.max` | ✅ | 客户端按权益开关自动巡检；单次巡检条数上限 | 与 `linkcheck.daily` 分离，避免巡检打满每日额度 |
-| `history.days` | ✅ **2026-10-31 补** | `cleanup_expired_data` 按用户 plan 的 `history.days` 清理 `data_history` | 由 `maintenance` 日跑；free 7 天 / PRO 365 天（2026-11-21）；仅指云端历史，本机 `lv_hist:*` 按条数保留、不受套餐影响 |
+| `history.days` | ✅ **2026-10-31 补** | `cleanup_expired_data` 按用户 plan 的 `history.days` 清理 `data_history` | 由 `maintenance` 日跑；free 7 天 / PRO 365 天（2026-11-21）；仅指云端历史，本机 `lv_hist:*` 按条数保留、不受套餐影响。2026-12-09 起条目被物理删除（彻底删除 / 移入私密空间）时其云端历史立即清除，不再等期满（迁移 `20261209000001`） |
 | `storage.bytes` | ❌ **已撤下（2026-11-21）** | 无（图片直传对象存储，未做容量统计/拦截） | 从未执行，按「先有执行点再展示」从 plans 移除；实现图片配额需改上传链路，见下 |
 | `sync.devices` | ❌ **已撤下** | — | 无设备体系，无法执行；2026-10-31 从 `plans.features` 移除 |
 | `test_1fen` 测试档 | — | — | 仅测试用，未配置额度 |

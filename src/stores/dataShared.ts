@@ -271,7 +271,7 @@ export interface DataStoreThis {
   deleteGroup(id: string): void
   togglePin(entityType: 'bookmark' | 'group', id: string): void
   restoreGroup(id: string): void
-  permanentDeleteGroup(id: string): void
+  permanentDeleteGroup(id: string, opts?: { keepImages?: boolean }): void
   // categories
   updateCategory(id: string, changes: Partial<Category>): void
   addCategory(cat: Category): void

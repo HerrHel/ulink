@@ -175,3 +175,71 @@ describe('墓碑防复活（sync_delete_guard + record_permanent_delete）', () 
     expect(await su(db, `SELECT 1 FROM deleted_item_graveyard WHERE user_id = 'ghost'`)).toEqual([])
   })
 })
+
+describe('物理删除连带清除云端历史（purge_item_history_on_delete，20261209000001）', () => {
+  const hist = (uid: string, itemId: string, type: 'bookmark' | 'group', at = 'now()') =>
+    su(db, `INSERT INTO data_history (user_id, item_id, item_type, data, created_at) VALUES ($1, $2, $3, '{"title":"明文"}'::jsonb, ${at})`, [uid, itemId, type])
+  const histCount = async (uid: string, itemId: string, type?: string) =>
+    (await su(db, `SELECT 1 FROM data_history WHERE user_id = $1 AND item_id = $2${type ? ` AND item_type = '${type}'` : ''}`, [uid, itemId])).length
+
+  it('书签被物理删除后，本人该书签的全部历史版本一并删除；同 id 的组历史不受影响', async () => {
+    await ok(db, 'authenticated', A, `INSERT INTO bookmarks (user_id, id, title, url) VALUES ($1, 'h-bm', 't', 'u')`, [A])
+    await hist(A, 'h-bm', 'bookmark')
+    await hist(A, 'h-bm', 'bookmark')
+    await hist(A, 'h-bm', 'group')
+    await ok(db, 'authenticated', A, `DELETE FROM bookmarks WHERE id = 'h-bm'`)
+    expect(await histCount(A, 'h-bm', 'bookmark')).toBe(0)
+    expect(await histCount(A, 'h-bm', 'group')).toBe(1)
+  })
+
+  it('组被物理删除后，组的历史一并删除', async () => {
+    await ok(db, 'authenticated', A, `INSERT INTO sibling_groups (user_id, id, name) VALUES ($1, 'h-grp', 'g')`, [A])
+    await hist(A, 'h-grp', 'group')
+    await ok(db, 'authenticated', A, `DELETE FROM sibling_groups WHERE id = 'h-grp'`)
+    expect(await histCount(A, 'h-grp', 'group')).toBe(0)
+  })
+
+  it('只删本人的：B 同 id 条目的历史保留', async () => {
+    await ok(db, 'authenticated', A, `INSERT INTO bookmarks (user_id, id, title, url) VALUES ($1, 'h-shared', 't', 'u')`, [A])
+    await ok(db, 'authenticated', B, `INSERT INTO bookmarks (user_id, id, title, url) VALUES ($1, 'h-shared', 't', 'u')`, [B])
+    await hist(A, 'h-shared', 'bookmark')
+    await hist(B, 'h-shared', 'bookmark')
+    await ok(db, 'authenticated', A, `DELETE FROM bookmarks WHERE id = 'h-shared'`)
+    expect(await histCount(A, 'h-shared')).toBe(0)
+    expect(await histCount(B, 'h-shared')).toBe(1)
+  })
+
+  it('软删除（进回收站）不清历史', async () => {
+    await ok(db, 'authenticated', A, `INSERT INTO bookmarks (user_id, id, title, url) VALUES ($1, 'h-soft', 't', 'u')`, [A])
+    await hist(A, 'h-soft', 'bookmark')
+    await ok(db, 'authenticated', A, `UPDATE bookmarks SET deleted_at = now() WHERE id = 'h-soft'`)
+    expect(await histCount(A, 'h-soft')).toBe(1)
+  })
+
+  it('service_role 删除（无 auth.uid()，FORCE RLS 下）同样能清掉历史', async () => {
+    await su(db, `INSERT INTO bookmarks (user_id, id, title, url) VALUES ($1, 'h-svc', 't', 'u')`, [A])
+    await hist(A, 'h-svc', 'bookmark')
+    await ok(db, 'service_role', null, `DELETE FROM bookmarks WHERE user_id = $1 AND id = 'h-svc'`, [A])
+    expect(await histCount(A, 'h-svc')).toBe(0)
+  })
+
+  it('存量清理（20261209000002）：删孤儿历史，保留存活 / 回收站条目与 1 小时内新写入的历史', async () => {
+    await ok(db, 'authenticated', A, `INSERT INTO bookmarks (user_id, id, title, url) VALUES ($1, 'o-alive', 't', 'u')`, [A])
+    await ok(db, 'authenticated', A, `INSERT INTO bookmarks (user_id, id, title, url, deleted_at) VALUES ($1, 'o-trash', 't', 'u', now())`, [A])
+    const old = `now() - interval '2 hours'`
+    await hist(A, 'o-alive', 'bookmark', old)
+    await hist(A, 'o-trash', 'bookmark', old)
+    await hist(A, 'o-gone', 'bookmark', old)
+    await hist(A, 'o-gone-grp', 'group', old)
+    await hist(A, 'o-fresh', 'bookmark')
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const { MIGRATIONS_DIR } = await import('./harness')
+    await db.exec(readFileSync(resolve(MIGRATIONS_DIR, '20261209000002_purge_orphan_history.sql'), 'utf8'))
+    expect(await histCount(A, 'o-alive')).toBe(1)
+    expect(await histCount(A, 'o-trash')).toBe(1)
+    expect(await histCount(A, 'o-gone')).toBe(0)
+    expect(await histCount(A, 'o-gone-grp')).toBe(0)
+    expect(await histCount(A, 'o-fresh')).toBe(1)
+  })
+})

@@ -136,10 +136,16 @@ export const groupActions = {
     // r10-attr-restore B1：回填此组被删属性时抹掉的 attributes 键
     this._restoreAttrMemberships(id, 'group')
   },
-  permanentDeleteGroup(this: DataStoreThis, id: string) {
+  /**
+   * opts.keepImages：不清理云端图片。两种调用必须传：
+   * - 移入私密空间（useSpaceMove）：私密空间的副本沿用同一组 id 与同一份笔记 HTML，图片仍在被引用；
+   * - 远端删除合并（syncLocalMerge）：发起删除的设备已自行清图；若那台设备是「移入私密空间」，
+   *   本机再清就会删掉对方私密空间里还在用的图片。
+   */
+  permanentDeleteGroup(this: DataStoreThis, id: string, opts?: { keepImages?: boolean }) {
     if (_denyWrite()) return
     const g = this._grpMap[id]
-    if (g) {
+    if (g && !opts?.keepImages) {
       // 组彻底删除 → 清理云端图片（fire-and-forget）。免费计划容量有限，避免孤儿文件占满额度。
       void cleanupGroupImagesOnDelete(id, g.notes || '')
     }

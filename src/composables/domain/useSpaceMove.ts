@@ -188,7 +188,7 @@ export function useSpaceMove() {
       }
     }
     // 整组先删（避免组引用悬空），再删书签（含子）
-    for (const g of groupsFull) dataStore.permanentDeleteGroup(g.id)
+    for (const g of groupsFull) dataStore.permanentDeleteGroup(g.id, { keepImages: true })
     for (const id of allIds) dataStore.permanentDeleteBookmark(id)
     dataStore._syncMaps()
     // 落主页数据集
@@ -251,7 +251,7 @@ export function useSpaceMove() {
     await _persistIntoVault(vault, bms, groups, [_clean(cat)])
 
     // 从主页删除：整组先删，再删书签（含子），最后删分类本身
-    for (const g of groupsRaw) dataStore.permanentDeleteGroup(g.id)
+    for (const g of groupsRaw) dataStore.permanentDeleteGroup(g.id, { keepImages: true })
     for (const id of allIds) dataStore.permanentDeleteBookmark(id)
     dataStore.permanentDeleteCategory(catId)
     const uiStore = useUIStore()
@@ -307,7 +307,7 @@ export function useSpaceMove() {
     await _persistIntoVault(vault, bms, groups, [])
 
     // 组及其成员从主页删除：组先删，成员书签删（含子）；非该组成员不删
-    for (const g of groupsRaw) dataStore.permanentDeleteGroup(g.id)
+    for (const g of groupsRaw) dataStore.permanentDeleteGroup(g.id, { keepImages: true })
     for (const id of descendantIds) dataStore.permanentDeleteBookmark(id)
     dataStore._syncMaps()
     await useDataStoreSave()

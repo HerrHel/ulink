@@ -89,7 +89,8 @@ export function _deleteWithoutEcho(
 
 const _permanentDeleteHandlers: Record<EntityType, (ds: DataStore, id: string) => void> = {
   bookmark: (ds, id) => ds.permanentDeleteBookmark(id),
-  group: (ds, id) => ds.permanentDeleteGroup(id),
+  // 远端删除不清图：发起删除的设备已清过；对方若是「移入私密空间」，图片仍被其私密副本引用
+  group: (ds, id) => ds.permanentDeleteGroup(id, { keepImages: true }),
   category: (ds, id) => ds.permanentDeleteCategory(id),
   attribute: (ds, id) => ds.permanentDeleteAttribute(id),
 }
