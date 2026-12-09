@@ -10,7 +10,7 @@
 | 私密空间是一套独立的本地数据集，存在 IDB `linkvault_vault_v1`，与主页的 `linkvault_v2` 物理隔离 | `stores/persist.ts`、`lib/dataOwner.ts` |
 | **数据在本机是明文**。保险柜目前只是「解锁门禁」，`vaultCryptoKey` 派生后只用来证明解锁成功，从不加密数据 | `useVault.ts` 文件头注释 |
 | 私密数据里的 `username` / `password` 仍走全局 E2E key 加密（与主页同一把） | 同上 |
-| 保险柜有独立密码、独立 canary（`lv_vault_canary`），canary **已上云**：`user_security.vault_canary` | `useVault._saveCanaryData` |
+| 保险柜有独立密码、独立 canary（`lv_vault_canary`）。代码会写 `user_security.vault_canary`，但**线上这一列直到 2026-12-09 都不存在**（见 §11.1 ④），实际从未上云 | `useVault._saveCanaryData` |
 | 密钥 = `PBKDF2(保险柜密码, canary.salt, it)` 直接派生，无数据密钥包装层；恢复密钥另有 `recovery_canary` | `useVault.ts` |
 | 同步引擎只在 `curSpace === 'main'` 时推拉，私密空间整体不进同步 | `syncPush.ts:156/355`、`syncPull.ts:36` |
 | 「移入私密空间」= 主页删除 + 私密数据集深拷贝 | `useSpaceMove.ts` |
@@ -255,10 +255,34 @@ alter table public.vault_items enable row level security;
 
 | 期 | 内容 | 验收 |
 |---|---|---|
-| **P0 核实**（1～2 天） | ① 移入私密空间后，云端 `data_history` 是否仍有明文；② 万条私密数据全量加解密耗时（桌面 / 中端手机）；③ `error_logs` 上报字段是否可能带实体内容；④ 现有用户中启用保险柜的人数与私密数据规模（决定迁移策略） | 输出核实结论，必要时调整设计 |
+| **P0 核实**（1～2 天） | ① 移入私密空间后，云端 `data_history` 是否仍有明文；② 万条私密数据全量加解密耗时（桌面 / 中端手机）；③ `error_logs` 上报字段是否可能带实体内容；④ 现有用户中启用保险柜的人数与私密数据规模（决定迁移策略） | **已完成（2026-12-09），结论见 §11.1** |
 | **P1 本机加密 2.0** | VDEK + 包装、`vault_keys`、本地密文存储、解锁 / 锁定 / 改密 / 恢复、旧明文迁移、生物识别改造；修掉 P0 发现的明文出口 | 单测覆盖密钥体系全路径；E2E：锁定态 IDB 中无明文（直接读 IDB 断言） |
 | **P2 加密上云** | `vault_items` 表与 RPC、`vaultSync`、冲突 UI、权益键与执行点、开启 / 关闭流程、`test:db` 断言（越权读、配额拒绝、防复活、AAD 挪动检测） | `cloudbase-security.spec.ts` 从「不上云」改为「云端只有密文」；`cloudbaseMock` 多设备用例：两台设备同步、离线冲突、改密后另一设备解锁 |
 | **P3 增强** | VDEK 轮换、笔记图片客户端加密、云端密文历史版本（PRO） | — |
+
+### 11.1 P0 核实结论（2026-12-09）
+
+**① 云端历史残留**：存在，已修复并上线，详见 §5.4（触发器 `20261209000001`，存量清理 `20261209000002` 删除 148 行）。
+
+**② 加解密耗时**（本机 Node 22 WebCrypto，单条明文约 570 B，按 256 B 档补齐）：
+
+| 条数 | 补齐后密文 | 逐条串行加密 | 并发解密 + JSON.parse |
+|---|---|---|---|
+| 1,000 | 0.75 MB | 35 ms | 15 ms |
+| 10,000 | 7.5 MB | 297 ms | 148 ms |
+| 50,000 | 37 MB | 1.5 s | 0.8 s |
+
+按中端手机慢 5～10 倍估算，万条全量解密约 1 秒，解锁耗时的大头仍是 PBKDF2（60 万次）。结论：**P1 采用解锁时全量解密即可**，不必按分类懒解密；补齐带来约 35% 的体积开销，计入 `vault.bytes.max` 的定价考量。手机实测留到 P1 的 E2E 阶段。
+
+**③ 错误上报**：`reportError` 只上报 message / stack / 组件名 / 脱敏 URL（只留 origin + path）/ UA，**没有结构化通道会带出实体内容**。残余风险在错误消息本身：V8 的 `JSON.parse` 报错会附带出错位置附近的原文片段，`String(非 Error 对象)` 也可能把对象内容拼进去。P1 的要求：私密空间加解密与解析路径一律用固定文案的错误（如「私密记录解析失败 id=…」）包住原始异常再抛，不把原始 message 外传。
+
+**④ 启用规模**：统计时发现 **线上 `user_security` 根本没有 `vault_canary` 列**（Supabase 时代有，CloudBase 迁移漏建）。接口直接返回 `42703 column does not exist`，于是：
+
+- 已登录用户设置私密空间密码**每次都失败**（「设置失败，请重试」）；只有未登录时设置、之后才登录的用户在用（解锁优先读本地 canary）；
+- 失败被 `_saveCanaryData` 静默吞掉，`error_logs` 里一条记录都没有；
+- 因此云端无从统计启用人数——私密空间的实际使用者应当极少，**P1 的旧明文迁移影响面很小**，可以按「默认迁移」处理（§12 第 4 条）。
+
+修复：`52456900`（迁移 `20261209000003` 补列 + 列级 UPDATE 授权；云端写失败改为上报 `component=vault`）。**迁移需在线上执行后才生效**。修复后可用 `select count(vault_canary) from user_security` 观察启用人数。
 
 ## 12. 待产品决定
 
