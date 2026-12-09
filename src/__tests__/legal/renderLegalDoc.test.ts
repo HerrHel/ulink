@@ -54,6 +54,15 @@ describe('stripInternalSections：内部批注绝不外泄', () => {
     expect(out).toContain('正文。')
   })
 
+  it('其余 HTML 注释（修订批注）一并去掉，不会被转义成可见文字', () => {
+    const md = `# 标题\n\n<!-- 合规修订：加密口径 -->\n| a | b |\n|---|---|\n| 1 | 2 |\n\n正文<!-- 行内批注 -->结束。\n`
+    const out = stripInternalSections(md)
+    expect(out).not.toContain('合规修订')
+    expect(out).not.toContain('行内批注')
+    expect(out).not.toContain('<!--')
+    expect(out).toContain('正文结束。')
+  })
+
   it('普通引用块（法规引注）不受影响', () => {
     const withQuote = `# 标题\n\n> 依据《个人信息保护法》第十七条。\n\n正文。\n`
     expect(stripInternalSections(withQuote)).toContain('第十七条')
