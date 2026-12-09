@@ -334,6 +334,11 @@ function onE2EClose() {
  */
 function onVaultUnlocked() {
   store.modals.vaultUnlock = false
+  // 按需解锁（如锁定态下「移入私密空间」）：只交还密钥给等待方，不切入私密空间
+  if (vaultStore.hasPendingUnlock()) {
+    vaultStore.settlePendingUnlock(true)
+    return
+  }
   // 仅当当前在主页时切到私密空间（若已解过锁 + 已在私密空间内重复解锁无意义）
   if (uiStore.curSpace === 'main') {
     void dataStore.switchSpace('vault')
@@ -343,6 +348,7 @@ function onVaultUnlocked() {
 /** 保险柜解锁弹窗关闭/取消：关 modal，不切空间 */
 function onVaultClose() {
   store.modals.vaultUnlock = false
+  vaultStore.settlePendingUnlock(false)
 }
 
 /**

@@ -48,6 +48,9 @@ vi.mock('../../composables/domain/useVault.js', () => ({
     unlockVault: unlockVaultMock,
     lockVault: lockVaultMock,
     resetVaultWithRecoveryKey: resetVaultWithRecoveryKeyMock,
+    // 加密 2.0：解锁成功后询问是否需补绑恢复密钥；本文件锁的是解锁 / 重置分支，默认不需要
+    needsRecoveryBinding: async () => false,
+    bindRecoveryKey: async () => true,
     generateRecoveryKey: generateRecoveryKeyMock,
   }),
 }))

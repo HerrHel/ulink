@@ -8,13 +8,30 @@
  * - `_schemaVersion`：仅 migrations 读写的 schema 版本（与 writeSeq 分离，QUAL-01）
  * - 写入策略：IDB 先写 → 成功后再写 localStorage（尽力），
  *   任一失败不回滚另一端（不阻塞主流程）
+ *
+ * 私密空间（加密 2.0 P1，2026-12-09，docs/VAULT_CLOUD_SYNC_DESIGN.md）：
+ * - 落盘一律是 VDEK 加密的信封（lib/vaultCrypto），没有密钥（锁定态）时拒绝写入，绝不写明文；
+ * - 不再写 localStorage 缓存，写入成功后顺手删掉旧版遗留的明文缓存；
+ * - 读到信封但锁定 / 密钥不匹配 / 认证失败时抛 Vault*Error，**不得**降级成 null：
+ *   调用方若把 null 当成空库再保存，会用空数据覆盖掉真实的密文。
+ * - 读到旧版明文且当前有密钥时，立即以密文回写（旧数据就地迁移）。
  */
+
+/** 私密空间读取失败的三类错误：调用方必须中止，而不是当成空库 */
+export function isVaultAccessError(e: unknown): boolean {
+  return e instanceof VaultLockedError || e instanceof VaultKeyMismatchError || e instanceof VaultDecryptError
+}
 import { STORAGE_KEY, STORAGE_KEY_VAULT, DEFAULTS, buildSeedDefaults } from '../config/constants.js'
 import { runMigrations, CURRENT_SCHEMA_VERSION } from './migrations.js'
 import { idbGet, idbSet } from './storage.js'
 import { isWriteAllowed } from '../lib/dataOwner.js'
 import { AppDataSchema } from '../schemas.js'
 import { cloneDeep } from '../lib/clone.js'
+import { getVaultKeyForPersist } from '../lib/vaultKeyRing.js'
+import {
+  encryptSnapshot, decryptSnapshot, isVaultEnvelope,
+  VaultLockedError, VaultKeyMismatchError, VaultDecryptError,
+} from '../lib/vaultCrypto.js'
 import type { AppData } from '../types.js'
 import type { Space } from './ui.js'
 
@@ -78,8 +95,32 @@ function _fenced(where: string): boolean {
   return true
 }
 
+async function _saveVaultEncrypted(data: AppData): Promise<boolean> {
+  const dk = getVaultKeyForPersist()
+  if (!dk) {
+    console.error('[persist] 私密空间已锁定，拒绝以明文落盘')
+    return false
+  }
+  const stamped = _stamp(data)
+  try {
+    const env = await encryptSnapshot(dk, stamped)
+    const ok = await idbSet(_keyOf('vault', 'idb'), env)
+    if (!ok) {
+      console.error('[persist] 私密空间 IDB 写入失败（idbSet 返回 false），数据未保存')
+      return false
+    }
+  } catch {
+    console.error('[persist] 私密空间加密落盘失败，数据未保存')
+    return false
+  }
+  // 旧版会在 localStorage 留一份明文缓存：加密落盘成功后删掉
+  try { localStorage.removeItem(_keyOf('vault', 'ls')) } catch { /* ignore */ }
+  return true
+}
+
 async function _saveDataCore(data: AppData, space: Space = 'main'): Promise<boolean> {
   if (_fenced('saveData')) return false
+  if (space === 'vault') return _saveVaultEncrypted(data)
   const stamped = _stamp(data)
 
   // L14 修复：旧实现先 JSON.parse(JSON.stringify(stamped)) 给 IDB 再 JSON.stringify(stamped)
@@ -133,6 +174,8 @@ export function saveData(data: AppData, space: Space = 'main'): Promise<boolean>
 /** 仅写 localStorage（用于备份/导出场景） */
 export function saveToLocalStorage(data: AppData, space: Space = 'main'): boolean {
   if (_fenced('saveToLocalStorage')) return false
+  // 私密空间不写 localStorage（那里只能是明文）
+  if (space === 'vault') return false
   try {
     const stamped = _stamp(data)
     localStorage.setItem(_keyOf(space, 'ls'), JSON.stringify(stamped))
@@ -148,6 +191,7 @@ export function saveToLocalStorage(data: AppData, space: Space = 'main'): boolea
  *  否则用户以为「已备份到本地」实则没落库——与 saveData 对齐如实上报。 */
 export async function saveToIDB(data: AppData, space: Space = 'main'): Promise<boolean> {
   if (_fenced('saveToIDB')) return false
+  if (space === 'vault') return _saveVaultEncrypted(data)
   const stamped = _stamp(data)
   const plain = cloneDeep(stamped)
   try {
@@ -225,7 +269,18 @@ export function loadFromLocalStorage(space: Space = 'main'): AppData {
 export async function loadFromIDB(space: Space = 'main'): Promise<AppData | null> {
   const idbKey = _keyOf(space, 'idb')
   try {
-    const idbData = await idbGet(idbKey)
+    let idbData = await idbGet(idbKey)
+    let fromEnvelope = false
+    if (space === 'vault' && isVaultEnvelope(idbData)) {
+      const dk = getVaultKeyForPersist()
+      if (!dk) throw new VaultLockedError()
+      idbData = await decryptSnapshot(dk, idbData)
+      fromEnvelope = true
+      // 解出来却不是数据集结构：按解密失败处理（不能返回 null 让上层当空库覆盖）
+      if (!idbData || typeof idbData !== 'object' || !Array.isArray(idbData.bookmarks) || !Array.isArray(idbData.siblingGroups)) {
+        throw new VaultDecryptError()
+      }
+    }
     if (idbData && idbData.bookmarks) {
       // C2（与 loadFromLocalStorage 同因）：IDB 虽是自写自读的权威源，但旧版数据可能缺
       // migrations 步骤 6/7 本应补齐的 isExpanded/updatedAt/createdAt。若在 runMigrations
@@ -255,15 +310,25 @@ export async function loadFromIDB(space: Space = 'main'): Promise<AppData | null
       // 迁移后再用 schema 严格校验：补齐后仍不符合才回退 null（让 loadData 走 localStorage 兜底）
       const parsed = AppDataSchema.safeParse(idbData)
       if (!parsed.success) {
+        if (fromEnvelope) {
+          // 不打印 issues：其中可能带私密字段原文
+          console.warn('[persist] 私密空间数据校验失败')
+          throw new VaultDecryptError()
+        }
         console.warn('[persist] IDB validation failed after migration, falling back to localStorage:', parsed.error.issues)
         return null
       }
       // L3 修复：迁移结果必须 await 落库后再返回，否则隐私模式/IDB 临时不可用时 saveToIDB
       // 静默失败，本次会话看到内存迁移态但下次刷新仍读旧未迁移态（_schemaVersion 未落库）。
-      if (needsm) await saveData(parsed.data, space)
+      // 旧版明文私密数据 + 当前有密钥 → 立即以密文回写（就地迁移）
+      const migrateVault = space === 'vault' && !fromEnvelope && !!getVaultKeyForPersist()
+      if (needsm || migrateVault) await saveData(parsed.data, space)
       return parsed.data
     }
-  } catch (e) { console.warn('[persist] IDB load fallback:', (e as Error).message) }
+  } catch (e) {
+    if (isVaultAccessError(e)) throw e
+    console.warn('[persist] IDB load fallback:', (e as Error).message)
+  }
   return null
 }
 

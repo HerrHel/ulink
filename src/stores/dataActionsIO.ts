@@ -2,7 +2,7 @@
  * dataActionsIO.ts — data store 的数据加载 / 导入 / 空间切换（自 data.ts 逐字迁移，逻辑零改动）
  */
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../config/constants.js'
-import { getLocale } from '../i18n/index.js'
+import { getLocale, t } from '../i18n/index.js'
 import * as persist from './persist.js'
 import { restoreDirty } from './dirtyPersist.js'
 import { runMigrations } from './migrations.js'
@@ -13,6 +13,9 @@ import { _denyWrite, _maybeLoadLocalSpace, _cancelPendingHist } from './dataShar
 import type { DataStoreThis } from './dataShared.js'
 import type { AppData } from '../types.js'
 import type { Space } from './ui.js'
+import { toast } from '../lib/toast.js'
+import { dropRetiredVaultKey } from '../lib/vaultKeyRing.js'
+import { VaultKeyMismatchError, VaultLockedError } from '../lib/vaultCrypto.js'
 
 let _switchingSpaceTarget: Space | null = null
 
@@ -130,6 +133,21 @@ export const ioActions = {
         await enqueueDirtyAsOps()
       } catch { /* 同步模块不可用时保持 dirty，至少本地已落盘 */ }
     }
+    // 1.2) 先读出目标数据集，再动 curSpace（加密 2.0）：私密空间锁定 / 密钥不匹配 / 解密失败时
+    //      loadFromIDB 会抛错，必须在任何状态切换之前中止，否则会留下「curSpace 已切、数据未换」
+    //      的半切换态；也绝不能把读取失败当空库——随后的保存会用空数据覆盖真实密文。
+    let target: AppData | null
+    try {
+      target = await persist.loadFromIDB(space)
+    } catch (e) {
+      if (persist.isVaultAccessError(e)) {
+        toast(t(e instanceof VaultLockedError ? 'vaultModal.lockedCannotOpen'
+          : e instanceof VaultKeyMismatchError ? 'vaultModal.keyMismatch' : 'vaultModal.dataUnreadable'), false)
+        return
+      }
+      throw e
+    }
+    if (!target) target = _maybeLoadLocalSpace(space)
     // 2) 切空间 + 清内存 dirty（私密 CRUD 不得进云端；持久化 op 队列属于主页，绝不清空）
     ui.curSpace = space
     this._dirtyIds.clear()
@@ -142,8 +160,6 @@ export const ioActions = {
     // 3) 载入目标数据集四数组：
     //    - 优先 IDB（权威）
     //    - 两者皆无 → 真空四数组（首进保底含有 CAT_ALL 与 CAT_UNCATEGORIZED）
-    let target = await persist.loadFromIDB(space)
-    if (!target) target = _maybeLoadLocalSpace(space)
     const isEn = getLocale() === 'en-US'
     const allName = isEn ? 'All' : '全部'
     const uncatName = isEn ? 'Uncategorized' : '未分类'
@@ -165,6 +181,8 @@ export const ioActions = {
     this.importFromData(target)
     // 回到主页：并回落盘的待同步标记（离开主页时内存标记已清，未登录时它们没入队）
     if (space === 'main') restoreDirty(this)
+    // 已离开私密空间且最后一次落盘已完成：丢弃锁定时退役的密钥
+    if (cur === 'vault') dropRetiredVaultKey()
     // 私密空间首进：runMigrations 会从 DEFAULTS 注入全部示例分类（邮箱/工具/AI等），
     // 首次进入只保留 CAT_ALL 与 CAT_UNCATEGORIZED；非首进则确保基础两项存在且保留用户在私密下的自定义分类
     if (space === 'vault') {
