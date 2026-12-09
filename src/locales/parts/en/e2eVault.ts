@@ -103,6 +103,7 @@ export const e2eVaultEn = {
     setupTitle: 'Set private space password',
     intro1: 'Set a separate password to encrypt and protect your private space. You will need to unlock it each time you enter.',
     intro2: 'The private space password is separate from your end-to-end encryption master password.',
+    intro3: 'Private space content stays on this device and is not synced. When you move items in, their synced copies and version history are deleted from the cloud at the next sync, but daily backups are kept for up to 30 days before being cleared.',
     setMasterPwLabel: 'Set private space password',
     recoveryKeyIntro1: 'Save the recovery key below right away. It is the only way to reset your private space password if you forget it.',
     recoveryKeyIntro2: 'If you forget your private space password and lose this recovery key, it cannot be reset and the content in your private space will be permanently inaccessible.',

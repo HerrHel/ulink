@@ -189,7 +189,7 @@ alter table public.vault_items enable row level security;
 - ✅ 云端历史：迁移 `20261209000001_purge_history_on_delete.sql` 在 `bookmarks` / `sibling_groups` 上挂 `AFTER DELETE` 触发器，按 `(user_id, item_id, item_type)` 清历史；`20261209000002_purge_orphan_history.sql` 一次性清存量孤儿历史（只清 1 小时前写入的，文件头附只读的影响行数评估 SQL）。`cloudbase/tests/rls.test.ts` 新增 6 条断言（删书签 / 删组 / 跨租户 / 软删不清 / service_role / 存量清理）。
 - ✅ 图片：`permanentDeleteGroup` 新增 `{ keepImages }`。**除移入私密空间外，还发现第二个入口**：`syncLocalMerge` 拉取到远端删除时也会清图——设备 A 把组移入私密空间后，设备 B 同步到这条删除会删掉 A 私密空间里还在用的图片。两处都改为保留图片，只有本机主动彻底删除才清。回归测试 `src/__tests__/composables/useSpaceMove-images.test.ts`（撤掉修复时 4 条失败）。
 - 代价：别的设备若在本机清图之前离线、清图失败，图片会成为对象存储里的孤儿文件（占空间，不丢数据）；以前远端合并会顺手补删一次，现在不会。
-- ⏳ 备份保留 30 天的文案（下方第 3 条）未做。
+- ✅ 备份保留 30 天的文案：私密空间设置弹窗新增 `vaultModal.intro3`（中英）。
 
 **修复建议（原文，与加密 2.0 解耦）**
 

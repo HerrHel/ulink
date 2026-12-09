@@ -10,6 +10,7 @@
           <div class="e2e-info">
             <p>{{ t('vaultModal.intro1') }}</p>
             <p>{{ t('vaultModal.intro2') }}</p>
+            <p>{{ t('vaultModal.intro3') }}</p>
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('vaultModal.setMasterPwLabel') }}</label>
