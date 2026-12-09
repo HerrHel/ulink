@@ -243,3 +243,34 @@ describe('物理删除连带清除云端历史（purge_item_history_on_delete，
     expect(await histCount(A, 'o-fresh')).toBe(1)
   })
 })
+
+describe('user_security.vault_canary（20261209000003，私密空间密码多设备共享）', () => {
+  const canary = JSON.stringify({ canary: 'c', salt: [1, 2], it: 600000 })
+
+  it('新用户首次 upsert vault_canary 成功', async () => {
+    const u = await makeUser(db, 'vault-new')
+    await ok(db, 'authenticated', u, `
+      INSERT INTO user_security (user_id, vault_canary) VALUES ($1, $2::jsonb)
+      ON CONFLICT (user_id) DO UPDATE SET vault_canary = EXCLUDED.vault_canary`, [u, canary])
+    const [row] = await su<{ vault_canary: { it: number } }>(db, `SELECT vault_canary FROM user_security WHERE user_id = $1`, [u])
+    expect(row.vault_canary.it).toBe(600000)
+  })
+
+  it('已有行（启用过 E2E）的用户 upsert vault_canary 走 UPDATE 路径也成功，且不影响 master_canary', async () => {
+    const u = await makeUser(db, 'vault-e2e')
+    await ok(db, 'authenticated', u, `INSERT INTO user_security (user_id, master_canary) VALUES ($1, '{"canary":"m"}')`, [u])
+    await ok(db, 'authenticated', u, `
+      INSERT INTO user_security (user_id, vault_canary) VALUES ($1, $2::jsonb)
+      ON CONFLICT (user_id) DO UPDATE SET vault_canary = EXCLUDED.vault_canary`, [u, canary])
+    const [row] = await su<{ master_canary: { canary: string }; vault_canary: { canary: string } }>(
+      db, `SELECT master_canary, vault_canary FROM user_security WHERE user_id = $1`, [u])
+    expect(row.master_canary.canary).toBe('m')
+    expect(row.vault_canary.canary).toBe('c')
+  })
+
+  it('不能改别人的 vault_canary', async () => {
+    await ok(db, 'authenticated', A, `UPDATE user_security SET vault_canary = '{"canary":"pwned"}' WHERE user_id = 'vault-e2e'`)
+    const [row] = await su<{ vault_canary: { canary: string } }>(db, `SELECT vault_canary FROM user_security WHERE user_id = 'vault-e2e'`)
+    expect(row.vault_canary.canary).toBe('c')
+  })
+})

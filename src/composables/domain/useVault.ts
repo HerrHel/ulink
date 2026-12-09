@@ -22,6 +22,7 @@ import { dbFrom } from '../../lib/dbApi.js'
 import { deriveKey, generateCanary, verifyCanary, PBKDF2_ITERATIONS, PBKDF2_DEFAULT_ITERATIONS } from '../../crypto.js'
 import { safeGetItem, safeSetItem, safeRemoveItem, safeJsonParse } from '../../lib/storageSafe.js'
 import { useVaultBiometric } from './useVaultBiometric.js'
+import { reportError } from '../../lib/errorReporter.js'
 
 const LOCAL_CANARY_KEY = 'lv_vault_canary'
 
@@ -103,10 +104,24 @@ async function _saveCanaryData(canaryData: Record<string, unknown>): Promise<boo
       vault_canary: canaryData,
     }, { onConflict: 'user_id' })
     // 缺陷8：对齐 useE2E._saveCanaryData，本地 canary 写结果也要参与判定
+    if (r?.error) _reportCanarySaveError(r.error)
     return !r?.error && localOk
-  } catch {
+  } catch (e) {
+    _reportCanarySaveError(e)
     return false
   }
+}
+
+/**
+ * 云端写失败必须上报：2026-12-09 发现线上 user_security 缺 vault_canary 列，已登录用户设置私密空间
+ * 每次失败，但这里原先静默返回 false，error_logs 里没有任何记录。只报错误码与消息，不带 canary 内容。
+ */
+function _reportCanarySaveError(err: unknown): void {
+  const e = err as { code?: string; message?: string } | null
+  reportError({
+    message: `私密空间校验串写入云端失败：${e?.code ?? ''} ${e?.message ?? String(err)}`.trim(),
+    component: 'vault',
+  })
 }
 
 

@@ -79,6 +79,9 @@ const { getSupabaseImpl, setSupabaseImpl, resetSupabaseImpl } = vi.hoisted(() =>
 // #20 双形态：SUT 的数据访问统一走 lib/dbApi（dbFrom/dbRpc）。把这一层指向同一个
 // supabase 桩，用例的主体逻辑在 Supabase / CloudBase 两种后端形态下都成立；
 // dbApi 自身的形态分支由 src/__tests__/lib/dbApi*.test.ts 专门覆盖。
+const { reportErrorSpy } = vi.hoisted(() => ({ reportErrorSpy: vi.fn() }))
+vi.mock('../../lib/errorReporter.js', () => ({ reportError: reportErrorSpy }))
+
 vi.mock('../../lib/dbApi.js', async () => {
   const { fakeDb } = fakeDbModule
   return {
@@ -352,6 +355,31 @@ describe('useVault _getCanaryData / _saveCanaryData 云端分支', () => {
     // 守门：远端保存失败不启用保险柜（避免「本地有 canary 但远端无」半态）
     expect(vault.isVaultEnabled.value).toBe(false)
     expect(vault.isVaultUnlocked.value).toBe(false)
+  })
+
+  it('_saveCanaryData 云端写失败必须上报 error_logs（2026-12-09：线上缺 vault_canary 列时静默失败、日志为空），且不带 canary 内容', async () => {
+    reportErrorSpy.mockClear()
+    const vault = useVault()
+    setAuthUser({ id: 'user-missing-col' })
+    setSupabaseImpl({
+      selectResult: null as any,
+      upsertResult: { data: null, error: { message: 'column user_security.vault_canary does not exist', code: 'DATABASE_42703' } },
+    })
+    expect(await vault.setupVaultPassword('pw-missing-col')).toBe(false)
+    expect(reportErrorSpy).toHaveBeenCalledTimes(1)
+    const payload = reportErrorSpy.mock.calls[0][0] as { message: string; component: string }
+    expect(payload.component).toBe('vault')
+    expect(payload.message).toContain('DATABASE_42703')
+    expect(payload.message).not.toMatch(/salt|canary"/)
+  })
+
+  it('_saveCanaryData 云端写成功不上报', async () => {
+    reportErrorSpy.mockClear()
+    const vault = useVault()
+    setAuthUser({ id: 'user-save-ok' })
+    setSupabaseImpl({ selectResult: null as any, upsertResult: { data: null, error: null } })
+    expect(await vault.setupVaultPassword('pw-ok')).toBe(true)
+    expect(reportErrorSpy).not.toHaveBeenCalled()
   })
 
   it('_saveCanaryData 有 user + 本地配额满（safeSetItem catch 吞错返 false）→ _saveCanaryData 忽略 _writeLocalCanary 返回值走 upsert，远端成功即 setup 启用（2026-11-09 修复：本地写失败即不启用）', async () => {

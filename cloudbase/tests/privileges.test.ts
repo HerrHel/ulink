@@ -118,12 +118,13 @@ describe('表级授权', () => {
     expect(rows).toEqual([])
   })
 
-  it('user_security 对 authenticated 只开放 master_canary / updated_at 的列级 UPDATE', async () => {
+  // 20261209000003：补建 vault_canary（私密空间校验串，与 master_canary 同性质），upsert 冲突路径需要列级 UPDATE
+  it('user_security 对 authenticated 只开放 master_canary / updated_at / vault_canary 的列级 UPDATE', async () => {
     const rows = await su<{ column_name: string }>(db, `
       SELECT column_name FROM information_schema.column_privileges
        WHERE table_schema = 'public' AND table_name = 'user_security'
          AND grantee = 'authenticated' AND privilege_type = 'UPDATE' ORDER BY 1`)
-    expect(rows.map((r) => r.column_name)).toEqual(['master_canary', 'updated_at'])
+    expect(rows.map((r) => r.column_name)).toEqual(['master_canary', 'updated_at', 'vault_canary'])
   })
 
   it('private schema 对 API 角色不可见', async () => {
