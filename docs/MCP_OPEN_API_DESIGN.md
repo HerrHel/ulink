@@ -50,8 +50,12 @@
 
 - 一个 HTTP 云函数同时承载 `/v1/*`（REST）与 `/mcp`（MCP Streamable HTTP）。两者是同一组工具的两种外壳，工具实现只写一份。
 - 部署沿用 `node scripts/deploy-cloudbase-fn.mjs kb-api`；部署后按记忆规则核对上游状态码（CLI 成功 ≠ 函数能启动）。
-- **检索内核复用 `src/lib/searchCore/`**：它按约定是纯计算（不引 Vue/DOM/localStorage），可直接打包进云函数。按 `uid + max(updated_at)` 在实例内存里缓存索引，命中失效时增量重建（`SlimDiffer` 已支持差量）。好处：API 与 App 的排序口径一致，中文 bigram / 拼音不需要在 PG 里另做一套。
-- 单用户规模上限：读入 ≤ 2 万条 A 层记录（超过走分页游标 + 关键词预筛），防止单请求打爆内存。
+- **检索内核复用 `src/lib/searchCore/`**：P0① 已实测可零改动打进 Node（§6.1）。按 `uid + max(updated_at)` 在实例内存里缓存索引，命中失效时增量重建（`SlimDiffer` 已支持差量）。好处：API 与 App 的排序口径一致。
+- **内存是硬约束（P0① 修订，原「缓存 ≤ 2 万条」不成立）**：完整索引约 17 MB / 千条（2 万条 ≈ 350 MB 堆），建索引峰值 RSS 远高于堆。结论：
+  - 服务端**不建拼音字段、不建 RAG 索引**：拼音匹配（`sheji`→设计）是给人手打的，MCP 查询来自大模型，写的是原文；RAG 合成留给客户端（§2.4 本就不提供 `ask`）。两项合计省约 60% 内存。
+  - `kb-api` 配 **256 MB** 内存，`scf_bootstrap` 改为 `node --max-old-space-size=160 --max-semi-space-size=8 index.js`；
+  - 单用户 A 层 **≤ 5000 条**走内存索引（实测去拼音去 RAG 8000 条堆 ≈ 75 MB，留足余量）；实例内按 uid 做 LRU，总文档预算 2 万；
+  - 超过阈值的大库：服务端退化为 PG 关键词检索（`pg_trgm` 索引 title / url，notes 只做前缀截断匹配），并在响应里提示「大库建议使用本地模式（L2），检索更全更快」。
 
 ### 2.2 认证：PAT 先行，OAuth 2.1 第二步
 
@@ -168,11 +172,41 @@ ulink-mcp ⇄ Native Messaging（stdio JSON） ⇄ 扩展 service worker
 
 | 期 | 内容 | 依赖与验证 |
 |---|---|---|
-| **P0 验证**（1～2 天） | ① `searchCore` 能否零改动打进云函数 / Node（无 DOM 依赖、Worker 外可跑）；② Edge 上 Native Messaging + 扩展 → iframe 往返；③ offscreen 文档内嵌 `/app?mode=panel` 是否与普通标签页共享 IDB 与登录态（侧边栏已于 2026-11-23 实测成立，offscreen 未测）；④ 现有 `user_security` 行是否全为非 vault 数据 | 任一不成立就调整对应期 |
+| **P0 验证**（1～2 天） | ① ✅ `searchCore` 能否零改动打进云函数 / Node（2026-12-09 完成，结论见 §6.1，**修订了 §2.1 的内存方案**）；② Edge 上 Native Messaging + 扩展 → iframe 往返；③ offscreen 文档内嵌 `/app?mode=panel` 是否与普通标签页共享 IDB 与登录态（侧边栏已于 2026-11-23 实测成立，offscreen 未测）；④ 现有 `user_security` 行是否全为非 vault 数据 | 任一不成立就调整对应期 |
 | **P1 云轨只读** | `api_tokens` 表与迁移、`consume_api_access`、权益键、`kb-api` 只读工具、REST + `/mcp`、设置页令牌管理、`test:db` 断言（越权读、B 层不出、过期回落） | 最大价值、最低风险，先上 |
 | **P2 本地 L2** | `ulink-mcp` npm 包（stdio），PAT 拉取 + 本地索引 | 分发渠道要先想清楚：`cli/` 当年就是因无分发渠道归档的（`docs/ARCHIVED_CLI.md`） |
 | **P3 本地 L1** | 扩展 `nativeMessaging`、extPanel 协议 v2、实例路由、HITL | 扩展需重新提交商店审核（新增权限），与扩展 2.1 保存网站密码方案的排期协调 |
 | **P4 写工具 + OAuth** | `kb:write`、OAuth 2.1 授权页 | 写工具的冲突与墓地语义需加 E2E 用例（`cloudbaseMock` 多设备） |
+
+### 6.1 P0① 结论：searchCore 在纯 Node 下的实测（2026-12-09）
+
+脚本 `scripts/bench-searchcore-node.ts`（用法见文件头）。esbuild 打包为单文件后用**纯 node**（无 vite、无 jsdom）运行，Node 24 本机；云函数运行时为 Nodejs 20.19。合成数据为中英混合标题 / 网址 / 备注，组数 = 书签数 / 10，组笔记为多段 HTML。
+
+**可移植性：✅ 零改动可用。**打包产物 648 KB（大头是 `pinyin-pro` 词典），全文无 `document` / `window` / `localStorage` 引用；`slim.ts` 引用的 `crypto.ts` 只用到纯函数 `isThreePartCipher`。
+
+**延迟（完整索引，含拼音 + RAG）：**
+
+| 规模（书签 + 组） | 建索引（冷启动） | 搜索 p50 / p95 | RAG 查询 p50 | 改 100 条增量 |
+|---|---|---|---|---|
+| 2,200 | 0.2 s | 1.2 / 2.7 ms | 3.8 ms | 23 ms |
+| 22,000 | 2.2 s | 12 / 19 ms | 36 ms | 55 ms |
+| 55,000 | 5.7 s | 35 / 66 ms | 88 ms | 68 ms |
+
+**内存：真正的约束。**
+
+| 2.2 万文档 | 索引堆占用 | 建索引耗时 |
+|---|---|---|
+| 完整（拼音 + RAG） | 347 MB | 1.7 s |
+| 去 RAG | 237 MB | 1.7 s |
+| 去 RAG、去拼音 | 139 MB | 0.8 s |
+
+- 堆上限 100 MB 时，可承载规模：完整 ≈ 3000，去 RAG ≈ 5000，去 RAG 去拼音 ≈ 8000。
+- **进程 RSS 远高于堆**：默认参数下 3000 条完整索引堆 69 MB，但 RSS 240 MB（建索引期间的临时对象）。收紧 V8 参数（`--max-old-space-size=60 --max-semi-space-size=4`）后，2000 条完整索引 RSS 96 MB、2000 条去拼音去 RAG 79 MB；空进程加载词典基线约 57 MB。
+- 结论：128 MB 云函数只能稳妥承载 ≈ 2000 条；按 §2.1 修订后的方案（256 MB + V8 参数 + 去拼音去 RAG + 5000 条阈值 + 大库降级 PG）留有约一倍余量。资源点按「内存 × 时长」计费，256 MB 只给 `kb-api` 单独配置，不影响其他函数。
+
+**对 L2 本地模式的影响**：用户本机没有 128 MB 限制，可以用完整索引（含拼音），5 万条也只需约 1 GB 内存、6 秒建索引——大库用户应引导用本地模式。
+
+**仍未验证**：② Edge 上 Native Messaging 往返、③ offscreen 文档是否与标签页共享 IDB 与登录态——都需要装开发版扩展实测，放到 P3 开工前做（P1 云轨、P2 本地 L2 不依赖它们）。④ 已不需要单独验证：`user_security` 只存校验串，2026-12-09 补建了 `vault_canary` 列，结构已在 `cloudbase/tests/privileges.test.ts` 锁定。
 
 ## 7. 远期：如果将来要让「无浏览器」的 Agent 也能读凭证
 

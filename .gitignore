@@ -78,3 +78,6 @@ cloudbase/data-export/
 # 这份 index.html 是唯一需要入库的 dist 文件（noindex 占位页，不含业务）
 !probe-pages/dist/
 !probe-pages/dist/index.html
+
+# 基准测试的临时打包产物（scripts/bench-*.ts）
+.bench/
