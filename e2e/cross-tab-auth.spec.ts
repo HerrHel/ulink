@@ -35,8 +35,15 @@ test('一个标签页登录 / 退出 / 再登录，另一个标签页（如扩�
   await expect(loginBtn(tab2)).toBeVisible()
 
   // 1. 标签页 1 登录 → 标签页 2 跟着变成已登录
+  // 首次登录会改变本地数据的归属账号，标签页 2 在显示已登录之后约 1～2 秒还会因此整页重载一次
+  // （dataOwner.watchOwnerChanges）。必须等这次重载完成再做下一步：否则在较慢的 CI 机器上，
+  // 重载恰好与第 2 步的退出重叠，标签页 2 启动时读到尚未清掉的登录凭证、又错过清除事件，测试偶发失败。
+  const ownerReload = tab2.waitForEvent('load', { timeout: 15000 }).catch(() => null)
   await loginViaUi(tab1, backend.user.email)
   await tab1.keyboard.press('Escape')
+  await expect(loginBtn(tab2)).toHaveCount(0, { timeout: 20000 })
+  await ownerReload
+  await expect(tab2.getByTestId('lv-card-grid')).toBeAttached({ timeout: 20000 })
   await expect(loginBtn(tab2)).toHaveCount(0, { timeout: 20000 })
 
   // 2. 标签页 1 主动退出 → 标签页 2 跟着退出
