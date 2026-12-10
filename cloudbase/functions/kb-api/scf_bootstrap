@@ -1,0 +1,4 @@
+#!/bin/bash
+# SCF Web Server 启动脚本：HTTP 服务监听 9000。
+# 收紧 V8 堆与新生代：建索引峰值 RSS 远高于堆（docs/MCP_OPEN_API_DESIGN.md §6.1 实测），memorySize 256。
+node --max-old-space-size=160 --max-semi-space-size=8 index.js

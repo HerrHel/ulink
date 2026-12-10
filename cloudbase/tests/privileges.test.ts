@@ -25,14 +25,18 @@ const AUTH_EXEC = [
   'ai_quota_check(p_uid text)',
   'audit_log_event(p_action text, p_object_type text, p_object_id text, p_detail jsonb)',
   'claim_legacy_identity()',
+  // 开放 API 令牌自助管理（20261209000004）：全部只认 auth.uid()；创建另需 api.access 权益与数量上限
+  'create_my_api_token(p_label text, p_days integer)',
   'get_my_group_share_keys()',
   'get_my_share_stats(p_days integer)',
   'get_public_category(p_share_id text)',
   'get_public_group(p_gid text)',
+  'list_my_api_tokens()',
   'list_purchase_plans()',
   'my_ai_access()',
   'my_entitlement()',
   'record_share_fork(p_kind text, p_share_id text)',
+  'revoke_my_api_token(p_id uuid)',
   'set_my_timezone(p_tz text, p_initial boolean)',
   'upsert_public_category_share(p_category_id text)',
 ].sort()

@@ -39,6 +39,8 @@ async function seedEverything(uid: string) {
   await su(db, `INSERT INTO entitlements (user_id, plan_id) VALUES ($1, 'plus_monthly')`, [uid])
   await svc(`record_usage($1, 'ai.chars', 10, 'r', '2099-01')`, [uid])
   await su(db, `INSERT INTO ai_trial_usage (user_id, used) VALUES ($1, 3)`, [uid])
+  // 20261209000004：开放 API 令牌（注销后令牌必须一并删除，否则注销后仍可访问 API）
+  await su(db, `INSERT INTO private.api_tokens (user_id, token_hash, token_prefix, expires_at) VALUES ($1, encode(sha256(convert_to($1 || '-tok','UTF8')),'hex'), 'ulk_test', now() + interval '1 day')`, [uid])
   await svc(`consume_daily_feature_quota($1, 'linkcheck.daily', 'x')`, [uid])
   await su(db, `INSERT INTO private.deep_quota_refunds (job_id, uid) VALUES ('job-' || $1, $1)`, [uid])
   await su(db, `INSERT INTO legacy_identity_map (legacy_uuid, email, cb_sub) VALUES ('legacy-' || $1, $1 || '@x.test', $1)`, [uid])
