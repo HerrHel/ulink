@@ -181,8 +181,9 @@ describe('chatStreamParser', () => {
 {"title":"Excalidraw","url":"https://excalidraw`
       const { segments, allCandidates } = parseTurnContentSegments(streamingContent, dummyCats, dummyAttrs)
 
-      // 仅渲染卡片出现前的段落，未闭合的 JSON 块被安全隐藏
-      expect(segments).toHaveLength(1)
+      // 卡片出现前的段落照常渲染，未闭合的 JSON 块被安全隐藏，换成同高占位（闭合后原位替换，后文不跳）
+      expect(segments).toHaveLength(2)
+      expect(segments[1].type).toBe('card-pending')
       expect(segments[0].type).toBe('text')
       expect((segments[0] as any).rawText).toContain('为你推荐手绘白板工具：')
       expect((segments[0] as any).html).not.toContain('Excalidraw')
