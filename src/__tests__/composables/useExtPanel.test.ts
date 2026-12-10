@@ -14,7 +14,13 @@ vi.mock('../../composables/domain/useBookmark.js', () => {
   }
 })
 
+vi.mock('../../composables/useExtCredentials.js', () => ({
+  handleConsentResult: vi.fn(async () => {}),
+  openCredentialSave: vi.fn(async () => {}),
+}))
+
 import { useExtPanel, openPanelSave, __resetExtPanelForTest } from '../../composables/useExtPanel'
+import * as cred from '../../composables/useExtCredentials.js'
 import { useExtPanelStore } from '../../stores/extPanel'
 import { EXT_MSG_NS, EXT_MSG_VERSION } from '../../lib/extPanel'
 import { __testMarkDataReady, __testResetDataReady } from '../../lib/dataReady'
@@ -106,6 +112,35 @@ describe('useExtPanel 消息处理', () => {
     expect(bm.bmForm.notes).toBe('我划的重点')
     expect(bm.bmForm._userEditedNotes).toBe(true)
     expect(bm.autoFetchFromUrl).toHaveBeenCalled()
+  })
+})
+
+describe('useExtPanel 2.1 消息分发', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/app?mode=panel')
+    useExtPanel({ framed: true, ancestorOrigins: [EXT] })
+    window.history.replaceState(null, '', '/')
+    vi.mocked(cred.handleConsentResult).mockClear()
+    vi.mocked(cred.openCredentialSave).mockClear()
+  })
+  const m = (body: Record<string, unknown>) => ({ ns: EXT_MSG_NS, v: EXT_MSG_VERSION, ...body })
+
+  it('caps 写入扩展能力', () => {
+    send(m({ type: 'caps', caps: { siteCredentials: true, granted: true, version: '2.1.0' } }))
+    expect(useExtPanelStore().caps).toEqual({ siteCredentials: true, granted: true, version: '2.1.0' })
+  })
+
+  it('consent 交给授权结果处理', () => {
+    send(m({ type: 'consent', granted: true, version: '2.1.0', source: 'dialog' }))
+    expect(cred.handleConsentResult).toHaveBeenCalledWith({ type: 'consent', granted: true, version: '2.1.0', source: 'dialog' })
+  })
+
+  it('credential 交给保存流程；来自其他 origin 的一律不收', () => {
+    const c = { url: 'https://github.com/login', username: 'me', password: 'pw' }
+    send(m({ type: 'credential', credential: c }), 'https://evil.example')
+    expect(cred.openCredentialSave).not.toHaveBeenCalled()
+    send(m({ type: 'credential', credential: c }))
+    expect(cred.openCredentialSave).toHaveBeenCalledWith(c)
   })
 })
 

@@ -5,7 +5,7 @@
  */
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { ExtTabInfo } from '../lib/extPanel.js'
+import type { ExtCaps, ExtTabInfo } from '../lib/extPanel.js'
 
 export const useExtPanelStore = defineStore('extPanel', () => {
   /** 是否处于扩展侧栏模式（被扩展 iframe 嵌入的 /app?mode=panel） */
@@ -14,5 +14,9 @@ export const useExtPanelStore = defineStore('extPanel', () => {
   const tab = ref<ExtTabInfo | null>(null)
   /** 当前页已收藏时对应的书签 ID */
   const matchedId = ref<string | null>(null)
-  return { active, tab, matchedId }
+  /** 扩展能力与授权状态；2.0 扩展不推送，保持默认（不支持「保存网站密码」） */
+  const caps = ref<ExtCaps>({ siteCredentials: false, granted: false, version: '' })
+  /** 已请求浏览器授权、等待扩展回报结果 */
+  const consentPending = ref(false)
+  return { active, tab, matchedId, caps, consentPending }
 })
