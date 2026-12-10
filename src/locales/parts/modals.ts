@@ -118,6 +118,7 @@ export const modalsZh = {
       github: 'GitHub 登录',
       google: 'Google 登录',
       oauthFailed: '第三方登录失败，请重试',
+      oauthInNewTab: '已在新标签页打开登录，完成后侧边栏会自动更新',
       verifyCodeError: '验证码错误，请检查后重试',
       verifyLockedDuration: '验证失败次数过多，已锁定 {label}，稍后请重新获取验证码',
       tryTooManyLocked: '尝试次数过多，已锁定 {label}',

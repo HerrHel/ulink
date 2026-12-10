@@ -8,6 +8,7 @@ import { useVaultStore } from './vault.js'
 import { safeGetItem, safeSetItem, safeRemoveItem } from '../lib/storageSafe.js'
 import type { AuthUser, AuthSession } from '../lib/authDriver.js'
 import { clearAbusePasses } from '../lib/abuseGate.js'
+import { useExtPanelStore } from './extPanel.js'
 
 export const K_CUSTOM_NICKNAME = 'lv_user_nickname'
 export const K_CUSTOM_AVATAR = 'lv_user_avatar'
@@ -629,15 +630,27 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function signInWithOAuth(provider: 'github' | 'google'): Promise<boolean> {
     authError.value = null
+    // 扩展侧边栏里与链被 iframe 嵌入：GitHub / Google 授权页禁止被嵌入，整页跳转会让侧边栏白屏。
+    // 改为在新标签页完成授权（回跳到 /app 即在那个标签页登录）；侧边栏与标签页共享存储，
+    // 认证 SDK 会把登录态同步过来（e2e/cross-tab-auth.spec.ts 守护）。
+    // 新标签页必须在第一个 await 之前、仍处于用户点击时打开，否则会被当作弹窗拦截。
+    const popup = useExtPanelStore().active && typeof window !== 'undefined' ? window.open('about:blank', '_blank') : null
     const redirectOrigin = typeof window !== 'undefined' ? window.location.origin : ''
     const redirectTo = `${redirectOrigin}/app`
     const { error, url } = await getAuthDriver().signInWithOAuth(provider, redirectTo)
     if (error) {
+      popup?.close()
       authError.value = error.message
       return false
     }
     if (url && typeof window !== 'undefined') {
-      window.location.href = url
+      if (popup) {
+        // 授权页不需要回头访问侧边栏
+        try { popup.opener = null } catch { /* 跨源后不可写 */ }
+        popup.location.href = url
+      } else {
+        window.location.href = url
+      }
     }
     return true
   }

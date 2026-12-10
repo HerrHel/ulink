@@ -64,14 +64,15 @@
           <!-- 第三方登录是一条与「邮箱内用验证码还是密码」无关的独立通道：
                它必须待在 tab 面板之外，否则切到密码登录时整块消失，
                底部会凭空少一截，看起来像漏渲染而不是有意设计。 -->
-          <div class="auth-divider">
+          <div v-if="oauthProviders.length" class="auth-divider">
             <span class="auth-divider-line"></span>
             <span class="auth-divider-text">{{ t('modal.auth.orOAuth') }}</span>
             <span class="auth-divider-line"></span>
           </div>
 
-          <div class="auth-oauth-group">
+          <div v-if="oauthProviders.length" class="auth-oauth-group">
             <button
+              v-if="oauthProviders.includes('github')"
               type="button"
               class="auth-oauth-btn auth-oauth-btn--github"
               id="authGithubBtn"
@@ -83,6 +84,7 @@
               <span class="auth-oauth-label">{{ t('modal.auth.github') }}</span>
             </button>
             <button
+              v-if="oauthProviders.includes('google')"
               type="button"
               class="auth-oauth-btn auth-oauth-btn--google"
               id="authGoogleBtn"
@@ -168,11 +170,16 @@ import { promptAmbiguousStashes } from '../../composables/domain/useAccountStash
 import { I } from '../../config/icons.js'
 import { t, getLocale } from '../../i18n/index.js'
 import { toast } from '../../lib/toast.js'
+import { useExtPanelStore } from '../../stores/extPanel.js'
+import { ENABLED_OAUTH_PROVIDERS } from '../../config/authProviders.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 
 const oauthLoading = ref<'github' | 'google' | null>(null)
 
 const auth = useAuth()
+const extPanel = useExtPanelStore()
+/** 只显示后台已配置好的第三方登录方式（见 config/authProviders.ts） */
+const oauthProviders = ENABLED_OAUTH_PROVIDERS
 const sync = useCloudSync()
 const e2e = useE2E()
 const email = ref('')
@@ -253,6 +260,10 @@ async function onOAuth(provider: 'github' | 'google') {
     const ok = await auth.signInWithOAuth(provider)
     if (!ok && !auth.authError) {
       auth.authError = t('modal.auth.oauthFailed')
+    } else if (ok && extPanel.active) {
+      // 扩展侧边栏：授权在新标签页进行，登录完成后侧边栏会自动刷新
+      toast(t('modal.auth.oauthInNewTab'))
+      onClose()
     }
   } catch (err: unknown) {
     auth.authError = err instanceof Error ? err.message : String(err)
