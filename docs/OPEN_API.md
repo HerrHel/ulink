@@ -1,6 +1,6 @@
 # 开放 API 与远程 MCP（kb-api）
 
-> 2026-12-09 首版，状态：**代码已入库，未部署**。架构与取舍见 `docs/MCP_OPEN_API_DESIGN.md`（本文件是使用与上线手册）。
+> 2026-12-09 首版，状态：**已上线（2026-12-09）**——迁移 000004～000007 已执行、`kb-api` 已部署，线上冒烟通过（见 §四）。架构与取舍见 `docs/MCP_OPEN_API_DESIGN.md`（本文件是使用与上线手册）。
 
 让 Claude、Cursor 等 AI 客户端或用户自己的脚本，**只读**访问用户的与链书签库。
 
@@ -75,6 +75,8 @@
 | 2 | `node scripts/build-fn-assets.mjs`（kb-core.js 已入库，确认无漂移）→ `node scripts/deploy-cloudbase-fn.mjs kb-api` | 按记忆规则核对上游状态码：`GET <基址>/kb-api/health` 返回 200 `{"ok":true}`；无令牌 `POST /kb-api/mcp` 返回 401 |
 | 3 | 用测试账号（PRO）在设置页创建令牌，调用 `initialize`、`tools/list`、`tools/call search` | 数据正确、不含账号密码；`list_my_api_tokens` 的「最近使用」更新 |
 | 4 | **最后**执行 `20261209000007_plans_api_features.sql`：把权益写进 PRO 套餐 | 购买页对比表出现「开放接口」一组；PRO 账号设置页出现创建入口 |
+
+**2026-12-09 上线记录**：1–2、4 已完成；第 3 步因需真实 PRO 账号登录创建令牌，未由自动化完成——已改为线上冒烟替代验证：`/kb-api/health` 200（上游 200，CloudBase 域与 ulink.ren 均通）、无令牌 / 伪造令牌 401（后者经 `api_resolve_token` 查库后返回，证明函数→数据库链路通）、`OPTIONS` 405、数据 RPC 以不存在的 uid 只读调用返回预期结构、`consume_api_access` 在 000007 前返回 `not_entitled`。**首个真实令牌的端到端调用仍待人工验证。**
 
 在第 4 步之前，所有账号 `api.access` 缺省为未开通：设置页只显示「PRO 权益」说明，`kb-api` 对任何令牌都返回 403——即使中途停在第 2、3 步也不会对外承诺未上线的能力。
 
