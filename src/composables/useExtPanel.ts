@@ -18,7 +18,6 @@ import {
   parseInboundMessage,
 } from '../lib/extPanel.js'
 import { getParentOrigin, postToExtension as post, setParentOrigin } from './extPanelChannel.js'
-import { handleConsentResult, openCredentialSave } from './useExtCredentials.js'
 import { findDuplicateBookmarks, openBmModal, bmForm, autoFetchFromUrl } from './domain/useBookmark.js'
 import { whenDataReady } from '../lib/dataReady.js'
 import { cleanWebTitle } from '../lib/ai/smartIntake.js'
@@ -102,8 +101,10 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
     if (msg.type === 'tab') store.tab = msg.tab
     else if (msg.type === 'save') void openPanelSave()
     else if (msg.type === 'caps') store.caps = msg.caps
-    else if (msg.type === 'consent') void handleConsentResult(msg)
-    else if (msg.type === 'credential') void openCredentialSave(msg.credential)
+    // 「在网页上保存密码」只在扩展发来这两类消息时才用到：按需加载，不进首屏（包体预算的首屏请求数）。
+    // 两者都不依赖用户手势，晚一拍执行无妨
+    else if (msg.type === 'consent') void import('./useExtCredentials.js').then((m) => m.handleConsentResult(msg))
+    else if (msg.type === 'credential') void import('./useExtCredentials.js').then((m) => m.openCredentialSave(msg.credential))
   })
 
   // 当前页 ↔ 书签库任一变化都重新判定「是否已收藏」，并回报扩展

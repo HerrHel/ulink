@@ -130,17 +130,18 @@ describe('useExtPanel 2.1 消息分发', () => {
     expect(useExtPanelStore().caps).toEqual({ siteCredentials: true, granted: true, version: '2.1.0' })
   })
 
-  it('consent 交给授权结果处理', () => {
+  it('consent 交给授权结果处理（按需加载）', async () => {
     send(m({ type: 'consent', granted: true, version: '2.1.0', source: 'dialog' }))
-    expect(cred.handleConsentResult).toHaveBeenCalledWith({ type: 'consent', granted: true, version: '2.1.0', source: 'dialog' })
+    await vi.waitFor(() => expect(cred.handleConsentResult).toHaveBeenCalledWith({ type: 'consent', granted: true, version: '2.1.0', source: 'dialog' }))
   })
 
-  it('credential 交给保存流程；来自其他 origin 的一律不收', () => {
+  it('credential 交给保存流程；来自其他 origin 的一律不收', async () => {
     const c = { url: 'https://github.com/login', username: 'me', password: 'pw' }
     send(m({ type: 'credential', credential: c }), 'https://evil.example')
     expect(cred.openCredentialSave).not.toHaveBeenCalled()
     send(m({ type: 'credential', credential: c }))
-    expect(cred.openCredentialSave).toHaveBeenCalledWith(c)
+    await vi.waitFor(() => expect(cred.openCredentialSave).toHaveBeenCalledWith(c))
+    expect(cred.openCredentialSave).toHaveBeenCalledTimes(1)
   })
 })
 
