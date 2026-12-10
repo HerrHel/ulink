@@ -5,7 +5,8 @@
  *
  * 两段式归类：
  * 1. 本地规则（域名历史 / 内置词表 / 分类名命中）+ 同站子页嵌套，零成本、离线可用；
- * 2. 规则归不进现有分类的书签与笔记组，交给大模型（inboxLlmClassify）在现有分类里挑，
+ * 2. 规则归不进现有分类的书签与笔记组，交给大模型（inboxLlmClassify）：优先现有分类，都不合适时
+ *    建议新分类（哨兵 id `newcat:<名称>`，确认应用时才建，见 inboxNewCategory.ts）；
  *    失败 / 未启用 fail-open，只影响「还剩多少没归类」的如实报数。
  *
  * 笔记引用的书签（笔记组 bookmarkIds，如随分享笔记一起保存的网址）仍按自身分类显示在列表里、
@@ -23,6 +24,7 @@ import {
   type ParentChildLink,
 } from './localClustering.js'
 import { classifyWithLlm } from './inboxLlmClassify.js'
+import { isNewCategoryId, newCategoryNameOf } from './inboxNewCategory.js'
 import { refreshAiAccessSoon } from '../../composables/domain/useEntitlement.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { getLocale } from '../../i18n/index.js'
@@ -56,6 +58,9 @@ export async function planInboxZero(
     (c) => !c.deletedAt && c.id !== CAT_ALL && c.id !== CAT_UNCATEGORIZED,
   )
   const catById = new Map(activeCats.map((c) => [c.id, c]))
+  /** 目标分类名：现有分类取名称，新分类哨兵取建议名；都不是返回 undefined（不可用的目标） */
+  const targetName = (catId?: string): string | undefined =>
+    isNewCategoryId(catId) ? newCategoryNameOf(catId) : catId ? catById.get(catId)?.name : undefined
 
   // ── 第 1 段：本地规则 ──
   const bmById = new Map(data.bookmarks.map((b) => [b.id, b]))
@@ -91,8 +96,8 @@ export async function planInboxZero(
     }
     let n = 1
     return [...byCat].map(([catId, bms]) => {
-      const cat = catById.get(catId)!
-      return { id: `${prefix}${n++}`, name: cat.name, suggestedCategoryId: cat.id, suggestedCategoryName: cat.name, bookmarks: bms }
+      const name = targetName(catId) || ''
+      return { id: `${prefix}${n++}`, name, suggestedCategoryId: catId, suggestedCategoryName: name, bookmarks: bms }
     })
   }
   // 已归类的笔记组同样带走组内仍未分类的书签（例如上次只归了笔记本身），再看本次要归的组
@@ -120,7 +125,8 @@ export async function planInboxZero(
   const aiClusters: BookmarkCluster[] = []
   let aiError = ''
   let aiSentCount = 0
-  if (opts?.useLlm !== false && (leftoverBookmarks.length || leftoverGroups.length) && activeCats.length) {
+  // 没有任何现有分类也送审：模型可以建议新分类
+  if (opts?.useLlm !== false && (leftoverBookmarks.length || leftoverGroups.length)) {
     const llm = await classifyWithLlm(
       [
         ...leftoverBookmarks.map((b) => ({ id: `b:${b.id}`, title: b.title, url: b.url })),
@@ -136,8 +142,8 @@ export async function planInboxZero(
     const aiGroupMoves: InboxGroupMove[] = []
     for (const g of leftoverGroups) {
       const catId = llm.assignments.get(`g:${g.id}`)
-      const cat = catId ? catById.get(catId) : undefined
-      if (cat) aiGroupMoves.push({ group: g, categoryId: cat.id, categoryName: cat.name, ai: true })
+      const name = targetName(catId)
+      if (catId && name) aiGroupMoves.push({ group: g, categoryId: catId, categoryName: name, ai: true })
     }
     groupMoves.push(...aiGroupMoves)
     addFollowers(aiGroupMoves)
@@ -148,16 +154,16 @@ export async function planInboxZero(
     for (const b of leftoverBookmarks) {
       if (aiFollowerSet.has(b.id)) continue
       const catId = llm.assignments.get(`b:${b.id}`)
-      if (catId && catById.has(catId)) byCat.set(catId, [...(byCat.get(catId) || []), b])
+      if (catId && targetName(catId)) byCat.set(catId, [...(byCat.get(catId) || []), b])
     }
     let idx = 1
     for (const [catId, bms] of byCat) {
-      const cat = catById.get(catId)!
+      const name = targetName(catId)!
       aiClusters.push({
         id: `cluster_ai_${idx++}`,
-        name: cat.name,
-        suggestedCategoryId: cat.id,
-        suggestedCategoryName: cat.name,
+        name,
+        suggestedCategoryId: catId,
+        suggestedCategoryName: name,
         bookmarks: bms,
       })
     }

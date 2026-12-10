@@ -12,6 +12,7 @@ import type { DuplicateCluster } from './localClustering.js'
 import { pushUndoAction } from './siteUndoStack.js'
 import { t, tN } from '../../i18n/index.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
+import { isNewCategoryId, createNewCategoryResolver } from './inboxNewCategory.js'
 import type { useDataStore } from '../../stores/data.js'
 import type { useAppStore } from '../../stores/app.js'
 
@@ -101,6 +102,9 @@ export function createInboxZeroDraftDiff(params: {
 }): DraftDiffPayload {
   const { assignableClusters, relations, groupMoves = [], bookmarkMap = {}, categoryMap = {} } = params
   const items: DraftDiffItem[] = []
+  // 建议新建的分类（哨兵 id newcat:<名称>）在草稿里标「新建分类」，确认应用时才真正建
+  const withNewTag = (catId: string | undefined, name: string | undefined) =>
+    name && isNewCategoryId(catId) ? name + t('aiCmd.inboxNewCatTag') : name
 
   // 0. 笔记组分类调整项 (modify, itemType: group)
   for (const { group: g, categoryId, categoryName } of groupMoves) {
@@ -111,7 +115,7 @@ export function createInboxZeroDraftDiff(params: {
       changeType: 'modify',
       title: (g.name || '').trim() || t('cards.unnamedGroup'),
       before: { categoryId: g.categoryId, categoryName: t('cat.uncategorized') },
-      after: { categoryId, categoryName: categoryName || categoryMap[categoryId]?.name },
+      after: { categoryId, categoryName: withNewTag(categoryId, categoryName || categoryMap[categoryId]?.name) },
       selected: true,
     })
   }
@@ -137,7 +141,7 @@ export function createInboxZeroDraftDiff(params: {
         },
         after: {
           categoryId: targetCatId,
-          categoryName: targetCatName,
+          categoryName: withNewTag(targetCatId, targetCatName),
         },
         selected: true,
       })
@@ -269,6 +273,8 @@ export async function applyDraftDiff(
   const revertGroupMap = new Map<string, string[]>()
   const revertChildParentMap = new Map<string, string | null>()
   const revertGroupCatMap = new Map<string, string>()
+  // 收件箱清零建议的新分类：勾选的项里用到才建（同名只建一次），撤销时删掉本次建的空分类
+  const newCats = createNewCategoryResolver(ds)
 
   for (const item of selectedItems) {
     // 提取真实的实体 ID（去掉 `diff-move-` / `diff-gmove-` / `diff-nest-` / `diff-dup-` 前缀）
@@ -276,21 +282,23 @@ export async function applyDraftDiff(
 
     if (item.changeType === 'modify' && item.itemType === 'group') {
       const g = ds.groupMap?.[entityId] ?? (ds.siblingGroups || []).find((x) => x.id === entityId)
-      if (g && !g.deletedAt && item.after?.categoryId) {
+      const targetCatId = newCats.resolve(item.after?.categoryId)
+      if (g && !g.deletedAt && targetCatId) {
         if (!revertGroupCatMap.has(g.id)) revertGroupCatMap.set(g.id, g.categoryId)
-        ds.updateGroup(g.id, { categoryId: item.after.categoryId })
+        ds.updateGroup(g.id, { categoryId: targetCatId })
         appliedCount++
       }
     } else if (item.changeType === 'modify') {
       const bm = ds.bookmarkMap[entityId]
-      if (bm && !bm.deletedAt && item.after?.categoryId) {
+      const targetCatId = bm && !bm.deletedAt ? newCats.resolve(item.after?.categoryId) : undefined
+      if (bm && !bm.deletedAt && targetCatId) {
         revertMap.push({
           id: bm.id,
           action: 'restore_move',
           prevCatId: bm.categoryId,
           prevParentId: bm.parentId,
         })
-        ds.updateBookmark(bm.id, { categoryId: item.after.categoryId })
+        ds.updateBookmark(bm.id, { categoryId: targetCatId })
         appliedCount++
       }
     } else if (item.changeType === 'nest') {
@@ -406,6 +414,8 @@ export async function applyDraftDiff(
         for (const [gid, catId] of revertGroupCatMap.entries()) {
           ds.updateGroup(gid, { categoryId: catId })
         }
+        // 6. 删掉本次新建（或恢复）且已经空了的分类
+        newCats.revert()
         app.save()
         return tN('ai.undoDraftDiffRevert', revertMap.length + revertGroupCatMap.size)
       },

@@ -38,8 +38,8 @@ describe('inboxLlmClassify — 大模型兜底归类', () => {
     expect(user).toContain('2. 群晖')
   })
 
-  it('只接受现有分类名（忽略大小写），新造分类与越界编号被丢弃', async () => {
-    askMock.mockResolvedValue('好的：[{"i":1,"c":"邮箱"},{"i":2,"c":"nas"},{"i":3,"c":"新分类"},{"i":9,"c":"邮箱"}]')
+  it('现有分类名忽略大小写命中；不在现有分类里的名字按「建议新分类」返回哨兵 id；越界编号被丢弃', async () => {
+    askMock.mockResolvedValue('好的：[{"i":1,"c":"邮箱"},{"i":2,"c":"nas"},{"i":3,"c":"新分类","n":1},{"i":9,"c":"邮箱"}]')
     const res = await classifyWithLlm(
       [
         { id: 'a', title: 'Gmail', url: 'https://mail.google.com' },
@@ -48,7 +48,7 @@ describe('inboxLlmClassify — 大模型兜底归类', () => {
       ],
       cats,
     )
-    expect([...res.assignments]).toEqual([['a', 'c-mail'], ['b', 'c-nas']])
+    expect([...res.assignments]).toEqual([['a', 'c-mail'], ['b', 'c-nas'], ['c', 'newcat:新分类']])
     expect(res.sentCount).toBe(3)
     expect(res.error).toBeUndefined()
   })

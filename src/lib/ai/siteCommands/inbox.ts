@@ -10,6 +10,7 @@ import { planInboxZero, inboxPlanMoveCount } from '../inboxPlan.js'
 import type { BookmarkCluster } from '../localClustering.js'
 import { buildInboxZeroActionCard } from '../siteHitl.js'
 import { createInboxZeroDraftDiff } from '../draftDiff.js'
+import { isNewCategoryId } from '../inboxNewCategory.js'
 import { t, tN } from '../../../i18n/index.js'
 import type { ChatTurnStep } from '../chatSessions.js'
 import type { SiteCommandBlock, SiteCommandBlockCtx, SiteCommandResult } from './types.js'
@@ -52,12 +53,14 @@ export const inboxBlock: SiteCommandBlock = async (
       c.bookmarks.length > 3
         ? t('aiCmd.inboxPlanMore', { n: c.bookmarks.length })
         : tN('aiCmd.inboxPlanCount', c.bookmarks.length)
-    lines.push(t('aiCmd.inboxPlanLine', { cat: c.suggestedCategoryName, titles, more }) + (ai ? t('aiCmd.inboxAiTag') : ''))
+    const cat = c.suggestedCategoryName + (isNewCategoryId(c.suggestedCategoryId) ? t('aiCmd.inboxNewCatTag') : '')
+    lines.push(t('aiCmd.inboxPlanLine', { cat, titles, more }) + (ai ? t('aiCmd.inboxAiTag') : ''))
   }
   for (const c of localClusters) pushClusterLine(c, false)
   for (const c of aiClusters) pushClusterLine(c, true)
   for (const m of groupMoves) {
-    lines.push(t('aiCmd.inboxGroupPlanLine', { name: (m.group.name || '').trim() || t('cards.unnamedGroup'), cat: m.categoryName || '' }) + (m.ai ? t('aiCmd.inboxAiTag') : ''))
+    const cat = (m.categoryName || '') + (isNewCategoryId(m.categoryId) ? t('aiCmd.inboxNewCatTag') : '')
+    lines.push(t('aiCmd.inboxGroupPlanLine', { name: (m.group.name || '').trim() || t('cards.unnamedGroup'), cat }) + (m.ai ? t('aiCmd.inboxAiTag') : ''))
   }
   if (relations.length > 0) {
     lines.push(tN('aiCmd.inboxNestPlanLine', relations.length))
