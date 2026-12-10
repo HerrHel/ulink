@@ -6,7 +6,7 @@
 import { defineStore } from 'pinia'
 import { CAT_ALL, UI_STATE_KEY } from '../config/constants.js'
 import { useDataStore } from './data.js'
-import { isMobile } from '../utils.js'
+import { isMobile, hasFinePointer } from '../utils.js'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../lib/storageSafe.js'
 import { clampHistoryMax } from '../lib/historyMax.js'
 import type { AttachedMediaFile } from '../lib/ai/attachmentHelper.js'
@@ -98,6 +98,8 @@ interface OverlayState {
 export interface UIState {
   curCat: string
   isMobile: boolean
+  /** 主要输入设备是鼠标 / 触控板（见 utils.hasFinePointer）；与 isMobile 一起决定交互方式 */
+  finePointer: boolean
   sortMode: SortMode
   sortDir: SortDir
   layoutMode: LayoutMode
@@ -182,6 +184,7 @@ export const useUIStore = defineStore('ui', {
     return {
       curCat: CAT_ALL,
       isMobile: mobile,
+      finePointer: hasFinePointer(),
       sortMode: 'order',
       sortDir: 'desc',
       groupsOnTop: true,
@@ -266,6 +269,11 @@ export const useUIStore = defineStore('ui', {
       aiAttachedCards: [] as AiAttachedCardRef[],
       aiAttachedFiles: [] as AttachedMediaFile[],
     }
+  },
+
+  getters: {
+    /** 触屏交互：窄屏且没有鼠标。布局仍看 isMobile，交互（右键/长按、拖拽、键盘导航）看这里 */
+    touchUi: (state): boolean => state.isMobile && !state.finePointer,
   },
 
   actions: {
@@ -422,6 +430,10 @@ export const useUIStore = defineStore('ui', {
       for (const b of ds.bookmarks) if (b.isExpanded) ids.push(b.id)
       for (const g of ds.siblingGroups) if (g.isExpanded) ids.push(g.id)
       if (ids.length) this.expandedIds = Array.from(new Set(ids))
+    },
+
+    setFinePointer(value: boolean) {
+      this.finePointer = value
     },
 
     setMobile(value: boolean) {

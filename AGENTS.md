@@ -248,6 +248,14 @@ CSS 按功能模块拆分到 `src/styles/` 目录：tokens.css（设计变量）
 - E2E 测试在 `e2e/`，使用 Playwright（`playwright.config.ts` 自动起 dev server，baseURL `localhost:5173`，仅 chromium，CI 下重试 2 次且 `failOnFlakyTests`——重试才过也判红）。dev 模式 2026-11-29 起也是 **CloudBase 形态**（`playwright.config.ts` 注入假 envId / publishable key / 基址 `test.ulink.ren`；需登录的用例用 `e2e/helpers/cloudbaseSession.ts`：内存云端 + 真实 UI 密码登录；原 Supabase 形态的 supabaseMock / l1-sync-mock / l2-sync-real 已删除，见 `docs/SUPABASE_RETIREMENT.md` P2）；**同步与支付只在 prod 模式跑**（`LV_E2E_PROD=1`）：`e2e/helpers/cloudbaseMock.ts` 是多设备共享的内存 PostgREST 云端（复刻 032/035 墓地与防复活触发器），用例 `cloudbase-sync.spec.ts`（双设备往返 / 删除不复活 / 离线补推 / 冲突 / 云端故障）、`cloudbase-security.spec.ts`（主密码跨设备：云端全表无明文 / base64 泄露、错误密码不改云端；私密空间数据不上云）、`cloudbase-account-switch.spec.ts`（跨账号隔离：A 会话异常断掉后登录 B 不串号、切回 A 原样恢复并补推；双标签页换号后另一页自动重载不写旧快照。mock 多账号 `createCloudBaseBackend(A, [B])` + `liveFor(table, sub)`，`LV_E2E_DEBUG=1` 打印各标签页导航/认证日志）与 `purchase-flow.spec.ts`；设备操作辅助在 `e2e/helpers/cloudbaseDevice.ts`
 - 测试 setup 文件 `src/__tests__/setup.ts`：mock localStorage，每个测试自动创建新 Pinia 实例
 
+## 窄屏布局与触屏操作分离（2026-12-09）
+
+`ui.isMobile`（`utils.isMobile()`，`max-width: 768px`）只决定**布局**。**交互方式**看 `ui.touchUi`（getter，`isMobile && !finePointer`）或非组件处的 `utils.isTouchInteraction()`；`finePointer` 来自 `(hover: hover) and (pointer: fine)`，`useGlobalEvents` 监听其变化（插拔鼠标）。
+
+已按交互方式判断的位置：全局右键菜单（`useGlobalEvents.onContextMenu`）、长按（`useLongPress`）、批量拖拽手柄（`useMobileDragReorder`）、卡片 `draggable` / ⋮ 菜单按钮 / 展开按钮 / 列表键盘导航（`BookmarkCard`、`GroupCard`）、笔记内嵌卡片 `draggable`（`useInlineCard`）、属性右键（`AttrDropdown`）、AI 工作台自动聚焦（`AiWorkspace`）。底部弹层、详情抽屉、设置分页等仍按宽度（窄屏放不下浮层）。
+
+效果：浏览器扩展侧边栏与拉窄的电脑窗口（窄屏 + 鼠标）右键出菜单、可直接拖拽排序、悬停出操作按钮；手机（窄屏 + 触屏）与宽屏行为不变。单测环境无 `matchMedia`，`finePointer` 恒为 false，故 `touchUi` 等于 `isMobile`。
+
 ## 移动端拖拽排序
 
 `useMobileDragReorder.ts` 是纯原生 pointer events 实现（非第三方库），iOS 原生风格：

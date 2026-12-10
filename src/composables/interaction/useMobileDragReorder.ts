@@ -12,7 +12,7 @@ import { useUIStore } from '../../stores/ui.js'
 import { saveAppData } from '../../stores/app.js'
 import { toast } from '../../lib/toast.js'
 import { t } from '../../i18n/index.js'
-import { isMobile } from '../../utils.js'
+import { isTouchInteraction } from '../../utils.js'
 
 const EDGE_ZONE = 60     // 触发滚动的边缘区域 px
 const MAX_SCROLL_SPEED = 12 // 最大滚动速度 px/frame
@@ -108,7 +108,7 @@ export function useMobileDragReorder<T>(
   const dataStore = useDataStore()
 
   const {
-    enabled = computed(() => uiStore.batchMode && isMobile()),
+    enabled = computed(() => uiStore.batchMode && isTouchInteraction()),
     handleSelector = '.batch-drag-handle',
     itemSelector = '.card, .group-card',
     onReorder = null,

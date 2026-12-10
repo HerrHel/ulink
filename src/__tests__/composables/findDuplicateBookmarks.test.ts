@@ -36,7 +36,7 @@ vi.mock('../../stores/ui.js', () => ({ useUIStore: vi.fn(() => ({ curCat: 'all',
 vi.mock('../../stores/e2e.js', () => ({ useE2EStore: vi.fn(() => ({ isE2EEnabled: false, isUnlocked: false, cryptoKey: null, pendingUnlock: [] })) }))
 vi.mock('../../stores/app.js', () => ({ saveAppData: vi.fn(), debouncedSaveAppData: vi.fn() }))
 vi.mock('../../lib/toast.js', () => ({ toast: vi.fn(), toastWithUndo: vi.fn(), showConfirm: vi.fn(() => Promise.resolve(true)), showChoice: vi.fn(() => Promise.resolve(null)) }))
-vi.mock('../../utils.js', () => ({ favicon: vi.fn(), domain: vi.fn(), fixUrl: vi.fn((u: string) => u || ''), isMobile: vi.fn(() => false), autoMigratePassword: vi.fn() }))
+vi.mock('../../utils.js', () => ({ favicon: vi.fn(), domain: vi.fn(), fixUrl: vi.fn((u: string) => u || ''), isMobile: vi.fn(() => false), hasFinePointer: vi.fn(() => false), isTouchInteraction: vi.fn(() => false), autoMigratePassword: vi.fn() }))
 vi.mock('../interaction/useKeyboardOps.js', () => ({ pushNavState: vi.fn() }))
 vi.mock('../ui/useIconPreview.js', () => ({ previewIconUrl: vi.fn(), clearIcon: vi.fn() }))
 

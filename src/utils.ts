@@ -386,6 +386,35 @@ if (_mobileMql) {
 
 export function isMobile(): boolean { return _isMobile }
 
+/**
+ * hasFinePointer — 主要输入设备是否是鼠标 / 触控板（能悬停、指得准）
+ *
+ * 「窄屏」只说明布局要单列，不说明怎么操作：浏览器扩展侧边栏、拉窄的电脑窗口
+ * 都是窄屏 + 鼠标。交互方式（右键菜单 / 长按、拖拽排序、键盘导航）按这里判断。
+ */
+const _finePointerMql = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia('(hover: hover) and (pointer: fine)') : null
+let _hasFinePointer = _finePointerMql?.matches ?? false
+
+function _onPointerChange(e: MediaQueryListEvent) { _hasFinePointer = e.matches }
+
+if (_finePointerMql) {
+  _finePointerMql.addEventListener('change', _onPointerChange)
+  if (typeof import.meta !== 'undefined' && import.meta.hot) {
+    import.meta.hot.dispose(() => _finePointerMql?.removeEventListener('change', _onPointerChange))
+  }
+}
+
+export function hasFinePointer(): boolean { return _hasFinePointer }
+
+/**
+ * isTouchInteraction — 是否使用触屏交互（长按菜单、底部操作单、批量模式拖拽手柄）
+ *
+ * 只有「窄屏且没有鼠标」才用触屏交互：手机行为不变；宽屏行为不变；
+ * 窄屏 + 鼠标（扩展侧边栏）改用电脑交互（右键菜单、直接拖拽、键盘导航）。
+ * 组件内优先用响应式的 uiStore.touchUi。
+ */
+export function isTouchInteraction(): boolean { return _isMobile && !_hasFinePointer }
+
 export function getTagNames(
   item: Bookmark | SiblingGroup,
   customAttributes: CustomAttribute[],

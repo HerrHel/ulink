@@ -1,7 +1,7 @@
 <template>
   <div ref="cardEl" class="card" :class="{ 'card-expanded': isExpanded, 'acct-open': acctOpen, 'batch-mode': uiStore.batchMode, 'card-tile': isTile }"
        role="listitem" :aria-label="bookmark.title" :title="isTile ? tileTooltip : undefined"
-       :data-id="bookmark.id" :draggable="!uiStore.isMobile && !isShareReadonly"
+       :data-id="bookmark.id" :draggable="!uiStore.touchUi && !isShareReadonly"
        :tabindex="listKeyboardNav || isTile ? 0 : undefined"
        @click="onCardClick" @keydown="onCardKeydown">
      <input v-if="uiStore.batchMode" type="checkbox" class="batch-chk"
@@ -88,7 +88,7 @@
         </div>
       </template>
       <div class="sub-sites" v-if="children.length">
-        <span class="group-inline-card" v-for="sub in children" :key="sub.id" contenteditable="false" :data-bm-id="sub.id" :draggable="!uiStore.isMobile" @click.stop="visitSub(sub)">
+        <span class="group-inline-card" v-for="sub in children" :key="sub.id" contenteditable="false" :data-bm-id="sub.id" :draggable="!uiStore.touchUi" @click.stop="visitSub(sub)">
           <BrandLogo v-if="isOfficialSubBrand(sub)" :size="16" />
           <img v-else :src="subIconSrc(sub)" alt="" :class="{ 'dark-invert': isSubDarkInvert(sub) }" @load="onSubImgLoad($event, sub)" @error="onSubImgError($event, sub.title)">
           <span class="gic-name">{{ displayText(sub.title) }}</span>
@@ -105,9 +105,9 @@
         <button v-if="detailMode" class="btn-xs btn-danger" @click.stop="del" :title="t('common.delete')" :aria-label="t('common.delete')" v-html="I.trash"></button>
       </span>
     </div>
-    <button v-if="!detailMode && hasExpandableContent && uiStore.layoutMode === 'list' && (!uiStore.isMobile || isShareReadonly)" class="list-expand-btn" @click.stop="toggleExpand" :title="isExpanded ? t('cards.collapse') : t('cards.expand')" :aria-label="isExpanded ? t('cards.collapse') : t('cards.expand')" :aria-expanded="isExpanded" v-html="I.chevronDown"></button>
-    <button v-if="!detailMode && uiStore.layoutMode === 'list' && !uiStore.batchMode && uiStore.isMobile" class="card-menu-btn" @click.stop="openMenu" :title="t('cards.details')" :aria-label="t('cards.details')" v-html="I.dotsV"></button>
-    <div v-if="uiStore.batchMode && uiStore.isMobile && uiStore.layoutMode !== 'mini-grid'" class="batch-drag-handle" v-html="I.grip"></div>
+    <button v-if="!detailMode && hasExpandableContent && uiStore.layoutMode === 'list' && (!uiStore.touchUi || isShareReadonly)" class="list-expand-btn" @click.stop="toggleExpand" :title="isExpanded ? t('cards.collapse') : t('cards.expand')" :aria-label="isExpanded ? t('cards.collapse') : t('cards.expand')" :aria-expanded="isExpanded" v-html="I.chevronDown"></button>
+    <button v-if="!detailMode && uiStore.layoutMode === 'list' && !uiStore.batchMode && uiStore.touchUi" class="card-menu-btn" @click.stop="openMenu" :title="t('cards.details')" :aria-label="t('cards.details')" v-html="I.dotsV"></button>
+    <div v-if="uiStore.batchMode && uiStore.touchUi && uiStore.layoutMode !== 'mini-grid'" class="batch-drag-handle" v-html="I.grip"></div>
     </template>
   </div>
 </template>
@@ -339,7 +339,7 @@ function openMenu() { openDetail(props.bookmark.id) }
 function toggleSelect() { const id = props.bookmark.id; const sel = uiStore.batchSelected; const idx = sel.indexOf(id); if (idx > -1) sel.splice(idx, 1); else sel.push(id) }
 function toggleExpand() { uiStore.toggleExpanded(props.bookmark.id) }
 // 完整分区：PC 列表可键盘聚焦；Enter 打开，Space 详情，→/← 展开收起；空白单击主操作
-const listKeyboardNav = computed(() => uiStore.layoutMode === 'list' && !uiStore.isMobile && !uiStore.batchMode)
+const listKeyboardNav = computed(() => uiStore.layoutMode === 'list' && !uiStore.touchUi && !uiStore.batchMode)
 // 列表空白区排除：按钮/标签/标题/logo 等已有独立行为
 const LIST_INTERACTIVE_SEL = 'button, input, .btn-xs, .card-actions, .card-logo, .card-titlewrap, [contenteditable="true"], .gic-btn, .gic-remove, .gic-name, .acct-copy-btn, .acct-show-pw, .list-expand-btn, .card-menu-btn, .card-tag, .card-acct-toggle, .acct-row'
 

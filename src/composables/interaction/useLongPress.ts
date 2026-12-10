@@ -4,7 +4,7 @@
  * 检测 touch 设备上的长按手势，触发 showActionSheet 回调。
  */
 import { ref, onMounted, onUnmounted, type Ref } from 'vue'
-import { isMobile } from '../../utils.js'
+import { isTouchInteraction } from '../../utils.js'
 import { showActionSheet } from '../ui/useUI.js'
 import { useUIStore } from '../../stores/ui.js'
 
@@ -33,7 +33,8 @@ export function useLongPress(getActions: (card: HTMLElement) => ActionItem[] | n
   }
 
   function onPtrDown(e: PointerEvent) {
-    if (!isMobile()) return
+    // 只在触屏交互下生效；有鼠标时用右键菜单
+    if (!isTouchInteraction()) return
     // 防上一个 pointerdown 的 pointerup 丢失（系统手势抢占/拖出窗口）时旧定时器残留，
     // 500ms 后突然弹出上一张卡片的操作菜单。
     cancel()

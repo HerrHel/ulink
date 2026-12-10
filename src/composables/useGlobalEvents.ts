@@ -2,7 +2,7 @@ import { onMounted, onUnmounted } from 'vue'
 import { useUIStore } from '../stores/ui.js'
 import { useE2EStore } from '../stores/e2e.js'
 import { useVaultStore } from '../stores/vault.js'
-import { isMobile } from '../utils.js'
+import { isMobile, isTouchInteraction } from '../utils.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../config/constants.js'
 import { useAttrDropdownStore } from '../stores/attrDropdown.js'
 import { useMentionStore } from '../stores/overlay.js'
@@ -136,7 +136,8 @@ export function useGlobalEvents(options: GlobalEventsOptions = {}) {
     if (isEditableContextTarget(e.target)) return
     // 分享只读态：一律不弹右键菜单（菜单项全是写操作），并阻止浏览器默认菜单
     if (ui.shareMode) { e.preventDefault(); return }
-    if (isMobile()) { e.preventDefault(); return }
+    // 触屏交互（窄屏且无鼠标）走长按菜单；窄屏 + 鼠标（扩展侧边栏、拉窄的电脑窗口）照常弹右键菜单
+    if (isTouchInteraction()) { e.preventDefault(); return }
     // AI 工作台与聊天面板区域：显示浏览器原生右键菜单（复制/粘贴/划词检索等），不触发书签自定义菜单
     if (ui.activeView === 'ai' && (e.target as HTMLElement).closest('#panelContent, .ai-workspace, #aiWorkspace')) return
     if ((e.target as HTMLElement).closest('.ai-workspace, #aiWorkspace, .chat-stream, .chat-panel-shell, .chat-dock-wrap, #detailPanel, .detail-panel, .chat-input-dock')) return
@@ -174,8 +175,16 @@ export function useGlobalEvents(options: GlobalEventsOptions = {}) {
     if ((e.target as HTMLElement).closest('#panelContent') && !(e.target as HTMLElement).closest('.card') && !(e.target as HTMLElement).closest('.empty')) { showCtx('grid-empty', ''); return }
   }
 
+  // 主要输入设备变化（插拔鼠标、平板切换触控笔 / 键盘）时同步交互方式
+  const pointerMql = typeof window.matchMedia === 'function' ? window.matchMedia('(hover: hover) and (pointer: fine)') : null
+  function onPointerChange(e: MediaQueryListEvent) { ui.setFinePointer(e.matches) }
+
   onMounted(() => {
     ui.setMobile(isMobile())
+    if (pointerMql) {
+      ui.setFinePointer(pointerMql.matches)
+      pointerMql.addEventListener('change', onPointerChange)
+    }
     window.addEventListener('resize', onResize)
     document.addEventListener('click', onGlobalClick)
     document.addEventListener('contextmenu', onContextMenu)
@@ -183,6 +192,7 @@ export function useGlobalEvents(options: GlobalEventsOptions = {}) {
     document.addEventListener('keydown', onUserActive, { passive: true })
   })
   onUnmounted(() => {
+    pointerMql?.removeEventListener('change', onPointerChange)
     window.removeEventListener('resize', onResize)
     document.removeEventListener('click', onGlobalClick)
     document.removeEventListener('contextmenu', onContextMenu)

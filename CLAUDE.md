@@ -90,6 +90,10 @@ npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 - `extension/` — Manifest V3 扩展（v2.0.0）：**侧边栏 = 主站 iframe 壳**（`sidepanel.js` 嵌入 `/app?mode=panel`，`panel-bridge.js` 协议与主站 `src/lib/extPanel.ts` 同构），扩展不再直连数据库；Ctrl+Shift+S / 右键在侧边栏内原地保存（复用主站新增书签弹窗含 AI 预填），侧边栏打不开时退回 `ext_save` 新标签保存；权限仅 sidePanel/activeTab/contextMenus/scripting + host `ulink.ren`。主站侧 `lib/crossInstance.ts` 多实例落盘广播防互相覆盖；线上 `/app` 为静态托管直连、安全头由网关域名层注入，网关已加 `Content-Security-Policy: frame-ancestors 'self' chrome-extension://<Edge 商店 ID>`，**动作必须是「仅不存在时添加」**（选「覆盖」会抹掉 share-ssr 分享页自带的严格 CSP；只改 edge-headers 不生效）。详见 AGENTS.md「浏览器扩展」
 - `src/styles/` — tokens/reset/layout/cards/group/editor/modals/overlays/header/nav/filter/batch/drag/settings/toast/responsive/utility.css，由 main.css 统一导入
 
+### 窄屏布局 ≠ 触屏操作（2026-12-09）
+
+`ui.isMobile`（≤768px）只管**布局**（单列、精简顶栏、底部抽屉）；**交互方式**（右键菜单 vs 长按、卡片能否直接拖拽、⋮ 菜单按钮 vs 展开按钮、列表键盘导航、自动聚焦输入框）一律看 `ui.touchUi` / `isTouchInteraction()`＝窄屏且主要输入设备不是鼠标。扩展侧边栏、拉窄的电脑窗口是「窄屏 + 鼠标」，走电脑交互；手机与宽屏行为不变。新增交互分支不要再直接用 `isMobile`。
+
 ### 移动端拖拽（`useMobileDragReorder.ts`）
 
 纯原生 pointer events（无第三方库）：原元素 `position: fixed` 跟手、仅 Y 轴移动；所有 DOM 操作统一在 `requestAnimationFrame` 循环执行（避免竞争条件）；仅 batchMode 时经 `.batch-drag-handle` 触发；靠近容器边缘 60px 内自动滚动，速度与距离成正比。

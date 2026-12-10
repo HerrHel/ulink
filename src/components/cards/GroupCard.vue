@@ -79,7 +79,7 @@
   </div>
   <div v-else :ref="setCardEl" class="card group-card" :class="{ 'group-expanded': isExpanded, 'batch-mode': ui.batchMode, 'card-tile': isTile }"
        role="listitem" :aria-label="groupDisplayName" :title="isTile ? tileTooltip : undefined"
-       :data-group-id="group.id" :draggable="!ui.isMobile"
+       :data-group-id="group.id" :draggable="!ui.touchUi"
        :tabindex="listKeyboardNav || isTile ? 0 : undefined"
        @click="onCardClick" @keydown="onCardKeydown">
     <div v-if="!isTile" class="group-card-accent"></div>
@@ -147,9 +147,9 @@
         <button v-if="detailMode" class="btn-xs btn-danger" @click.stop="delGrp" :title="t('cards.deleteGroup')" :aria-label="t('cards.deleteGroup')" v-html="I.trash"></button>
       </span>
     </div>
-    <button v-if="hasBody && ui.layoutMode === 'list' && !detailMode && !ui.batchMode && !ui.isMobile" class="list-expand-btn" @click.stop="toggleExpand" :title="isExpanded ? t('cards.collapse') : t('cards.expand')" :aria-label="isExpanded ? t('cards.collapse') : t('cards.expand')" :aria-expanded="isExpanded" v-html="I.chevronDown"></button>
-    <button v-if="ui.layoutMode === 'list' && !detailMode && !ui.batchMode && ui.isMobile" class="card-menu-btn" @click.stop="openMenu" :title="t('cards.details')" :aria-label="t('cards.details')" v-html="I.dotsV"></button>
-    <div v-if="ui.batchMode && ui.isMobile && ui.layoutMode !== 'mini-grid'" class="batch-drag-handle" v-html="I.grip"></div>
+    <button v-if="hasBody && ui.layoutMode === 'list' && !detailMode && !ui.batchMode && !ui.touchUi" class="list-expand-btn" @click.stop="toggleExpand" :title="isExpanded ? t('cards.collapse') : t('cards.expand')" :aria-label="isExpanded ? t('cards.collapse') : t('cards.expand')" :aria-expanded="isExpanded" v-html="I.chevronDown"></button>
+    <button v-if="ui.layoutMode === 'list' && !detailMode && !ui.batchMode && ui.touchUi" class="card-menu-btn" @click.stop="openMenu" :title="t('cards.details')" :aria-label="t('cards.details')" v-html="I.dotsV"></button>
+    <div v-if="ui.batchMode && ui.touchUi && ui.layoutMode !== 'mini-grid'" class="batch-drag-handle" v-html="I.grip"></div>
     </template>
   </div>
   <Teleport to="body">
@@ -496,7 +496,7 @@ function onFocusClick() {
   toggleFocus()
 }
 // 完整分区：PC 列表可键盘聚焦；Enter 聚焦组，Space 详情，→/← 展开收起；空白单击主操作（辅助栏内关闭）
-const listKeyboardNav = computed(() => !props.detailMode && ui.layoutMode === 'list' && !ui.isMobile && !ui.batchMode)
+const listKeyboardNav = computed(() => !props.detailMode && ui.layoutMode === 'list' && !ui.touchUi && !ui.batchMode)
 const LIST_INTERACTIVE_SEL = 'button, input, .btn-xs, .card-actions, .card-logo, .card-titlewrap, [contenteditable="true"], .gic-btn, .gic-remove, .gic-name, .list-expand-btn, .card-menu-btn, .group-body, .card-tag, .group-head-actions'
 
 function onCardClick(e: MouseEvent) {

@@ -7,6 +7,7 @@ const mockUI = reactive({
   batchMode: false,
   activeView: 'bookmarks',
   isMobile: false,
+  finePointer: false,
   ctxCard: null as any,
   ctxGid: null as any,
   setMobile: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('../../composables/ui/useUI.js', () => ({
 
 vi.mock('../../utils.js', () => ({
   isMobile: () => mockUI.isMobile,
+  isTouchInteraction: () => mockUI.isMobile && !mockUI.finePointer,
 }))
 
 import { useGlobalEvents, isEditableContextTarget } from '../../composables/useGlobalEvents.js'
@@ -49,6 +51,7 @@ describe('useGlobalEvents — contextmenu 右键菜单分流测试', () => {
     mockUI.batchMode = false
     mockUI.activeView = 'bookmarks'
     mockUI.isMobile = false
+    mockUI.finePointer = false
     mockUI.ctxCard = null
     mockUI.ctxGid = null
 
@@ -93,6 +96,39 @@ describe('useGlobalEvents — contextmenu 右键菜单分流测试', () => {
     expect(onShowCtxMenu).toHaveBeenCalledWith(expect.anything(), 'grid-empty', '')
     expect(event.defaultPrevented).toBe(true)
 
+    wrapper.unmount()
+  })
+
+  function rightClickBlank() {
+    const panel = document.createElement('div')
+    panel.id = 'panelContent'
+    const emptyArea = document.createElement('div')
+    panel.appendChild(emptyArea)
+    container.appendChild(panel)
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    emptyArea.dispatchEvent(event)
+    return event
+  }
+
+  it('窄屏 + 鼠标（扩展侧边栏、拉窄的电脑窗口）：照常弹自定义右键菜单', () => {
+    mockUI.isMobile = true
+    mockUI.finePointer = true
+    const onShowCtxMenu = vi.fn()
+    const wrapper = createTestHarness(onShowCtxMenu)
+    const event = rightClickBlank()
+    expect(onShowCtxMenu).toHaveBeenCalledWith(expect.anything(), 'grid-empty', '')
+    expect(event.defaultPrevented).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('窄屏 + 触屏（手机）：不弹自定义菜单，交给长按', () => {
+    mockUI.isMobile = true
+    mockUI.finePointer = false
+    const onShowCtxMenu = vi.fn()
+    const wrapper = createTestHarness(onShowCtxMenu)
+    const event = rightClickBlank()
+    expect(onShowCtxMenu).not.toHaveBeenCalled()
+    expect(event.defaultPrevented).toBe(true)
     wrapper.unmount()
   })
 

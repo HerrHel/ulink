@@ -42,6 +42,7 @@ vi.mock('../../utils.js', async (importOriginal) => {
   return {
     ...mod,
     isMobile: () => isMobileHolder.fn(),
+    isTouchInteraction: () => isMobileHolder.fn(),
   }
 })
 
