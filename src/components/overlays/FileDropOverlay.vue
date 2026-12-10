@@ -12,8 +12,8 @@
         <path d="M12 3v12M7 10l5 5 5-5" />
         <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
       </svg>
-      <div class="file-drop-title">{{ overlayMode === 'ai' ? t('msg.dropAttachTitle') : t('msg.dropImportTitle') }}</div>
-      <div class="file-drop-sub">{{ overlayMode === 'ai' ? t('msg.dropAttachHint') : t('msg.dropImportHint') }}</div>
+      <div class="file-drop-title">{{ t(TEXT[overlayMode].title) }}</div>
+      <div class="file-drop-sub">{{ t(TEXT[overlayMode].hint) }}</div>
     </div>
   </div>
 </template>
@@ -23,6 +23,12 @@ import { t } from '../../i18n/index.js'
 import { useFileDropImport } from '../../composables/interaction/useFileDropImport.js'
 
 const { overlayMode } = useFileDropImport()
+
+const TEXT = {
+  ai: { title: 'msg.dropAttachTitle', hint: 'msg.dropAttachHint' },
+  import: { title: 'msg.dropImportTitle', hint: 'msg.dropImportHint' },
+  link: { title: 'msg.dropLinkTitle', hint: 'msg.dropLinkHint' },
+} as const
 </script>
 
 <style scoped>

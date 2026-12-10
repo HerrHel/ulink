@@ -45,9 +45,16 @@ function post(msg: ExtOutboundMessage, allowWildcard = false): void {
 
 /** 打开新增书签弹窗并预填当前页；已收藏则直接打开编辑 */
 export async function openPanelSave(): Promise<void> {
-  const store = useExtPanelStore()
-  const tab = store.tab
+  const tab = useExtPanelStore().tab
   if (!tab) return
+  await openSaveForPage(tab)
+}
+
+/**
+ * 为一个网页打开保存弹窗：已收藏则打开编辑，否则新增并预填标题 / 备注，再交给 AI 补齐。
+ * 侧边栏「保存当前页」与「把网页上的链接拖进来」共用。
+ */
+export async function openSaveForPage(tab: { url: string; title: string; selection?: string }): Promise<void> {
   await whenDataReady()
   const exact = findDuplicateBookmarks(tab.url).exact
   if (exact) {
