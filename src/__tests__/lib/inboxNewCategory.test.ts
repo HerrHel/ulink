@@ -5,6 +5,7 @@ import {
   sanitizeNewCategoryName,
   toNewCategoryId,
   MAX_NEW_CATEGORIES,
+  MIN_NEW_CATEGORY_ITEMS,
 } from '../../lib/ai/inboxNewCategory.js'
 import { createInboxZeroDraftDiff, applyDraftDiff } from '../../lib/ai/draftDiff.js'
 import { popUndoAction, clearUndoStack } from '../../lib/ai/siteUndoStack.js'
@@ -44,7 +45,7 @@ function makeStore(categories: Category[], bookmarks: any[] = []) {
 }
 
 describe('mapLlmClassifyReply — 现有分类与新分类建议', () => {
-  const sendable = Array.from({ length: 8 }, (_, i) => ({ id: `b${i + 1}`, text: `站点${i + 1}` }))
+  const sendable = Array.from({ length: 16 }, (_, i) => ({ id: `b${i + 1}`, text: `站点${i + 1}` }))
   const byName = new Map([['免费工具合集', 'tools']])
 
   it('现有分类名命中现有 id；新名字返回哨兵 id，同名（忽略大小写）合并', () => {
@@ -53,20 +54,39 @@ describe('mapLlmClassifyReply — 现有分类与新分类建议', () => {
       { i: 2, c: '邮箱', n: 1 },
       { i: 3, c: 'AI', n: 1 },
       { i: 4, c: 'ai' },
+      { i: 5, c: '邮箱' },
     ])
     const m = mapLlmClassifyReply(reply, sendable, byName)
     expect(m.get('b1')).toBe('tools')
     expect(m.get('b2')).toBe(toNewCategoryId('邮箱'))
+    expect(m.get('b5')).toBe(toNewCategoryId('邮箱'))
     expect(m.get('b3')).toBe(toNewCategoryId('AI'))
     expect(m.get('b4')).toBe(toNewCategoryId('AI'))
   })
 
-  it(`新分类最多 ${MAX_NEW_CATEGORIES} 个，多出的建议丢弃（留在未分类）`, () => {
-    const reply = JSON.stringify(sendable.map((s, i) => ({ i: i + 1, c: `新类${i + 1}`, n: 1 })))
+  it(`新分类至少 ${MIN_NEW_CATEGORY_ITEMS} 条才建，只有 1 条的留在未分类`, () => {
+    const reply = JSON.stringify([{ i: 1, c: '视频', n: 1 }, { i: 2, c: '音乐', n: 1 }, { i: 3, c: '游戏', n: 1 }, { i: 4, c: '游戏', n: 1 }])
     const m = mapLlmClassifyReply(reply, sendable, byName)
+    expect(m.has('b1')).toBe(false)
+    expect(m.has('b2')).toBe(false)
+    expect(m.get('b3')).toBe(toNewCategoryId('游戏'))
+  })
+
+  it(`新分类最多 ${MAX_NEW_CATEGORIES} 个：按条数多的优先，不再先到先得`, () => {
+    // 先出现的 4 组各 2 条，后出现的 3 组各 3 条：上限 5 个时 3 条的三组全部入选，2 条的只留前两组
+    const plan: Array<[string, number]> = [['甲', 2], ['乙', 2], ['丙', 2], ['丁', 2], ['邮箱', 3], ['游戏', 3]]
+    const items: Array<{ i: number; c: string; n: number }> = []
+    let i = 1
+    for (const [c, n] of plan) for (let k = 0; k < n; k++) items.push({ i: i++, c, n: 1 })
+    const m = mapLlmClassifyReply(JSON.stringify(items), sendable, byName)
     const names = new Set([...m.values()])
     expect(names.size).toBe(MAX_NEW_CATEGORIES)
-    expect(m.has('b6')).toBe(false)
+    expect(names.has(toNewCategoryId('邮箱'))).toBe(true)
+    expect(names.has(toNewCategoryId('游戏'))).toBe(true)
+    expect(names.has(toNewCategoryId('甲'))).toBe(true)
+    expect(names.has(toNewCategoryId('乙'))).toBe(true)
+    expect(names.has(toNewCategoryId('丙'))).toBe(true)
+    expect(names.has(toNewCategoryId('丁'))).toBe(false)
   })
 
   it('清洗新分类名：去引号与首尾标点；保留名与空名丢弃', () => {
@@ -83,8 +103,11 @@ describe('classifyWithLlm — 没有任何现有分类也送审', () => {
   beforeEach(() => askMock.mockReset())
 
   it('分类列表为空时照样请求，并返回新分类建议', async () => {
-    askMock.mockResolvedValue('[{"i":1,"c":"邮箱","n":1}]')
-    const res = await classifyWithLlm([{ id: 'a', title: 'QQ邮箱', url: 'https://mail.qq.com' }], [])
+    askMock.mockResolvedValue('[{"i":1,"c":"邮箱","n":1},{"i":2,"c":"邮箱","n":1}]')
+    const res = await classifyWithLlm(
+      [{ id: 'a', title: 'QQ邮箱', url: 'https://mail.qq.com' }, { id: 'b', title: '网易邮箱', url: 'https://mail.163.com' }],
+      [],
+    )
     expect(askMock).toHaveBeenCalledTimes(1)
     expect(res.assignments.get('a')).toBe(toNewCategoryId('邮箱'))
   })
@@ -95,6 +118,7 @@ describe('classifyWithLlm — 没有任何现有分类也送审', () => {
     const system = askMock.mock.calls[0][0][0].content as string
     expect(system).toContain('建议一个新分类')
     expect(system).toContain(String(MAX_NEW_CATEGORIES))
+    expect(system).toContain(`至少要装下 ${MIN_NEW_CATEGORY_ITEMS} 条`)
     expect(system).not.toContain('不得新造')
   })
 })
