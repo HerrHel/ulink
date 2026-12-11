@@ -2746,7 +2746,7 @@ function buildHead(dict, group, bookmarks, shareUrl, ogImage) {
     `<meta property="og:image" content="${esc(ogImage)}">`,
     `<meta property="og:locale" content="${dict.ogLocale}">`,
     // Twitter
-    `<meta name="twitter:card" content="summary_large_image">`,
+    `<meta name="twitter:card" content="summary">`,
     `<meta name="twitter:title" content="${escTitle}">`,
     `<meta name="twitter:description" content="${escDesc}">`,
     `<meta name="twitter:image" content="${esc(ogImage)}">`
@@ -3052,7 +3052,7 @@ function serializeScriptData(data) {
 }
 function renderSharePage(group, bookmarks, shareUrl, appOrigin, locale = "zh-CN", appAssets = "", shareId = group.id) {
   const dict = T[locale];
-  const ogImage = `${appOrigin}/share-cover.png`;
+  const ogImage = `${appOrigin}/logo.png`;
   const head = buildHead(dict, group, bookmarks, shareUrl, ogImage);
   const body = buildBody(dict, group, bookmarks, appOrigin, shareId);
   const initDataScript = `<script id="__SHARE_DATA__">window.__INITIAL_SHARE_DATA__=${serializeScriptData({
@@ -3331,7 +3331,7 @@ function buildCategoryHead(dict, category, count, groupCount, shareUrl, ogImage)
     `<meta property="og:image" content="${esc(ogImage)}">`,
     `<meta property="og:locale" content="${dict.ogLocale}">`,
     // Twitter
-    `<meta name="twitter:card" content="summary_large_image">`,
+    `<meta name="twitter:card" content="summary">`,
     `<meta name="twitter:title" content="${escTitle}">`,
     `<meta name="twitter:description" content="${escDesc}">`,
     `<meta name="twitter:image" content="${esc(ogImage)}">`
@@ -3339,7 +3339,7 @@ function buildCategoryHead(dict, category, count, groupCount, shareUrl, ogImage)
 }
 function renderShareCategoryPage(category, groups, bookmarks, shareId, shareUrl, appOrigin, locale = "zh-CN", layout = "grid", appAssets = "") {
   const dict = T[locale];
-  const ogImage = `${appOrigin}/share-cover.png`;
+  const ogImage = `${appOrigin}/logo.png`;
   const { groupCards, loose } = splitCategoryItems(groups, bookmarks);
   const count = groupCards.reduce((s, e) => s + e.items.length, 0) + loose.reduce((s, c) => s + 1 + c.children.length, 0);
   const head = buildCategoryHead(dict, category, count, groupCards.length, shareUrl, ogImage);

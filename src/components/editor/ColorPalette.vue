@@ -3,7 +3,7 @@
     <div class="color-palette-grid">
       <button v-for="c in palette" :key="c.hex" class="color-swatch"
               :class="{ active: c.hex === activeColor }"
-              :style="{ background: c.hex }" :data-tooltip="c.name" @click="$emit('apply', c.hex)">
+              :style="{ background: c.hex }" :data-tooltip="c.name" :aria-label="c.name" @click="$emit('apply', c.hex)">
         <span class="swatch-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
       </button>
     </div>

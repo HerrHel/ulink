@@ -21,10 +21,9 @@ task_plan.md
 .env.*.local
 *.png
 !extension/icons/icon*.png
-!public/share-cover.png
 !public/logo.png
+!public/pwa-*.png
 *.svg
-!public/favicon.svg
 !public/logo.svg
 *.md
 !CLAUDE.md

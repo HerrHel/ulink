@@ -13,7 +13,7 @@
 .settings-dialog,
 .settings-drawer{
   width:980px;max-width:calc(100vw - 32px);
-  height:720px;max-height:calc(100vh - 48px);
+  height:720px;max-height:calc(100vh - 48px);max-height:calc(100dvh - 48px);
   margin:auto;
   background:var(--surface);
   border:1px solid var(--border);

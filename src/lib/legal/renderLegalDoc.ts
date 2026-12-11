@@ -496,7 +496,7 @@ function pageShell(opts: { title: string; description: string; canonicalPath: st
 <meta property="og:url" content="${SITE_ORIGIN}${opts.canonicalPath}">
 <meta name="theme-color" content="#F5EFEA" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
 <style>${BASE_CSS}</style>
 </head>
 <body${opts.bodyClass ? ` class="${opts.bodyClass}"` : ''}>

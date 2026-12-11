@@ -22,7 +22,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { t } from '../../i18n/index.js'
-import { buildTurnAnchors, computeVisibleAnchors } from '../../lib/ai/turnAnchors.js'
+import { buildTurnAnchors, computeVisibleAnchors, formatAnchorTime } from '../../lib/ai/turnAnchors.js'
 import type { ChatTurn } from '../../lib/ai/chatSessions.js'
 
 const props = defineProps<{
@@ -85,10 +85,60 @@ function updateScrollbar() {
  */
 const railStyle = computed(() => ({
   '--rail-count': String(Math.min(anchors.value.length, MAX_DOTS)),
+  '--rail-open-w': `${openWidth.value}px`,
 }))
+
+/**
+ * 展开宽度跟着「左侧留白」走（2026-12-10）：栏目只在正文列左边的空白里长出来，
+ * 不再固定 300px 压到思考块 / 回复正文上。
+ * 留白不足 RAIL_MIN_OPEN_W 时（窄窗口）才退化为浮层：此时改用不透明表面 + 阴影，
+ * 明确是一层临时弹出物，而不是半透明地糊在正文上。
+ */
+const RAIL_MAX_OPEN_W = 300
+const RAIL_MIN_OPEN_W = 150
+/** 低于这个宽度不再显示引用名小尾巴，只留摘要 + 时间（时间已足够区分重复提问） */
+const RAIL_COMPACT_W = 220
+const RAIL_OVERLAY_W = 248
+/** 栏目右缘与正文列之间至少留的空隙 */
+const RAIL_CONTENT_GAP = 12
+const openWidth = ref(RAIL_MAX_OPEN_W)
+const isOverlay = ref(false)
+const isCompact = computed(() => openWidth.value < RAIL_COMPACT_W)
+
+function measureOpenWidth() {
+  const root = rootRef.value
+  if (!root) return
+  const host = root.closest('.ai-workspace') ?? root.parentElement
+  const column = host?.querySelector<HTMLElement>('.chat-flow-list')
+  if (!column) {
+    openWidth.value = RAIL_MAX_OPEN_W
+    isOverlay.value = false
+    return
+  }
+  const gutter = column.getBoundingClientRect().left - root.getBoundingClientRect().left - RAIL_CONTENT_GAP
+  if (gutter >= RAIL_MIN_OPEN_W) {
+    openWidth.value = Math.min(RAIL_MAX_OPEN_W, Math.floor(gutter))
+    isOverlay.value = false
+  } else {
+    openWidth.value = RAIL_OVERLAY_W
+    isOverlay.value = true
+  }
+}
+
+function expand() {
+  // 先量再展开：宽度过渡从一开始就朝正确的目标走，不会先冲到 300 再缩回
+  measureOpenWidth()
+  expanded.value = true
+}
+
+const nowTick = ref(Date.now())
+function timeOf(ts: number): string {
+  return formatAnchorTime(ts, nowTick.value)
+}
 
 /** 展开时把当前轮滚到列表中部，并重置收起态的滚动残留 */
 watch(expanded, async (open) => {
+  if (open) nowTick.value = Date.now()
   await nextTick()
   const box = itemsRef.value
   if (!box) return
@@ -111,6 +161,13 @@ watch(visibleAnchors, () => nextTick(updateScrollbar))
 
 function labelOf(label: string): string {
   return label || t('ai.turnRailAttachment')
+}
+
+/** 读屏文案：第 N 轮 · 摘要 · 引用 · 时间（视觉上省掉的序号在这里补齐） */
+function ariaOf(a: { index: number; label: string; hint: string; timestamp: number }): string {
+  return [t('ai.turnRailItem', { n: a.index + 1 }), labelOf(a.label), a.hint, timeOf(a.timestamp)]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 /**
@@ -182,12 +239,14 @@ let resizeRafId = 0
 function onViewportResize() {
   if (typeof requestAnimationFrame !== 'function') {
     updateScrollbar()
+    if (expanded.value) measureOpenWidth()
     return
   }
   if (resizeRafId) return
   resizeRafId = requestAnimationFrame(() => {
     resizeRafId = 0
     updateScrollbar()
+    if (expanded.value) measureOpenWidth()
   })
 }
 
@@ -227,11 +286,11 @@ function onFocusOut(e: FocusEvent) {
     v-if="visibleAnchors.length >= 2"
     ref="rootRef"
     class="chat-turn-rail"
-    :class="{ 'is-expanded': expanded }"
+    :class="{ 'is-expanded': expanded, 'is-overlay': expanded && isOverlay, 'is-compact': isCompact }"
     :style="railStyle"
-    @mouseenter="expanded = true"
+    @mouseenter="expand"
     @mouseleave="onLeave"
-    @focusin="expanded = true"
+    @focusin="expand"
     @focusout="onFocusOut"
   >
     <div class="turn-rail-body">
@@ -249,12 +308,16 @@ function onFocusOut(e: FocusEvent) {
         class="turn-rail-item"
         :class="{ 'is-active': a.id === activeId, 'is-ghost': a.fadeTop || a.fadeBottom }"
         :aria-current="a.id === activeId ? 'true' : undefined"
-        :aria-label="`${t('ai.turnRailItem', { n: a.index + 1 })} · ${labelOf(a.label)}`"
-        :title="labelOf(a.label)"
+        :aria-label="ariaOf(a)"
         @click="emit('jump', a.id)"
       >
+        <!-- 不再挂原生 title：展开后文字已在条目里，系统气泡只会在当前项上再叠一层重复内容 -->
         <span class="turn-rail-node" aria-hidden="true" />
-        <span class="turn-rail-label">{{ labelOf(a.label) }}</span>
+        <span class="turn-rail-label">
+          <span class="turn-rail-text">{{ labelOf(a.label) }}</span>
+          <span v-if="a.hint" class="turn-rail-hint">· {{ a.hint }}</span>
+        </span>
+        <span v-if="a.timestamp" class="turn-rail-time">{{ timeOf(a.timestamp) }}</span>
       </button>
     </div>
     <!-- 自绘滚动条：展开且内容溢出时出现，可拖动查看任意历史轮 -->
@@ -300,8 +363,9 @@ function onFocusOut(e: FocusEvent) {
 .chat-turn-rail.is-expanded {
   --rail-item-h: 30px;
   --rail-gap: 0px;
-  width: 300px;
-  box-shadow: var(--shadow-lg);
+  /* 宽度 = 正文列左侧留白（上限 300px），见 measureOpenWidth */
+  width: var(--rail-open-w, 300px);
+  box-shadow: var(--shadow-md);
   /* 展开方向：0.32s ease-in-out，起步慢、过程可感知；材质与宽度同一条曲线生长 */
   transition:
     width 0.32s cubic-bezier(0.4, 0, 0.2, 1),
@@ -322,10 +386,19 @@ function onFocusOut(e: FocusEvent) {
   opacity: 0;
   transition: opacity 0.16s ease;
 }
+/* 留白不够、只能盖在正文上时：表面完全不透明 + 更重的阴影，明确是一层临时浮层 */
+.chat-turn-rail.is-overlay { box-shadow: var(--shadow-lg); }
+.chat-turn-rail.is-overlay::before {
+  background: var(--surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* 表面铺满容器并与宽度同步生长：视觉上是一条带材质的窄条从点带里长出来，
    而不是先弹出一个透明骨架再补材质 */
 .chat-turn-rail.is-expanded::before {
   opacity: 1;
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
   border-color: var(--border);
   transition:
     opacity 0.18s cubic-bezier(0.4, 0, 0.2, 1),
@@ -398,7 +471,7 @@ function onFocusOut(e: FocusEvent) {
   flex: 0 0 var(--rail-item-h);
   height: var(--rail-item-h);
   width: 100%;
-  padding: 0 10px 0 12px;
+  padding: 0 8px 0 12px;
   overflow: hidden;
   text-align: left;
   background: transparent;
@@ -433,17 +506,20 @@ function onFocusOut(e: FocusEvent) {
 }
 /* 指针进入时先给一点回应，提示这里可以展开 */
 .chat-turn-rail:hover .turn-rail-node { opacity: 0.8; }
+/* 当前项只用一种高亮：强调色实心点（+ 文字加深），不再叠底纹 / 光圈 / 气泡 */
 .turn-rail-item.is-active .turn-rail-node {
   background: var(--accent);
   opacity: 1;
-  transform: scale(1.15);
-  box-shadow: 0 0 0 3px var(--accent-light);
+  transform: scale(1.2);
 }
 
 /* 文字从点带方向滑出，而不是原地淡入 */
 .turn-rail-label {
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
   margin-left: 12px;
   font-size: var(--fs-xs);
   line-height: 1.4;
@@ -470,9 +546,42 @@ function onFocusOut(e: FocusEvent) {
     transform 0.24s cubic-bezier(0.4, 0, 0.2, 1) 0.18s,
     opacity 0.18s ease 0.18s;
 }
+.turn-rail-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 引用名与时间：次要信息，用于区分「同一句话问了多次」 */
+.turn-rail-hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+}
+.is-compact .turn-rail-hint { display: none; }
+.turn-rail-time {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+.is-expanded .turn-rail-time {
+  opacity: 1;
+  transition: opacity 0.18s ease 0.2s;
+}
 .turn-rail-item.is-active .turn-rail-label {
   color: var(--text);
   font-weight: 500;
+}
+/* 键盘焦点：用内描边，不与当前项的实心点混成同一种样式 */
+.turn-rail-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* 轴线：只在展开态出现，位置对齐首末节点中心（行高 30） */
@@ -505,9 +614,8 @@ function onFocusOut(e: FocusEvent) {
   transform: scale(1);
 }
 
-/* 悬停/选中底纹只在展开态出现，收起时保持一串纯净的点 */
+/* 悬停底纹只在展开态出现，收起时保持一串纯净的点；当前项不再叠底纹 */
 .is-expanded .turn-rail-item:hover { background: var(--surface-hover); }
-.is-expanded .turn-rail-item.is-active { background: var(--accent-light); }
 
 /* 窄窗口下正文列会压到这条轨道上（32px 点带会盖住首几个字），直接让位给正文 */
 @media (max-width: 880px) {

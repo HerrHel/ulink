@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildTurnAnchors, computeVisibleAnchors } from '../../lib/ai/turnAnchors.js'
+import { buildTurnAnchors, computeVisibleAnchors, formatAnchorTime } from '../../lib/ai/turnAnchors.js'
 import type { ChatTurn } from '../../lib/ai/chatSessions.js'
 
 function turn(id: string, role: 'user' | 'assistant', content: string): ChatTurn {
@@ -15,8 +15,8 @@ describe('buildTurnAnchors — 左侧消息锚点纯函数', () => {
       turn('a2', 'assistant', '收到'),
     ]
     expect(buildTurnAnchors(turns)).toEqual([
-      { id: 'u1', label: '帮我找 bug' },
-      { id: 'u2', label: '继续深挖' },
+      { id: 'u1', label: '帮我找 bug', timestamp: 0, hint: '' },
+      { id: 'u2', label: '继续深挖', timestamp: 0, hint: '' },
     ])
   })
 
@@ -32,8 +32,32 @@ describe('buildTurnAnchors — 左侧消息锚点纯函数', () => {
   })
 
   it('纯附件消息（content 为空）保留锚点、label 为空串由 UI 兜底', () => {
-    expect(buildTurnAnchors([turn('u', 'user', '')])).toEqual([{ id: 'u', label: '' }])
+    expect(buildTurnAnchors([turn('u', 'user', '')])).toEqual([{ id: 'u', label: '', timestamp: 0, hint: '' }])
     expect(buildTurnAnchors([turn('u', 'user', '   ')])[0].label).toBe('')
+  })
+
+  it('同一句话问多次：带上时间与首个引用名，供 UI 区分', () => {
+    const a = buildTurnAnchors([
+      { ...turn('u1', 'user', '帮我查找类似网站'), timestamp: 1000, attachedCards: [{ type: 'bm', id: 'b', title: ' baraag ' }] },
+      { ...turn('u2', 'user', '帮我查找类似网站'), timestamp: 2000 },
+    ])
+    expect(a[0]).toMatchObject({ timestamp: 1000, hint: 'baraag' })
+    expect(a[1]).toMatchObject({ timestamp: 2000, hint: '' })
+  })
+
+  it('摘要已包含引用名时不重复显示；无效时间戳归零', () => {
+    const [a] = buildTurnAnchors([
+      { ...turn('u', 'user', '总结 baraag'), timestamp: Number.NaN, attachedCards: [{ type: 'bm', id: 'b', title: 'baraag' }] },
+    ])
+    expect(a.hint).toBe('')
+    expect(a.timestamp).toBe(0)
+  })
+
+  it('formatAnchorTime：今天显示时:分，更早显示月/日，缺失为空', () => {
+    const now = new Date(2026, 11, 10, 15, 0).getTime()
+    expect(formatAnchorTime(new Date(2026, 11, 10, 9, 5).getTime(), now)).toBe('09:05')
+    expect(formatAnchorTime(new Date(2026, 10, 3, 9, 5).getTime(), now)).toBe('11/3')
+    expect(formatAnchorTime(0, now)).toBe('')
   })
 
   it('空会话返回空数组', () => {
@@ -43,7 +67,7 @@ describe('buildTurnAnchors — 左侧消息锚点纯函数', () => {
 })
 
 describe('computeVisibleAnchors — 点列窗口化与两端淡化', () => {
-  const many = Array.from({ length: 20 }, (_, i) => ({ id: `u${i}`, label: `第 ${i} 问` }))
+  const many = Array.from({ length: 20 }, (_, i) => ({ id: `u${i}`, label: `第 ${i} 问`, timestamp: 0, hint: '' }))
 
   it('总轮数不超过上限时全部显示、无淡化', () => {
     const out = computeVisibleAnchors(many.slice(0, 5), 'u2', 8)

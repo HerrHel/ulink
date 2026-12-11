@@ -1106,11 +1106,36 @@ defineExpose({
     height: 16px !important;
   }
 
+  /* 自适应高度：内容少时按内容撑开、全部呈现；内容多时整张卡最高占视口 88%，
+     由 body 内部滚动（frame 为 flex 列，body 用 flex:1 + min-height:0 吃掉剩余高度） */
+  .corner-inspector-frame {
+    max-height: 88vh;
+    max-height: 88dvh;
+  }
+
   .corner-inspector-body {
     padding: 8px 14px 12px !important;
-    max-height: min(480px, 72vh) !important;
+    max-height: none !important;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
     -webkit-overflow-scrolling: touch;
     scrollbar-gutter: auto !important;
+  }
+
+  /* 备注在速览里完整展示（卡片默认 2 行截断，会让长备注看不全） */
+  .corner-inspector-body :deep(.card-notes) {
+    display: block !important;
+    -webkit-line-clamp: unset !important;
+    line-clamp: unset !important;
+    overflow: visible !important;
+    max-height: none !important;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
   }
 
   .corner-inspector-body :deep(.card-logo) {

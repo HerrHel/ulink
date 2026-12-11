@@ -6,7 +6,7 @@ const dir = path.resolve('outputs/store_assets');
 
 (async () => {
   const browser = await chromium.launch();
-  const svg = fs.readFileSync('public/favicon.svg', 'utf8');
+  const svg = fs.readFileSync('public/logo.svg', 'utf8');
 
   // 1. Large promo tile 1400x560
   const pLarge = await browser.newPage({ viewport: { width: 1400, height: 560 } });

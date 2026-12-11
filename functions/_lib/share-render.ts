@@ -573,7 +573,7 @@ function buildHead(
     `<meta property="og:image" content="${esc(ogImage)}">`,
     `<meta property="og:locale" content="${dict.ogLocale}">`,
     // Twitter
-    `<meta name="twitter:card" content="summary_large_image">`,
+    `<meta name="twitter:card" content="summary">`,
     `<meta name="twitter:title" content="${escTitle}">`,
     `<meta name="twitter:description" content="${escDesc}">`,
     `<meta name="twitter:image" content="${esc(ogImage)}">`,
@@ -1058,7 +1058,7 @@ export function renderSharePage(
   shareId: string = group.id,
 ): string {
   const dict = T[locale]
-  const ogImage = `${appOrigin}/share-cover.png`
+  const ogImage = `${appOrigin}/logo.png`
   const head = buildHead(dict, group, bookmarks, shareUrl, ogImage)
   const body = buildBody(dict, group, bookmarks, appOrigin, shareId)
   const initDataScript = `<script id="__SHARE_DATA__">window.__INITIAL_SHARE_DATA__=${serializeScriptData({
@@ -1500,7 +1500,7 @@ function buildCategoryHead(
     `<meta property="og:image" content="${esc(ogImage)}">`,
     `<meta property="og:locale" content="${dict.ogLocale}">`,
     // Twitter
-    `<meta name="twitter:card" content="summary_large_image">`,
+    `<meta name="twitter:card" content="summary">`,
     `<meta name="twitter:title" content="${escTitle}">`,
     `<meta name="twitter:description" content="${escDesc}">`,
     `<meta name="twitter:image" content="${esc(ogImage)}">`,
@@ -1523,7 +1523,7 @@ export function renderShareCategoryPage(
   appAssets = '',
 ): string {
   const dict = T[locale]
-  const ogImage = `${appOrigin}/share-cover.png`
+  const ogImage = `${appOrigin}/logo.png`
   const { groupCards, loose } = splitCategoryItems(groups, bookmarks)
   const count =
     groupCards.reduce((s, e) => s + e.items.length, 0) +
