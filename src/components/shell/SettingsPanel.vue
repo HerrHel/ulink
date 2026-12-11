@@ -455,7 +455,7 @@ const tabs = computed(() => [
   {
     id: 'ai' as SettingsTab,
     labelKey: 'settings.tabAi',
-    icon: I.sparkles,
+    icon: I.assistant,
     group: 'account',
   },
   {

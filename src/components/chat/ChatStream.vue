@@ -2,8 +2,9 @@
         <!-- 初始空态：淡雅、温和、轻量的文字引导 -->
         <div v-if="chatTurns.length === 0" class="chat-empty-state">
           <div class="chat-empty-inner">
-            <svg class="chat-empty-sparkle" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.8 2.8M14.9 14.9l2.8 2.8M17.7 6.3l-2.8 2.8M9.1 14.9l-2.8 2.8" />
+            <svg class="chat-empty-sparkle" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="5.5" stroke="var(--brand-logo-blue, currentColor)"/>
+              <path class="chat-empty-eyes" d="M9 10.5v2.5M15 10.5v2.5" stroke="var(--brand-logo-green, currentColor)" />
             </svg>
             <p class="chat-empty-lead">{{ t('ai.emptyLead') }}</p>
             <p class="chat-empty-sub">{{ t('ai.emptySub') }}</p>
@@ -225,7 +226,6 @@ function canShowSuggestedReplies(turn: ChatTurn, tIdx: number): boolean {
 
 .chat-empty-sparkle {
   display: block;
-  color: var(--accent);
   margin-bottom: 12px;
   opacity: 0.9;
 }

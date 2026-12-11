@@ -20,7 +20,7 @@
         @click="selectAiView"
         :title="t('nav.aiChatDesc')"
       >
-        <span aria-hidden="true" v-html="I.sparkles"></span>
+        <span aria-hidden="true" v-html="I.assistant"></span>
         {{ t('nav.aiChat') }}
       </button>
     </div>

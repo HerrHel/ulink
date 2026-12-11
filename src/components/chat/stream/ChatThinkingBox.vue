@@ -7,22 +7,21 @@
       :aria-expanded="!!turn._thinkingOpen"
     >
       <div class="thinking-header-left">
-        <!-- 动态 Sparkle 图标：思考中旋转，完成后静止 -->
+        <!-- AI 助手小脸：思考中眼睛眨动，完成后静止 -->
         <svg
           class="thinking-icon"
-          :class="{ 'is-spinning': turn.isThinking }"
+          :class="{ 'is-thinking': turn.isThinking }"
           viewBox="0 0 24 24"
-          width="12"
-          height="12"
+          width="14"
+          height="14"
           fill="none"
-          stroke="currentColor"
           stroke-width="2"
           stroke-linecap="round"
           stroke-linejoin="round"
           aria-hidden="true"
         >
-          <path v-if="turn.isThinking" d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
-          <path v-else d="m12 3 1.912 5.885a2 2 0 0 0 1.272 1.272L21 12l-5.816 1.843a2 2 0 0 0-1.272 1.272L12 21l-1.912-5.885a2 2 0 0 0-1.272-1.272L3 12l5.816-1.843a2 2 0 0 0 1.272-1.272L12 3z" />
+          <rect x="3" y="5" width="18" height="14" rx="5.5" stroke="var(--brand-logo-blue, currentColor)" />
+          <path class="thinking-eyes" d="M9 10.5v2.5M15 10.5v2.5" stroke="var(--brand-logo-green, currentColor)" />
         </svg>
         <span class="thinking-header-title">
           <template v-if="turn.isThinking">
@@ -184,17 +183,23 @@ watch(
 }
 
 .thinking-icon {
-  color: var(--accent);
   flex-shrink: 0;
 }
 
-.thinking-icon.is-spinning {
-  animation: thinking-spin 1.8s linear infinite;
+/* 眨眼：沿眼睛中心纵向压扁再弹回 */
+.thinking-icon.is-thinking .thinking-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: thinking-blink 1.8s ease-in-out infinite;
 }
 
-@keyframes thinking-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+@keyframes thinking-blink {
+  0%, 82%, 100% { transform: scaleY(1); }
+  90% { transform: scaleY(0.1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking-icon.is-thinking .thinking-eyes { animation: none; }
 }
 
 .thinking-header-title {
