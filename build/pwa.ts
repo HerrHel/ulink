@@ -27,11 +27,13 @@ export const pwaOptions: Partial<VitePWAOptions> = {
     // 应用主体在 /app（/ 是宣传落地页）：已装 PWA 启动直达应用，不经落地页
     scope: '/',
     start_url: '/app',
-    icons: [{
-      src: '/logo.svg',
-      sizes: 'any',
-      type: 'image/svg+xml'
-    }],
+    icons: [
+      { src: '/logo.svg', sizes: 'any', type: 'image/svg+xml' },
+      { src: '/pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      // maskable：浅米底全出血，标志缩在安全区内，避免被系统圆形/圆角蒙版裁掉
+      { src: '/pwa-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
     share_target: {
       action: '/app',
       method: 'GET',

@@ -8,7 +8,7 @@ if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 (async () => {
   const browser = await chromium.launch();
 
-  const svg = fs.readFileSync('public/favicon.svg', 'utf8');
+  const svg = fs.readFileSync('public/logo.svg', 'utf8');
   const pLogo = await browser.newPage({ viewport: { width: 300, height: 300 } });
   await pLogo.setContent(`<!DOCTYPE html><html><head><style>
     body { margin:0; overflow:hidden; background:#F5EFEA; display:flex; align-items:center; justify-content:center; width:300px; height:300px; }
