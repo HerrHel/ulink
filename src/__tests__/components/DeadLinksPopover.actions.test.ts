@@ -238,8 +238,8 @@ describe('DeadLinksPopover.setup 私有编排护栏', () => {
     ;(tabs[1] as HTMLElement).click()
     await nextTick()
     expect(w.element.querySelector('.pr-badge.blocked')).not.toBeNull()
-    // 2026-12-01：「被墙」文案改为「境内无法直连」（检测视角上线后，该标签只在境内视角下产出）
-    expect((w.element.querySelector('.pr-badge') as HTMLElement)?.textContent).toContain('境内无法直连')
+    // 2026-12-11：标签文案改回简短的「被墙」（完整说明放在 title 悬停提示里）
+    expect((w.element.querySelector('.pr-badge') as HTMLElement)?.textContent).toContain('被墙')
     w.unmount()
   })
 
