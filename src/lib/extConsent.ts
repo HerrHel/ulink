@@ -10,7 +10,7 @@ import { dbRpc } from './dbApi.js'
  * 同意时依据的隐私政策版本（= 隐私政策「更新日期」）。
  * 隐私政策里浏览器扩展 / 网站密码相关的条款有实质变化时同步改这里，旧版同意不会自动沿用到新版本。
  */
-export const SITE_CREDENTIALS_POLICY_VERSION = '2026-12-10'
+export const SITE_CREDENTIALS_POLICY_VERSION = '2026-12-11'
 
 /** 记录一次同意或撤回；成功返回 true（网络 / 服务端失败返回 false，调用方据此回滚或提示） */
 export async function recordSiteCredentialsConsent(granted: boolean, extVersion: string): Promise<boolean> {

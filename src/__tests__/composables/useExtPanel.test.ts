@@ -20,7 +20,13 @@ vi.mock('../../composables/useExtCredentials.js', () => ({
 }))
 
 import { useExtPanel, openPanelSave, __resetExtPanelForTest } from '../../composables/useExtPanel'
+vi.mock('../../composables/useExtBrowserTools.js', () => ({
+  handleBrowserBookmarks: vi.fn(),
+  handleAssistResult: vi.fn(),
+  startSiteIndexSync: vi.fn(),
+}))
 import * as cred from '../../composables/useExtCredentials.js'
+import * as tools from '../../composables/useExtBrowserTools.js'
 import { useExtPanelStore } from '../../stores/extPanel'
 import { EXT_MSG_NS, EXT_MSG_VERSION } from '../../lib/extPanel'
 import { __testMarkDataReady, __testResetDataReady } from '../../lib/dataReady'
@@ -127,7 +133,21 @@ describe('useExtPanel 2.1 消息分发', () => {
 
   it('caps 写入扩展能力', () => {
     send(m({ type: 'caps', caps: { siteCredentials: true, granted: true, version: '2.1.0' } }))
-    expect(useExtPanelStore().caps).toEqual({ siteCredentials: true, granted: true, version: '2.1.0' })
+    // 2.1.0 扩展不带 2.1.1 的能力字段：一律视为不支持
+    expect(useExtPanelStore().caps).toEqual({
+      siteCredentials: true, granted: true, version: '2.1.0',
+      browserBookmarks: false, webAssist: false, webAssistOn: false, webAssistHidden: 0,
+    })
+    expect(tools.startSiteIndexSync).not.toHaveBeenCalled()
+  })
+
+  it('2.1.1：划词保存已开启时开始同步网站索引；导入结果与开关结果交给按需加载的模块', async () => {
+    send(m({ type: 'caps', caps: { siteCredentials: true, granted: false, version: '2.1.1', browserBookmarks: true, webAssist: true, webAssistOn: true, webAssistHidden: 1 } }))
+    await vi.waitFor(() => expect(tools.startSiteIndexSync).toHaveBeenCalled())
+    send(m({ type: 'browser-bookmarks', ok: false, reason: 'denied' }))
+    await vi.waitFor(() => expect(tools.handleBrowserBookmarks).toHaveBeenCalledWith({ type: 'browser-bookmarks', ok: false, reason: 'denied' }))
+    send(m({ type: 'assist', on: true, source: 'dialog' }))
+    await vi.waitFor(() => expect(tools.handleAssistResult).toHaveBeenCalledWith({ type: 'assist', on: true, source: 'dialog' }))
   })
 
   it('consent 交给授权结果处理（按需加载）', async () => {

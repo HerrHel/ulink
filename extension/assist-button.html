@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ulink</title>
+<style>
+  :root { --bg: #FDFBF9; --text: #2C2824; --muted: #6A6660; --accent: #122E8A; --border: #E5DDD3; --hover: #F1ECE6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1E2128; --text: #E8E6E3; --muted: #A09C96; --accent: #8FA8FF; --border: #2E323B; --hover: #2A2E36; }
+  }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+    font: 13px/1 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .bar { box-sizing: border-box; height: 100%; display: flex; align-items: stretch; background: var(--bg);
+    border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  button { appearance: none; border: 0; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+  button:hover { background: var(--hover); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  #save { flex: 1; display: flex; align-items: center; gap: 6px; padding: 0 10px; font-weight: 600; white-space: nowrap; }
+  #save img { width: 16px; height: 16px; }
+  #hide { width: 34px; border-left: 1px solid var(--border); color: var(--muted); display: flex; align-items: center; justify-content: center; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <button id="save" type="button"><img src="icons/icon32.png" alt=""><span data-i18n="assist_save"></span></button>
+    <button id="hide" type="button" data-i18n-title="assist_hide_site">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <script type="module" src="assist-button.js"></script>
+</body>
+</html>

@@ -62,5 +62,13 @@
   "login_prompt_never": {
     "message": "此网站不再询问",
     "description": "提示框：以后这个网站都不问"
+  },
+  "assist_save": {
+    "message": "存到与链",
+    "description": "网页划词按钮：保存"
+  },
+  "assist_hide_site": {
+    "message": "在此网站不再显示",
+    "description": "网页划词按钮：隐藏"
   }
 }

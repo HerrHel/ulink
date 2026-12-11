@@ -172,7 +172,7 @@ describe('同意 / 撤回', () => {
 
   it('用户在浏览器设置里撤掉权限：记一笔撤回', async () => {
     setReady()
-    useExtPanelStore().caps = { siteCredentials: true, granted: true, version: '2.1.0' }
+    useExtPanelStore().caps = { ...useExtPanelStore().caps, siteCredentials: true, granted: true, version: '2.1.0' }
     await handleConsentResult({ type: 'consent', granted: false, version: '2.1.0', source: 'browser' })
     expect(h.record).toHaveBeenCalledWith(false, '2.1.0')
     expect(useExtPanelStore().caps.granted).toBe(false)
@@ -180,7 +180,7 @@ describe('同意 / 撤回', () => {
 
   it('关闭：先让扩展停止识别，再记撤回', async () => {
     setReady()
-    useExtPanelStore().caps = { siteCredentials: true, granted: true, version: '2.1.0' }
+    useExtPanelStore().caps = { ...useExtPanelStore().caps, siteCredentials: true, granted: true, version: '2.1.0' }
     await disableSiteCredentials()
     expect(h.post).toHaveBeenCalledWith({ type: 'consent-revoke' })
     expect(h.record).toHaveBeenCalledWith(false, '2.1.0')

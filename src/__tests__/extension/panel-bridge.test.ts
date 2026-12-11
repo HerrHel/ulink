@@ -90,7 +90,7 @@ describe('sameUrl', () => {
 describe('2.1 在网页上保存密码：与主站协议互通', () => {
   it('扩展发出的 caps / consent / credential，主站都能解析成同样的内容', () => {
     expect(parseInboundMessage(toAppMessage('caps', { caps: buildCaps(true, '2.1.0') })))
-      .toEqual({ type: 'caps', caps: { siteCredentials: true, granted: true, version: '2.1.0' } })
+      .toEqual({ type: 'caps', caps: { siteCredentials: true, granted: true, version: '2.1.0', browserBookmarks: true, webAssist: true, webAssistOn: false, webAssistHidden: 0 } })
     expect(parseInboundMessage(toAppMessage('consent', { granted: false, version: '2.1.0', source: 'browser' })))
       .toEqual({ type: 'consent', granted: false, version: '2.1.0', source: 'browser' })
     const credential = { url: 'https://github.com/login', username: 'me', password: 'pw' }
@@ -104,7 +104,8 @@ describe('2.1 在网页上保存密码：与主站协议互通', () => {
   })
 
   it('buildCaps：granted 只认 true，版本号非字符串为空', () => {
-    expect(buildCaps('yes', 2)).toEqual({ siteCredentials: true, granted: false, version: '' })
+    expect(buildCaps('yes', 2)).toEqual({ siteCredentials: true, granted: false, version: '', browserBookmarks: true, webAssist: true, webAssistOn: false, webAssistHidden: 0 })
+    expect(buildCaps(true, '2.1.1', { on: true, hidden: 3.7 })).toMatchObject({ webAssistOn: true, webAssistHidden: 3 })
   })
 
   it('hostOf：小写、去 www.，非 http(s) 为空', () => {

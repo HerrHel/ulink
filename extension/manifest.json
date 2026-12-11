@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_ext_name__",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "__MSG_ext_description__",
   "default_locale": "zh_CN",
   "browser_specific_settings": {
@@ -24,10 +24,19 @@
     "http://*/*",
     "https://*/*"
   ],
+  "optional_permissions": [
+    "bookmarks"
+  ],
   "web_accessible_resources": [
     {
-      "resources": ["login-prompt.html"],
-      "matches": ["http://*/*", "https://*/*"]
+      "resources": [
+        "login-prompt.html",
+        "assist-button.html"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ]
     }
   ],
   "side_panel": {

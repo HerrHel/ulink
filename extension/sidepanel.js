@@ -1,13 +1,16 @@
 // sidepanel.js — 与链侧边栏（2.0 起：iframe 壳）
 //
 // 侧边栏只做这几件事：嵌入主站 /app?mode=panel、把当前标签页推给主站、根据主站回报设置角标；
-// 2.1 起还负责「在网页上保存密码」的浏览器权限申请 / 撤销，并把用户确认保存的网站登录转交主站。
+// 2.1 起还负责「在网页上保存密码」的浏览器权限申请 / 撤销，并把用户确认保存的网站登录转交主站；
+// 2.1.1 起还负责「从浏览器书签导入」（点击时才申请读取书签权限）与「划词保存 + 已收藏提示」的开关。
 // 书签的读写、登录、加密、同步、AI 预填全部在主站 iframe 内完成，扩展不再直连数据库。
 // 协议见 panel-bridge.js（与主站 src/lib/extPanel.ts 对应）。
 
 import {
   appPanelUrl,
+  BOOKMARK_PERMISSIONS,
   buildCaps,
+  flattenBookmarkTree,
   buildTabPayload,
   parseAppMessage,
   resolveAppOrigin,
@@ -99,10 +102,12 @@ function schedulePush() {
 
 function setBadge(tabId, saved) {
   if (!tabId || !chrome.action || !chrome.action.setBadgeText) return
-  chrome.action.setBadgeText({ tabId, text: saved ? '✓' : '' }).catch(function () {})
+  const done = chrome.action.setBadgeText({ tabId, text: saved ? '✓' : '' }).catch(function () {})
   if (saved && chrome.action.setBadgeBackgroundColor) {
     chrome.action.setBadgeBackgroundColor({ tabId, color: '#122E8A' }).catch(function () {})
   }
+  // 本页没收藏：让后台按「存过这个网站」补弱提示（功能没开时后台什么也不做）
+  if (!saved) done.then(function () { chrome.runtime.sendMessage({ type: 'BADGE_REFRESH', tabId }).catch(function () {}) })
 }
 
 const EXT_VERSION = (function () { try { return chrome.runtime.getManifest().version } catch (_) { return '' } })()
@@ -110,7 +115,8 @@ const EXT_VERSION = (function () { try { return chrome.runtime.getManifest().ver
 /** 告诉主站本扩展支持「在网页上保存密码」，以及当前是否已开启（登录识别脚本已注册） */
 function sendCaps() {
   chrome.runtime.sendMessage({ type: 'LOGIN_DETECT_STATE' }).then(function (res) {
-    post(toAppMessage('caps', { caps: buildCaps(!!(res && res.on), EXT_VERSION) }))
+    const assist = { on: !!(res && res.assistOn), hidden: (res && res.assistHidden) || 0 }
+    post(toAppMessage('caps', { caps: buildCaps(!!(res && res.on), EXT_VERSION, assist) }))
   }).catch(function () {
     post(toAppMessage('caps', { caps: buildCaps(false, EXT_VERSION) }))
   })
@@ -142,7 +148,66 @@ function onConsentRequest() {
 
 /** 用户在与链里关闭功能（或与链没能记下同意）：停止识别并交还浏览器权限 */
 function onConsentRevoke() {
-  chrome.runtime.sendMessage({ type: 'DISABLE_LOGIN_DETECT' }).catch(function () {}).then(function () {
+  chrome.runtime.sendMessage({ type: 'DISABLE_LOGIN_DETECT' }).catch(function () { return null }).then(function (res) {
+    // 划词保存还开着时保留「读取所有网站」权限
+    if (res && res.release === false) return
+    return chrome.permissions.remove({ origins: SITE_ORIGINS }).catch(function () {})
+  }).then(sendCaps)
+}
+
+// ── 2.1.1 从浏览器书签导入 ──
+
+function sendBrowserBookmarks(result) {
+  post(toAppMessage('browser-bookmarks', result))
+}
+
+/**
+ * 主站里点了「从浏览器书签导入」：同步申请读取书签权限（同样借这次点击，不能先 await），
+ * 授权后读出整棵书签树、展开成列表交给主站，由主站确认后按导入流程合并（同网址跳过）。
+ */
+function onBookmarksRequest() {
+  let request
+  try {
+    request = chrome.permissions.request({ permissions: BOOKMARK_PERMISSIONS })
+  } catch (_) {
+    sendBrowserBookmarks({ ok: false, reason: 'unsupported' })
+    return
+  }
+  request.then(function (granted) {
+    if (!granted) { sendBrowserBookmarks({ ok: false, reason: 'denied' }); return }
+    return chrome.bookmarks.getTree().then(function (tree) {
+      const r = flattenBookmarkTree(tree)
+      sendBrowserBookmarks({ ok: true, items: r.items, total: r.total })
+    })
+  }).catch(function () { sendBrowserBookmarks({ ok: false, reason: 'error' }) })
+}
+
+// ── 2.1.1 划词保存 + 已收藏提示 ──
+
+function sendAssist(on, source) {
+  post(toAppMessage('assist', { on: on, source: source }))
+}
+
+/** 开启：同步申请「读取所有网站」（与保存密码共用这项可选权限，已授予时浏览器不再弹框） */
+function onAssistEnable() {
+  let request
+  try {
+    request = chrome.permissions.request({ origins: SITE_ORIGINS })
+  } catch (_) {
+    sendAssist(false, 'dialog')
+    return
+  }
+  request.then(function (granted) {
+    if (!granted) { sendAssist(false, 'dialog'); return }
+    return chrome.runtime.sendMessage({ type: 'ENABLE_ASSIST' }).then(function (res) {
+      sendAssist(!!(res && res.ok), 'dialog')
+    })
+  }).catch(function () { sendAssist(false, 'dialog') }).then(sendCaps)
+}
+
+function onAssistDisable() {
+  chrome.runtime.sendMessage({ type: 'DISABLE_ASSIST' }).catch(function () { return null }).then(function (res) {
+    if (res && res.release === false) return
     return chrome.permissions.remove({ origins: SITE_ORIGINS }).catch(function () {})
   }).then(sendCaps)
 }
@@ -181,6 +246,16 @@ window.addEventListener('message', function (e) {
     onConsentRequest()
   } else if (m.type === 'consent-revoke') {
     onConsentRevoke()
+  } else if (m.type === 'bookmarks-request') {
+    onBookmarksRequest()
+  } else if (m.type === 'assist-enable') {
+    onAssistEnable()
+  } else if (m.type === 'assist-disable') {
+    onAssistDisable()
+  } else if (m.type === 'assist-unhide') {
+    chrome.runtime.sendMessage({ type: 'UNHIDE_ASSIST' }).catch(function () {}).then(sendCaps)
+  } else if (m.type === 'site-index') {
+    chrome.runtime.sendMessage({ type: 'SITE_INDEX', hashes: m.hashes }).catch(function () {})
   }
 })
 
@@ -198,6 +273,9 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
   } else if (message && message.type === 'LOGIN_DETECT_REVOKED') {
     // 用户在浏览器扩展设置里撤了权限
     sendConsent(false, 'browser')
+    sendCaps()
+  } else if (message && message.type === 'ASSIST_REVOKED') {
+    sendAssist(false, 'browser')
     sendCaps()
   }
 })

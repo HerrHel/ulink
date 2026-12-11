@@ -81,9 +81,10 @@ describe('parseInboundMessage', () => {
 describe('parseInboundMessage：2.1「保存网站密码」', () => {
   it('caps：只认布尔 true，版本号只收数字点号', () => {
     expect(parseInboundMessage(msg({ type: 'caps', caps: { siteCredentials: true, granted: false, version: '2.1.0' } })))
-      .toEqual({ type: 'caps', caps: { siteCredentials: true, granted: false, version: '2.1.0' } })
-    expect(parseInboundMessage(msg({ type: 'caps', caps: { siteCredentials: 'yes', granted: 1, version: '<b>' } })))
-      .toEqual({ type: 'caps', caps: { siteCredentials: false, granted: false, version: '' } })
+      .toEqual({ type: 'caps', caps: { siteCredentials: true, granted: false, version: '2.1.0', browserBookmarks: false, webAssist: false, webAssistOn: false, webAssistHidden: 0 } })
+    expect(parseInboundMessage(msg({ type: 'caps', caps: { siteCredentials: 'yes', granted: 1, version: '<b>', browserBookmarks: 1, webAssistOn: 'true', webAssistHidden: -3 } })))
+      .toEqual({ type: 'caps', caps: { siteCredentials: false, granted: false, version: '', browserBookmarks: false, webAssist: false, webAssistOn: false, webAssistHidden: 0 } })
+    expect(parseInboundMessage(msg({ type: 'caps', caps: { webAssistHidden: Infinity } }))).toMatchObject({ caps: { webAssistHidden: 0 } })
     expect(parseInboundMessage(msg({ type: 'caps' }))).toBeNull()
   })
 

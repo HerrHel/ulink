@@ -39,7 +39,26 @@ export interface ExtCaps {
   siteCredentials: boolean
   granted: boolean
   version: string
+  /** 2.1.1 起：支持从浏览器书签导入 */
+  browserBookmarks: boolean
+  /** 2.1.1 起：支持划词保存与已收藏网站提示 */
+  webAssist: boolean
+  /** 划词保存与已收藏提示已开启 */
+  webAssistOn: boolean
+  /** 用户隐藏了「存到与链」按钮的网站数 */
+  webAssistHidden: number
 }
+
+/** 浏览器书签（扩展读出的一条；folder 为第一层文件夹名，根目录下为空） */
+export interface ExtBrowserBookmark {
+  title: string
+  url: string
+  folder: string
+  addedAt: number
+}
+
+/** 一次最多接收的浏览器书签条数（与扩展 BOOKMARK_IMPORT_MAX 一致） */
+export const BROWSER_BOOKMARK_MAX = 20000
 
 /** 扩展识别到的网站登录（只在用户点了提示框里的「保存」后才发来） */
 export interface ExtCredential {
@@ -56,6 +75,11 @@ export type ExtInboundMessage =
   /** 授权结果：source=dialog 为用户刚在浏览器授权框里的选择；browser 为用户在浏览器设置里撤掉了权限 */
   | { type: 'consent'; granted: boolean; version: string; source: 'dialog' | 'browser' }
   | { type: 'credential'; credential: ExtCredential }
+  /** 从浏览器书签导入的结果；ok=false 时 reason = denied（用户没给权限）/ unsupported / error */
+  | { type: 'browser-bookmarks'; ok: true; items: ExtBrowserBookmark[]; total: number }
+  | { type: 'browser-bookmarks'; ok: false; reason: 'denied' | 'unsupported' | 'error' }
+  /** 划词保存开关结果；source 含义同 consent */
+  | { type: 'assist'; on: boolean; source: 'dialog' | 'browser' }
 
 /** 主站 → 扩展 */
 export type ExtOutboundMessage =
@@ -65,6 +89,15 @@ export type ExtOutboundMessage =
   | { type: 'consent-request' }
   /** 用户关闭了功能：外壳移除权限、停止识别 */
   | { type: 'consent-revoke' }
+  /** 用户点了「从浏览器书签导入」：外壳同步申请读取书签权限，读出后回 browser-bookmarks */
+  | { type: 'bookmarks-request' }
+  /** 开 / 关划词保存与已收藏提示；开启同样要同步申请浏览器权限 */
+  | { type: 'assist-enable' }
+  | { type: 'assist-disable' }
+  /** 恢复所有隐藏了按钮的网站 */
+  | { type: 'assist-unhide' }
+  /** 已收藏网站的哈希索引（工具栏「存过这个网站」提示用，不含网址） */
+  | { type: 'site-index'; hashes: string[] }
 
 /** 是否是浏览器扩展页面的 origin（Edge / Chrome / Brave 同为 chrome-extension） */
 export function isExtensionOrigin(origin: unknown): origin is string {
@@ -119,6 +152,21 @@ export function parseCredential(raw: unknown): ExtCredential | null {
   return { url, username, password }
 }
 
+/** 校验扩展读出的浏览器书签：网址只放行 http(s)，截断长度与条数 */
+export function parseBrowserBookmarks(raw: unknown[]): ExtBrowserBookmark[] {
+  const out: ExtBrowserBookmark[] = []
+  for (const r of raw) {
+    if (out.length >= BROWSER_BOOKMARK_MAX) break
+    if (!r || typeof r !== 'object') continue
+    const o = r as Record<string, unknown>
+    const url = safeHttpUrl(o.url)
+    if (!url) continue
+    const addedAt = typeof o.addedAt === 'number' && Number.isFinite(o.addedAt) && o.addedAt > 0 ? o.addedAt : 0
+    out.push({ title: str(o.title, LIMITS.title), url, folder: str(o.folder, 100), addedAt })
+  }
+  return out
+}
+
 /** 解析一条入站消息；不是本协议的消息返回 null（静默忽略，不报错） */
 export function parseInboundMessage(data: unknown): ExtInboundMessage | null {
   if (!data || typeof data !== 'object') return null
@@ -128,7 +176,31 @@ export function parseInboundMessage(data: unknown): ExtInboundMessage | null {
   if (d.type === 'save') return { type: 'save' }
   if (d.type === 'caps' && d.caps && typeof d.caps === 'object') {
     const c = d.caps as Record<string, unknown>
-    return { type: 'caps', caps: { siteCredentials: c.siteCredentials === true, granted: c.granted === true, version: version(c.version) } }
+    const hidden = typeof c.webAssistHidden === 'number' && Number.isFinite(c.webAssistHidden) ? Math.max(0, Math.floor(c.webAssistHidden)) : 0
+    return {
+      type: 'caps',
+      caps: {
+        siteCredentials: c.siteCredentials === true,
+        granted: c.granted === true,
+        version: version(c.version),
+        browserBookmarks: c.browserBookmarks === true,
+        webAssist: c.webAssist === true,
+        webAssistOn: c.webAssistOn === true,
+        webAssistHidden: hidden,
+      },
+    }
+  }
+  if (d.type === 'browser-bookmarks') {
+    if (d.ok === true && Array.isArray(d.items)) {
+      const items = parseBrowserBookmarks(d.items)
+      const total = typeof d.total === 'number' && Number.isFinite(d.total) ? Math.max(items.length, Math.floor(d.total)) : items.length
+      return { type: 'browser-bookmarks', ok: true, items, total }
+    }
+    const reason = d.reason === 'denied' || d.reason === 'unsupported' ? d.reason : 'error'
+    return { type: 'browser-bookmarks', ok: false, reason }
+  }
+  if (d.type === 'assist' && typeof d.on === 'boolean' && (d.source === 'dialog' || d.source === 'browser')) {
+    return { type: 'assist', on: d.on, source: d.source }
   }
   if (d.type === 'consent' && typeof d.granted === 'boolean' && (d.source === 'dialog' || d.source === 'browser')) {
     return { type: 'consent', granted: d.granted, version: version(d.version), source: d.source }

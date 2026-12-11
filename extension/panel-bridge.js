@@ -69,7 +69,8 @@ export function toAppMessage(type, extra) {
 
 /**
  * 校验主站发来的消息：origin 必须是当前 iframe 的主站 origin，且命名空间 / 版本 / 类型匹配。
- * 返回 { type: 'ready' } | { type: 'matched', url, saved } | { type: 'consent-request' } | { type: 'consent-revoke' } | null
+ * 返回 { type: 'ready' } | { type: 'matched', url, saved } | { type: 'consent-request' } | { type: 'consent-revoke' }
+ *   | { type: 'bookmarks-request' } | { type: 'assist-enable' | 'assist-disable' | 'assist-unhide' } | { type: 'site-index', hashes } | null
  */
 export function parseAppMessage(origin, data, appOrigin) {
   if (origin !== appOrigin || !data || typeof data !== 'object') return null
@@ -81,6 +82,15 @@ export function parseAppMessage(origin, data, appOrigin) {
   // 2.1「在网页上保存密码」：主站同意弹窗里点了「同意并开启」/ 用户关闭功能
   if (data.type === 'consent-request') return { type: 'consent-request' }
   if (data.type === 'consent-revoke') return { type: 'consent-revoke' }
+  // 2.1.1：从浏览器书签导入 / 划词保存开关 / 已收藏网站索引
+  if (data.type === 'bookmarks-request') return { type: 'bookmarks-request' }
+  if (data.type === 'assist-enable') return { type: 'assist-enable' }
+  if (data.type === 'assist-disable') return { type: 'assist-disable' }
+  if (data.type === 'assist-unhide') return { type: 'assist-unhide' }
+  if (data.type === 'site-index') {
+    var hashes = parseSiteIndex(data.hashes)
+    return hashes ? { type: 'site-index', hashes: hashes } : null
+  }
   return null
 }
 
@@ -93,9 +103,22 @@ export const LOGIN_SCRIPT_ID = 'ulink-login-detect'
 /** 识别到的登录在后台内存里最多留这么久（等用户在提示框里点保存，或跨页面跳转后再弹） */
 export const CREDENTIAL_TTL_MS = 120000
 
-/** 推给主站的扩展能力：granted = 登录识别已开启（脚本已注册） */
-export function buildCaps(granted, version) {
-  return { siteCredentials: true, granted: granted === true, version: typeof version === 'string' ? version : '' }
+/**
+ * 推给主站的扩展能力：granted = 登录识别已开启（脚本已注册）。
+ * 2.1.1 起另带：browserBookmarks（支持从浏览器书签导入）、webAssist（支持划词保存与已收藏提示）、
+ * assist = { on: 划词保存已开启, hidden: 用户隐藏了按钮的网站数 }
+ */
+export function buildCaps(granted, version, assist) {
+  var a = assist || {}
+  return {
+    siteCredentials: true,
+    granted: granted === true,
+    version: typeof version === 'string' ? version : '',
+    browserBookmarks: true,
+    webAssist: true,
+    webAssistOn: a.on === true,
+    webAssistHidden: typeof a.hidden === 'number' && a.hidden > 0 ? Math.floor(a.hidden) : 0,
+  }
 }
 
 /** 主机名（小写、去 www.）；非 http(s) 返回 '' */
@@ -140,4 +163,82 @@ export function sameUrl(a, b) {
   } catch (_) {
     return false
   }
+}
+
+// ── 2.1.1 从浏览器书签导入 ──
+
+/** 可选权限：读取浏览器书签（只在用户点「从浏览器书签导入」时申请） */
+export const BOOKMARK_PERMISSIONS = ['bookmarks']
+/** 一次最多交给主站的书签条数（主站同样截断） */
+export const BOOKMARK_IMPORT_MAX = 20000
+
+/**
+ * 把 chrome.bookmarks.getTree() 的结果展开成书签列表。
+ * folder = 所在的第一层文件夹名（书签栏 / 其他书签 / 移动设备书签这几个根容器下的那一层）；
+ * 直接放在根容器里的书签 folder 为 ''。只收 http(s) 地址（跳过 javascript: 小书签、内部页）。
+ * 返回 { items: [{ title, url, folder, addedAt }], total }，total 为截断前的条数。
+ */
+export function flattenBookmarkTree(tree, max) {
+  var limit = typeof max === 'number' && max > 0 ? max : BOOKMARK_IMPORT_MAX
+  var items = []
+  var total = 0
+  function walk(node, depth, folder) {
+    if (!node || typeof node !== 'object') return
+    if (typeof node.url === 'string') {
+      if (!isHttpUrl(node.url)) return
+      total++
+      if (items.length < limit) {
+        items.push({
+          title: typeof node.title === 'string' ? node.title.slice(0, 300) : '',
+          url: node.url.slice(0, 2048),
+          folder: folder.slice(0, 100),
+          addedAt: typeof node.dateAdded === 'number' ? node.dateAdded : 0,
+        })
+      }
+      return
+    }
+    var kids = Array.isArray(node.children) ? node.children : []
+    // depth 0 = 看不见的总根；1 = 书签栏等根容器；2 = 用户的第一层文件夹
+    var next = depth === 2 ? (typeof node.title === 'string' ? node.title.trim() : '') : folder
+    for (var i = 0; i < kids.length; i++) walk(kids[i], depth + 1, next)
+  }
+  var roots = Array.isArray(tree) ? tree : [tree]
+  for (var r = 0; r < roots.length; r++) walk(roots[r], 0, '')
+  return { items: items, total: total }
+}
+
+// ── 2.1.1 划词保存 + 已收藏网站提示 ──
+
+/** 动态注册的划词保存脚本 ID；「已注册」即划词保存处于开启状态 */
+export const ASSIST_SCRIPT_ID = 'ulink-web-assist'
+/** 主站推来的已收藏网站索引最多收这么多条 */
+export const SITE_INDEX_MAX = 20000
+
+/** 校验主站推来的网站索引：16 位小写十六进制串的数组，去重截断；不合法返回 null */
+export function parseSiteIndex(raw) {
+  if (!Array.isArray(raw)) return null
+  var seen = {}
+  var out = []
+  for (var i = 0; i < raw.length && out.length < SITE_INDEX_MAX; i++) {
+    var h = raw[i]
+    if (typeof h === 'string' && /^[0-9a-f]{16}$/.test(h) && !seen[h]) { seen[h] = 1; out.push(h) }
+  }
+  return out
+}
+
+/** 参与哈希的字符串：与主站 src/lib/extSiteIndex.ts 的 siteIndexInput 一致 */
+export function siteIndexInput(host) {
+  return 'ulink-site:' + host
+}
+
+/**
+ * 打开的网站要查哪些主机：本身和各级上级域名（至少两段）。
+ * 例如 docs.github.com → [docs.github.com, github.com]；收藏过 github.com 时子域名也算「存过这个网站」。
+ */
+export function siteLookupHosts(host) {
+  if (!host) return []
+  var parts = host.split('.')
+  var out = []
+  for (var i = 0; i + 2 <= parts.length; i++) out.push(parts.slice(i).join('.'))
+  return out
 }

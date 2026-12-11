@@ -5,6 +5,9 @@
 // - 为侧边栏读取当前标签页与现场元数据（activeTab 授权范围内）；
 // - 2.1「在网页上保存密码」：用户在与链里单独同意并授予可选权限后注册登录识别脚本；识别到的登录只暂存在
 //   内存里（最多 2 分钟），用户在网页提示框里点「保存」才交给侧边栏里的与链加密保存。扩展不存任何密码。
+// - 2.1.1「划词保存 + 已收藏提示」：用户在与链里开启后注册划词脚本；选中文字时在网页上显示「存到与链」按钮
+//   （扩展自己的页面，网页读不到），点了才读选中的文字；打开存过的网站时工具栏图标显示「•」。
+//   已收藏网站只以哈希形式存在扩展本地（由侧边栏里的与链推来），不存网址。
 
 // ── 跨浏览器 API 统一兼容（Chrome, Edge, Firefox, Brave, Arc 等）──
 if (typeof globalThis.chrome === 'undefined' && typeof globalThis.browser !== 'undefined') {
@@ -14,12 +17,15 @@ if (typeof globalThis.chrome === 'undefined' && typeof globalThis.browser !== 'u
 import { decideOpenPwa } from './pwa-open.js'
 import { extractPageMetadataInTab } from './meta-extract.js'
 import {
+  ASSIST_SCRIPT_ID,
   buildTabPayload,
   CREDENTIAL_TTL_MS,
   hostOf,
   LOGIN_SCRIPT_ID,
   sameSiteHost,
   sanitizeCapturedLogin,
+  siteIndexInput,
+  siteLookupHosts,
   SITE_ORIGINS,
 } from './panel-bridge.js'
 
@@ -118,8 +124,9 @@ let pendingSave = null
  * 保存入口（右键菜单 / 快捷键共用）：侧边栏能打开就在侧边栏里保存，否则退回新标签打开主站保存。
  * override：右键链接时保存链接本身；右键划词时用菜单给的划词文字兜底。
  */
-function saveViaPanel(tab, override) {
-  const opened = openPanel(tab) // 同步发起，保住用户手势
+function saveViaPanel(tab, override, alreadyOpened) {
+  // 同步发起，保住用户手势；网页上的「存到与链」按钮已在自己的点击里打开了侧边栏，直接传入结果
+  const opened = alreadyOpened || openPanel(tab)
   const o = override || {}
   return extractTabMeta(tab).then(async function (meta) {
     const payload = o.url
@@ -246,6 +253,116 @@ async function enableLoginDetect() {
   }
 }
 
+// ── 2.1.1 划词保存 + 已收藏网站提示 ──
+
+const HIDDEN_KEY = 'assistHiddenSites'
+const INDEX_KEY = 'siteIndex'
+/** 已收藏网站的哈希集合（侧边栏里的与链推来，存本地）；null = 还没从存储读出 */
+let siteIndex = null
+
+async function assistOn() {
+  try {
+    const list = await chrome.scripting.getRegisteredContentScripts({ ids: [ASSIST_SCRIPT_ID] })
+    return !!(list && list.length)
+  } catch (_) {
+    return false
+  }
+}
+
+async function enableAssist() {
+  if (!(await chrome.permissions.contains({ origins: SITE_ORIGINS }))) return false
+  if (await assistOn()) return true
+  try {
+    await chrome.scripting.registerContentScripts([{
+      id: ASSIST_SCRIPT_ID,
+      js: ['assist.js'],
+      matches: SITE_ORIGINS,
+      excludeMatches: ['https://ulink.ren/*'],
+      runAt: 'document_idle',
+      allFrames: false,
+      persistAcrossSessions: true,
+    }])
+    return true
+  } catch (_) {
+    return false
+  }
+}
+
+async function disableAssist() {
+  try { await chrome.scripting.unregisterContentScripts({ ids: [ASSIST_SCRIPT_ID] }) } catch (_) { /* 本就没注册 */ }
+  siteIndex = new Set()
+  try { await chrome.storage.local.remove(INDEX_KEY) } catch (_) {}
+}
+
+async function hiddenSites() {
+  try {
+    const r = await chrome.storage.local.get(HIDDEN_KEY)
+    return Array.isArray(r[HIDDEN_KEY]) ? r[HIDDEN_KEY] : []
+  } catch (_) {
+    return []
+  }
+}
+
+async function loadSiteIndex() {
+  if (siteIndex) return siteIndex
+  try {
+    const r = await chrome.storage.local.get(INDEX_KEY)
+    siteIndex = new Set(Array.isArray(r[INDEX_KEY]) ? r[INDEX_KEY] : [])
+  } catch (_) {
+    siteIndex = new Set()
+  }
+  return siteIndex
+}
+
+async function siteHash(host) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(siteIndexInput(host)))
+  return Array.from(new Uint8Array(buf).slice(0, 8)).map(function (b) { return b.toString(16).padStart(2, '0') }).join('')
+}
+
+/** 这个网站（或它的上级域名）存过吗 */
+async function siteSaved(url) {
+  const host = hostOf(url || '')
+  if (!host) return false
+  const index = await loadSiteIndex()
+  if (!index.size) return false
+  for (const h of siteLookupHosts(host)) {
+    if (index.has(await siteHash(h))) return true
+  }
+  return false
+}
+
+/**
+ * 工具栏弱提示：存过这个网站显示「•」。侧边栏里的与链已判定「本页已收藏」时显示的「✓」优先，不覆盖。
+ * 只在划词保存 / 已收藏提示开启时工作。
+ */
+async function refreshSiteBadge(tabId, url) {
+  if (tabId == null || !chrome.action || !chrome.action.setBadgeText) return
+  if (!(await assistOn())) return
+  const hit = await siteSaved(url)
+  let current = ''
+  try { current = await chrome.action.getBadgeText({ tabId }) } catch (_) { return }
+  if (current === '✓') return
+  const text = hit ? '•' : ''
+  if (current === text) return
+  chrome.action.setBadgeText({ tabId, text }).catch(function () {})
+  if (hit && chrome.action.setBadgeBackgroundColor) {
+    chrome.action.setBadgeBackgroundColor({ tabId, color: '#8A8F99' }).catch(function () {})
+  }
+}
+
+if (chrome.tabs && chrome.tabs.onUpdated) {
+  chrome.tabs.onUpdated.addListener(function (tabId, changeInfo, tab) {
+    if (changeInfo.status === 'complete' && tab && tab.url) refreshSiteBadge(tabId, tab.url)
+  })
+}
+if (chrome.tabs && chrome.tabs.onActivated) {
+  chrome.tabs.onActivated.addListener(function (info) {
+    chrome.tabs.get(info.tabId).then(function (tab) {
+      if (tab && tab.url) refreshSiteBadge(tab.id, tab.url)
+    }).catch(function () {})
+  })
+}
+
 async function disableLoginDetect() {
   capturedLogins.clear()
   pendingCredential = null
@@ -283,6 +400,11 @@ if (chrome.permissions && chrome.permissions.onRemoved) {
     loginDetectOn().then(function (wasOn) {
       return disableLoginDetect().then(function () {
         if (wasOn) chrome.runtime.sendMessage({ type: 'LOGIN_DETECT_REVOKED' }).catch(function () {})
+      })
+    })
+    assistOn().then(function (wasOn) {
+      return disableAssist().then(function () {
+        if (wasOn) chrome.runtime.sendMessage({ type: 'ASSIST_REVOKED' }).catch(function () {})
       })
     })
   })
@@ -367,19 +489,80 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     return
   }
 
-  // 侧边栏：开启 / 关闭登录识别、查询状态
+  // 网页里的划词脚本：这个网站是不是被用户隐藏了按钮
+  if (msg.type === 'ASSIST_STATE' && !page && tabId != null) {
+    const host = hostOf(sender.tab.url || sender.url || '')
+    hiddenSites().then(function (hidden) { sendResponse({ hidden: !host || hidden.indexOf(host) !== -1 }) })
+    return true
+  }
+
+  // 「存到与链」按钮：用户点了保存（侧边栏已在按钮自己的点击里打开）。这时才向网页要选中的文字
+  if (msg.type === 'ASSIST_SAVE' && page === 'assist-button.html' && tabId != null) {
+    const tab = sender.tab
+    chrome.tabs.sendMessage(tabId, { type: 'ASSIST_TAKE_SELECTION' }).catch(function () { return null }).then(function (res) {
+      const selection = res && typeof res.text === 'string' ? res.text.slice(0, 4000) : ''
+      saveViaPanel(tab, { selection }, Promise.resolve(true))
+    })
+    sendResponse({ ok: true })
+    return
+  }
+
+  // 「存到与链」按钮：在此网站不再显示
+  if (msg.type === 'ASSIST_HIDE' && page === 'assist-button.html' && tabId != null) {
+    const host = hostOf(sender.tab.url || sender.url || '')
+    chrome.tabs.sendMessage(tabId, { type: 'ASSIST_OFF' }).catch(function () {})
+    if (host) {
+      hiddenSites().then(function (hidden) {
+        if (hidden.indexOf(host) === -1) hidden.push(host)
+        return chrome.storage.local.set({ [HIDDEN_KEY]: hidden.slice(-500) })
+      }).catch(function () {})
+    }
+    sendResponse({ ok: true })
+    return
+  }
+
+  // 侧边栏：开启 / 关闭登录识别与划词保存、查询状态、推送已收藏网站索引
   if (page === 'sidepanel.html') {
     if (msg.type === 'ENABLE_LOGIN_DETECT') {
       enableLoginDetect().then(function (ok) { sendResponse({ ok }) })
       return true
     }
+    // release：另一项也没开时，外壳可以交还「读取所有网站」权限
     if (msg.type === 'DISABLE_LOGIN_DETECT') {
-      disableLoginDetect().then(function () { sendResponse({ ok: true }) })
+      disableLoginDetect().then(assistOn).then(function (other) { sendResponse({ ok: true, release: !other }) })
       return true
     }
     if (msg.type === 'LOGIN_DETECT_STATE') {
-      loginDetectOn().then(function (on) { sendResponse({ on }) })
+      Promise.all([loginDetectOn(), assistOn(), hiddenSites()]).then(function (r) {
+        sendResponse({ on: r[0], assistOn: r[1], assistHidden: r[2].length })
+      })
       return true
+    }
+    if (msg.type === 'ENABLE_ASSIST') {
+      enableAssist().then(function (ok) { sendResponse({ ok }) })
+      return true
+    }
+    if (msg.type === 'DISABLE_ASSIST') {
+      disableAssist().then(loginDetectOn).then(function (other) { sendResponse({ ok: true, release: !other }) })
+      return true
+    }
+    if (msg.type === 'UNHIDE_ASSIST') {
+      chrome.storage.local.remove(HIDDEN_KEY).catch(function () {}).then(function () { sendResponse({ ok: true }) })
+      return true
+    }
+    if (msg.type === 'SITE_INDEX' && Array.isArray(msg.hashes)) {
+      siteIndex = new Set(msg.hashes)
+      chrome.storage.local.set({ [INDEX_KEY]: msg.hashes }).catch(function () {})
+      sendResponse({ ok: true })
+      return
+    }
+    // 侧边栏判定「本页没收藏」后清掉了角标：改由这里补上「存过这个网站」的弱提示
+    if (msg.type === 'BADGE_REFRESH' && msg.tabId != null) {
+      chrome.tabs.get(msg.tabId).then(function (tab) {
+        if (tab && tab.url) refreshSiteBadge(tab.id, tab.url)
+      }).catch(function () {})
+      sendResponse({ ok: true })
+      return
     }
   }
   if (msg.type === 'GET_CURRENT_TAB') {

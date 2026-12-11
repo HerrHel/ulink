@@ -15,8 +15,15 @@ export const useExtPanelStore = defineStore('extPanel', () => {
   /** 当前页已收藏时对应的书签 ID */
   const matchedId = ref<string | null>(null)
   /** 扩展能力与授权状态；2.0 扩展不推送，保持默认（不支持「保存网站密码」） */
-  const caps = ref<ExtCaps>({ siteCredentials: false, granted: false, version: '' })
+  const caps = ref<ExtCaps>({
+    siteCredentials: false, granted: false, version: '',
+    browserBookmarks: false, webAssist: false, webAssistOn: false, webAssistHidden: 0,
+  })
   /** 已请求浏览器授权、等待扩展回报结果 */
   const consentPending = ref(false)
-  return { active, tab, matchedId, caps, consentPending }
+  /** 已请求读取浏览器书签、等待扩展回报 */
+  const bookmarksPending = ref(false)
+  /** 已请求开关划词保存、等待扩展回报 */
+  const assistPending = ref(false)
+  return { active, tab, matchedId, caps, consentPending, bookmarksPending, assistPending }
 })

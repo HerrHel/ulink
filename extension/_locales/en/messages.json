@@ -62,5 +62,13 @@
   "login_prompt_never": {
     "message": "Never for this site",
     "description": "Prompt: never ask on this site"
+  },
+  "assist_save": {
+    "message": "Save to ulink",
+    "description": "Selection button: save"
+  },
+  "assist_hide_site": {
+    "message": "Don't show on this site",
+    "description": "Selection button: hide on this site"
   }
 }

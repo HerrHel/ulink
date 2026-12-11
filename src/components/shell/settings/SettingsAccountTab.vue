@@ -236,6 +236,7 @@
 
     <!-- 账号注销卡片 -->
     <SettingsExtCredentialsCard />
+    <SettingsExtWebAssistCard />
 
     <div v-if="auth.isLoggedIn" class="sp-card sp-danger-card">
       <div class="sp-card-head text-danger">{{ t('settings.danger') }}</div>
@@ -264,6 +265,7 @@
 
 <script setup lang="ts">
 import SettingsExtCredentialsCard from './SettingsExtCredentialsCard.vue'
+import SettingsExtWebAssistCard from './SettingsExtWebAssistCard.vue'
 /** 设置面板 ·「账号与安全（登录 / 同步状态 / 资料编辑 / 端到端加密 / 注销）」标签页。共享实例经 settingsContext 注入，见该文件说明。 */
 import { computed, ref, reactive } from 'vue'
 import { useUIStore } from '../../../stores/ui.js'

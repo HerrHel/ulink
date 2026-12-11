@@ -100,11 +100,18 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
     setParentOrigin(e.origin)
     if (msg.type === 'tab') store.tab = msg.tab
     else if (msg.type === 'save') void openPanelSave()
-    else if (msg.type === 'caps') store.caps = msg.caps
+    else if (msg.type === 'caps') {
+      store.caps = msg.caps
+      // 划词保存与已收藏提示开着：同步已收藏网站索引（按需加载）
+      if (msg.caps.webAssistOn) void import('./useExtBrowserTools.js').then((m) => m.startSiteIndexSync())
+    }
     // 「在网页上保存密码」只在扩展发来这两类消息时才用到：按需加载，不进首屏（包体预算的首屏请求数）。
     // 两者都不依赖用户手势，晚一拍执行无妨
     else if (msg.type === 'consent') void import('./useExtCredentials.js').then((m) => m.handleConsentResult(msg))
     else if (msg.type === 'credential') void import('./useExtCredentials.js').then((m) => m.openCredentialSave(msg.credential))
+    // 2.1.1：从浏览器书签导入 / 划词保存开关结果，同样按需加载
+    else if (msg.type === 'browser-bookmarks') void import('./useExtBrowserTools.js').then((m) => m.handleBrowserBookmarks(msg))
+    else if (msg.type === 'assist') void import('./useExtBrowserTools.js').then((m) => m.handleAssistResult(msg))
   })
 
   // 当前页 ↔ 书签库任一变化都重新判定「是否已收藏」，并回报扩展

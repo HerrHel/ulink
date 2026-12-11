@@ -22,7 +22,7 @@ describe('扩展结构护栏', () => {
     ]) {
       expect(fs.existsSync(path.resolve('extension', f)), f + ' 应已删除').toBe(false)
     }
-    const all = ['background.js', 'sidepanel.js', 'sidepanel.html', 'panel-bridge.js', 'login-core.js', 'login-detect.js', 'login-prompt.js'].map(read).join('\n')
+    const all = ['background.js', 'sidepanel.js', 'sidepanel.html', 'panel-bridge.js', 'login-core.js', 'login-detect.js', 'login-prompt.js', 'assist.js', 'assist-button.js'].map(read).join('\n')
     // 扩展内不得再出现直连数据库 / 认证的代码
     expect(all).not.toMatch(/cloudbase|supabase|createClient|\.from\(['"]bookmarks['"]\)|signInWithOtp|setSession/i)
     expect(all).not.toContain('deep-extract-video')
@@ -30,15 +30,17 @@ describe('扩展结构护栏', () => {
 
   it('2. 权限不扩张：无 tabs、无静态内容脚本；必需 host 只有主站，读取网站只能是可选权限', () => {
     const m = JSON.parse(read('manifest.json'))
-    expect(m.version).toBe('2.1.0')
+    expect(m.version).toBe('2.1.1')
     // storage 只存「此网站不再询问」的域名列表；不加 tabs
     expect([...m.permissions].sort()).toEqual(['activeTab', 'contextMenus', 'scripting', 'sidePanel', 'storage'])
     // 必需权限里加读取网站会让已安装用户更新时被浏览器停用：只能放 optional，且只要 http / https
     expect(m.host_permissions).toEqual(['https://ulink.ren/*'])
     expect(m.optional_host_permissions).toEqual(['http://*/*', 'https://*/*'])
+    // 2.1.1 读取浏览器书签也只能是可选权限（用户点「从浏览器书签导入」时才申请）
+    expect(m.optional_permissions).toEqual(['bookmarks'])
     expect(m.content_scripts).toBeUndefined()
-    // 网页里只允许嵌入提示框这一个页面
-    expect(m.web_accessible_resources).toEqual([{ resources: ['login-prompt.html'], matches: ['http://*/*', 'https://*/*'] }])
+    // 网页里只允许嵌入登录提示框与「存到与链」按钮两个页面
+    expect(m.web_accessible_resources).toEqual([{ resources: ['login-prompt.html', 'assist-button.html'], matches: ['http://*/*', 'https://*/*'] }])
     expect(m.side_panel.default_path).toBe('sidepanel.html')
     expect(m.sidebar_action.default_panel).toBe('sidepanel.html')
   })
@@ -63,7 +65,7 @@ describe('扩展结构护栏', () => {
 
   it('6. 快捷键 / 右键在手势内同步打开侧边栏，打不开时退回新标签保存', () => {
     const bg = read('background.js')
-    expect(bg).toMatch(/function saveViaPanel\(tab, override\) \{\s*const opened = openPanel\(tab\)/)
+    expect(bg).toMatch(/function saveViaPanel\(tab, override, alreadyOpened\) \{\s*(\/\/[^\n]*\n\s*)*const opened = alreadyOpened \|\| openPanel\(tab\)/)
     expect(bg).toContain('openPwaWithUrl(payload.url')
     expect(bg).toContain("chrome.runtime.sendMessage({ type: 'PANEL_SAVE', save })")
     expect(bg).toContain("msg.type === 'PANEL_READY'")
@@ -108,12 +110,13 @@ describe('扩展结构护栏', () => {
 
   it('10. 密码只在后台内存里：持久存储只写「不再询问」的域名', () => {
     const bg = read('background.js')
-    // 每一处持久写入都只写 NEVER_KEY（域名列表）
+    // 持久写入只有三处：「不再询问」的域名、隐藏按钮的域名、已收藏网站的哈希索引（2.1.1）
     const writes = [...bg.matchAll(/chrome\.storage\.\w+\.set\(/g)].length
-    const neverWrites = [...bg.matchAll(/chrome\.storage\.local\.set\(\{ \[NEVER_KEY\]: never\.slice\(-500\) \}\)/g)].length
-    expect(writes).toBe(1)
-    expect(neverWrites).toBe(1)
-    for (const f of ['login-detect.js', 'login-prompt.js', 'sidepanel.js']) expect(read(f), f).not.toMatch(/storage\.(local|sync|session)/)
+    expect(writes).toBe(3)
+    expect(bg).toContain('chrome.storage.local.set({ [NEVER_KEY]: never.slice(-500) })')
+    expect(bg).toContain('chrome.storage.local.set({ [HIDDEN_KEY]: hidden.slice(-500) })')
+    expect(bg).toContain('chrome.storage.local.set({ [INDEX_KEY]: msg.hashes })')
+    for (const f of ['login-detect.js', 'login-prompt.js', 'sidepanel.js', 'assist.js', 'assist-button.js']) expect(read(f), f).not.toMatch(/storage\.(local|sync|session)/)
     // 提示框只拿域名与用户名
     expect(bg).toContain('sendResponse(c ? { host: c.host, username: c.username } : null)')
   })
@@ -143,5 +146,49 @@ describe('扩展结构护栏', () => {
   it('14. 网页提示框里点「保存」：先同步打开侧边栏，再交给后台', () => {
     const p = read('login-prompt.js')
     expect(p).toMatch(/getElementById\('save'\)\.addEventListener\('click', \(\) => \{\s*openPanel\(\)\s*chrome\.runtime\.sendMessage\(\{ type: 'PROMPT_SAVE' \}\)/)
+  })
+
+  it('15. 从浏览器书签导入：侧边栏收到请求后同步申请读取书签权限（中间不能有 await）', () => {
+    const sp = read('sidepanel.js')
+    const fn = sp.slice(sp.indexOf('function onBookmarksRequest()'), sp.indexOf('request.then(', sp.indexOf('function onBookmarksRequest()')))
+    expect(fn).toContain('chrome.permissions.request({ permissions: BOOKMARK_PERMISSIONS })')
+    expect(fn).not.toMatch(/\bawait\b|\.then\(/)
+    expect(bridge.BOOKMARK_PERMISSIONS).toEqual(['bookmarks'])
+    // 书签只在用户点导入时读一次，后台不监听书签变化
+    expect(read('background.js')).not.toContain('chrome.bookmarks')
+  })
+
+  it('16. 划词保存开启：同步申请网站权限；关闭时另一项功能还开着就不交还权限', () => {
+    const sp = read('sidepanel.js')
+    const fn = sp.slice(sp.indexOf('function onAssistEnable()'), sp.indexOf('request.then(', sp.indexOf('function onAssistEnable()')))
+    expect(fn).toContain('chrome.permissions.request({ origins: SITE_ORIGINS })')
+    expect(fn).not.toMatch(/\bawait\b|\.then\(/)
+    expect(sp.match(/if \(res && res\.release === false\) return/g)?.length).toBe(2)
+    const bg = read('background.js')
+    expect(bg).toContain("disableLoginDetect().then(assistOn).then(function (other) { sendResponse({ ok: true, release: !other }) })")
+    expect(bg).toContain("disableAssist().then(loginDetectOn).then(function (other) { sendResponse({ ok: true, release: !other }) })")
+  })
+
+  it('17. 划词脚本同意后才动态注册、不在与链自己的网站上运行；选中的文字点了按钮才交出', () => {
+    const bg = read('background.js')
+    expect(bg).toContain("js: ['assist.js']")
+    expect(bridge.ASSIST_SCRIPT_ID).toBe('ulink-web-assist')
+    const a = read('assist.js')
+    expect(a).toContain("frame.src = api.runtime.getURL('assist-button.html')")
+    // 内容脚本自己不发送选中的文字，只在后台来取（ASSIST_TAKE_SELECTION）时交出
+    expect(a).not.toMatch(/sendMessage\(\{[^}]*text/)
+    expect(a).toContain("msg.type === 'ASSIST_TAKE_SELECTION'")
+    for (const t of ['ASSIST_SAVE', 'ASSIST_HIDE']) expect(bg).toContain(`msg.type === '${t}' && page === 'assist-button.html'`)
+    expect(read('assist-button.js')).not.toMatch(/location\.(search|hash)|URLSearchParams/)
+  })
+
+  it('18. 「存到与链」按钮：先同步打开侧边栏，再交给后台', () => {
+    const p = read('assist-button.js')
+    expect(p).toMatch(/getElementById\('save'\)\.addEventListener\('click', \(\) => \{\s*openPanel\(\)\s*chrome\.runtime\.sendMessage\(\{ type: 'ASSIST_SAVE' \}\)/)
+  })
+
+  it('19. 撤掉网站权限时划词保存一并停用', () => {
+    const bg = read('background.js')
+    expect(bg).toContain("chrome.runtime.sendMessage({ type: 'ASSIST_REVOKED' })")
   })
 })

@@ -13,11 +13,20 @@ export type AppMessage =
   | { type: 'matched'; url: string; saved: boolean }
   | { type: 'consent-request' }
   | { type: 'consent-revoke' }
+  | { type: 'bookmarks-request' }
+  | { type: 'assist-enable' }
+  | { type: 'assist-disable' }
+  | { type: 'assist-unhide' }
+  | { type: 'site-index'; hashes: string[] }
 
 export interface ExtCaps {
   siteCredentials: true
   granted: boolean
   version: string
+  browserBookmarks: true
+  webAssist: true
+  webAssistOn: boolean
+  webAssistHidden: number
 }
 
 export const APP_ORIGIN: string
@@ -44,7 +53,23 @@ export function sameUrl(a: string, b: string): boolean
 export const SITE_ORIGINS: string[]
 export const LOGIN_SCRIPT_ID: string
 export const CREDENTIAL_TTL_MS: number
-export function buildCaps(granted: unknown, version: unknown): ExtCaps
+export function buildCaps(granted: unknown, version: unknown, assist?: { on?: boolean; hidden?: number } | null): ExtCaps
 export function hostOf(url: string): string
 export function sameSiteHost(a: string, b: string): boolean
 export function sanitizeCapturedLogin(raw: unknown): { username: string; password: string } | null
+
+export interface FlatBrowserBookmark {
+  title: string
+  url: string
+  folder: string
+  addedAt: number
+}
+export const BOOKMARK_PERMISSIONS: string[]
+export const BOOKMARK_IMPORT_MAX: number
+export function flattenBookmarkTree(tree: unknown, max?: number): { items: FlatBrowserBookmark[]; total: number }
+
+export const ASSIST_SCRIPT_ID: string
+export const SITE_INDEX_MAX: number
+export function parseSiteIndex(raw: unknown): string[] | null
+export function siteIndexInput(host: string): string
+export function siteLookupHosts(host: string): string[]

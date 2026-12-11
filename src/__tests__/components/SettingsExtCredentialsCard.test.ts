@@ -19,7 +19,7 @@ import { setLocale } from '../../i18n/index.js'
 function mountCard(caps: Partial<{ siteCredentials: boolean; granted: boolean }> = {}, active = true) {
   const store = useExtPanelStore()
   store.active = active
-  store.caps = { siteCredentials: true, granted: false, version: '2.1.0', ...caps }
+  store.caps = { ...store.caps, siteCredentials: true, granted: false, version: '2.1.0', ...caps }
   return { w: mount(SettingsExtCredentialsCard), store }
 }
 
