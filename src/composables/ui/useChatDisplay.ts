@@ -11,6 +11,7 @@ import { toast } from '../../lib/toast.js'
 import { useDataStore } from '../../stores/data.js'
 import {
   parseTurnContentSegments,
+  arrangeTurnSegments,
   mergeParsedCandidates,
   type ChatContentSegment,
 } from '../../lib/ai/chatStreamParser.js'
@@ -86,17 +87,11 @@ export function useChatDisplay(chatTurns: Ref<ChatTurn[]>) {
       if (merged !== turn.candidates) turn.candidates = merged
     }
 
-    // 兜底兼容：若正文没有内嵌卡片语法（例如本地静态搜索），将 candidates 转换为内嵌卡片追加在末尾
-    if (allCandidates.length === 0 && turn.candidates?.length) {
-      for (const c of turn.candidates) {
-        segments.push({
-          type: 'card',
-          candidate: c,
-        })
-      }
-    }
-
-    return segments
+    // 卡片嵌进正文：重复网站转紧凑链接；正文卡片块里没有的候选（旧会话 / 本地搜索）
+    // 就近插到第一次提到它的段落后，实在找不到才收到末尾
+    const arranged = arrangeTurnSegments(segments, turn.candidates)
+    // 占位只在生成中有意义：停止生成 / 历史会话里残留的半截卡片块不再挂一张空卡
+    return turn.loading ? arranged : arranged.filter((seg) => seg.type !== 'card-pending')
   }
 
   const copiedActionKey = ref<string | null>(null)

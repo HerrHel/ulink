@@ -1,7 +1,36 @@
 <template>
-  <div class="ai-inline-card" :class="{ 'is-added': isAdded }">
-    <!-- 左侧可点击区域：跳转至目标网站 -->
-    <div class="inline-card-left" :title="t('cards.openLink')" @click="openUrl">
+  <!-- 紧凑形态：同一网站在正文里第二次出现时，只给一枚可点的小链接，不再重复整张卡 -->
+  <a
+    v-if="compact"
+    class="ai-inline-chip"
+    :class="{ 'is-added': isAdded }"
+    :href="safeUrl || undefined"
+    target="_blank"
+    rel="noopener noreferrer"
+    :title="domainStr"
+  >
+    <img
+      v-if="faviconSrc && !imgFailed"
+      :src="faviconSrc"
+      alt=""
+      loading="lazy"
+      class="inline-chip-icon"
+      :class="{ 'dark-invert': isDarkInvert }"
+      @error="imgFailed = true"
+    >
+    <span class="inline-chip-text">{{ displayText(candidate.title) || domainStr }}</span>
+    <span v-if="isAdded" class="inline-chip-check" aria-hidden="true" v-html="I.check"></span>
+  </a>
+  <div v-else class="ai-inline-card" :class="{ 'is-added': isAdded, 'is-owned': isOwned }">
+    <!-- 左侧可点击区域：跳转至目标网站（键盘可达：Tab 聚焦、Enter 打开） -->
+    <div
+      class="inline-card-left"
+      role="link"
+      tabindex="0"
+      :title="t('cards.openLink')"
+      @click="openUrl"
+      @keydown.enter.prevent="openUrl"
+    >
       <div class="inline-card-logo">
         <img
           v-if="faviconSrc && !imgFailed"
@@ -57,7 +86,8 @@
         </button>
         <span class="inline-saved-badge">
           <span class="inline-btn-icon" aria-hidden="true" v-html="I.check"></span>
-          <span>{{ t('ai.saved') }}</span>
+          <!-- 本来就在书签里 →「已收藏」；刚从这张卡存入 →「已存入」 -->
+          <span>{{ isOwned ? t('ai.inLibrary') : t('ai.saved') }}</span>
         </span>
       </div>
     </div>
@@ -80,6 +110,8 @@ import { locateAndHighlightCard } from '../../lib/ai/cardLocator.js'
 
 const props = defineProps<{
   candidate: AiCandidateBookmark
+  /** 紧凑链接形态（同一网站再次被提到时用） */
+  compact?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -140,6 +172,11 @@ const existingBookmark = computed(() => {
     return u === cleanTarget
   })
 })
+
+/** 推荐前就已在用户书签里（不是刚从这张卡存入的）：样式上与新推荐区分 */
+const isOwned = computed(() => !localSaved.value && !props.candidate.isAdded && !!existingBookmark.value)
+
+const safeUrl = computed(() => fixUrl(props.candidate.url))
 
 const isAdded = computed(() => {
   if (localSaved.value || props.candidate.isAdded) return true
@@ -209,6 +246,50 @@ function saveToVault() {
 .ai-inline-card.is-added {
   border-color: color-mix(in srgb, var(--green) 35%, var(--border));
   background: color-mix(in srgb, var(--green) 4%, var(--surface));
+}
+
+/* 已收藏的书签：退成安静的「引用」样式（无投影、浅底），与需要决定存不存的新推荐拉开层次 */
+.ai-inline-card.is-owned {
+  box-shadow: none;
+  border-color: var(--border-light);
+  background: color-mix(in srgb, var(--surface-hover) 60%, var(--surface));
+}
+.ai-inline-card.is-owned:hover { transform: none; }
+
+.inline-card-left:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* 紧凑链接：与正文同行高的小胶囊 */
+.ai-inline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px 2px 6px;
+  margin: 2px 0;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--text);
+  text-decoration: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.ai-inline-chip:hover { border-color: var(--border-hover); background: var(--surface-hover); }
+.ai-inline-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.inline-chip-icon { width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; }
+.inline-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inline-chip-check { display: inline-flex; color: var(--green); }
+.inline-chip-check :deep(svg) { width: 11px; height: 11px; }
+
+/* 窄屏：分类胶囊让位给标题，卡片仍单行；按钮只留图标宽度 */
+@media (max-width: 480px) {
+  .ai-inline-card { padding: 8px 10px; gap: 8px; }
+  .inline-pill-cat { display: none; }
 }
 
 :global([data-theme="dark"]) .ai-inline-card {

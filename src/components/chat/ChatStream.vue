@@ -69,24 +69,44 @@
                 <!-- 核心回复流：正文与随文嵌入卡片图文交融 -->
                 <div v-if="turn.content || turn.candidates?.length" class="chat-reply-flow-wrap">
                   <div class="chat-flow-content">
-                    <template v-for="(seg, sIdx) in controller.getTurnSegments(turn)" :key="sIdx">
+                    <!-- 每轮只算一次分段（模板里多处要用） -->
+                    <template v-for="(segs, gIdx) in [controller.getTurnSegments(turn)]" :key="gIdx">
+                    <template v-for="(seg, sIdx) in segs" :key="sIdx">
                       <div
                         v-if="seg.type === 'text'"
                         class="chat-flow-text"
                       >
                         <span v-html="seg.html"></span>
                         <span
-                          v-if="turn.loading && !turn.isThinking && sIdx === controller.getTurnSegments(turn).length - 1"
+                          v-if="turn.loading && !turn.isThinking && sIdx === segs.length - 1"
                           class="chat-typing-cursor"
                           aria-hidden="true"
                         ></span>
                       </div>
+                      <!-- 卡片块还在流式输出：先占住一张卡的高度，闭合后原位换成真卡，后文不被推动 -->
                       <div
-                        v-else-if="seg.type === 'card'"
-                        class="chat-flow-card-row"
+                        v-else-if="seg.type === 'card-pending'"
+                        class="chat-flow-card-row chat-flow-card-pending"
+                        role="status"
+                        :aria-label="t('ai.cardPending')"
                       >
-                        <AiInlineCard :candidate="seg.candidate" />
+                        <span class="card-pending-logo" aria-hidden="true"></span>
+                        <span class="card-pending-lines" aria-hidden="true"><span></span><span></span></span>
                       </div>
+                      <template v-else-if="seg.type === 'card'">
+                        <!-- 正文里没提到的卡片收在末尾，前面加一行小标题与正文分开 -->
+                        <div
+                          v-if="seg.trailing && !(segs[sIdx - 1]?.type === 'card' && (segs[sIdx - 1] as { trailing?: boolean }).trailing)"
+                          class="chat-flow-related-label"
+                        >{{ t('ai.relatedSites') }}</div>
+                        <div
+                          class="chat-flow-card-row"
+                          :class="{ 'is-compact': seg.compact }"
+                        >
+                          <AiInlineCard :candidate="seg.candidate" :compact="seg.compact" />
+                        </div>
+                      </template>
+                    </template>
                     </template>
                   </div>
 
@@ -577,7 +597,66 @@ function canShowSuggestedReplies(turn: ChatTurn, tIdx: number): boolean {
   margin: 6px 0 8px;
   min-height: 48px;
   contain: layout;
-  transition: opacity 0.2s ease, transform 0.2s ease;
+  /* 卡片出现时轻淡入（只动透明度，不改高度：高度已由占位撑好） */
+  animation: chatCardIn 0.22s ease both;
+}
+@keyframes chatCardIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.chat-flow-card-row.is-compact {
+  min-height: 0;
+  margin: 2px 0 6px;
+}
+
+/* 卡片生成中的占位：与真卡外框完全同高（行外边距 6/8 + 卡片自身上下 6px 外边距 + 58px 卡高），
+   闭合换成真卡时后文一像素都不动；形状是卡片的灰色剪影 */
+.chat-flow-card-pending {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  height: 58px;
+  margin: 12px 0 14px;
+  padding: 8px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-base, 8px);
+}
+.card-pending-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-hover);
+}
+.card-pending-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+.card-pending-lines > span {
+  display: block;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--surface-hover);
+  animation: cardPendingPulse 1.2s ease-in-out infinite alternate;
+}
+.card-pending-lines > span:first-child { width: 38%; }
+.card-pending-lines > span:last-child { width: 22%; }
+@keyframes cardPendingPulse {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-flow-card-row,
+  .card-pending-lines > span { animation: none; }
+}
+
+.chat-flow-related-label {
+  margin: 14px 0 2px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-muted);
 }
 
 .chat-flow-footer-actions {

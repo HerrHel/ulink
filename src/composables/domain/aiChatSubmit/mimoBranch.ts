@@ -4,6 +4,7 @@
  */
 import type { Ref, ComputedRef } from 'vue'
 import { askMiMoStream, getMiMoConfig } from '../../../lib/ai/mimoClient.js'
+import { replyDisplayContent } from '../../../lib/ai/mimoReply.js'
 import { updateSession, type AiChatSession, type ChatTurn } from '../../../lib/ai/chatSessions.js'
 import { buildProfilePrompt } from '../../../lib/ai/aiProfile.js'
 import { buildReplayHistory } from '../../../lib/ai/chatHistoryReplay.js'
@@ -150,7 +151,8 @@ export function createMimoBranch(deps: MimoBranchDeps) {
         if (thinkingStartTime && !assistantTurn.reasoningTimeMs) {
           assistantTurn.reasoningTimeMs = Date.now() - thinkingStartTime
         }
-        assistantTurn.content = mimoRes.cleanText || mimoRes.reply
+        // 保留卡片块：卡片留在模型写它的位置，不再在收尾时整体跳到回复末尾
+        assistantTurn.content = replyDisplayContent(mimoRes.reply, mimoRes.cleanText)
         assistantTurn.reasoning = mimoRes.reasoning || assistantTurn.reasoning
         assistantTurn.candidates = mimoRes.candidates
         if (mimoRes.suggestedReplies?.length) {
