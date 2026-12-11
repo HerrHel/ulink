@@ -12,20 +12,17 @@ import { useExtPanelStore } from '../stores/extPanel.js'
 import { useDataStore } from '../stores/data.js'
 import {
   PANEL_MODE_SESSION_KEY,
-  buildOutboundMessage,
   detectPanelMode,
   guessParentOrigin,
   isExtensionOrigin,
   parseInboundMessage,
-  type ExtOutboundMessage,
 } from '../lib/extPanel.js'
+import { getParentOrigin, postToExtension as post, setParentOrigin } from './extPanelChannel.js'
 import { findDuplicateBookmarks, openBmModal, bmForm, autoFetchFromUrl } from './domain/useBookmark.js'
 import { whenDataReady } from '../lib/dataReady.js'
 import { cleanWebTitle } from '../lib/ai/smartIntake.js'
 
 let _installed = false
-/** 已确认的扩展 origin：只向它发送含网址的消息 */
-let _parentOrigin: string | null = null
 /** 上次回报给扩展的「网址|是否已收藏」，相同则不重复发送 */
 let _lastMatchedKey = ''
 
@@ -35,12 +32,6 @@ function readSessionFlag(): string | null {
 
 function isFramed(): boolean {
   try { return window.self !== window.top } catch { return true }
-}
-
-function post(msg: ExtOutboundMessage, allowWildcard = false): void {
-  const target = _parentOrigin || (allowWildcard ? '*' : null)
-  if (!target) return
-  try { window.parent.postMessage(buildOutboundMessage(msg), target) } catch { /* 父页面已关闭 */ }
 }
 
 /** 打开新增书签弹窗并预填当前页；已收藏则直接打开编辑 */
@@ -97,17 +88,23 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
   if (!active) return false
 
   try { sessionStorage.setItem(PANEL_MODE_SESSION_KEY, '1') } catch { /* 存储受限时仅本次有效 */ }
-  _parentOrigin = guessParentOrigin(env.ancestorOrigins ?? window.location.ancestorOrigins)
+  setParentOrigin(guessParentOrigin(env.ancestorOrigins ?? window.location.ancestorOrigins))
 
   window.addEventListener('message', (e: MessageEvent) => {
     if (e.source !== window.parent || !isExtensionOrigin(e.origin)) return
     // 首条合法消息确定父 origin；之后只认同一个
-    if (_parentOrigin && e.origin !== _parentOrigin) return
+    const known = getParentOrigin()
+    if (known && e.origin !== known) return
     const msg = parseInboundMessage(e.data)
     if (!msg) return
-    _parentOrigin = e.origin
+    setParentOrigin(e.origin)
     if (msg.type === 'tab') store.tab = msg.tab
     else if (msg.type === 'save') void openPanelSave()
+    else if (msg.type === 'caps') store.caps = msg.caps
+    // 「在网页上保存密码」只在扩展发来这两类消息时才用到：按需加载，不进首屏（包体预算的首屏请求数）。
+    // 两者都不依赖用户手势，晚一拍执行无妨
+    else if (msg.type === 'consent') void import('./useExtCredentials.js').then((m) => m.handleConsentResult(msg))
+    else if (msg.type === 'credential') void import('./useExtCredentials.js').then((m) => m.openCredentialSave(msg.credential))
   })
 
   // 当前页 ↔ 书签库任一变化都重新判定「是否已收藏」，并回报扩展
@@ -138,6 +135,6 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
 /** 仅测试用：重置模块级状态 */
 export function __resetExtPanelForTest(): void {
   _installed = false
-  _parentOrigin = null
+  setParentOrigin(null)
   _lastMatchedKey = ''
 }

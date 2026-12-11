@@ -1,15 +1,18 @@
-// sidepanel.js — 与链侧边栏（2.0：iframe 壳）
+// sidepanel.js — 与链侧边栏（2.0 起：iframe 壳）
 //
-// 侧边栏只做三件事：嵌入主站 /app?mode=panel、把当前标签页推给主站、根据主站回报设置角标。
+// 侧边栏只做这几件事：嵌入主站 /app?mode=panel、把当前标签页推给主站、根据主站回报设置角标；
+// 2.1 起还负责「在网页上保存密码」的浏览器权限申请 / 撤销，并把用户确认保存的网站登录转交主站。
 // 书签的读写、登录、加密、同步、AI 预填全部在主站 iframe 内完成，扩展不再直连数据库。
 // 协议见 panel-bridge.js（与主站 src/lib/extPanel.ts 对应）。
 
 import {
   appPanelUrl,
+  buildCaps,
   buildTabPayload,
   parseAppMessage,
   resolveAppOrigin,
   sameUrl,
+  SITE_ORIGINS,
   toAppMessage,
 } from './panel-bridge.js'
 
@@ -102,6 +105,52 @@ function setBadge(tabId, saved) {
   }
 }
 
+const EXT_VERSION = (function () { try { return chrome.runtime.getManifest().version } catch (_) { return '' } })()
+
+/** 告诉主站本扩展支持「在网页上保存密码」，以及当前是否已开启（登录识别脚本已注册） */
+function sendCaps() {
+  chrome.runtime.sendMessage({ type: 'LOGIN_DETECT_STATE' }).then(function (res) {
+    post(toAppMessage('caps', { caps: buildCaps(!!(res && res.on), EXT_VERSION) }))
+  }).catch(function () {
+    post(toAppMessage('caps', { caps: buildCaps(false, EXT_VERSION) }))
+  })
+}
+
+function sendConsent(granted, source) {
+  post(toAppMessage('consent', { granted: granted, version: EXT_VERSION, source: source }))
+}
+
+/**
+ * 主站同意弹窗里点了「同意并开启」：必须在收到消息时同步申请权限——借的是用户在主站 iframe 里的那次点击，
+ * 中间有任何 await 都会被浏览器判为「非用户操作」而拒绝（P0b 实测）。
+ */
+function onConsentRequest() {
+  let request
+  try {
+    request = chrome.permissions.request({ origins: SITE_ORIGINS })
+  } catch (_) {
+    sendConsent(false, 'dialog')
+    return
+  }
+  request.then(function (granted) {
+    if (!granted) { sendConsent(false, 'dialog'); return }
+    return chrome.runtime.sendMessage({ type: 'ENABLE_LOGIN_DETECT' }).then(function (res) {
+      sendConsent(!!(res && res.ok), 'dialog')
+    })
+  }).catch(function () { sendConsent(false, 'dialog') })
+}
+
+/** 用户在与链里关闭功能（或与链没能记下同意）：停止识别并交还浏览器权限 */
+function onConsentRevoke() {
+  chrome.runtime.sendMessage({ type: 'DISABLE_LOGIN_DETECT' }).catch(function () {}).then(function () {
+    return chrome.permissions.remove({ origins: SITE_ORIGINS }).catch(function () {})
+  }).then(sendCaps)
+}
+
+function sendCredential(credential) {
+  post(toAppMessage('credential', { credential: credential }))
+}
+
 /** 快捷键 / 右键菜单触发的保存：先把那一页推过去，再让主站打开保存弹窗 */
 function performSave(save) {
   sendTab(save.tabId, save.tab)
@@ -118,13 +167,20 @@ window.addEventListener('message', function (e) {
     loadingEl.hidden = true
     offlineEl.hidden = true
     // 侧边栏是被快捷键 / 右键菜单拉起时，background 里有一条待处理的保存
+    sendCaps()
     chrome.runtime.sendMessage({ type: 'PANEL_READY' }).then(function (res) {
       if (res && res.save && res.save.tab) performSave(res.save)
       else pushCurrentTab()
+      // 侧边栏是被网页提示框里的「保存」拉起的：领取那条登录
+      if (res && res.credential) sendCredential(res.credential)
     }).catch(function () { pushCurrentTab() })
   } else if (m.type === 'matched') {
     const hit = recentPushed.find(function (p) { return sameUrl(p.url, m.url) })
     if (hit) setBadge(hit.tabId, m.saved)
+  } else if (m.type === 'consent-request') {
+    onConsentRequest()
+  } else if (m.type === 'consent-revoke') {
+    onConsentRevoke()
   }
 })
 
@@ -135,6 +191,14 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     if (!ready) { sendResponse({ ok: false }); return }
     performSave(message.save)
     sendResponse({ ok: true })
+  } else if (message && message.type === 'PANEL_CREDENTIAL' && message.credential) {
+    if (!ready) { sendResponse({ ok: false }); return }
+    sendCredential(message.credential)
+    sendResponse({ ok: true })
+  } else if (message && message.type === 'LOGIN_DETECT_REVOKED') {
+    // 用户在浏览器扩展设置里撤了权限
+    sendConsent(false, 'browser')
+    sendCaps()
   }
 })
 

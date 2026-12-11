@@ -42,5 +42,25 @@
   "panel_open_site": {
     "message": "打开与链",
     "description": "在新标签页打开主站"
+  },
+  "login_prompt_title": {
+    "message": "保存密码到与链？",
+    "description": "网页登录后的提示框标题"
+  },
+  "login_prompt_hint": {
+    "message": "密码会用你的端到端加密密钥加密后保存，与链无法解密。",
+    "description": "提示框说明"
+  },
+  "login_prompt_save": {
+    "message": "保存",
+    "description": "提示框：保存"
+  },
+  "login_prompt_not_now": {
+    "message": "暂不",
+    "description": "提示框：这次不保存"
+  },
+  "login_prompt_never": {
+    "message": "此网站不再询问",
+    "description": "提示框：以后这个网站都不问"
   }
 }

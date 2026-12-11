@@ -27,6 +27,7 @@ const AUTH_EXEC = [
   'claim_legacy_identity()',
   // 开放 API 令牌自助管理（20261209000004）：全部只认 auth.uid()；创建另需 api.access 权益与数量上限
   'create_my_api_token(p_label text, p_days integer)',
+  'get_my_ext_consent(p_kind text)',
   'get_my_group_share_keys()',
   'get_my_share_stats(p_days integer)',
   'get_public_category(p_share_id text)',
@@ -35,6 +36,8 @@ const AUTH_EXEC = [
   'list_purchase_plans()',
   'my_ai_access()',
   'my_entitlement()',
+  // 扩展「保存网站密码」单独同意（20261210000001）：只认 auth.uid()，只追加
+  'record_my_ext_consent(p_kind text, p_granted boolean, p_policy_version text, p_ext_version text)',
   'record_share_fork(p_kind text, p_share_id text)',
   'revoke_my_api_token(p_id uuid)',
   'set_my_timezone(p_tz text, p_initial boolean)',

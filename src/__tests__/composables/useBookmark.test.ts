@@ -693,6 +693,30 @@ describe('useBookmark', () => {
       expect(newBm.password).toBe(btoa('plaintext-pw'))
     })
 
+    it('扩展「保存网站密码」写入的密码（_requireEncryption）：E2E 未启用时拒存，绝不走 base64', async () => {
+      mockE2E.isE2EEnabled = false
+      mockE2E.isUnlocked = false
+      mockE2E.cryptoKey = null
+      bmForm.title = 'From extension'
+      bmForm.url = 'https://site-login.example.com/'
+      bmForm.username = 'me@x.com'
+      bmForm.password = 'site-secret'
+      bmForm._requireEncryption = true
+      try {
+        await vi.waitFor(async () => { await saveBm() })
+        expect(mockData.addBookmark).not.toHaveBeenCalled()
+        expect(mockData.updateBookmark).not.toHaveBeenCalled()
+      } finally {
+        bmForm._requireEncryption = false
+      }
+    })
+
+    it('打开弹窗会重置 _requireEncryption，不会带到下一次普通保存', async () => {
+      bmForm._requireEncryption = true
+      await openBmModal()
+      expect(bmForm._requireEncryption).toBe(false)
+    })
+
     // M20：E2E 解锁态 password 应被 encrypt 成 EncryptedPassword 对象
     it('M20: E2E unlocked encrypts password into EncryptedPassword object', async () => {
       const { deriveKey } = await import('../../crypto.js')

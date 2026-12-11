@@ -42,5 +42,25 @@
   "panel_open_site": {
     "message": "Open ulink",
     "description": "Open the web app in a new tab"
+  },
+  "login_prompt_title": {
+    "message": "Save password to ulink?",
+    "description": "Title of the prompt shown after signing in to a website"
+  },
+  "login_prompt_hint": {
+    "message": "Encrypted with your end-to-end encryption key. ulink cannot decrypt it.",
+    "description": "Prompt hint"
+  },
+  "login_prompt_save": {
+    "message": "Save",
+    "description": "Prompt: save"
+  },
+  "login_prompt_not_now": {
+    "message": "Not now",
+    "description": "Prompt: skip this time"
+  },
+  "login_prompt_never": {
+    "message": "Never for this site",
+    "description": "Prompt: never ask on this site"
   }
 }

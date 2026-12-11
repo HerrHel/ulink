@@ -5,8 +5,7 @@
  * - 基础解析：DL/DT/<a> 提取书签、id 形态、categoryId/parentId/order 默认
  * - XSS 过滤：javascript:/data: href 丢弃、合法 http(s) 保留
  * - add_date→createdAt 三分支：>=1e12 毫秒原样、>0 秒×1000 归毫秒、0/缺省→now 兜底
- * - 嵌套结构：DL>DT>H3 建分类上下文 + 与子 <a> 同级、H3→notes 注入 [分类名] 标记
- * - 顶层 H3（直接出现于 body，DL 外）建分类
+ * - 嵌套结构：DL>DT>H3 文件夹只决定遍历层级，文件夹名不写进 notes
  * - title 兜底：空 title 用 href 占位、icon 透传
  *
  * 仅 export 私有函数加测试，零逻辑改动。id 非 newBookmarkId 锁定具体值（含 Date.now+Math.random），
@@ -50,7 +49,7 @@ describe('parseBookmarkHTML（Netscape 书签解析护栏）', () => {
       expect(b.isExpanded).toBe(false)
       expect(b.username).toBe('')
       expect(b.password).toBe('')
-      // 顶层无 H3 分类 → notes 不注入分类标记（保持空）
+      // 无 <DD> 描述 → notes 为空
       expect(b.notes).toBe('')
       // ADD_DATE=1700000000 是 Chrome Netscape 秒（< 1e12）→ × 1000 归毫秒（修 1e9 阈值歧义 bug）
       expect(b.createdAt).toBe(1_700_000_000 * 1000)
@@ -171,7 +170,7 @@ describe('parseBookmarkHTML（Netscape 书签解析护栏）', () => {
   })
 
   describe('嵌套结构与分类上下文', () => {
-    it('DL>DT>H3 建分类上下文，其下 <a> 的 notes 注入 [分类名]', () => {
+    it('DL>DT>H3 文件夹内的 <a> 照常解析，notes 不写文件夹名', () => {
       const html = `
         <DL><DT><H3>开发工具</H3>
           <DL>
@@ -182,13 +181,14 @@ describe('parseBookmarkHTML（Netscape 书签解析护栏）', () => {
       `
       const out = parseBookmarkHTML(html)
       expect(out).toHaveLength(2)
-      expect(out[0].notes).toBe('[开发工具]')
-      expect(out[1].notes).toBe('[开发工具]')
-      // categoryId 不用 H3 名称（仍 CAT_UNCATEGORIZED），notes 才是分类名载体
+      // 备注只描述网站本身：不再出现「[开发工具]」这类文件夹名噪声
+      expect(out[0].notes).toBe('')
+      expect(out[1].notes).toBe('')
+      // categoryId 不用 H3 名称（仍 CAT_UNCATEGORIZED）
       expect(out[0].categoryId).toBe(CAT_UNCATEGORIZED)
     })
 
-    it('嵌套分类退出后回到上级分类上下文', () => {
+    it('嵌套文件夹前后的书签都按顺序解析，notes 均为空', () => {
       const html = `
         <DL>
           <DT><A HREF="https://top.example/">顶层</A>
@@ -204,18 +204,21 @@ describe('parseBookmarkHTML（Netscape 书签解析护栏）', () => {
         'https://sub.example/',
         'https://after.example/',
       ])
-      // 顶层 a 无 H3 包裹 → notes 空
-      expect(out[0].notes).toBe('')
-      // 子分类下 a → notes 注入
-      expect(out[1].notes).toBe('[子分类]')
-      // 子分类退出后回到默认 '导入的书签'（与顶层同）→ notes 空
-      expect(out[2].notes).toBe('')
+      expect(out.map(b => b.notes)).toEqual(['', '', ''])
     })
 
-    it('H3 文本为空白时分类名兜底为"未命名"', () => {
-      const html = `<DL><DT><H3>   </H3><DL><DT><A HREF="https://x.example/">X</A></DL></DT></DL>`
+    it('文件夹的 <DD> 描述不会落到书签备注上；书签自己的 <DD> 仍收回', () => {
+      const html = `<DL>
+        <DT><A HREF="https://before.example/">前一条</A>
+        <DT><H3>资料</H3>
+        <DD>这是文件夹描述
+        <DL>
+          <DT><A HREF="https://in.example/">夹内</A>
+          <DD>夹内书签自己的描述
+        </DL>
+      </DL>`
       const out = parseBookmarkHTML(html)
-      expect(out[0].notes).toBe('[未命名]')
+      expect(out.map(b => b.notes)).toEqual(['', '夹内书签自己的描述'])
     })
 
     it('导出 round-trip：TAGS 还原 attributes，<DD> 还原 notes', () => {

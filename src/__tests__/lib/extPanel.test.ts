@@ -78,6 +78,39 @@ describe('parseInboundMessage', () => {
   })
 })
 
+describe('parseInboundMessage：2.1「保存网站密码」', () => {
+  it('caps：只认布尔 true，版本号只收数字点号', () => {
+    expect(parseInboundMessage(msg({ type: 'caps', caps: { siteCredentials: true, granted: false, version: '2.1.0' } })))
+      .toEqual({ type: 'caps', caps: { siteCredentials: true, granted: false, version: '2.1.0' } })
+    expect(parseInboundMessage(msg({ type: 'caps', caps: { siteCredentials: 'yes', granted: 1, version: '<b>' } })))
+      .toEqual({ type: 'caps', caps: { siteCredentials: false, granted: false, version: '' } })
+    expect(parseInboundMessage(msg({ type: 'caps' }))).toBeNull()
+  })
+
+  it('consent：granted 必须是布尔、source 只有 dialog / browser', () => {
+    expect(parseInboundMessage(msg({ type: 'consent', granted: true, version: '2.1.0', source: 'dialog' })))
+      .toEqual({ type: 'consent', granted: true, version: '2.1.0', source: 'dialog' })
+    expect(parseInboundMessage(msg({ type: 'consent', granted: 'true', source: 'dialog' }))).toBeNull()
+    expect(parseInboundMessage(msg({ type: 'consent', granted: true, source: 'page' }))).toBeNull()
+  })
+
+  it('credential：网址只放行 http(s)，用户名去首尾空白，密码原样保留', () => {
+    expect(parseInboundMessage(msg({ type: 'credential', credential: { url: 'https://github.com/login', username: ' me@x.com ', password: ' p a ' } })))
+      .toEqual({ type: 'credential', credential: { url: 'https://github.com/login', username: 'me@x.com', password: ' p a ' } })
+  })
+
+  it('credential：缺用户名 / 缺密码 / 非 http(s) / 密码超长一律丢弃（不截断成错误密码）', () => {
+    const bad = [
+      { url: 'https://a.com/', username: '', password: 'p' },
+      { url: 'https://a.com/', username: 'u', password: '' },
+      { url: 'javascript:alert(1)', username: 'u', password: 'p' },
+      { url: 'https://a.com/', username: 'u', password: 'x'.repeat(1025) },
+      { url: 'https://a.com/', username: 'u', password: 123 },
+    ]
+    for (const credential of bad) expect(parseInboundMessage(msg({ type: 'credential', credential }))).toBeNull()
+  })
+})
+
 describe('buildOutboundMessage', () => {
   it('自动带命名空间与版本', () => {
     expect(buildOutboundMessage({ type: 'matched', url: 'https://a.com/', saved: true })).toEqual({

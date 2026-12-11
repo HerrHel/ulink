@@ -5,13 +5,17 @@ import { describe, it, expect } from 'vitest'
 import {
   APP_ORIGIN,
   appPanelUrl,
+  buildCaps,
   buildTabPayload,
+  hostOf,
   parseAppMessage,
   resolveAppOrigin,
+  sameSiteHost,
   sameUrl,
+  sanitizeCapturedLogin,
   toAppMessage,
 } from '../../../extension/panel-bridge.js'
-import { parseInboundMessage } from '../../lib/extPanel'
+import { buildOutboundMessage, parseInboundMessage } from '../../lib/extPanel'
 
 describe('resolveAppOrigin', () => {
   it('默认生产主站，只允许覆盖为本地调试地址', () => {
@@ -80,5 +84,48 @@ describe('sameUrl', () => {
     expect(sameUrl('https://a.com', 'https://a.com/')).toBe(true)
     expect(sameUrl('https://a.com/x', 'https://a.com/y')).toBe(false)
     expect(sameUrl('not a url', 'https://a.com/')).toBe(false)
+  })
+})
+
+describe('2.1 在网页上保存密码：与主站协议互通', () => {
+  it('扩展发出的 caps / consent / credential，主站都能解析成同样的内容', () => {
+    expect(parseInboundMessage(toAppMessage('caps', { caps: buildCaps(true, '2.1.0') })))
+      .toEqual({ type: 'caps', caps: { siteCredentials: true, granted: true, version: '2.1.0' } })
+    expect(parseInboundMessage(toAppMessage('consent', { granted: false, version: '2.1.0', source: 'browser' })))
+      .toEqual({ type: 'consent', granted: false, version: '2.1.0', source: 'browser' })
+    const credential = { url: 'https://github.com/login', username: 'me', password: 'pw' }
+    expect(parseInboundMessage(toAppMessage('credential', { credential }))).toEqual({ type: 'credential', credential })
+  })
+
+  it('主站发出的 consent-request / consent-revoke，扩展能识别；其他 origin 一律不认', () => {
+    expect(parseAppMessage(APP_ORIGIN, buildOutboundMessage({ type: 'consent-request' }), APP_ORIGIN)).toEqual({ type: 'consent-request' })
+    expect(parseAppMessage(APP_ORIGIN, buildOutboundMessage({ type: 'consent-revoke' }), APP_ORIGIN)).toEqual({ type: 'consent-revoke' })
+    expect(parseAppMessage('https://evil.example', buildOutboundMessage({ type: 'consent-request' }), APP_ORIGIN)).toBeNull()
+  })
+
+  it('buildCaps：granted 只认 true，版本号非字符串为空', () => {
+    expect(buildCaps('yes', 2)).toEqual({ siteCredentials: true, granted: false, version: '' })
+  })
+
+  it('hostOf：小写、去 www.，非 http(s) 为空', () => {
+    expect(hostOf('https://WWW.GitHub.com/login')).toBe('github.com')
+    expect(hostOf('chrome://settings')).toBe('')
+    expect(hostOf('nonsense')).toBe('')
+  })
+
+  it('sameSiteHost：登录后跳到同站子域仍算同一网站，兄弟子域与相似域名不算', () => {
+    expect(sameSiteHost('accounts.example.com', 'example.com')).toBe(true)
+    expect(sameSiteHost('example.com', 'example.com')).toBe(true)
+    expect(sameSiteHost('a.github.io', 'b.github.io')).toBe(false)
+    expect(sameSiteHost('notexample.com', 'example.com')).toBe(false)
+    expect(sameSiteHost('', 'example.com')).toBe(false)
+  })
+
+  it('sanitizeCapturedLogin：用户名去首尾空白，密码原样；缺一项或超长不收', () => {
+    expect(sanitizeCapturedLogin({ username: ' me ', password: ' pw ', url: 'https://evil/' })).toEqual({ username: 'me', password: ' pw ' })
+    expect(sanitizeCapturedLogin({ username: '', password: 'pw' })).toBeNull()
+    expect(sanitizeCapturedLogin({ username: 'me', password: '' })).toBeNull()
+    expect(sanitizeCapturedLogin({ username: 'me', password: 'x'.repeat(1025) })).toBeNull()
+    expect(sanitizeCapturedLogin(null)).toBeNull()
   })
 })
