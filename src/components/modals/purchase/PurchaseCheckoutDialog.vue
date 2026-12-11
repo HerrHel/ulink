@@ -241,6 +241,7 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
   grid-template-columns: 1.15fr 1fr;
   width: min(860px, calc(100vw - 40px));
   max-height: min(90vh, 680px);
+  max-height: min(90dvh, 680px);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg, 14px);
@@ -678,6 +679,7 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
   .pur-checkout-dialog {
     grid-template-columns: 1fr;
     max-height: 92vh;
+    max-height: 92dvh;
   }
   .pur-checkout-left {
     border-right: none;

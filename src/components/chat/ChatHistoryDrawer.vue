@@ -7,7 +7,7 @@
         class="ai-history-drawer-overlay"
         @mousedown="onMaskMouseDown" @click="onMaskClick"
       >
-        <div class="ai-history-drawer" role="dialog" aria-modal="true">
+        <div class="ai-history-drawer" role="dialog" aria-modal="true" :aria-label="isZh ? '历史会话' : 'Chat History'">
           <!-- 抽屉头部 -->
           <div class="history-drawer-header">
             <div class="header-title-row">
@@ -43,6 +43,7 @@
               <path d="m21 21-4.35-4.35" />
             </svg>
             <input
+              ref="searchInputRef"
               v-model="searchQuery"
               type="text"
               class="history-search-input"
@@ -51,6 +52,7 @@
             <button
               v-if="searchQuery"
               class="search-clear-btn"
+              :aria-label="isZh ? '清除搜索' : 'Clear search'"
               @click="searchQuery = ''"
             >
               &times;
@@ -68,7 +70,12 @@
               class="drawer-session-card"
               :class="{ active: s.id === currentSessionId }"
               :style="{ '--row-i': Math.min(rowIdx, 9) }"
+              role="button"
+              tabindex="0"
+              :aria-current="s.id === currentSessionId ? 'true' : undefined"
               @click="onSelect(s.id)"
+              @keydown.enter.self.prevent="onSelect(s.id)"
+              @keydown.space.self.prevent="onSelect(s.id)"
             >
               <div class="session-card-main">
                 <div class="session-card-title-row">
@@ -114,7 +121,7 @@
  * 历史会话滑动抽屉（Raycast / Perplexity 级滑出抽屉）：搜索、切换、删除、清空、新建。
  * 打开态用 v-model:open 与宿主双向绑定；Esc 关闭；遮罩按下+抬起都在遮罩上才关（useMaskClose）。
  */
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { t, isZh } from '../../i18n/index.js'
 import type { AiChatSession } from '../../lib/ai/chatSessions.js'
 import { matchesSessionQuery } from '../../lib/ai/sessionSearch.js'
@@ -140,6 +147,9 @@ const emit = defineEmits<{
 
 const { onMaskMouseDown, onMaskClick } = useMaskClose(() => { open.value = false })
 const searchQuery = ref('')
+const searchInputRef = ref<HTMLInputElement | null>(null)
+/** 打开前的焦点：关闭后还给它，键盘用户不会「掉」回页面顶部 */
+let restoreFocusEl: HTMLElement | null = null
 
 const filteredSessions = computed(() => {
   const q = searchQuery.value
@@ -172,8 +182,14 @@ watch(open, (v) => {
   if (v) {
     searchQuery.value = ''
     window.addEventListener('keydown', onKeyDown)
+    restoreFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    // 打开即可直接输入搜索（preventScroll：抽屉滑入动画期间不触发页面跳动）
+    nextTick(() => searchInputRef.value?.focus({ preventScroll: true }))
   } else {
     window.removeEventListener('keydown', onKeyDown)
+    const el = restoreFocusEl
+    restoreFocusEl = null
+    if (el?.isConnected) nextTick(() => el.focus({ preventScroll: true }))
   }
 }, { immediate: true })
 
@@ -373,9 +389,14 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
   border-color: var(--border-light);
 }
 
+/* 当前会话只用一种标记：标题前的强调色圆点（与左侧对话导航一致），不再叠强调色描边 */
 .drawer-session-card.active {
   background: var(--surface-hover);
-  border-color: var(--accent);
+}
+
+.drawer-session-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .session-card-main {
@@ -436,8 +457,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
   flex-shrink: 0;
 }
 
-.drawer-session-card:hover .session-card-del-btn {
+.drawer-session-card:hover .session-card-del-btn,
+.drawer-session-card:focus-within .session-card-del-btn {
   opacity: 0.7;
+}
+/* 键盘 Tab 到删除按钮时必须看得见 */
+.session-card-del-btn:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .session-card-del-btn:hover {

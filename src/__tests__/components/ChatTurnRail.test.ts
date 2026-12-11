@@ -261,7 +261,10 @@ describe('接线防回退断言（静态）', () => {
   it('收起点距紧凑、展开才拉开，且容器高度不随展开变化（中心不跳）', () => {
     const s = readCode('src/components/chat/ChatTurnRail.vue')
     expect(s).toContain('width: 32px')
-    expect(s).toContain('width: 300px')
+    // 展开宽度跟随正文列左侧留白（上限 300px），留白不足才退化为不透明浮层
+    expect(s).toContain('width: var(--rail-open-w, 300px)')
+    expect(s).toContain('RAIL_MAX_OPEN_W = 300')
+    expect(s).toContain('measureOpenWidth')
     expect(s).not.toContain('rail-panel')
     // 收起 10px 行高 + 4px 间距；展开 30px 行高 + 0 间距
     expect(s).toContain('--rail-item-h: 10px')
@@ -281,6 +284,13 @@ describe('接线防回退断言（静态）', () => {
     expect(s).toContain('left: 15px')
   })
 
+  it('当前项只用一种高亮、条目不挂原生 title 气泡（避免重复叠层）', () => {
+    const s = readCode('src/components/chat/ChatTurnRail.vue')
+    expect(s).not.toMatch(/:title=/)
+    expect(s).not.toContain('.turn-rail-item.is-active { background')
+    expect(s).not.toContain('box-shadow: 0 0 0 3px var(--accent-light)')
+  })
+
   it('展开形变由点带自身长出：表面与宽度同步、文字从左揭示', () => {
     const s = readCode('src/components/chat/ChatTurnRail.vue')
     // 表面绝不能加横向缩放：宽度先飞出去、材质追不上会变成「透明骨架先弹出」
@@ -289,5 +299,54 @@ describe('接线防回退断言（静态）', () => {
     expect(s).toContain('clip-path: inset(0 100% 0 0)')
     expect(s).toContain('clip-path: inset(0 0 0 0)')
     expect(s).toContain('transform: translateX(-4px)')
+  })
+})
+
+describe('ChatTurnRail — 同名提问可区分 + 不遮挡正文', () => {
+  const now = Date.now()
+  const dup: ChatTurn[] = [
+    { id: 'u1', role: 'user', content: '帮我查找类似网站', timestamp: now - 60_000, attachedCards: [{ type: 'bm', id: 'b1', title: 'baraag' }] },
+    { id: 'a1', role: 'assistant', content: '好', timestamp: now - 50_000 },
+    { id: 'u2', role: 'user', content: '帮我查找类似网站', timestamp: now - 10_000 },
+  ]
+
+  it('同名提问带时间与引用名，读屏标签含轮次序号', () => {
+    const w = mount(ChatTurnRail, { props: { turns: dup, activeId: 'u2' } })
+    const items = w.findAll('.turn-rail-item')
+    expect(items).toHaveLength(2)
+    expect(items[0].find('.turn-rail-hint').text()).toContain('baraag')
+    expect(items[1].find('.turn-rail-hint').exists()).toBe(false)
+    expect(items[0].find('.turn-rail-time').text()).toMatch(/^\d{2}:\d{2}$/)
+    expect(items[0].attributes('aria-label')).toContain('第 1 轮')
+    expect(items[1].attributes('aria-label')).toContain('第 2 轮')
+    expect(items[0].attributes('title')).toBeUndefined()
+  })
+
+  it('展开宽度按正文列左侧留白计算；留白不足时转为不透明浮层', async () => {
+    const host = document.createElement('div')
+    host.className = 'ai-workspace'
+    const column = document.createElement('div')
+    column.className = 'chat-flow-list'
+    host.appendChild(column)
+    document.body.appendChild(host)
+    const rect = (left: number) => ({ left, right: left + 10, top: 0, bottom: 10, width: 10, height: 10, x: left, y: 0, toJSON: () => ({}) }) as DOMRect
+    let columnLeft = 220
+    column.getBoundingClientRect = () => rect(columnLeft)
+    const w = mount(ChatTurnRail, { props: { turns: dup, activeId: 'u2' }, attachTo: host })
+    ;(w.element as HTMLElement).getBoundingClientRect = () => rect(8)
+
+    await w.trigger('mouseenter')
+    // 220 - 8 - 12 = 200：落在留白里，不盖正文
+    expect((w.element as HTMLElement).style.getPropertyValue('--rail-open-w')).toBe('200px')
+    expect(w.classes()).not.toContain('is-overlay')
+    expect(w.classes()).toContain('is-compact')
+
+    await w.trigger('mouseleave')
+    columnLeft = 60
+    await w.trigger('mouseenter')
+    expect(w.classes()).toContain('is-overlay')
+    expect((w.element as HTMLElement).style.getPropertyValue('--rail-open-w')).toBe('248px')
+    w.unmount()
+    host.remove()
   })
 })

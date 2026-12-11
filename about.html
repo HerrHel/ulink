@@ -19,18 +19,18 @@
 <meta property="og:title" content="与链 ulink — 把散落的链接，连成你自己的知识">
 <meta property="og:description" content="书签、笔记与 AI 整理放在一起：粘贴网址自动补齐，子书签与富文本笔记深度整理，多端云同步，仅账号字段端到端加密。">
 <meta property="og:url" content="https://ulink.ren/about">
-<meta property="og:image" content="https://ulink.ren/share-cover.png">
+<meta property="og:image" content="https://ulink.ren/logo.png">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
 <!-- QQ / 微信爬虫识别标签（Microdata / itemprop） -->
 <meta itemprop="name" content="与链 ulink — 把散落的链接，连成你自己的知识">
 <meta itemprop="description" content="与链（ulink）把书签、笔记与 AI 整理放在一起：粘贴网址，名称与分类自动补齐；子书签与富文本笔记深度整理，多端云同步，仅账号字段端到端加密。">
-<meta itemprop="image" content="https://ulink.ren/share-cover.png">
+<meta itemprop="image" content="https://ulink.ren/logo.png">
 <!-- Twitter -->
-<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="与链 ulink — 把散落的链接，连成你自己的知识">
 <meta name="twitter:description" content="书签、笔记与 AI 整理放在一起：粘贴网址自动补齐，子书签与富文本笔记深度整理，多端云同步，仅账号字段端到端加密。">
-<meta name="twitter:image" content="https://ulink.ren/share-cover.png">
+<meta name="twitter:image" content="https://ulink.ren/logo.png">
 <!-- 应用级结构化数据。offers 只声明免费起步价；PRO 具体价格以应用内购买页（plans 表）为准，不在此手抄 -->
 <script type="application/ld+json" data-lv-jsonld="app">
 {
@@ -52,7 +52,7 @@
 }
 </script>
 
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3">
+<link rel="icon" type="image/svg+xml" href="/logo.svg?v=4">
 <!-- 正文 / 等宽：站点自托管的 Noto Sans SC + JetBrains Mono（同域 /fonts/gf/，切片按需加载） -->
 <link href="/fonts/gf.css" rel="stylesheet">
 <!-- 标题字体：思源宋体按本页中英文案用字子集化（scripts/subset-landing-font.py 生成），预加载避免标题换字闪动 -->
@@ -129,6 +129,7 @@ main{position:relative;overflow-x:clip}
 .kicker .sep{margin:0 .7em;color:var(--rule)}
 .display{font-family:var(--serif);font-weight:700;letter-spacing:-.01em;line-height:1.16;color:var(--ink)}
 h1.display{font-size:clamp(2.5rem,7.2vw,5.6rem)}
+@media(max-width:480px){h1.display{font-size:clamp(1.9rem,9vw,2.5rem)}} /* 窄屏标题不再末尾孤字换行 */
 .mark{color:var(--blue);background:linear-gradient(transparent 82%,color-mix(in srgb,var(--green) 55%,transparent) 82%,color-mix(in srgb,var(--green) 55%,transparent) 94%,transparent 94%)}
 .hero-foot{display:grid;grid-template-columns:minmax(0,1.1fr) auto;gap:32px 48px;align-items:end;margin-top:clamp(28px,4vw,44px);
   padding-top:clamp(24px,3vw,32px);border-top:1px solid var(--rule)}
@@ -359,8 +360,9 @@ html[lang="en-US"] .display{line-height:1.12}
   <div class="wrap top-row">
     <a class="brand" href="/about" aria-label="与链 ulink" data-i18n-aria="brand.aria">
       <svg class="brand-mark" viewBox="0 0 240 240" fill="none" aria-hidden="true">
-        <path d="M 24 96 L 120 96 C 176 96 192 104 192 144 C 192 184 176 192 120 192 L 48 192" stroke="var(--blue)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M 216 144 L 120 144 C 64 144 48 136 48 96 C 48 56 64 48 120 48 L 192 48" stroke="var(--green)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+        <defs><mask id="lm-b"><rect width="240" height="240" fill="white"/><line x1="173" y1="144" x2="211" y2="144" stroke="black" stroke-width="38" stroke-linecap="round"/></mask><mask id="lm-g"><rect width="240" height="240" fill="white"/><line x1="29" y1="96" x2="67" y2="96" stroke="black" stroke-width="38" stroke-linecap="round"/></mask></defs>
+        <path d="M 24 96 L 120 96 C 176 96 192 104 192 144 C 192 184 176 192 120 192 L 48 192" stroke="var(--blue)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" mask="url(#lm-b)"/>
+        <path d="M 216 144 L 120 144 C 64 144 48 136 48 96 C 48 56 64 48 120 48 L 192 48" stroke="var(--green)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" mask="url(#lm-g)"/>
       </svg>
       <span data-i18n="brand.name">与链</span>
     </a>

@@ -124,7 +124,7 @@ const filtered = computed<CommandItem[]>(() => {
       aiItems.push({
         id: 'ai-cmd:' + s.cmd,
         label: s.cmd + ' — ' + s.label,
-        icon: I['ai-icon'] || I.search,
+        icon: I.assistant || I.search,
         hint: s.desc,
         section: 'ai',
         action() {
@@ -138,7 +138,7 @@ const filtered = computed<CommandItem[]>(() => {
   aiItems.push({
     id: 'ai:ask',
     label: t('ai.searchSuggestPrompt', { q: rawQ }),
-    icon: I['ai-icon'] || I.search,
+    icon: I.assistant || I.search,
     hint: t('ai.sidebarTitle'),
     section: 'ai',
     action() {

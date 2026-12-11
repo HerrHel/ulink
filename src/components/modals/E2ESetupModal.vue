@@ -20,14 +20,14 @@
             <label class="form-label">{{ t('e2e.setMasterPwLabel') }}</label>
             <div class="pw-input-wrap">
               <input :type="showPw ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-setup-password" v-model="masterPw" :placeholder="t('e2e.pwPlaceholder')" @keydown.enter="onNext">
-              <button class="pw-toggle" @click="showPw = !showPw" v-html="showPw ? I.eyeOff : I.eye"></button>
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showPw = !showPw" v-html="showPw ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('e2e.confirmPwLabel') }}</label>
             <div class="pw-input-wrap">
               <input :type="showPw2 ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-setup-password2" v-model="masterPw2" :placeholder="t('e2e.confirmPwPlaceholder')" @keydown.enter="onNext">
-              <button class="pw-toggle" @click="showPw2 = !showPw2" v-html="showPw2 ? I.eyeOff : I.eye"></button>
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showPw2 = !showPw2" v-html="showPw2 ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>
