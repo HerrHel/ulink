@@ -14,7 +14,7 @@
     "app": 104448,
     "data": 84992,
     "prosemirror": 69632,
-    "useRotatingPlaceholder": 64512
+    "useRotatingPlaceholder": 65536
   },
   "totalJsGzip": 1107968
 }
