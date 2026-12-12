@@ -160,12 +160,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { createAsyncGroupEditor } from '../editor/groupEditorAsync.js'
 import { getTagNames, stripEntranceAnim, sanitizeReadonlyHTML, displayText, extractGroupTitle, favicon, domain, getOfficialDarkIcon, isDarkInvertSite } from '../../utils.js'
 import { useTileLayout, tileHue } from './tileLayout.js'
 import { isThreePartCipher } from '../../crypto.js'
 // PERF-1/5：异步分包 TipTap 编辑器，折叠态不加载
-const GroupEditor = defineAsyncComponent(() => import('../editor/GroupEditor.vue'))
+// 分包未就绪时显示只读笔记正文占位（聚焦态与宫格/列表展开两处挂载点共用）
+const GroupEditor = createAsyncGroupEditor(() => import('../editor/GroupEditor.vue'))
 import ColorPalette from '../editor/ColorPalette.vue'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
