@@ -143,10 +143,19 @@ import SiteBeian from './components/shell/SiteBeian.vue'
 import AppNav from './components/shell/AppNav.vue'
 import ErrorBoundary from './components/ui/ErrorBoundary.vue'
 import { useExtPanel } from './composables/useExtPanel.js'
+import AiWorkspaceSkeleton from './components/chat/AiWorkspaceSkeleton.vue'
+import DetailPanelSkeleton from './components/shell/DetailPanelSkeleton.vue'
+/** 异步分包超过该时长仍未就绪才显示骨架屏，快网下不闪 */
+const ASYNC_SKELETON_DELAY = 150
 // AI 对话侧栏 / 边缘暂存栏：常驻挂载语义不变，但整条 AI 对话链路（ChatStream / useAiChat /
 // universalAgent 等，约占首屏 app 包一半）改为首屏渲染后再拉取。侧栏默认收起（宽 0），无布局跳动；
 // useResize 以 MutationObserver 等待 #detailPanel 出现，对异步渲染安全。
-const DetailPanel = defineAsyncComponent(() => import('./components/shell/DetailPanel.vue'))
+// 弱网下分包未到时显示同位置骨架屏（占位不带 #detailPanel，useResize 仍等真面板）
+const DetailPanel = defineAsyncComponent({
+  loader: () => import('./components/shell/DetailPanel.vue'),
+  loadingComponent: DetailPanelSkeleton,
+  delay: ASYNC_SKELETON_DELAY,
+})
 const EdgeStagingSidebar = defineAsyncComponent(() => import('./components/shell/EdgeStagingSidebar.vue'))
 const CornerInspectorCard = defineAsyncComponent(() => import('./components/shell/CornerInspectorCard.vue'))
 
@@ -158,7 +167,12 @@ const currentYear = new Date().getUTCFullYear()
 const extPanelActive = useExtPanel()
 const ExtPanelCurrentPage = defineAsyncComponent(() => import('./components/shell/ExtPanelCurrentPage.vue'))
 
-const AiWorkspace = defineAsyncComponent(() => import('./components/chat/AiWorkspace.vue'))
+// 点「AI 助手」后书签列表即隐藏，分包未到时用骨架屏占住主区域，避免整块空白
+const AiWorkspace = defineAsyncComponent({
+  loader: () => import('./components/chat/AiWorkspace.vue'),
+  loadingComponent: AiWorkspaceSkeleton,
+  delay: ASYNC_SKELETON_DELAY,
+})
 const AddPopover = defineAsyncComponent(() => import('./components/overlays/AddPopover.vue'))
 const DeadLinksPopover = defineAsyncComponent(() => import('./components/overlays/DeadLinksPopover.vue'))
 const ToastContainer = defineAsyncComponent(() => import('./components/overlays/ToastContainer.vue'))
