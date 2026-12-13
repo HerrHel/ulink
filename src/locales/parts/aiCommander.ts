@@ -253,6 +253,7 @@ export const aiCmdZh = {
     inboxAiFailed: 'AI 归类这次没能完成（{reason}），以上只包含本地规则的结果。',
     inboxAiDisabled: 'AI 功能未开启',
     inboxAiTag: '（AI 建议）',
+    inboxNewCatTag: '（新建分类）',
     inboxGroupPlanLine: '- 笔记「{name}」归入「{cat}」',
     inboxLeftLine: '- 另有 {n} 项没有把握归类，暂留在未分类',
     stepInboxAi: '规则未命中的 {n} 项交给 AI 判断',

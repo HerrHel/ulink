@@ -20,6 +20,7 @@ import {
 import { CAT_UNCATEGORIZED, CAT_ALL, ATTR_IS_GROUP } from '../../config/constants.js'
 import { candidateToBookmark } from './candidateSave.js'
 import { planInboxZero, inboxPlanMoveCount } from './inboxPlan.js'
+import { createNewCategoryResolver } from './inboxNewCategory.js'
 import { inlineCardHTML } from '../../composables/useInlineCard.js'
 import { searchWebsitesByIntent } from './cloudAiClient.js'
 import {
@@ -221,9 +222,12 @@ export async function applyInboxZeroClustering(
   let nestedCount = 0
   const revertMap: Array<{ id: string; prevCatId?: string; prevParentId?: string | null }> = []
   const revertGroupMap: Array<{ id: string; prevCatId: string }> = []
+  // 预案里建议的新分类（哨兵 id newcat:<名称>）在确认后才落成真实分类，撤销时删回去
+  const newCats = createNewCategoryResolver(ds)
 
   for (const cluster of clusters) {
-    const targetCatId = cluster.suggestedCategoryId!
+    const targetCatId = newCats.resolve(cluster.suggestedCategoryId)
+    if (!targetCatId) continue
     for (const bm of cluster.bookmarks) {
       if (bm && bm.id && !bm.deletedAt) {
         revertMap.push({ id: bm.id, prevCatId: bm.categoryId, prevParentId: bm.parentId })
@@ -236,8 +240,10 @@ export async function applyInboxZeroClustering(
   // 笔记组归类
   for (const m of groupMoves) {
     if (m.group.deletedAt) continue
+    const targetCatId = newCats.resolve(m.categoryId)
+    if (!targetCatId) continue
     revertGroupMap.push({ id: m.group.id, prevCatId: m.group.categoryId })
-    ds.updateGroup(m.group.id, { categoryId: m.categoryId })
+    ds.updateGroup(m.group.id, { categoryId: targetCatId })
     movedCount++
   }
 
@@ -265,6 +271,7 @@ export async function applyInboxZeroClustering(
         for (const g of revertGroupMap) {
           ds.updateGroup(g.id, { categoryId: g.prevCatId })
         }
+        newCats.revert()
         app.save()
         const parts = [tN('aiCmd.undoInboxRevert', revertMap.length + revertGroupMap.length)]
         if (nestedCount > 0) parts.push(tN('aiCmd.undoInboxNestRevert', nestedCount))

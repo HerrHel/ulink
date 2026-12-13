@@ -300,6 +300,7 @@ export const aiCmdEn = {
     inboxAiFailed: 'AI sorting could not finish this time ({reason}); the plan above only includes local rule matches.',
     inboxAiDisabled: 'AI is turned off',
     inboxAiTag: ' (AI suggestion)',
+    inboxNewCatTag: ' (new category)',
     inboxGroupPlanLine: '- Note "{name}" → "{cat}"',
     inboxLeftLine: '- {n} more items had no confident match and stay uncategorized',
     inboxLeftLine_one: '- {n} more item had no confident match and stays uncategorized',

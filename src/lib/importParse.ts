@@ -190,7 +190,6 @@ export function parseBookmarkHTML(html: string): Bookmark[] {
   const parser = new DOMParser()
   const doc = parser.parseFromString(html, 'text/html')
   const bookmarks: Bookmark[] = []
-  let currentCategory = '导入的书签'
   // 最近一条解析出的书签：Netscape 格式的 <DD> 描述是 <DT><A> 的兄弟节点，
   // 靠它把导出时写入的 notes 原样收回（此前 <DD> 被完全忽略，自导出再导入丢笔记）。
   let lastBookmark: Bookmark | null = null
@@ -208,11 +207,10 @@ export function parseBookmarkHTML(html: string): Bookmark[] {
         const a = node.querySelector(':scope > a')
 
         if (h3) {
-          const parentCat = currentCategory
-          currentCategory = (h3.textContent || '').trim() || '未命名'
+          // 文件夹只决定遍历层级：名字不写进备注（旧实现写 `[文件夹名]`，
+          // 导入后每张卡片都带「[其他书签]」这类噪声，备注应只描述网站本身）
           lastBookmark = null
           walk(node.childNodes)
-          currentCategory = parentCat
         } else if (a) {
           const href = a.getAttribute('href')
           if (!href || href.startsWith('javascript:') || href.startsWith('data:')) continue
@@ -232,7 +230,7 @@ export function parseBookmarkHTML(html: string): Bookmark[] {
             id: newBookmarkId(bookmarks.length),
             title, url: href,
             username: '', password: '',
-            notes: currentCategory !== '导入的书签' ? `[${currentCategory}]` : '',
+            notes: '',
             icon: icon || '',
             categoryId: CAT_UNCATEGORIZED,
             parentId: null,
@@ -252,12 +250,17 @@ export function parseBookmarkHTML(html: string): Bookmark[] {
           lastBookmark = bm
         }
       } else if (tag === 'DD') {
-        // 描述节点：覆盖分类占位 notes，保留导出时的原笔记正文
-        const desc = (node.textContent || '').trim()
+        // 描述节点：收回导出时写入的原笔记正文。<DD> 常不闭合，HTML 解析会把
+        // 紧随的 <DL>（文件夹内容）收成它的子节点：描述只取自身文本节点，
+        // 子元素继续遍历，否则带描述的文件夹里的书签会整夹丢失
+        const desc = Array.from(node.childNodes)
+          .filter(n => n.nodeType === Node.TEXT_NODE)
+          .map(n => n.textContent || '').join('').trim()
         if (lastBookmark && desc) lastBookmark.notes = desc
+        walk(node.childNodes)
       } else if (tag === 'H3') {
-        // 顶级 H3 直接出现在 DL 外
-        currentCategory = (node.textContent || '').trim() || '未命名'
+        // 顶级 H3 直接出现在 DL 外：其后的 <DD> 属于文件夹描述，不归上一条书签
+        lastBookmark = null
       }
     }
   }
