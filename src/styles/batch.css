@@ -41,12 +41,19 @@
   position:absolute;top:0;left:0;right:0;bottom:0;
   display:flex;align-items:center;gap:10px;
   padding:0 20px;
-  background:var(--surface);
+  background:color-mix(in srgb,var(--surface) 82%,transparent);
+  -webkit-backdrop-filter:saturate(1.2) blur(10px);
+  backdrop-filter:saturate(1.2) blur(10px);
+  border-bottom:1px solid var(--border-light);
   z-index:10;
   clip-path:inset(0 0 100% 0);
   opacity:0;
   pointer-events:none;
   transition:clip-path 0.3s var(--ease-out),opacity 0.15s ease;
+}
+.filter-bar-wrap:has(.batch-bar.show) .filter-row{
+  opacity:0;
+  pointer-events:none;
 }
 .batch-bar.show{
   clip-path:inset(0 0 0 0);

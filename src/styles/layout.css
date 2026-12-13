@@ -22,19 +22,43 @@
   min-width:0;
   position:relative;
 }
-.filter-bar-wrap{
+.panel-content-stage{
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
   position:relative;
+}
+.filter-bar-wrap{
+  position:absolute;
+  top:0;left:0;right:0;
+  z-index:var(--z-bar);
   flex-shrink:0;
+}
+.filter-bar-wrap:has(.focus-active){
+  position:relative;
+  top:auto;left:auto;right:auto;
 }
 
 
 /* ==================== CONTENT AREA ==================== */
 .panel-content{
+  --panel-pad-top:16px;
+  --filter-overlay-h:0px;
   flex:1;display:flex;flex-direction:column;
   overflow-y:auto;overflow-x:hidden;
   scrollbar-gutter:stable;
-  padding:16px 20px 80px;
+  padding:calc(var(--panel-pad-top) + var(--filter-overlay-h)) 20px 80px;
   overscroll-behavior-y:contain;
+}
+.panel-content-stage:has(> .filter-bar-wrap) > .panel-content{
+  --filter-overlay-h:44px;
+  scroll-padding-top:52px;
+}
+.panel-content-stage:has(> .filter-bar-wrap):has(.focus-active) > .panel-content{
+  --filter-overlay-h:0px;
+  scroll-padding-top:0;
 }
 /* 首页备案号页脚（SiteBeian.vue）存在时由它提供底部留白，内容区自身不再留 80px，
    否则「书签不满一屏」也会被页脚 + 80px 撑出可滚动空间。:has 特异性高于

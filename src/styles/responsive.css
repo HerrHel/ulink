@@ -133,7 +133,8 @@
 
   /* === Content area === */
   .panel-content{
-    padding:10px 14px 80px;
+    --panel-pad-top:10px;
+    padding:calc(var(--panel-pad-top) + var(--filter-overlay-h)) 14px 80px;
     scrollbar-gutter:auto;
   }
   #btnBatchHeader{display:inline-flex}
@@ -246,7 +247,9 @@
 }
 @media(max-width:480px){
   .panel-header{padding:0 10px;height:auto;gap:6px 8px}
-  .panel-content{padding:8px 10px 80px;scrollbar-gutter:auto}
+  .panel-content{--panel-pad-top:8px;padding:calc(var(--panel-pad-top) + var(--filter-overlay-h)) 10px 80px;scrollbar-gutter:auto}
+  .panel-content-stage:has(> .filter-bar-wrap) > .panel-content{--filter-overlay-h:40px;scroll-padding-top:48px}
+  .panel-content-stage:has(> .filter-bar-wrap):has(.focus-active) > .panel-content{--filter-overlay-h:0px;scroll-padding-top:0}
   .filter-row{height:auto;min-height:auto;max-height:none;padding:4px 10px;gap:4px}
 }
 
@@ -278,7 +281,7 @@
 
   /* Compact header */
   .panel-header{padding:0 14px}
-  .panel-content{padding:14px 14px 80px}
+  .panel-content{--panel-pad-top:14px;padding:calc(var(--panel-pad-top) + var(--filter-overlay-h)) 14px 80px}
 
   /* Detail panel: keep right sidebar but narrower */
   .detail-panel.open{width:var(--detail-width,320px);min-width:280px}
