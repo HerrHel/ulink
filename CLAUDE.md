@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 与链（ulink，原 LinkVault）— 单页书签管理器（PWA）。Vue 3 + Pinia + TipTap 编辑器，Vite + TypeScript，localStorage + IndexedDB（Dexie）持久化，云端同步/认证走**腾讯云开发 CloudBase**。**双语**：中文「与链」/英文「ulink」，UI 语言切换入口在设置面板（设置→语言）；源码注释沿用中文。
 
-> ⚠️ **后端现状（2026-12-06 核对）**：生产已全量切换 CloudBase；**2026-11-30 起前端已无 Supabase 代码**（`VITE_BACKEND` 开关、`lib/supabase.ts` 垫片、`@supabase/supabase-js` 依赖均已删除，见 `docs/SUPABASE_RETIREMENT.md`），Supabase 仅为历史迁移来源，`supabase/` 归档目录也已于 2026-11-30 删除（快照 tag `supabase-archive-final`，见 `docs/ARCHIVED_SUPABASE.md`），**不要再引入 Supabase 依赖**。13 个 HTTP 云函数 + `maintenance` 定时任务，Cloudflare Pages 退役且 `/api/*` 迁入 `ai-api` 云函数，`video-worker` 容器已下线改走 MiMo 多模态直连。部署 `node scripts/deploy-cloudbase-fn.mjs <fn>`。完整说明见 `AGENTS.md` 顶部「后端现状」区块与 `docs/CLOUDBASE_MIGRATION.md`。
+> ⚠️ **后端现状（2026-12-06 核对）**：生产已全量切换 CloudBase；**2026-11-30 起前端已无 Supabase 代码**（`VITE_BACKEND` 开关、`lib/supabase.ts` 垫片、`@supabase/supabase-js` 依赖均已删除，见 `docs/SUPABASE_RETIREMENT.md`），Supabase 仅为历史迁移来源，`supabase/` 归档目录也已于 2026-11-30 删除（快照 tag `supabase-archive-final`，见 `docs/ARCHIVED_SUPABASE.md`），**不要再引入 Supabase 依赖**。14 个 HTTP 云函数（含 2026-12-09 上线的开放 API / 远程 MCP `kb-api`，见 `docs/OPEN_API.md`）+ `maintenance` 定时任务，Cloudflare Pages 退役且 `/api/*` 迁入 `ai-api` 云函数，`video-worker` 容器已下线改走 MiMo 多模态直连。部署 `node scripts/deploy-cloudbase-fn.mjs <fn>`。完整说明见 `AGENTS.md` 顶部「后端现状」区块与 `docs/CLOUDBASE_MIGRATION.md`。
 
 > 本文档为精简版，完整架构与模块清单见根目录 `AGENTS.md`（两者需同步维护）。
 
@@ -87,8 +87,12 @@ npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 
 - 别名 `@/*` → `src/*`；`vite.config.ts` 只做装配，实现拆在 `build/`（`plugins/` 各插件、`pwa.ts` workbox、`manualChunks.ts` 分包、PurgeCSS safelist `/^card-/`、`/^modal-/`、`/^ctx-/` 等前缀在 `plugins/purgeCss.ts`）；**包体硬预算** `build/bundle-budget.json`（gzip，首屏 JS/CSS/请求数 + 单 chunk + 总量），CI 设 `ULINK_BUILD_STRICT=1` 超预算或 PurgeCSS 疑似误杀即构建失败，合理增长改预算并在 PR 写原因；⚠️ 生产 CSS 目前实际未被 PurgeCSS 净化（所有产物都混有 scoped 规则被整份跳过，详见 AGENTS.md「构建配置」）；**生产部署 = CloudBase 静态托管**（CI `tcb hosting deploy ./dist --entry …`，入口最后上传），GitHub Pages / spa404Plugin 均已停用，Cloudflare Pages 已全面退役（原 `/api/*` 迁入 `ai-api` 云函数，不要用 `pages:deploy`）
 - `cli/` — **已归档（2026-10-31 移除）**：无分发渠道且仍指向 Supabase，代码留存 git 历史 `6cf8783`，见 `docs/ARCHIVED_CLI.md`
-- `extension/` — Manifest V3 扩展（v2.0.0）：**侧边栏 = 主站 iframe 壳**（`sidepanel.js` 嵌入 `/app?mode=panel`，`panel-bridge.js` 协议与主站 `src/lib/extPanel.ts` 同构），扩展不再直连数据库；Ctrl+Shift+S / 右键在侧边栏内原地保存（复用主站新增书签弹窗含 AI 预填），侧边栏打不开时退回 `ext_save` 新标签保存；权限仅 sidePanel/activeTab/contextMenus/scripting + host `ulink.ren`。主站侧 `lib/crossInstance.ts` 多实例落盘广播防互相覆盖；线上 `/app` 为静态托管直连、安全头由网关域名层注入，网关已加 `Content-Security-Policy: frame-ancestors 'self' chrome-extension://<Edge 商店 ID>`，**动作必须是「仅不存在时添加」**（选「覆盖」会抹掉 share-ssr 分享页自带的严格 CSP；只改 edge-headers 不生效）。详见 AGENTS.md「浏览器扩展」
+- `extension/` — Manifest V3 扩展（v2.0.0）：**侧边栏 = 主站 iframe 壳**（`sidepanel.js` 嵌入 `/app?mode=panel`，`panel-bridge.js` 协议与主站 `src/lib/extPanel.ts` 同构），扩展不再直连数据库；Ctrl+Shift+S / 右键在侧边栏内原地保存（复用主站新增书签弹窗含 AI 预填），侧边栏打不开时退回 `ext_save` 新标签保存；必需权限 sidePanel/activeTab/contextMenus/scripting/storage + host `ulink.ren`；「读取所有网站」与 `bookmarks` 只能是可选权限（2.1 保存密码 / 2.1.1 书签导入 + 划词保存，申请须在外壳收到消息时同步调用）。主站侧 `lib/crossInstance.ts` 多实例落盘广播防互相覆盖；线上 `/app` 为静态托管直连、安全头由网关域名层注入，网关已加 `Content-Security-Policy: frame-ancestors 'self' chrome-extension://<Edge 商店 ID>`，**动作必须是「仅不存在时添加」**（选「覆盖」会抹掉 share-ssr 分享页自带的严格 CSP；只改 edge-headers 不生效）。详见 AGENTS.md「浏览器扩展」
 - `src/styles/` — tokens/reset/layout/cards/group/editor/modals/overlays/header/nav/filter/batch/drag/settings/toast/responsive/utility.css，由 main.css 统一导入
+
+### 窄屏布局 ≠ 触屏操作（2026-12-09）
+
+`ui.isMobile`（≤768px）只管**布局**（单列、精简顶栏、底部抽屉）；**交互方式**（右键菜单 vs 长按、卡片能否直接拖拽、⋮ 菜单按钮 vs 展开按钮、列表键盘导航、自动聚焦输入框）一律看 `ui.touchUi` / `isTouchInteraction()`＝窄屏且主要输入设备不是鼠标。扩展侧边栏、拉窄的电脑窗口是「窄屏 + 鼠标」，走电脑交互；手机与宽屏行为不变。新增交互分支不要再直接用 `isMobile`。
 
 ### 移动端拖拽（`useMobileDragReorder.ts`）
 

@@ -3,6 +3,34 @@
  * 单独成文件：英文包经 i18n 动态 import 按需加载，不进中文用户的首屏包。
  */
 export const purchaseEn = {
+  // ── Open API (API / MCP) token management: Settings → Membership (SettingsApiTokensCard) ──
+  apiTokens: {
+    title: 'Open API (API / MCP)',
+    intro: 'Give AI clients such as Claude or Cursor, or your own scripts, read-only access to your bookmarks and notes: titles, URLs, notes, group notes and categories. Usernames and passwords are never exposed through the API.',
+    endpoint: 'MCP endpoint:',
+    proOnly: 'The open API is a PRO feature. Once you upgrade, you can create access tokens here.',
+    freshTitle: 'New token (shown only once)',
+    freshHint: 'Copy it now and keep it safe. It cannot be shown again; if you lose it, revoke it and create a new one.',
+    copy: 'Copy',
+    done: 'I saved it',
+    tokenLabel: 'Access token',
+    unnamed: 'Untitled',
+    expires: 'Expires {date}',
+    lastUsed: 'Last used {date}',
+    neverUsed: 'Never used',
+    revoke: 'Revoke',
+    revokeConfirm: 'Revoke token {prefix}…? Any AI client or script using it will lose access immediately.',
+    revoked: 'Token revoked',
+    revokeFailed: 'Could not revoke the token. Please try again.',
+    loadFailed: 'Could not load your tokens',
+    labelPlaceholder: 'What is it for, e.g. "Claude Desktop"',
+    validity: 'Validity',
+    days: '{n} days',
+    create: 'Create token',
+    tooMany: 'You have reached the token limit ({n}). Revoke one you no longer use first.',
+    createFailed: 'Could not create the token. Please try again.',
+    safety: 'A token grants read access to your bookmark library: do not share it or commit it to a code repository. Bookmark content will be sent to the AI client you use.',
+  },
   purchase: {
     title: 'Upgrade to ulink PRO',
     renewTitle: 'Renew ulink PRO',
@@ -28,12 +56,16 @@ export const purchaseEn = {
     expired: 'QR code expired. Please create a new order.',
     recreate: 'Create new order',
     featureGroups: {
+      api: 'Open API',
       sync: 'Sync & Security',
       linkcheck: 'Health & Dead Links',
       ai: 'AI & Knowledge Mining',
       video: 'Light Platform Parsing & Chat Media Analysis',
     },
     features: {
+      'api.access': 'Open API (API / MCP, read-only)',
+      'api.requests.daily': 'Daily open API calls',
+      'api.tokens.max': 'Max access tokens',
       'history.days': 'Cloud version history retention',
       'storage.bytes': 'Cloud storage quota (display only)',
       'ai.trial.total': 'AI trial uses (lifetime)',

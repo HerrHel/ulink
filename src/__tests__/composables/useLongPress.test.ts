@@ -18,7 +18,7 @@ const isMobileHolder = { fn: (): boolean => true }
 let showActionSheetMock = vi.fn()
 const batchModeHolder = { v: false }
 
-vi.mock('../../utils.js', () => ({ isMobile: () => isMobileHolder.fn() }))
+vi.mock('../../utils.js', () => ({ isMobile: () => isMobileHolder.fn(), isTouchInteraction: () => isMobileHolder.fn() }))
 vi.mock('../../composables/ui/useUI.js', () => ({ showActionSheet: (...a: unknown[]) => showActionSheetMock(...a) }))
 vi.mock('../../stores/ui.js', () => ({ useUIStore: () => ({ get batchMode() { return batchModeHolder.v } }) }))
 

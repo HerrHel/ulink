@@ -18,7 +18,16 @@ import { fixUrl } from '../../utils.js'
 
 export type ChatContentSegment =
   | { type: 'text'; html: string; rawText: string }
-  | { type: 'card'; candidate: AiCandidateBookmark }
+  | {
+      type: 'card'
+      candidate: AiCandidateBookmark
+      /** 同一网站在正文里再次出现：渲染为紧凑链接，不再重复整张卡 */
+      compact?: boolean
+      /** 正文里找不到提及位置的卡片：收在回复末尾「相关网站」下 */
+      trailing?: boolean
+    }
+  /** 流式中已出现 ```ulink-card 但尚未闭合：先占住一张卡的高度，闭合后原位替换，正文不跳动 */
+  | { type: 'card-pending' }
 
 /**
  * 解析表格行并按竖线拆分单元格（支持 \| 转义）
@@ -316,7 +325,7 @@ export function formatLightMarkdown(raw: string): string {
  * 旧实现用 url|title：模型流式期间同一 URL 先给短标题、后补全标题时会产出两张卡，
  * 用户一键全选即写入重复书签。
  */
-function _candidateKey(c: AiCandidateBookmark): string {
+export function _candidateKey(c: AiCandidateBookmark): string {
   const url = (c.url || '').trim().toLowerCase().replace(/\/+$/, '')
   return url || `title:${(c.title || '').trim().toLowerCase()}`
 }
@@ -430,6 +439,8 @@ export function parseTurnContentSegments(
           html: formatLightMarkdown(beforeUnclosed),
         })
       }
+      // 卡片块已确定开始（不只是半截反引号）：占位，避免卡片闭合时把后文整体往下推
+      if (afterTicks.startsWith('```ulink-card')) segments.push({ type: 'card-pending' })
     } else {
       const trimmed = remainingText.trim()
       if (trimmed) {
@@ -449,4 +460,79 @@ export function parseTurnContentSegments(
   }
 
   return { segments, allCandidates }
+}
+
+/** 网址的主机名（去 www.），用于在正文里找「提到这个网站」的位置 */
+function _hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/^www\./, '')
+  } catch {
+    return ''
+  }
+}
+
+/** 正文块是否提到了这张卡：标题（≥2 字）或主机名出现即算 */
+function _mentions(text: string, c: AiCandidateBookmark): boolean {
+  const hay = text.toLowerCase()
+  const title = (c.title || '').trim().toLowerCase()
+  if (title.length >= 2 && hay.includes(title)) return true
+  const host = _hostOf(c.url)
+  return !!host && hay.includes(host)
+}
+
+/** 按空行切成块（含围栏代码块的段整体不切，避免把代码拆坏） */
+function _splitBlocks(raw: string): string[] {
+  if (raw.includes('```')) return [raw]
+  return raw.split(/\n\s*\n/).filter((b) => b.trim())
+}
+
+/**
+ * 把一轮回复的分段整理成「卡片嵌在正文里」的最终形态（纯函数，便于单测）：
+ * 1. 同一网站第二次及以后出现 → compact（紧凑链接），整张卡只出现一次；
+ * 2. turn.candidates 里有、正文卡片块里没有的（旧会话 / 本地搜索 / 模型把卡片堆在末尾）
+ *    → 找到正文里第一次提到它的段落，插在该段之后；
+ * 3. 仍找不到位置的 → 标 trailing，统一放在回复末尾。
+ */
+export function arrangeTurnSegments(
+  segments: ChatContentSegment[],
+  candidates: AiCandidateBookmark[] | undefined,
+): ChatContentSegment[] {
+  const seen = new Set<string>()
+  let out: ChatContentSegment[] = segments.map((seg) => {
+    if (seg.type !== 'card') return seg
+    const key = _candidateKey(seg.candidate)
+    if (seen.has(key)) return { ...seg, compact: true }
+    seen.add(key)
+    return seg
+  })
+
+  const leftovers = (candidates || []).filter((c) => {
+    const key = _candidateKey(c)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  if (!leftovers.length) return out
+
+  const trailing: AiCandidateBookmark[] = []
+  for (const c of leftovers) {
+    const segIdx = out.findIndex((seg) => seg.type === 'text' && _mentions(seg.rawText, c))
+    if (segIdx < 0) {
+      trailing.push(c)
+      continue
+    }
+    const textSeg = out[segIdx] as Extract<ChatContentSegment, { type: 'text' }>
+    const blocks = _splitBlocks(textSeg.rawText)
+    const blockIdx = Math.max(0, blocks.findIndex((b) => _mentions(b, c)))
+    const head = blocks.slice(0, blockIdx + 1).join('\n\n')
+    const tail = blocks.slice(blockIdx + 1).join('\n\n')
+    const replacement: ChatContentSegment[] = [
+      { type: 'text', rawText: head, html: formatLightMarkdown(head) },
+      { type: 'card', candidate: c },
+    ]
+    if (tail.trim()) replacement.push({ type: 'text', rawText: tail, html: formatLightMarkdown(tail) })
+    out = [...out.slice(0, segIdx), ...replacement, ...out.slice(segIdx + 1)]
+  }
+  for (const c of trailing) out.push({ type: 'card', candidate: c, trailing: true })
+  return out
 }

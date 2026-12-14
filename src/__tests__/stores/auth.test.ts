@@ -34,6 +34,7 @@ vi.mock('../../lib/authDriver.js', async (importOriginal) => {
 
 import { useAuthStore } from '../../stores/auth.js'
 import { lockDurationFor, _isRateLimitError } from '../../stores/auth.js'
+import { useExtPanelStore } from '../../stores/extPanel.js'
 
 function makeVerifyFail() {
   ;(drv.verifyOtp as any).mockResolvedValue({
@@ -454,6 +455,41 @@ describe('auth 限流纯函数护栏 — lockDurationFor / _isRateLimitError', (
       const ok = await auth.signInWithOAuth('google')
       expect(ok).toBe(false)
       expect(auth.authError).toBe('OAuth provider error')
+    })
+
+    describe('扩展侧边栏（被 iframe 嵌入）', () => {
+      afterEach(() => vi.restoreAllMocks())
+
+      it('授权页在新标签页打开：点击时同步开空白页，拿到地址后再导航，侧边栏本身不跳转', async () => {
+        useExtPanelStore().active = true
+        const popup = { location: { href: '' }, opener: {} as unknown, close: vi.fn() }
+        const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+        const before = window.location.href
+        ;(drv.signInWithOAuth as any).mockResolvedValue({ url: 'https://github.com/login/oauth/authorize?x=1', error: null })
+        const p = useAuthStore().signInWithOAuth('github')
+        // 第一个 await 之前就已打开（仍在用户点击里，不会被当弹窗拦截）
+        expect(open).toHaveBeenCalledWith('about:blank', '_blank')
+        expect(await p).toBe(true)
+        expect(popup.location.href).toBe('https://github.com/login/oauth/authorize?x=1')
+        expect(popup.opener).toBeNull()
+        expect(window.location.href).toBe(before)
+      })
+
+      it('驱动报错时关掉刚开的空白页', async () => {
+        useExtPanelStore().active = true
+        const popup = { location: { href: '' }, opener: null, close: vi.fn() }
+        vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+        ;(drv.signInWithOAuth as any).mockResolvedValue({ error: { message: 'nope' } })
+        expect(await useAuthStore().signInWithOAuth('google')).toBe(false)
+        expect(popup.close).toHaveBeenCalled()
+      })
+
+      it('普通网页（非侧边栏）不开新标签页', async () => {
+        const open = vi.spyOn(window, 'open')
+        ;(drv.signInWithOAuth as any).mockResolvedValue({ error: { message: 'stop before navigating' } })
+        await useAuthStore().signInWithOAuth('github')
+        expect(open).not.toHaveBeenCalled()
+      })
     })
   })
 })

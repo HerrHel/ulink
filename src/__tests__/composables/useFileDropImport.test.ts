@@ -9,21 +9,24 @@ import { defineComponent, h, nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { useUIStore } from '../../stores/ui.js'
 
-const { toastMock, confirmMock, importMock, attachMock } = vi.hoisted(() => ({
+const { toastMock, confirmMock, importMock, attachMock, saveMock } = vi.hoisted(() => ({
   toastMock: vi.fn(),
   confirmMock: vi.fn(),
   importMock: vi.fn(),
   attachMock: vi.fn(),
+  saveMock: vi.fn(),
 }))
 vi.mock('../../lib/toast.js', () => ({ toast: toastMock, showConfirm: confirmMock }))
 vi.mock('../../composables/domain/useDataIO.js', () => ({ importData: importMock }))
 vi.mock('../../lib/ai/attachFiles.js', () => ({ attachFilesToAi: attachMock }))
+vi.mock('../../composables/useExtPanel.js', () => ({ openSaveForPage: saveMock }))
 
 import {
   isFileDrag,
   isImportableFile,
   resolveFileDropMode,
   importDroppedFiles,
+  resolveLinkDropMode,
   useFileDropImport,
 } from '../../composables/interaction/useFileDropImport.js'
 
@@ -40,6 +43,17 @@ function dragEvent(type: 'dragover' | 'drop', files: File[], opts: { types?: str
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
+
+/** 从网页拖来的链接 */
+function linkEvent(type: 'dragover' | 'drop', data: Record<string, string> = {
+  'text/uri-list': 'https://vuejs.org/guide/',
+  'text/html': '<a href="https://vuejs.org/guide/">Vue 指南</a>',
+}) {
+  const e = new Event(type, { bubbles: true, cancelable: true }) as DragEvent
+  const dt = { types: Object.keys(data), files: [], dropEffect: 'none' as string, getData: (t: string) => data[t] ?? '' }
+  Object.defineProperty(e, 'dataTransfer', { value: dt })
+  return e
+}
 
 describe('纯函数', () => {
   it('isFileDrag：只认含 Files 的拖动，站内卡片拖动不算', () => {
@@ -218,5 +232,88 @@ describe('挂载后的 document 级分流', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  describe('从网页拖进来的链接', () => {
+    beforeEach(() => {
+      document.body.insertAdjacentHTML('beforeend', `
+        <div class="ai-workspace"><textarea id="inAiInput"></textarea><span id="inAiBlank"></span></div>`)
+    })
+
+    it('主界面：显示「保存这个链接」，松手打开预填好的保存弹窗', async () => {
+      const over = linkEvent('dragover')
+      at('inGrid').dispatchEvent(over)
+      expect(over.defaultPrevented).toBe(true)
+      expect(over.dataTransfer!.dropEffect).toBe('copy')
+      expect(api.overlayMode.value).toBe('link')
+      const drop = linkEvent('drop')
+      at('inGrid').dispatchEvent(drop)
+      expect(drop.defaultPrevented).toBe(true)
+      expect(api.overlayMode.value).toBeNull()
+      expect(saveMock).toHaveBeenCalledWith({ url: 'https://vuejs.org/guide/', title: 'Vue 指南' })
+      expect(importMock).not.toHaveBeenCalled()
+    })
+
+    it('非 http(s) 链接：拦住跳转，提示不能保存', () => {
+      const drop = linkEvent('drop', { 'text/uri-list': 'javascript:alert(1)' })
+      at('inGrid').dispatchEvent(drop)
+      expect(drop.defaultPrevented).toBe(true)
+      expect(saveMock).not.toHaveBeenCalled()
+      expect(toastMock).toHaveBeenCalled()
+    })
+
+    it('笔记编辑器：交给编辑器，不拦也不保存', () => {
+      const drop = linkEvent('drop')
+      at('inEditor').dispatchEvent(drop)
+      expect(drop.defaultPrevented).toBe(false)
+      expect(saveMock).not.toHaveBeenCalled()
+    })
+
+    it('AI 区的输入框：交给浏览器插入文字；AI 区空白处：只拦住跳转，不保存', () => {
+      const intoInput = linkEvent('drop')
+      at('inAiInput').dispatchEvent(intoInput)
+      expect(intoInput.defaultPrevented).toBe(false)
+      const blank = linkEvent('drop')
+      at('inAiBlank').dispatchEvent(blank)
+      expect(blank.defaultPrevented).toBe(true)
+      expect(saveMock).not.toHaveBeenCalled()
+    })
+
+    it('分享只读页：只拦住跳转，不保存', () => {
+      useUIStore().shareMode = { kind: 'group' } as never
+      try {
+        const over = linkEvent('dragover')
+        at('inGrid').dispatchEvent(over)
+        expect(over.defaultPrevented).toBe(true)
+        expect(over.dataTransfer!.dropEffect).toBe('none')
+        expect(api.overlayMode.value).toBeNull()
+        const drop = linkEvent('drop')
+        at('inGrid').dispatchEvent(drop)
+        expect(drop.defaultPrevented).toBe(true)
+        expect(saveMock).not.toHaveBeenCalled()
+      } finally {
+        useUIStore().shareMode = null as never
+      }
+    })
+
+    it('站内卡片拖动（带站内标记）不当作链接', () => {
+      const e = linkEvent('drop', { 'application/x-linkvault': '{}', 'text/uri-list': 'https://a.com/' })
+      at('inGrid').dispatchEvent(e)
+      expect(saveMock).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('resolveLinkDropMode', () => {
+  it('主界面保存、编辑器交给编辑器、其余按是否输入框决定', () => {
+    document.body.innerHTML = '<input id="i"><div id="d"></div>'
+    const i = document.getElementById('i')
+    const d = document.getElementById('d')
+    expect(resolveLinkDropMode('import', d)).toBe('save')
+    expect(resolveLinkDropMode('editor', d)).toBe('native')
+    expect(resolveLinkDropMode('ai', i)).toBe('native')
+    expect(resolveLinkDropMode('ai', d)).toBe('block')
+    expect(resolveLinkDropMode('ai-zone', d)).toBe('block')
+    expect(resolveLinkDropMode('reject', d)).toBe('block')
   })
 })

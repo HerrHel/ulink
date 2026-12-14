@@ -9,6 +9,34 @@
  */
 
 export const purchaseZh = {
+  // ── 开放接口（API / MCP）令牌管理：设置 → 会员与权益（SettingsApiTokensCard）──
+  apiTokens: {
+    title: '开放接口（API / MCP）',
+    intro: '让 Claude、Cursor 等 AI 客户端或你自己的脚本只读访问你的书签与笔记：标题、网址、备注、组笔记与分类。账号与密码永远不会通过开放接口提供。',
+    endpoint: 'MCP 地址：',
+    proOnly: '开放接口是 PRO 权益。开通后可在这里创建访问令牌。',
+    freshTitle: '新令牌（只显示这一次）',
+    freshHint: '请立即复制并妥善保存。关闭后无法再次查看，丢失只能吊销后重建。',
+    copy: '复制',
+    done: '我已保存',
+    tokenLabel: '访问令牌',
+    unnamed: '未命名',
+    expires: '{date} 到期',
+    lastUsed: '最近使用 {date}',
+    neverUsed: '尚未使用',
+    revoke: '吊销',
+    revokeConfirm: '吊销令牌 {prefix}…？使用它的 AI 客户端或脚本将立即无法访问。',
+    revoked: '令牌已吊销',
+    revokeFailed: '吊销失败，请重试',
+    loadFailed: '令牌列表加载失败',
+    labelPlaceholder: '令牌用途，如「Claude 桌面版」',
+    validity: '有效期',
+    days: '{n} 天',
+    create: '创建令牌',
+    tooMany: '令牌数量已达上限（{n} 个），请先吊销不用的令牌',
+    createFailed: '创建失败，请重试',
+    safety: '令牌等同于对书签库的只读访问权：不要发给他人，不要提交到代码仓库。书签内容会进入你所使用的 AI 客户端。',
+  },
   purchase: {
     title: '升级 与链 PRO',
     renewTitle: '续费 与链 PRO',
@@ -36,6 +64,7 @@ export const purchaseZh = {
     expired: '二维码已失效，请重新创建订单',
     recreate: '重新创建',
     featureGroups: {
+      api: '开放接口',
       sync: '同步与数据安全',
       linkcheck: '健康巡检与死链自愈',
       ai: 'AI',
@@ -43,6 +72,9 @@ export const purchaseZh = {
       video: '轻量平台解析与聊天媒体解析',
     },
     features: {
+      'api.access': '开放接口（API / MCP，只读）',
+      'api.requests.daily': '每日开放接口调用次数',
+      'api.tokens.max': '访问令牌数量上限',
       'history.days': '云端版本历史保留',
       'storage.bytes': '云端空间配额（展示值，暂未强制限额）',
       'ai.trial.total': 'AI 试用次数（累计）',

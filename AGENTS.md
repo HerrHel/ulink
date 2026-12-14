@@ -11,7 +11,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 > **生产已全量切换 CloudBase**；**2026-11-30 起前端已无 Supabase 代码**（`VITE_BACKEND` 开关、`lib/supabase.ts` 垫片、`@supabase/supabase-js` 依赖均已删除，见 `docs/SUPABASE_RETIREMENT.md`），Supabase 仅作历史迁移来源，`supabase/` 归档目录也已于 2026-11-30 删除（快照 tag `supabase-archive-final`，见 `docs/ARCHIVED_SUPABASE.md`），**不要再引入 Supabase 依赖**。ICP 备案已于 **2026-10-27 通过**（`鄂ICP备2026061718号-1`，展示在 `src/config/site.ts` / `public/landing.js`），`ulink.ren` 自 **2026-10-28** 起解析到 CloudBase（网关 `/` → 静态托管），不再经 Cloudflare。
 >
 > - 环境 `ulink-d1g5srvjo54b1886a`（ap-shanghai，个人版），PG `postgres-2m9745ae`
-> - 13 个 HTTP 云函数 + `maintenance` 定时任务：`account / ai-api / check-link / edge-headers / extract-video / jina-proxy / mimo-chat / pay / redeem / report-error / send-feedback / share-admin / share-ssr`，代码在 `cloudbase/functions/<name>/`
+> - 13 个 HTTP 云函数 + `maintenance` 定时任务：`account / ai-api / check-link / edge-headers / extract-video / jina-proxy / mimo-chat / pay / redeem / report-error / send-feedback / share-admin / share-ssr`，代码在 `cloudbase/functions/<name>/`；另有 `kb-api`（开放 API + 远程 MCP，只读，2026-12-09 上线，见 `docs/OPEN_API.md`），合计 14 个
 > - 视频/媒体解析现状：`ulink-video-worker` 云托管容器已于 2026-11 **下线并删除**（消除每月 ~365 元常驻成本与版权下载风险；`scripts/video-worker/` 仅归档保留，切勿重新部署）；深度媒体解析已升级为音视频直连境内大模型（MiMo-V2.6-Flash 原生多模态，音频客户端 16kHz 压缩并物化、视频关键帧秒级对齐），用户在聊天面板直接上传拥有权利的媒体文件；`extract-video` 保留 B 站原生适配器与 r.jina.ai 兜底
 > - 云函数部署：`node scripts/deploy-cloudbase-fn.mjs <fn>`（`--env-only` 只换环境变量；`maintenance` 会自动幂等补建每日 03:00 备份触发器）；派生资产 `node scripts/build-fn-assets.mjs`（云函数共享 TS 真源在 `cloudbase/_shared/`，改真源后重跑，CI 有漂移守卫）
 > - **前端部署**：`ulink.ren` = **CloudBase 静态托管**，由 `.github/workflows/ci.yml` 的 `deploy` job 用 `tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>` 发布（测试全绿才发；入口文件最后上传）。Cloudflare Pages **已全面退役**（原 `/api/ai-candidates` 与 `/api/extract-metadata` 已于 2026-11-09 迁入 CloudBase `ai-api`，`CF_FN_BASE` 默认置空），不要用 `npm run pages:deploy`
@@ -224,6 +224,7 @@ composables 按职责分三组：
 `extension/` 目录包含通用 Manifest V3 浏览器扩展（兼容 Edge、Chrome、Firefox、Brave、Arc；`npm run ext:pack` 打包）。**当前版本 2.0.0（2026-11-23）：侧边栏 = 主站 iframe 壳**——1.x 自带 CloudBase SDK 的独立书签客户端（`lib/`、`config.js`、`crypto.js`、`sidepanel-match.js` 等 ~3 万行）已整体删除，扩展不再直连数据库、不再碰 token。
 - 文件：`sidepanel.html` / `sidepanel.js`（iframe 嵌入 `https://ulink.ren/app?mode=panel`，15 秒无握手显示离线兜底；推当前标签页、按主站回报设角标 ✓）、`panel-bridge.js`（协议纯函数，与主站 `src/lib/extPanel.ts` 同构，vitest 锁两端契约；本地调试可 `sidepanel.html?app=http://localhost:4173`，只允许本地地址）、`background.js`（快捷键 Ctrl+Shift+S / 右键：在用户手势内同步 `sidePanel.open` → 现场提取元数据 → `PANEL_SAVE` 交付，侧边栏尚未就绪则暂存由 `PANEL_READY` 领取；侧边栏打不开时退回 `pwa-open.js` 新标签 `ext_save` 静默保存）、`meta-extract.js`（OG/描述/划词/视频字幕）。
 - 权限：`sidePanel` / `activeTab` / `contextMenus` / `scripting`，host 仅 `https://ulink.ren/*`；**不申请 `tabs`**（H10 隐私取舍）——切换标签后若无 activeTab 授权拿不到网址，主站「当前页」卡片隐藏，快捷键 / 右键 / 点图标仍可用。
+- **2.1.0 在网页上保存密码 / 2.1.1 从浏览器书签导入 + 划词保存与已收藏提示**（详见 `docs/EXTENSION_ROADMAP.md`）：新增必需权限只有 `storage`；「读取所有网站」（`optional_host_permissions` http/https）与 `bookmarks`（`optional_permissions`）都是可选权限，**不得放进必需权限**（老用户更新会被停用）。权限申请都必须在外壳收到主站消息时同步调用（`consent-request` / `assist-enable` / `bookmarks-request`）；登录识别（`ulink-login-detect`）与划词按钮（`ulink-web-assist`，`assist.js` + `assist-button.*`）同意后才 `registerContentScripts`；两项都关时才交还网站权限（后台回 `release`）。主站侧 `useExtCredentials.ts` / `useExtBrowserTools.ts` 都按需加载（首屏请求数预算）；已收藏提示用 `lib/extSiteIndex.ts` 把主机名做成 SHA-256 截断哈希推给扩展，两端算法由 `panel-bridge-2-1-1.test.ts` 锁定。
 - 文案：`_locales/{zh_CN,en}` 只保留实际引用的 11 个键（护栏测试校验两语同构且无缺键）。
 - 1.x 历史：1.2.2 平台视频深度解析下线；1.2.3 删除其残留代码与 `storage` 权限。
 
@@ -247,6 +248,14 @@ CSS 按功能模块拆分到 `src/styles/` 目录：tokens.css（设计变量）
 - 单元测试使用 vitest + jsdom + @vue/test-utils
 - E2E 测试在 `e2e/`，使用 Playwright（`playwright.config.ts` 自动起 dev server，baseURL `localhost:5173`，仅 chromium，CI 下重试 2 次且 `failOnFlakyTests`——重试才过也判红）。dev 模式 2026-11-29 起也是 **CloudBase 形态**（`playwright.config.ts` 注入假 envId / publishable key / 基址 `test.ulink.ren`；需登录的用例用 `e2e/helpers/cloudbaseSession.ts`：内存云端 + 真实 UI 密码登录；原 Supabase 形态的 supabaseMock / l1-sync-mock / l2-sync-real 已删除，见 `docs/SUPABASE_RETIREMENT.md` P2）；**同步与支付只在 prod 模式跑**（`LV_E2E_PROD=1`）：`e2e/helpers/cloudbaseMock.ts` 是多设备共享的内存 PostgREST 云端（复刻 032/035 墓地与防复活触发器），用例 `cloudbase-sync.spec.ts`（双设备往返 / 删除不复活 / 离线补推 / 冲突 / 云端故障）、`cloudbase-security.spec.ts`（主密码跨设备：云端全表无明文 / base64 泄露、错误密码不改云端；私密空间数据不上云）、`cloudbase-account-switch.spec.ts`（跨账号隔离：A 会话异常断掉后登录 B 不串号、切回 A 原样恢复并补推；双标签页换号后另一页自动重载不写旧快照。mock 多账号 `createCloudBaseBackend(A, [B])` + `liveFor(table, sub)`，`LV_E2E_DEBUG=1` 打印各标签页导航/认证日志）与 `purchase-flow.spec.ts`；设备操作辅助在 `e2e/helpers/cloudbaseDevice.ts`
 - 测试 setup 文件 `src/__tests__/setup.ts`：mock localStorage，每个测试自动创建新 Pinia 实例
+
+## 窄屏布局与触屏操作分离（2026-12-09）
+
+`ui.isMobile`（`utils.isMobile()`，`max-width: 768px`）只决定**布局**。**交互方式**看 `ui.touchUi`（getter，`isMobile && !finePointer`）或非组件处的 `utils.isTouchInteraction()`；`finePointer` 来自 `(hover: hover) and (pointer: fine)`，`useGlobalEvents` 监听其变化（插拔鼠标）。
+
+已按交互方式判断的位置：全局右键菜单（`useGlobalEvents.onContextMenu`）、长按（`useLongPress`）、批量拖拽手柄（`useMobileDragReorder`）、卡片 `draggable` / ⋮ 菜单按钮 / 展开按钮 / 列表键盘导航（`BookmarkCard`、`GroupCard`）、笔记内嵌卡片 `draggable`（`useInlineCard`）、属性右键（`AttrDropdown`）、AI 工作台自动聚焦（`AiWorkspace`）。底部弹层、详情抽屉、设置分页等仍按宽度（窄屏放不下浮层）。
+
+效果：浏览器扩展侧边栏与拉窄的电脑窗口（窄屏 + 鼠标）右键出菜单、可直接拖拽排序、悬停出操作按钮；手机（窄屏 + 触屏）与宽屏行为不变。单测环境无 `matchMedia`，`finePointer` 恒为 false，故 `touchUi` 等于 `isMobile`。
 
 ## 移动端拖拽排序
 

@@ -120,6 +120,7 @@ export const modalsEn = {
       github: 'GitHub',
       google: 'Google',
       oauthFailed: 'Sign in failed, please try again',
+      oauthInNewTab: 'Sign-in opened in a new tab. The side panel will update once you finish.',
       verifyCodeError: 'Invalid verification code. Please check and try again.',
       verifyLockedDuration: 'Too many failed attempts. Locked for {label}. Please request a new code later.',
       tryTooManyLocked: 'Too many attempts. Locked for {label}.',

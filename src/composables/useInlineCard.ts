@@ -1,12 +1,12 @@
 import { I } from '../config/icons.js'
-import { esc, domain, favicon, isMobile, isDarkInvertSite } from '../utils.js'
+import { esc, domain, favicon, isTouchInteraction, isDarkInvertSite } from '../utils.js'
 import type { Bookmark, SiblingGroup } from '../types.js'
 
 // 移动端 inline card 关闭 draggable：Chrome 移动端会对长按 draggable 元素启动
 // HTML5 拖拽幽灵（~300ms），抢占 useLongPress 的 500ms 长按定时器，导致长按 inline card
 // 不弹菜单而误触发拖拽。桌面端保留 draggable=true 用于编辑态拖拽插入。inline card 经
-// v-html 字符串渲染，无法走 Vue :draggable 响应式，故在生成时按 isMobile() 固化为属性值。
-const _draggable = isMobile() ? 'false' : 'true'
+// v-html 字符串渲染，无法走 Vue :draggable 响应式，故在生成时按 isTouchInteraction() 固化为属性值（窄屏 + 鼠标仍可拖拽）。
+const _draggable = isTouchInteraction() ? 'false' : 'true'
 
 export function inlineCardHTML(bm: Bookmark): string {
   // S1：所有插入属性/文本的值均经 esc()，避免 bm.id / domain / title 含 " 或 < 注入。

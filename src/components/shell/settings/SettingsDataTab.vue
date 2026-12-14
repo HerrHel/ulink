@@ -54,6 +54,25 @@
           </button>
         </div>
       </div>
+      <!-- 扩展 2.1.1：侧边栏里一键读取浏览器书签导入 -->
+      <div v-if="extStore.active && extStore.caps.browserBookmarks" class="sp-card-row" data-testid="lv-ext-bm-import-row">
+        <div class="sp-row-meta">
+          <span class="sp-row-title">{{ t('extPanel.bmImportTitle') }}</span>
+          <span class="sp-row-desc">{{ t('extPanel.bmImportDesc') }}</span>
+          <span v-if="extStore.bookmarksPending" class="sp-row-desc" style="color: var(--primary)">{{ t('extPanel.bmImportWaiting') }}</span>
+        </div>
+        <div class="sp-row-ctrl">
+          <button
+            class="btn btn-secondary btn-sm"
+            data-testid="lv-ext-bm-import"
+            :disabled="extStore.bookmarksPending"
+            @click.stop="requestBrowserBookmarks()"
+          >
+            <span aria-hidden="true" v-html="I.import"></span>
+            {{ t('extPanel.bmImportButton') }}
+          </button>
+        </div>
+      </div>
       <div class="sp-card-row">
         <div class="sp-row-meta">
           <span class="sp-row-title">{{ t('settings.export') }}</span>
@@ -105,6 +124,9 @@ import { useUIStore } from '../../../stores/ui.js'
 import { useDataStore } from '../../../stores/data.js'
 import { useAppStore } from '../../../stores/app.js'
 import { storageBarColorFor } from '../storageBarColor.js'
+import { useExtPanelStore } from '../../../stores/extPanel.js'
+// 静态引入：「导入」要在点击处理里同步发消息，外壳借这次点击申请读取书签权限
+import { requestBrowserBookmarks } from '../../../composables/useExtBrowserTools.js'
 import { exportData, exportHTML, exportCSV, getExportKeepSensitive, setExportKeepSensitive } from '../../../composables/domain/useDataIO.js'
 import { pushNavState } from '../../../composables/interaction/useKeyboardOps.js'
 import { I } from '../../../config/icons.js'
@@ -112,6 +134,7 @@ import { toast } from '../../../lib/toast.js'
 import { t } from '../../../i18n/index.js'
 
 const uiStore = useUIStore()
+const extStore = useExtPanelStore()
 
 const dataStore = useDataStore()
 

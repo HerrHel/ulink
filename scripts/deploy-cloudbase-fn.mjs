@@ -536,6 +536,9 @@ const FN_PROFILE = {
   'maintenance': { timeout: 60, memorySize: 128 },
   // extract-metadata 要「抓网页 + Jina 兜底 + MIMO 提炼」串行，最坏 30s 级
   'ai-api': { timeout: 60, memorySize: 256 },
+  // kb-api：内存索引（searchCore，去拼音去 RAG）单用户 ≤ 5000 条；128MB 下建索引峰值 RSS 会超限，
+  // 见 docs/MCP_OPEN_API_DESIGN.md §6.1。scf_bootstrap 同时收紧 V8 堆。
+  'kb-api': { timeout: 20, memorySize: 256 },
 }
 const DEFAULT_PROFILE = { timeout: 20, memorySize: 128 }
 

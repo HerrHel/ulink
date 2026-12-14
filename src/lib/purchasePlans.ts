@@ -367,7 +367,7 @@ export interface CompareGroup {
   rows: { key: string }[]
 }
 
-const COMPARE_GROUP_ORDER = ['sync', 'linkcheck', 'ai', 'video']
+const COMPARE_GROUP_ORDER = ['sync', 'linkcheck', 'ai', 'video', 'api']
 
 export function buildCompareCols(plans: PlanRow[]): CompareCol[] {
   return plans.map((p) => ({ id: p.planId, name: p.name, features: (p.features || {}) as Record<string, number> }))

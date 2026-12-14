@@ -39,7 +39,7 @@ import { toast, showConfirm } from '../../lib/toast.js'
 import { useContextMenuStore } from '../../stores/contextMenu.js'
 import { useActionSheetStore } from '../../stores/actionSheet.js'
 import { useAttrDropdownStore } from '../../stores/attrDropdown.js'
-import { isMobile, displayText } from '../../utils.js'
+import { isTouchInteraction, displayText } from '../../utils.js'
 import { t } from '../../i18n/index.js'
 
 const store = useAppStore()
@@ -100,7 +100,7 @@ let _touchStartId: string | null = null
 function onItemContext(attrId: string, e: MouseEvent) {
   if (attrId === ATTR_IS_GROUP) return
   e.preventDefault()
-  if (!isMobile()) {
+  if (!isTouchInteraction()) {
     useContextMenuStore().show(e, 'attr', attrId)
   } else {
     showAttrActions(attrId)

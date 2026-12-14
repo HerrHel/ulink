@@ -47,6 +47,11 @@ vi.mock('../../composables/domain/useCloudSync.js', () => ({
 vi.mock('../../composables/domain/useE2E.js', () => ({
   useE2E: () => ({ checkE2EStatus: checkE2EStatusMock, isE2EEnabled: { value: false } }),
 }))
+// 第三方登录开关：默认全开以覆盖按钮行为；「全部关闭」的用例临时改为空列表
+const oauthCfg = vi.hoisted(() => ({ list: ['github', 'google'] as string[] }))
+vi.mock('../../config/authProviders.js', () => ({
+  get ENABLED_OAUTH_PROVIDERS() { return oauthCfg.list },
+}))
 vi.mock('../../config/icons.js', () => ({ I: { close: '<svg/>', mail: '<svg/>', alert: '<svg/>', listCheck: '<svg/>', github: '<svg/>', google: '<svg/>' } }))
 
 import AuthModal from '../../components/modals/AuthModal.vue'
@@ -389,6 +394,33 @@ describe('AuthModal 分支契约', () => {
       await flushPromises()
 
       expect(signInWithOAuthMock).toHaveBeenCalledWith('google')
+    })
+
+    it('后台未配置任何第三方登录时：不显示按钮，也不显示「或」分隔线', async () => {
+      oauthCfg.list = []
+      try {
+        const wrapper = mount(AuthModal)
+        await openModal(wrapper)
+        expect(wrapper.find('#authGithubBtn').exists()).toBe(false)
+        expect(wrapper.find('#authGoogleBtn').exists()).toBe(false)
+        expect(wrapper.find('.auth-divider').exists()).toBe(false)
+        expect(wrapper.find('.auth-oauth-group').exists()).toBe(false)
+      } finally {
+        oauthCfg.list = ['github', 'google']
+      }
+    })
+
+    it('只配置了 GitHub 时只显示 GitHub', async () => {
+      oauthCfg.list = ['github']
+      try {
+        const wrapper = mount(AuthModal)
+        await openModal(wrapper)
+        expect(wrapper.find('#authGithubBtn').exists()).toBe(true)
+        expect(wrapper.find('#authGoogleBtn').exists()).toBe(false)
+        expect(wrapper.find('.auth-divider').exists()).toBe(true)
+      } finally {
+        oauthCfg.list = ['github', 'google']
+      }
     })
 
     it('OAuth 失败时设置 authError 提示', async () => {

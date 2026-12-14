@@ -3,6 +3,7 @@
  */
 import type { Ref, ComputedRef } from 'vue'
 import { askMiMoStream, sanitizeToolResult, type MiMoChatMessage } from '../../../lib/ai/mimoClient.js'
+import { replyDisplayContent } from '../../../lib/ai/mimoReply.js'
 import { updateSession, type AiChatSession, type ChatTurn } from '../../../lib/ai/chatSessions.js'
 import { inferToolExecStatus, formatToolResultForModel, allResultsHitlGated } from '../../../lib/ai/toolResult.js'
 import type { AiChatEnv, AiChatUiHooks } from '../aiChatContract.js'
@@ -158,7 +159,7 @@ export function createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessi
         if (controller.signal.aborted) return 'stop'
         followUpDone = true
         if (followUpRes.reply.trim()) {
-          assistantTurn.content = followUpRes.cleanText || followUpRes.reply
+          assistantTurn.content = replyDisplayContent(followUpRes.reply, followUpRes.cleanText)
           assistantTurn.candidates = followUpRes.candidates?.length ? followUpRes.candidates : assistantTurn.candidates
         }
         if (followUpRes.suggestedReplies?.length) {

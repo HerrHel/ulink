@@ -415,7 +415,7 @@ function onNewConversation() {
   void morphCapsule(dockRect, () => findCapsule(heroTextarea.value))
   nextTick(() => {
     adjustTextareaHeight()
-    if (!ui.isMobile) activeTa.value?.focus()
+    if (!ui.touchUi) activeTa.value?.focus()
   })
 }
 
@@ -482,7 +482,7 @@ watch(
     if (view === 'ai') {
       nextTick(() => {
         adjustTextareaHeight()
-        if (!ui.isMobile) activeTa.value?.focus()
+        if (!ui.touchUi) activeTa.value?.focus()
       })
     }
   },

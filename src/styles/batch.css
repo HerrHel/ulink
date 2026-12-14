@@ -28,6 +28,13 @@
 .card.batch-mode > *:not(.batch-chk):not(.batch-drag-handle){
   pointer-events:none;
 }
+/* 多选模式下操作按钮本就点不了（上条规则），悬停/聚焦也不再浮出：
+   列表模式的浮动按钮框直接不渲染；宫格底栏只透明不占位变化，避免卡片内容跳动 */
+.list-view .card.batch-mode .card-foot,
+.list-view .card.batch-mode:hover .card-foot{display:none}
+.card.batch-mode .card-foot,
+.card.batch-mode:hover .card-foot,
+.card.batch-mode:focus-within .card-foot{opacity:0}
 /* 多选模式下卡片内容右移，为复选框留出空间 */
 .card.batch-mode{
   padding-left:36px;

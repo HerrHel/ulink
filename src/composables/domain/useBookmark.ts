@@ -110,6 +110,11 @@ interface BmFormState {
   _userEditedAttrs: boolean
   _userEditedCategory: boolean
   _userEditedParent: boolean
+  /**
+   * 本次保存的密码必须端到端加密（扩展「保存网站密码」写入的密码）：E2E 未启用时拒绝保存，
+   * 绝不走下面的 base64 旧版兼容分支（等同明文）。每次打开弹窗都重置为 false。
+   */
+  _requireEncryption: boolean
 }
 
 /**
@@ -157,6 +162,7 @@ export const bmForm = reactive<BmFormState>({
   _userEditedNotes: false,
   _userEditedAttrs: false,
   _userEditedCategory: false,
+  _requireEncryption: false,
   _userEditedParent: false,
 })
 
@@ -264,6 +270,7 @@ export async function openBmModal(editId?: string) {
     bmForm._userEditedAttrs = !!editId
     bmForm._userEditedCategory = !!editId
     bmForm._userEditedParent = !!editId || !!bmForm.parentId
+    bmForm._requireEncryption = false
 
     ui.editingId = editId || null
     ui.lastFocusedEl = document.activeElement as HTMLElement
@@ -365,6 +372,10 @@ export async function saveBm() {
         }
         // 解锁后重试加密（递归调用自身，解锁后 isUnlocked=true 走上一分支）
         await saveBm()
+        return
+      } else if (bmForm._requireEncryption) {
+        // 扩展「保存网站密码」写入的密码：E2E 未启用（或保存前被关掉）时一律拒存，绝不降级为 base64
+        toast(t('extPanel.credNeedE2E'), false)
         return
       } else {
         // E2E 未启用：旧版兼容的 base64（非加密场景的预期形态）

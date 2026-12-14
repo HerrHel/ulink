@@ -80,3 +80,17 @@ export function parseMiMoReply(
   const cleanText = replyText.replace(cardRegex, '').replace(/<!--[\s\S]*?-->/g, '').trim()
   return { cleanText, candidates, suggestedReplies }
 }
+
+/**
+ * 回复正文的展示版本：只去掉 HTML 注释（预判回复按钮等），**保留 ```ulink-card 卡片块**。
+ * 卡片块留在正文里，渲染层才能把卡片放回模型写它的位置；此前收尾时改用去掉卡片块的
+ * cleanText，流式中嵌在正文里的卡片会在回复结束的一刻全部跳到末尾。
+ * 复制 / 存笔记各自会清洗或转写卡片块（getCleanCopyText、noteWriteback）。
+ */
+export function replyDisplayContent(reply: string, cleanText: string): string {
+  const shown = (reply || '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<!--[\s\S]*$/g, '')
+    .trim()
+  return shown || cleanText
+}

@@ -236,6 +236,9 @@
         </div>
       </div>
     </div>
+
+    <!-- 开放接口（API / MCP）：PRO 权益，个人访问令牌自助管理 -->
+    <SettingsApiTokensCard />
   </div>
 </template>
 
@@ -253,6 +256,7 @@ import {
 import { t, useI18n } from '../../../i18n/index.js'
 import { useSettingsContext } from './settingsContext.js'
 import { useEntitlement, changeQuotaTimezone } from '../../../composables/domain/useEntitlement.js'
+import SettingsApiTokensCard from './SettingsApiTokensCard.vue'
 import { browserTimeZone, timeZoneLabel, formatLocalMoment } from '../../../lib/quotaTime.js'
 
 const { fetchTransactions, formatTxTime, prevTxPage, nextTxPage, hasNextTx, hasPrevTx, txPageSize, txPage, totalTx, loadingTx, transactions, refreshEntitlement, entitlement, auth, showPurchase, aiQuota } = useSettingsContext()

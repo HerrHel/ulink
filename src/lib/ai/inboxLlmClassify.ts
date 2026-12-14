@@ -11,7 +11,7 @@ import type { Category } from '../../types.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { askMiMoRaw, getMiMoConfig, type MiMoChatMessage } from './mimoClient.js'
 import { isPrivateUrl } from './urlGuard.js'
-import { MAX_NEW_CATEGORIES, sanitizeNewCategoryName, toNewCategoryId } from './inboxNewCategory.js'
+import { MAX_NEW_CATEGORIES, MIN_NEW_CATEGORY_ITEMS, sanitizeNewCategoryName, toNewCategoryId } from './inboxNewCategory.js'
 
 /** 单次最多送审条数：控制 token 与响应时长 */
 export const LLM_CLASSIFY_MAX_ITEMS = 80
@@ -124,10 +124,12 @@ export function buildLlmClassifyMessages(
     ? '你是书签归类助手。给你一组「现有分类」和若干编号书签（标题与域名），为每条书签选一个分类。' +
       '优先用现有分类（写分类名原文），但只在确实合适时才用，不要为了凑数把邮箱、游戏、视频站之类硬塞进宽泛的分类。' +
       `现有分类都不合适时，可以建议一个新分类：名称 2～6 个字、简短通用（如「AI」「邮箱」「学习」），同类书签用同一个新名，新分类总共不超过 ${MAX_NEW_CATEGORIES} 个，并标 "n":1。` +
+      `每个新分类至少要装下 ${MIN_NEW_CATEGORY_ITEMS} 条书签；只有 1 条的，并进相近的大类（如视频、音乐并成「影音」），实在并不了就填空字符串。` +
       '拿不准就填空字符串。只输出 JSON 数组，形如 [{"i":1,"c":"现有分类名"},{"i":2,"c":"新分类名","n":1}]，不要任何解释。'
     : 'You sort bookmarks. Given the existing categories and numbered bookmarks (title and domain), pick a category for each. ' +
       'Prefer existing categories (use the name verbatim), but only when they truly fit; do not force mail, games or video sites into a broad category. ' +
       `If none fits, you may suggest a new category: a short, general name of 1-3 words (e.g. "AI", "Mail", "Learning"), reuse the same new name for similar bookmarks, at most ${MAX_NEW_CATEGORIES} new categories in total, and mark it with "n":1. ` +
+      `Each new category must hold at least ${MIN_NEW_CATEGORY_ITEMS} bookmarks; merge a lone bookmark into a broader new category (e.g. video and music into "Media"), or use an empty string. ` +
       'Use an empty string when unsure. Output only a JSON array like [{"i":1,"c":"Existing"},{"i":2,"c":"New one","n":1}], no explanation.'
   const user =
     (zh ? '现有分类：' : 'Categories: ') + JSON.stringify(catNames) + '\n' +
@@ -145,8 +147,10 @@ export function buildLlmClassifyMessages(
 
 /**
  * 把模型回复映射成 条目 id → 分类 id（纯函数，供单测复用）：
- * 现有分类名 → 现有 id；其余名字一律按「建议新分类」处理（模型常漏标 n），
- * 清洗后为空的放弃；新分类按名称去重，超过 MAX_NEW_CATEGORIES 的建议丢弃（留在未分类如实报数）。
+ * 现有分类名 → 现有 id；其余名字一律按「建议新分类」处理（模型常漏标 n），清洗后为空的放弃。
+ * 新分类按名称去重后筛选：少于 MIN_NEW_CATEGORY_ITEMS 条的不建（单条的留在未分类）；
+ * 超过 MAX_NEW_CATEGORIES 个时按条数多的优先（同条数按首次出现），没选上的留在未分类如实报数。
+ * 2026-12-10 上线后实测：先到先得的名额被「视频」「音乐」各 1 条占掉，邮箱、游戏各 3 条反而没建成。
  */
 export function mapLlmClassifyReply(
   reply: string,
@@ -154,7 +158,9 @@ export function mapLlmClassifyReply(
   byName: Map<string, string>,
 ): Map<string, string> {
   const assignments = new Map<string, string>()
-  const newNames = new Map<string, string>()
+  // 新分类：小写名 → { 展示名, 首次出现序号, 条目 id 列表 }
+  const proposals = new Map<string, { name: string; first: number; ids: string[] }>()
+  let seq = 0
   for (const { i, c } of parseLlmClassifyReply(reply)) {
     const target = sendable[i - 1]
     if (!target || !c) continue
@@ -171,11 +177,16 @@ export function mapLlmClassifyReply(
       assignments.set(target.id, reuse)
       continue
     }
-    if (!newNames.has(key)) {
-      if (newNames.size >= MAX_NEW_CATEGORIES) continue
-      newNames.set(key, name)
-    }
-    assignments.set(target.id, toNewCategoryId(newNames.get(key)!))
+    const p = proposals.get(key) || { name, first: seq++, ids: [] }
+    if (!p.ids.includes(target.id)) p.ids.push(target.id)
+    proposals.set(key, p)
+  }
+  const kept = [...proposals.values()]
+    .filter((p) => p.ids.length >= MIN_NEW_CATEGORY_ITEMS)
+    .sort((x, y) => y.ids.length - x.ids.length || x.first - y.first)
+    .slice(0, MAX_NEW_CATEGORIES)
+  for (const p of kept) {
+    for (const id of p.ids) if (!assignments.has(id)) assignments.set(id, toNewCategoryId(p.name))
   }
   return assignments
 }
