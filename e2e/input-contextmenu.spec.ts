@@ -1,6 +1,9 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { stubExternalImages } from './helpers/stubExternalImages'
 
+// 异步占位层也使用 .group-tiptap，等真实编辑器挂载后再测命中点。
+const editableTipTap = '.group-tiptap[contenteditable="true"]'
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('lv_setup_done', '1')
@@ -157,11 +160,11 @@ test.describe('全站输入框右键原生菜单与剪贴板兼容', () => {
     await editableNoteCard.evaluate((el) => (el as HTMLElement).blur())
 
     // 5. 笔记编辑器（网格内 TipTap 与聚焦模式标题 + 正文）
-    const groupEditor = page.locator('.group-card .group-tiptap').first()
-    await check(groupEditor, '笔记网格 TipTap', '.group-tiptap')
+    const groupEditor = page.locator('.group-card ' + editableTipTap).first()
+    await check(groupEditor, '笔记网格 TipTap', editableTipTap)
     await page.locator('.group-card .card-titlewrap').first().click()
     await check(page.locator('.focus-title-input'), '聚焦模式笔记标题', '.focus-title-input')
-    await check(page.locator('.group-card-focus .group-tiptap'), '聚焦模式 TipTap', '.group-tiptap')
+    await check(page.locator('.group-card-focus ' + editableTipTap), '聚焦模式 TipTap', editableTipTap)
     await page.locator('.panel-title-group-icon').click()
 
     // 6. 分类管理弹窗（新建与行内重命名）+ 标签下拉 + 笔记编辑弹窗
@@ -293,7 +296,7 @@ test.describe('全站输入框右键原生菜单与剪贴板兼容', () => {
     // 4. 笔记聚焦模式（移动端聚焦后可编辑）
     await page.locator('.group-card .card-titlewrap').first().click()
     await check(page.locator('.focus-title-input'), '窄屏聚焦标题', '.focus-title-input')
-    await check(page.locator('.group-card-focus .group-tiptap'), '窄屏聚焦 TipTap', '.group-tiptap')
+    await check(page.locator('.group-card-focus ' + editableTipTap), '窄屏聚焦 TipTap', editableTipTap)
 
     expect(errors).toEqual([])
   })
