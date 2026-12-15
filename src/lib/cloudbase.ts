@@ -24,6 +24,7 @@ import cloudbase from '@cloudbase/js-sdk/app'
 import { registerAuth } from '@cloudbase/js-sdk/auth'
 import { registerStorage } from '@cloudbase/js-sdk/storage'
 import { registerMySQL } from '@cloudbase/js-sdk/mysql'
+import { installCbAuthGuard } from './cbAuthGuard.js'
 
 const envId = import.meta.env.VITE_CLOUDBASE_ENV_ID as string | undefined
 const publishableKey = import.meta.env.VITE_PUBLISHABLE_KEY as string | undefined
@@ -140,8 +141,10 @@ function initApp(): ReturnType<typeof cloudbase.init> | null {
     _app = cloudbase.init({
       env: envId as string,
       accessKey: publishableKey as string,
+      persistence: 'local',
       auth: { detectSessionInUrl: true },
     })
+    installCbAuthGuard(_app)
   }
   return _app
 }

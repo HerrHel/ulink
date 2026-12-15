@@ -32,3 +32,15 @@
 用户 12-09 要求探索知识库接口（`716005e2:3`）。b37936e3 是方案，b21c9cfd 实现云端只读，a060730d 合并。主线 `docs/OPEN_API.md` 标注 12-09 上线，12-10 UTC 的 `716005e2:3207` 记录部署、冒烟和权益开通。两者日期口径不同。以提交与回执为据，勿沿用[初稿](../MCP_OPEN_API_DESIGN.md)的“未实现”。
 
 主线 kb-api 提供普通书签、笔记、分类读取，排除账号密码与私密空间。PRO 配置当时每天 2000 次、最多 5 个有效访问凭据，以 plans 当前配置为准。助手未用真实 PRO 客户端完成端到端成功读取。没有证据表明写接口或本地解锁桥已上线。
+
+## 长期登录态与 SDK 会话保护（2026-12-15）
+
+**用户决定**　2026-12-15 用户反馈在浏览器中隔段时间被迫重新登录，确认执行「方案 1」（CloudBase 多端设备上限放宽 + 前端/SDK 并发刷新、主动续期与断网恢复加固）。
+
+**云端实测调整**　2026-12-15 对环境 `ulink-d1g5srvjo54b1886a` 通过 `TCB.DescribeClient` 查得原配置 `MaxDevice: 1`、`AccessTokenExpiresIn: 7200`、`RefreshTokenExpiresIn: 2592000`（30 天，平台上限；实测 `ModifyClient` 传 `MaxDevice: -1` 被服务端忽略仍为 `1`）。随后执行 `TCB.ModifyClient` 将 `MaxDevice` 改为 `50` 并经 `DescribeClient` 复核生效（`UpdatedAt: 2026-12-15T20:23:22+08:00`）。
+
+**前端与 SDK 根因及落地（本机工作区，待发布至 `ulink.ren`）**：
+- `@cloudbase/js-sdk` `3.10.3` 原生缺陷：`OAuth2Client._acquireLock` 仅为单标签内存锁、多标签并发刷新会用同一一次性 `refresh_token` 互相顶掉并由慢侧 `setCredentials(null)` 清空本地存储；`OAuth2Client.request` 遇 `unauthenticated` 未先刷新即清凭证；`app.rdb()` 因传 `shouldThrowOnError: false`，HTTP 401 不走 SDK 内置重放。
+- `src/lib/cbAuthGuard.ts` + `src/lib/cloudbase.ts`：`cloudbase.init` 显式传 `persistence: 'local'` 并安装幂等 `installCbAuthGuard`，以 `withLock('ulink-cb-auth-refresh')`（Web Locks）串行跨标签刷新并在锁内重读存储复用已轮换令牌、拦截非显式登出期间的误清 `setCredentials(null)`、为 `oauth2client.request` 与 `app.request.fetch` 提供 401/`unauthenticated` 静默刷新或同步新令牌重试。`cbAuthGuard.ts`（含 `withLock`）未在打包产物增加新的首屏 chunk。
+- `src/lib/authDriver.ts` + `src/stores/auth.ts` + `src/composables/useAppLifecycle.ts`：驱动层 `refreshSession()` 同标签单飞、`getApiToken()` 对 `<=15s` 将过期会话提前刷新；`auth.ts` 在 `expires_at` 前 5 分钟设主动续期定时器、`recoverSession` 节流分支先复查 `driver.getSession()`、`ensureFreshSession()` 对接主动续期与断网恢复（纯游客不发请求，刷新遇到瞬时网络错误不清登录态）；`useAppLifecycle` 通过 `registerAuthRecoverListeners` 监听 `online`/`visibilitychange` 补救启动断网漏掉的会话引导与实时同步订阅。
+- **验证范围（2026-12-15 本机与干净隔离工作树）**：认证/同步/生命周期 65 个单测文件 874 用例全绿（含新增 `cbAuthGuard.test.ts`、`authDriver.guard.test.ts`、`authProactiveRecovery.test.ts`、`useAppLifecycleAuthRecovery.test.ts`）；数据库契约 `npm run test:db` 10 文件 288 用例通过（1 预期失败）；`npm run lint`、`npm run lint:scripts`、`npm run typecheck`、派生资产防漂移与 `check-bundle-legacy` 均通过；干净隔离工作树下 `ULINK_BUILD_STRICT=1 npm run build` 通过（首屏 `app` JS `477.5KB` / `31` 请求，预算 `31`），`LV_E2E_PROD=1` 下 41 项全套生产产物 E2E 全部通过。待 CI 门禁发布至 `ulink.ren` 后做线上长期留存复核。

@@ -142,41 +142,58 @@ export function useAppLifecycle() {
     const auth = useAuth()
     await auth.init()
     const sync = useCloudSync()
-    // 本地数据归属另一个账号（换号登录 / 会话异常后换号）：先整体换仓并重载，
-    // 在此之前不做任何 E2E 校验值比对或上传——否则会拿上一个账号的本地校验值去比对甚至
-    // 覆盖当前账号的云端主密码校验。
-    // 返回 false：已换仓（页面正在重载）或换仓失败（存储不可写，同步总闸保持关闭）。
-    // 两种情况都只跳过 E2E 与云同步，本地编辑 / 关页保存等其余初始化照常。
-    const ownerOk = !auth.isLoggedIn || await sync.ensureLocalOwner()
-    // 登录后重新检查 E2E 状态：App.vue onMounted 的 checkE2EStatus 执行时尚未登录，
-    // 读不到云端 user_security → isE2EEnabled 为 false。登录后有了 auth.user，
-    // 重新检查才能从云端拉取 canary 并正确设置 isE2EEnabled = true（常见于移动端、
-    // 换设备等本地无 canary 但云端已设置主密码的场景）。
-    if (auth.isLoggedIn && ownerOk) {
-      void useEntitlement().refresh().catch(() => {})
-      try {
-        const e2e = useE2E()
-        if (!e2e.isE2EEnabled.value) {
-          await e2e.checkE2EStatus()
-        }
-      } catch { /* 不阻塞初始化 */ }
+
+    const bootstrapSignedInSession = async () => {
+      // 本地数据归属另一个账号（换号登录 / 会话异常后换号）：先整体换仓并重载，
+      // 在此之前不做任何 E2E 校验值比对或上传——否则会拿上一个账号的本地校验值去比对甚至
+      // 覆盖当前账号的云端主密码校验。
+      // 返回 false：已换仓（页面正在重载）或换仓失败（存储不可写，同步总闸保持关闭）。
+      // 两种情况都只跳过 E2E 与云同步，本地编辑 / 关页保存等其余初始化照常。
+      const ownerOk = !auth.isLoggedIn || await sync.ensureLocalOwner()
+      // 登录后重新检查 E2E 状态：App.vue onMounted 的 checkE2EStatus 执行时尚未登录，
+      // 读不到云端 user_security → isE2EEnabled 为 false。登录后有了 auth.user，
+      // 重新检查才能从云端拉取 canary 并正确设置 isE2EEnabled = true（常见于移动端、
+      // 换设备等本地无 canary 但云端已设置主密码的场景）。
+      if (auth.isLoggedIn && ownerOk) {
+        void useEntitlement().refresh().catch(() => {})
+        try {
+          const e2e = useE2E()
+          if (!e2e.isE2EEnabled.value) {
+            await e2e.checkE2EStatus()
+          }
+        } catch { /* 不阻塞初始化 */ }
+      }
+      // 多设备主密码一致性检测：登录且本机已设主密码时，对比云端 canary。
+      // 不一致时弹解决向导（统一主密码 / 保留本机），每会话最多检测一次不打扰。
+      if (auth.isLoggedIn && ownerOk) {
+        void _checkE2ECanaryConflict()
+      }
+      // initialSync 必须在 initOnlineListener 之前执行：
+      // initOnlineListener → subscribeRealtime → SUBSCRIBED 回调 → _pullChanges → 设 lastSyncAt，
+      // 若 lastSyncAt 先于 initialSync 的 pullChanges(false) 被设置，full-absent-delete 本可
+      // 把本地书签全删（幸而 initialSync 走增量 false，不跑 full 对账，无此风险）。
+      // 注：initialSync 的 initial pull 是增量(false)；全量 ID 对账只在手动 fullSync 跑。
+      if (auth.isLoggedIn && ownerOk) {
+        sync.initialSync()
+          .then(() => promptAmbiguousStashes())
+          .catch((e: Error) => console.warn('[LinkVault] Cloud sync failed:', e.message))
+      }
     }
-    // 多设备主密码一致性检测：登录且本机已设主密码时，对比云端 canary。
-    // 不一致时弹解决向导（统一主密码 / 保留本机），每会话最多检测一次不打扰。
-    if (auth.isLoggedIn && ownerOk) {
-      void _checkE2ECanaryConflict()
-    }
-    // initialSync 必须在 initOnlineListener 之前执行：
-    // initOnlineListener → subscribeRealtime → SUBSCRIBED 回调 → _pullChanges → 设 lastSyncAt，
-    // 若 lastSyncAt 先于 initialSync 的 pullChanges(false) 被设置，full-absent-delete 本可
-    // 把本地书签全删（幸而 initialSync 走增量 false，不跑 full 对账，无此风险）。
-    // 注：initialSync 的 initial pull 是增量(false)；全量 ID 对账只在手动 fullSync 跑。
-    if (auth.isLoggedIn && ownerOk) {
-      sync.initialSync()
-        .then(() => promptAmbiguousStashes())
-        .catch((e: Error) => console.warn('[LinkVault] Cloud sync failed:', e.message))
+
+    if (auth.isLoggedIn) {
+      await bootstrapSignedInSession()
     }
     sync.initOnlineListener()
+
+    // 休眠唤醒 / 恢复联网 / 切回前台时主动续期，并补救启动阶段因离线失败的登录态
+    cleanups.push(
+      registerAuthRecoverListeners({
+        auth,
+        ui,
+        bootstrapSignedInSession,
+        subscribeRealtime: () => sync.subscribeRealtime(),
+      }),
+    )
 
     // 数据变更后自动触发云同步（从 app.ts save() 解耦过来的横切关注点）
     const syncWatch = watch(() => ds._saveCount, () => {
@@ -235,4 +252,58 @@ export function useAppLifecycle() {
     destroyCardTags()
     try { useCloudSync().destroyOnlineListener() } catch (_) { /* ignore */ }
   })
+}
+
+export interface AuthRecoverListenerDeps {
+  auth: {
+    readonly isLoggedIn: boolean
+    readonly authModalOpen: boolean
+    ensureFreshSession?: () => Promise<boolean>
+  }
+  ui: {
+    readonly shareMode: unknown
+  }
+  bootstrapSignedInSession: () => Promise<void>
+  subscribeRealtime: () => void
+}
+
+/**
+ * 监听联网恢复（online）与切回前台（visibilitychange），驱动认证静默续期；
+ * 若原本因启动断网处于未登录且本次成功接回会话，补跑登录后置引导与实时同步订阅。
+ */
+export function registerAuthRecoverListeners(deps: AuthRecoverListenerDeps): () => void {
+  const { auth, ui, bootstrapSignedInSession, subscribeRealtime } = deps
+  let recoverBootstrapping = false
+  const onAuthRecoverTrigger = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+    if (typeof auth.ensureFreshSession !== 'function') return
+    if (recoverBootstrapping) return
+    const wasLoggedIn = auth.isLoggedIn
+    void auth.ensureFreshSession().then((recovered) => {
+      if (
+        recovered &&
+        !wasLoggedIn &&
+        auth.isLoggedIn &&
+        !auth.authModalOpen &&
+        !ui.shareMode &&
+        !recoverBootstrapping
+      ) {
+        recoverBootstrapping = true
+        void bootstrapSignedInSession()
+          .then(() => {
+            subscribeRealtime()
+          })
+          .finally(() => {
+            recoverBootstrapping = false
+          })
+      }
+    }).catch(() => {})
+  }
+  window.addEventListener('online', onAuthRecoverTrigger)
+  document.addEventListener('visibilitychange', onAuthRecoverTrigger)
+  return () => {
+    window.removeEventListener('online', onAuthRecoverTrigger)
+    document.removeEventListener('visibilitychange', onAuthRecoverTrigger)
+  }
 }

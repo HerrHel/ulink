@@ -12,6 +12,7 @@
  * 不再依赖 @supabase/supabase-js 的类型。
  */
 import { getCbAuth, getCbDb } from './cloudbase.js'
+import { isCredentialsFresh, parseExpiresAtMs } from './cbAuthGuard.js'
 
 /**
  * 登录用户。字段沿用历史 supabase-js 形状（上层 displayName / avatar 读 user_metadata），
@@ -183,6 +184,8 @@ export function createCloudBaseAuthDriver(
   let _authGen = 0
   /** 上一次已建立会话的 userId：仅 SIGNED_IN 且 userId 变化才算「切号」 */
   let _lastAuthUserId = ''
+  /** 同实例内 refreshSession 并发单飞 */
+  let _refreshInFlight: Promise<{ session: AuthSession | null; error: AuthErrorLike | null }> | null = null
 
   function sweepExpired<T>(map: Map<string, PendingItem<T>>) {
     const now = Date.now()
@@ -222,26 +225,32 @@ export function createCloudBaseAuthDriver(
     },
 
     async refreshSession() {
+      if (_refreshInFlight) return _refreshInFlight
       const a = auth()
       if (!a?.refreshSession) return { session: null, error: { message: 'CloudBase 未配置' } }
-      try {
-        const { data, error } = await a.refreshSession()
-        if (error) return { session: null, error }
-        if (!data) return { session: null, error: null }
-        // 与 getSession 同形状：session 优先，缺 user 时用 data.user 补
-        const raw = data.session
-          ? { ...(data.session as Record<string, unknown>) }
-          : data.user
-            ? { ...(data.user as Record<string, unknown>) }
-            : null
-        if (!raw) return { session: null, error: null }
-        if (!raw.user && data.user) raw.user = data.user
-        // 刷新成功意味着换了一对凭证：递增代次，作废在途的旧 getUser 回写
-        _authGen++
-        return { session: mapSession(raw), error: null }
-      } catch (err: unknown) {
-        return { session: null, error: { message: (err as Error)?.message || '刷新会话失败' } }
-      }
+      _refreshInFlight = (async () => {
+        try {
+          const { data, error } = await a.refreshSession!()
+          if (error) return { session: null, error }
+          if (!data) return { session: null, error: null }
+          // 与 getSession 同形状：session 优先，缺 user 时用 data.user 补
+          const raw = data.session
+            ? { ...(data.session as Record<string, unknown>) }
+            : data.user
+              ? { ...(data.user as Record<string, unknown>) }
+              : null
+          if (!raw) return { session: null, error: null }
+          if (!raw.user && data.user) raw.user = data.user
+          // 刷新成功意味着换了一对凭证：递增代次，作废在途的旧 getUser 回写
+          _authGen++
+          return { session: mapSession(raw), error: null }
+        } catch (err: unknown) {
+          return { session: null, error: { message: (err as Error)?.message || '刷新会话失败' } }
+        } finally {
+          _refreshInFlight = null
+        }
+      })()
+      return _refreshInFlight
     },
 
     onAuthStateChange(cb) {
@@ -484,10 +493,16 @@ export async function getApiToken(): Promise<string> {
     const driver = getAuthDriver()
     const { session: initial, error } = await driver.getSession()
     let session = initial
-    // 仅在「有凭证但 getSession 读不到（返回 error / 过期）」时才抢救刷新；
+    const hasExpiringToken = Boolean(
+      session &&
+      parseExpiresAtMs(session.expires_at) !== null &&
+      !isCredentialsFresh(session, 15_000),
+    )
+    // 仅在「有凭证但 getSession 读不到（返回 error / 过期）」或令牌即将过期时才抢救刷新；
     // 纯未登录（无 session 且无 error）不发任何刷新请求。
-    if (!session && error && typeof driver.refreshSession === 'function') {
-      session = await _refreshForApiToken(driver)
+    if (((!session && error) || hasExpiringToken) && typeof driver.refreshSession === 'function') {
+      const refreshed = await _refreshForApiToken(driver)
+      if (refreshed) session = refreshed
     }
     if (session) {
       const rec = session as unknown as Record<string, unknown>

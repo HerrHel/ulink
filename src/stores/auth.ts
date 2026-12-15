@@ -1,6 +1,7 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import { getAuthDriver, type AuthDriver } from '../lib/authDriver.js'
+import { isCredentialsFresh, parseExpiresAtMs } from '../lib/cbAuthGuard.js'
 import { dbRpc } from '../lib/dbApi.js'
 import { t } from '../i18n/index.js'
 import { useE2EStore } from './e2e.js'
@@ -243,6 +244,34 @@ export const useAuthStore = defineStore('auth', () => {
   /** 上次抢救时间：30s 内不重复抢救，防 SDK 反复发无会话事件造成刷新死循环 */
   let _lastRecoverAt = 0
   const RECOVER_THROTTLE_MS = 30_000
+  /** 主动续期窗口：在 access_token 到期前 5 分钟静默刷新 */
+  const PROACTIVE_REFRESH_MARGIN_MS = 5 * 60 * 1000
+  const MIN_PROACTIVE_DELAY_MS = 10_000
+  const MAX_TIMEOUT_MS = 2_147_483_647
+  let _proactiveTimer: ReturnType<typeof setTimeout> | null = null
+  let _ensureFreshInFlight: Promise<boolean> | null = null
+
+  function _clearProactiveTimer() {
+    if (_proactiveTimer) {
+      clearTimeout(_proactiveTimer)
+      _proactiveTimer = null
+    }
+  }
+
+  function _scheduleProactiveRefresh(s: AuthSession | null) {
+    _clearProactiveTimer()
+    if (!s?.user || _manualSignOut) return
+    const expMs = parseExpiresAtMs(s.expires_at)
+    if (expMs === null) return
+    const delay = Math.min(
+      MAX_TIMEOUT_MS,
+      Math.max(MIN_PROACTIVE_DELAY_MS, expMs - PROACTIVE_REFRESH_MARGIN_MS - Date.now()),
+    )
+    _proactiveTimer = setTimeout(() => {
+      _proactiveTimer = null
+      void ensureFreshSession()
+    }, delay)
+  }
 
   /**
    * 单一入口写登录态：敏感密钥上锁收在这里，
@@ -260,6 +289,7 @@ export const useAuthStore = defineStore('auth', () => {
       try { useVaultStore().lock() } catch { /* ignore */ }
     }
     _syncFromMetadata(user.value)
+    _scheduleProactiveRefresh(s)
   }
 
   /**
@@ -306,8 +336,15 @@ export const useAuthStore = defineStore('auth', () => {
     const { session: refreshed, reason } = await _recoverRefresh(driver)
     if (reason === 'inflight') return
     if (reason === 'throttled') {
-      // 刚抢救过又被判定无会话：刷新凭证立刻又失效（多为 refresh_token 已被
-      // 其它标签/设备轮换挤掉）。不再反复打认证接口，直接落定为登出。
+      // 刚抢救过又被判定无会话：先复查本地是否已有有效会话（如另一标签或刚完成的那次刷新），
+      // 确实没有才落定为登出。
+      try {
+        const { session: current } = await driver.getSession()
+        if (current?.user) {
+          applySession(current)
+          return
+        }
+      } catch { /* ignore */ }
       applySession(null)
       return
     }
@@ -318,13 +355,71 @@ export const useAuthStore = defineStore('auth', () => {
     applySession(null)
   }
 
+  /**
+   * 主动续期 / 断网恢复抢救（供定时续期、联网恢复与切回前台调用）：
+   * - 已登录且临近过期（或已过期）：先复查存储是否已被其他标签刷新，未刷新则静默刷新（网络失败不清登录态）
+   * - 未登录（如启动时断网导致 init 失败）：仅当本地仍存有凭证且 getSession 命中/报错时才尝试恢复，纯游客零请求
+   */
+  function ensureFreshSession(): Promise<boolean> {
+    if (_manualSignOut) return Promise.resolve(false)
+    if (_ensureFreshInFlight) return _ensureFreshInFlight
+    _ensureFreshInFlight = (async (): Promise<boolean> => {
+      const driver = getAuthDriver()
+      if (user.value) {
+        const expMs = parseExpiresAtMs(session.value?.expires_at)
+        if (expMs !== null && expMs - Date.now() > PROACTIVE_REFRESH_MARGIN_MS) {
+          return false
+        }
+        try {
+          const { session: current } = await driver.getSession()
+          if (_manualSignOut) return false
+          if (current?.user && isCredentialsFresh(current, PROACTIVE_REFRESH_MARGIN_MS)) {
+            applySession(current)
+            return true
+          }
+        } catch { /* 继续尝试刷新 */ }
+        const { session: refreshed } = await _recoverRefresh(driver)
+        if (!_manualSignOut && refreshed?.user) {
+          applySession(refreshed)
+          return true
+        }
+        return false
+      }
+
+      try {
+        const { session: current, error: currentErr } = await driver.getSession()
+        if (_manualSignOut) return false
+        if (current?.user) {
+          applySession(current)
+          return true
+        }
+        if (currentErr) {
+          const { session: refreshed } = await _recoverRefresh(driver)
+          if (!_manualSignOut && refreshed?.user) {
+            applySession(refreshed)
+            return true
+          }
+        }
+      } catch { /* 恢复失败静默保留当前态 */ }
+      return false
+    })().finally(() => {
+      _ensureFreshInFlight = null
+    })
+    return _ensureFreshInFlight
+  }
+
   async function init() {
     loading.value = true
     const driver = getAuthDriver()
     let { session: initial, error: sessionError } = await driver.getSession()
+    const initialExpiring = Boolean(
+      initial &&
+      parseExpiresAtMs(initial.expires_at) !== null &&
+      !isCredentialsFresh(initial, 15_000),
+    )
     // 同上：access token 过期时 getSession 返回 error 而 refresh_token 仍有效。
     // 此前这里丢弃 error 直接当未登录（表现为「自己退出登录」），先抢救一次再判定。
-    if (!initial && sessionError) {
+    if ((!initial && sessionError) || initialExpiring) {
       // 与 recoverSession 复用同一节流/单飞入口：init 的抢救也登记时间戳，
       // 防 SDK 紧接发无会话事件时二次刷新同一 refresh_token。
       const { session: refreshed } = await _recoverRefresh(driver)
@@ -333,6 +428,7 @@ export const useAuthStore = defineStore('auth', () => {
     session.value = initial
     user.value = initial?.user ?? null
     _syncFromMetadata(user.value)
+    _scheduleProactiveRefresh(initial)
     loading.value = false
 
     driver.onAuthStateChange((s) => {
@@ -569,6 +665,7 @@ export const useAuthStore = defineStore('auth', () => {
     // 主动登出：期间 SDK 可能抛无会话事件，标记后不再触发「抢救」，
     // 否则会拿还没清干净的 refresh_token 把人登回来。
     _manualSignOut = true
+    _clearProactiveTimer()
     // 登出以「本地」为权威：远端 signOut 失败（离线 / 令牌已失效 / 服务端抖动）时
     // 若直接返回，E2E/Vault 解密密钥、自定义昵称头像、权益缓存都会留在设备上，
     // 而用户认为自己已经退出 —— 安全上比「没退干净」更糟。所以先把本地清干净，
@@ -659,7 +756,7 @@ export const useAuthStore = defineStore('auth', () => {
     user, session, loading, authError, authModalOpen,
     isLoggedIn, userEmail,
     customNickname, customAvatar, displayName, avatar, updateProfile,
-    init, sendOtp, signInWithOAuth, verifyOtp, signOut, resetVerifyState,
+    init, ensureFreshSession, sendOtp, signInWithOAuth, verifyOtp, signOut, resetVerifyState,
     signInWithPassword, confirmSetPassword, sendPasswordReset,
     sendCooldownRemaining, verifyLockRemaining, cooldownTick,
   }
