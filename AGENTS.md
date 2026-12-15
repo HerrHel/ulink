@@ -2,9 +2,15 @@
 
 This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
 
+## Codex 长期记忆
+
+- 每个与链项目新对话的第一项工作是打开 `docs/agent-memory/README.md`，无需等待用户提醒。根据任务读取相应领域文档。续作、跨分支和状态核对同时读 `docs/agent-memory/ledger.md`。涉及协作方式、文案或设计时查 `docs/agent-memory/preferences.md`。
+- 结束关键任务前把用户明确确认的偏好、正式决定、已验证结果、遗留或否决理由写回相应文档。先找旧条目，补日期、依据、目标版本与验证范围。没有可复用的新信息时跳过写回。按总索引的维护规则处理分批任务与隐私。
+- 用户当前指令优先。代码、CI 与实测决定当前状态，历史建议只用于追溯。原始会话仅按需回查，凭据、个人数据与原始对话留在源处。
+
 ## 项目概述
 
-与链（ulink，原 LinkVault）— 单页书签管理器（PWA）+ AI 工作台，Vue 3 + Pinia + TipTap 编辑器，Vite 构建，TypeScript。数据持久化于 localStorage + IndexedDB（Dexie），云端同步/认证走**腾讯云开发 CloudBase**；另有订阅会员（PRO，`plans` 表为价格/权益唯一来源）与视频解析能力。**双语文案**：中文「与链」/英文「ulink」，UI 语言切换入口在设置面板；首页静态 SEO 默认中文（应用内可在中文 / English 间切换，文档/首装/重置数据均跟随当前语言）。
+与链（ulink，原 LinkVault）— 单页书签管理器（PWA）+ AI 工作台，Vue 3 + Pinia + TipTap 编辑器，Vite 构建，TypeScript。数据持久化于 localStorage + IndexedDB（Dexie），云端同步/认证走**腾讯云开发 CloudBase**；另有订阅会员（PRO，`plans` 表为价格/权益唯一来源）与视频解析能力。**双语文案**：中文「与链」/英文「ulink」，UI 语言切换入口在设置面板；首页直接进入应用，宣传页位于 `/about`，静态 SEO 默认中文（应用内可在中文 / English 间切换，文档/首装/重置数据均跟随当前语言）。
 
 > ## ⚠️ 后端与线上部署现状（2026-12-06 核对，务必先读）
 >
@@ -274,9 +280,9 @@ CSS 按功能模块拆分到 `src/styles/` 目录：tokens.css（设计变量）
 - **视频/媒体解析现状（`extract-video` + 端侧多模态直连）**：`ulink-video-worker` 云托管容器已于 2026-11 **下线并删除**（`scripts/video-worker/` 仅归档保留，切勿重新部署）；深度媒体解析已改由前端 `unifiedMedia` 压缩与音频物化直连境内大模型原生多模态。`extract-video` 云函数保留 B 站原生适配器 / YouTube Data API（需 `YOUTUBE_API_KEY`）/ r.jina.ai 兜底（源码中未配 `VIDEO_WORKER_URL` 的旧分支保持未激活），响应如实带 `provider` / `degraded` / `fallback_reason`，前端必须消费 `degraded` 并对用户披露降级。实际 AI 服务商名单与联系方式维护在 `src/config/aiProviders.ts`（产品内入口「设置 → 关于 → AI 服务商」）；平台域名清单唯一真源 `src/config/videoPlatforms.json`，经 `node scripts/build-fn-assets.mjs` 派生。**无可信 IP 防刷体系已于 2026-12-01 落地（`docs/CSP_ANTIABUSE_DESIGN.md`）**：统一使用 `cloudbase/_shared/abuse-guard.ts` / `tier-gate.ts` / `daily-budget.ts` / `weak-ip.ts`（按身份分池、PoW 通行证 `account` 签发、全局日预算熔断，`X-Forwarded-For` 仅作弱哈希日志）。
 - **云函数 check-link**（生产 `cloudbase/functions/check-link/`）：私有 IP 黑名单 + DoH SSRF 校验；超时/CORS/限流由环境变量控制；限流 fail-closed（`consume_rate_limit`）；**2026-12-01 起只对登录用户开放**（匿名 401 `login_required`，前端未登录不发请求并引导登录；AI 的 mimo-chat / ai-api 同样只对登录用户开放），上海视角失败时服务端带 HMAC 签名调用海外探针 `ulink-probe.pages.dev`；`tier-gate` 按身份分池保护全局桶并叠加 `daily-budget` 熔断；内网书签不检测；手动检查（`mode=manual`）按 `plans.features['linkcheck.daily']` 计每日额度（按账号时区 0 点刷新），自动巡检（`mode=auto`）按 `linkcheck.auto.max` 限制；history 行数由迁移 033 剪枝触发器自动收敛（每书签留 5 条，与客户端 MAX_HIST 同口径）
 - **错误追踪**：Vue errorHandler → `src/lib/errorReporter.ts` → CloudBase `error_logs` 表（生产经 `report-error` 云函数写入，5s 节流）
-- **公开分享**：RLS 策略允许匿名 SELECT `is_public = true` 的组及其书签
+- **公开分享**：匿名读取走受控的 SECURITY DEFINER RPC，组链接以分享 key 解析。实现与依据见上方分享功能说明
 - **CI/CD**：四个 workflow —— `.github/workflows/ci.yml`（门禁 + 部署）、`cert-check.yml`（证书到期监控）、`backup-check.yml`（每日数据库备份心跳：北京时间 09:00 查当天 `db_backup`，缺失即红）与 `prune-hosting-assets.yml`（手动触发，清理托管 `assets/` 下「不在线上 sw.js 引用里且超过 30 天没被重传」的旧分包，默认只统计，`mode=delete` + `confirm=DELETE` 才删）；依赖更新走 `.github/dependabot.yml`（npm 周检 / GitHub Actions 月检）。`ci.yml` 的 job：
-  - `lint-test`：npm ci → lint → typecheck → `npm audit --omit=dev --audit-level=high`（blocking）→ `npm run build` 产物上传 artifact
+  - `lint-test`：npm ci → lint、脚本 lint、typecheck、数据库契约测试 → `npm audit --omit=dev --audit-level=moderate`（阻断）→ 严格构建并上传产物。全依赖 high 审计允许继续，具体以 workflow 为准
   - `unit`：3 分片并行（`--shard=i/3 --reporter=blob`，`VITEST_COVERAGE_SHARD=1` 让分片只产出含覆盖率原始数据的 blob、不判门槛）
   - `coverage`：`needs: unit`，`vitest --merge-reports --coverage` 合并 3 片结果并按 `vitest.config.ts` 的 thresholds 判覆盖率门槛
   - `e2e`：Playwright chromium（带 `~/.cache/ms-playwright` 缓存加速）
