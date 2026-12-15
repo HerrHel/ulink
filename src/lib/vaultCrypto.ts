@@ -171,6 +171,38 @@ export async function encryptSnapshot(dk: VaultDataKey, data: unknown): Promise<
   }
 }
 
+export interface VaultAddress {
+  uid: string
+  epoch: string
+  id: string
+  rev: number
+  deleted: boolean
+}
+
+function itemAad(kid: string, a: VaultAddress) {
+  return _bs(enc.encode(JSON.stringify(['ulink-vault-item-v1', kid, a.uid, a.epoch, a.id, a.rev, a.deleted])))
+}
+
+export async function sealVaultItem(dk: VaultDataKey, a: VaultAddress, value: unknown): Promise<WrappedKey> {
+  const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH))
+  const bytes = enc.encode(JSON.stringify(value))
+  const padded = new Uint8Array(Math.ceil(bytes.length / 256) * 256).fill(32)
+  padded.set(bytes)
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: _bs(iv), additionalData: itemAad(dk.kid, a) }, dk.key, padded)
+  return { iv: bytesToBase64(iv), ct: bytesToBase64(new Uint8Array(ct)) }
+}
+
+export async function openVaultItem(dk: VaultDataKey, a: VaultAddress, payload: WrappedKey): Promise<unknown> {
+  try {
+    const pt = await crypto.subtle.decrypt({
+      name: 'AES-GCM', iv: _bs(base64ToBytes(payload.iv)), additionalData: itemAad(dk.kid, a),
+    }, dk.key, _bs(base64ToBytes(payload.ct)))
+    return JSON.parse(dec.decode(pt))
+  } catch {
+    throw new VaultDecryptError()
+  }
+}
+
 /**
  * 整份快照解密。
  * - kid 不一致 → VaultKeyMismatchError（数据仍完好，只是这把钥匙打不开，调用方必须中止而不是当空库）

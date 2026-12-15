@@ -27,7 +27,7 @@ import { idbGet, idbSet } from './storage.js'
 import { isWriteAllowed } from '../lib/dataOwner.js'
 import { AppDataSchema } from '../schemas.js'
 import { cloneDeep } from '../lib/clone.js'
-import { getVaultKeyForPersist } from '../lib/vaultKeyRing.js'
+import { getVaultKeyForPersist, vaultBases } from '../lib/vaultKeyRing.js'
 import {
   encryptSnapshot, decryptSnapshot, isVaultEnvelope,
   VaultLockedError, VaultKeyMismatchError, VaultDecryptError,
@@ -103,7 +103,7 @@ async function _saveVaultEncrypted(data: AppData): Promise<boolean> {
   }
   const stamped = _stamp(data)
   try {
-    const env = await encryptSnapshot(dk, stamped)
+    const env = await encryptSnapshot(dk, { ...stamped, _vaultBase: vaultBases.get(dk) })
     const ok = await idbSet(_keyOf('vault', 'idb'), env)
     if (!ok) {
       console.error('[persist] 私密空间 IDB 写入失败（idbSet 返回 false），数据未保存')
@@ -275,6 +275,8 @@ export async function loadFromIDB(space: Space = 'main'): Promise<AppData | null
       const dk = getVaultKeyForPersist()
       if (!dk) throw new VaultLockedError()
       idbData = await decryptSnapshot(dk, idbData)
+      if (idbData?._vaultBase) vaultBases.set(dk, idbData._vaultBase)
+      else vaultBases.delete(dk)
       fromEnvelope = true
       // 解出来却不是数据集结构：按解密失败处理（不能返回 null 让上层当空库覆盖）
       if (!idbData || typeof idbData !== 'object' || !Array.isArray(idbData.bookmarks) || !Array.isArray(idbData.siblingGroups)) {

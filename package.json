@@ -19,6 +19,7 @@
     "test:ai-audit": "vitest run src/__tests__/ai-eval/tokenAudit.test.ts",
     "bench:search": "vitest run --config vitest.perf.config.ts searchEngine",
     "bench:sync": "vitest run --config vitest.perf.config.ts syncE2EScale",
+    "bench:vault": "vitest run --config vitest.vault.config.ts",
     "test:e2e": "playwright test",
     "test:e2e:prod": "playwright test",
     "coverage": "vitest run --coverage",

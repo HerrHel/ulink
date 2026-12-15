@@ -88,6 +88,21 @@ beforeEach(() => {
 })
 
 describe('useVault 加密 2.0：设置与解锁', () => {
+  it('另一设备恢复改密后可用新密码解开原有本机密文', async () => {
+    cloud.user = { id: 'vault-user' }
+    const vault = useVault()
+    const rk = vault.generateRecoveryKey()
+    expect(await vault.setupVaultPassword('old-password', rk)).toBe(true)
+    await persist.saveData(dataset('original') as any, 'vault')
+    const stale = localStorage.getItem(CANARY_KEY)!
+    expect(await vault.resetVaultWithRecoveryKey(rk, 'new-password')).toBe(true)
+    lockAndForget()
+    localStorage.setItem(CANARY_KEY, stale)
+    expect(await vault.unlockVault('new-password')).toBe(true)
+    expect(await readVaultIds()).toEqual(['original'])
+    expect(JSON.parse(localStorage.getItem(CANARY_KEY)!)).toEqual(cloud.canary)
+  })
+
   it('设置后写 v2 校验串（含两份包装）；锁定后正确密码能解锁，错误密码不能', async () => {
     const vault = useVault()
     const rk = vault.generateRecoveryKey()

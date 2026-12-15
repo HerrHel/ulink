@@ -374,6 +374,16 @@ watch(() => uiStore.curSpace, (next, prev) => {
   if (prev === 'vault' && next === 'main' && vaultStore.isVaultUnlocked) vault.lockVault()
 })
 
+// 仅已主动开启的设备在进入私密空间、保存后尝试同步。锁定后的变更留待下次进入。
+watch(() => [uiStore.curSpace, dataStore._saveCount, vaultStore.isVaultUnlocked], (_, __, cleanup) => {
+  if (uiStore.curSpace !== 'vault' || !vaultStore.isVaultUnlocked) return
+  const timer = setTimeout(async () => {
+    const sync = await import('./composables/domain/vaultSync.js')
+    if (sync.vaultConfig.value?.enabled && !sync.vaultConflict.value) await sync.runVaultSync('sync')
+  }, 1800)
+  cleanup(() => clearTimeout(timer))
+})
+
 /**
  * 保险柜超时锁定或可见性后台锁触发时：如果仍在私密空间，自动安全返回主页空间
  */

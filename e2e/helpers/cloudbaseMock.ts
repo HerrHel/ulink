@@ -356,6 +356,23 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
     const target = decodeURIComponent(m[1])
     if (target.startsWith('rpc/')) {
       const fn = target.slice(4)
+      if (fn.startsWith('vault_')) {
+        const params = req.postDataJSON()
+        const store = backend.tables.get('vault_items') ?? new Map<string, Row>()
+        backend.tables.set('vault_items', store)
+        const epoch = '01234567-1234-4321-abcd-000000000001'
+        const version = Number(backend.tables.get('vault_sync')?.get(epoch)?.version ?? 0)
+        if (fn === 'vault_enable') return reply(route, 200, { epoch })
+        if (fn === 'vault_pull') return reply(route, 200, { version, writable: true, items: [...store.values()]
+          .filter(r => Number(r.version) > params.p_since && (!params.p_cursor || String(r.id) > params.p_cursor))
+          .sort((a,b) => String(a.id).localeCompare(String(b.id))).slice(0,64) })
+        if (fn === 'vault_put') {
+          if (params.p_version !== version) return reply(route, 200, { error: 'conflict' })
+          for (const item of params.p_items) store.set(item.id, { ...item, rev: item.base_rev + 1, version: version + 1 })
+          backend.tables.set('vault_sync', new Map([[epoch, { version: version + 1 }]]))
+          return reply(route, 200, { version: version + 1 })
+        }
+      }
       if (fn === 'my_entitlement') {
         return reply(route, 200, { plan_id: 'free', plan_name: '免费版', status: 'active', expires_at: null, features: {} })
       }

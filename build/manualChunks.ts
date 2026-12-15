@@ -70,6 +70,8 @@ export function manualChunks(id: string): string | undefined {
   const norm = id.replace(/\\/g, '/')
   if (
     norm.endsWith('/src/crypto.ts') ||
+    // 主页和私密同步共用同一个小型 Web Locks 封装。
+    norm.endsWith('/src/lib/withLock.ts') ||
     norm.endsWith('/src/lib/ai/knowledge.ts') ||
     norm.includes('/src/lib/ai/knowledge/') ||
     norm.endsWith('/src/lib/ai/secretFilter.ts') ||

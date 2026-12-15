@@ -52,7 +52,7 @@ export const ioActions = {
     }
     return false
   },
-  importFromData(this: DataStoreThis, data: Partial<AppData>) {
+  importFromData(this: DataStoreThis, data: Partial<AppData>, validatedVault = false) {
     if (_denyWrite()) return
     const { categories = [], bookmarks = [], customAttributes = [], siblingGroups = [] } = data || {}
     // 防御性结构检查：确保输入是包含 id 的对象数组
@@ -63,7 +63,8 @@ export const ioActions = {
       customAttributes: [...customAttributes],
       siblingGroups: [...siblingGroups],
     }
-    runMigrations(data, result)
+    // 已校验的同步结果不注入主页示例分类。
+    if (!validatedVault || useUIStore().curSpace !== 'vault') runMigrations(data, result)
     this.categories = result.categories
     this.bookmarks = result.bookmarks
     this.customAttributes = result.customAttributes

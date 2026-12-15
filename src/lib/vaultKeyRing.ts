@@ -11,6 +11,11 @@
  * 立即清除；兜底 RETIRE_MS 后自动清除。退役期间 isVaultKeyActive() 为 false（对外已是锁定态）。
  */
 import type { VaultDataKey } from './vaultCrypto.js'
+import type { VaultBase } from './vaultMerge.js'
+
+// 基线与私密快照一起加密提交，随账号换仓。每次解锁使用新的密钥对象，
+// 不从其他标签页读取晚于本页内存快照的基线，否则可能误判本页缺项为删除。
+export const vaultBases = new WeakMap<VaultDataKey, VaultBase & { epoch: string }>()
 
 const RETIRE_MS = 10_000
 

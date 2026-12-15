@@ -1,5 +1,7 @@
 # 额度强制执行现状（Quota Enforcement）
 
+> 私密空间同步 P2（迁移 `20261215000001`）由 `vault_enable` 和 `vault_put` 校验 `vault.sync`。每批写入在同一事务内按非墓碑行数及密文字节总和校验 `vault.items.max`（5,000 条）与 `vault.bytes.max`（52,428,800 字节）。计入 GCM 标签和补齐，不计 Base64 膨胀。过期后允许加入已有同步、拉取、提交删除和清空。
+
 > 2026-10-31 更新。目标：**对外展示的每个额度都有服务端可拒绝的执行点**；没有执行点的就从展示中撤下。
 > 结论：`plans.features` 的 10 个键中，**7 个已有服务端强制点**，2 个撤下（sync.devices、storage.bytes），
 > `history.days` 已落地为按 plan 的历史保留期清理。

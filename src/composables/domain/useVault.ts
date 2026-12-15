@@ -30,7 +30,7 @@ import { useVaultBiometric } from './useVaultBiometric.js'
 import { reportError } from '../../lib/errorReporter.js'
 import {
   generateVdek, wrapVdek, unwrapVdek, unwrapVdekRaw, importVdek, isWrappedKey, isVaultEnvelope,
-  type VaultDataKey, type WrappedKey,
+  encryptSnapshot, decryptSnapshot, type VaultDataKey, type WrappedKey,
 } from '../../lib/vaultCrypto.js'
 import * as persist from '../../stores/persist.js'
 import { idbGet, idbSet } from '../../stores/storage.js'
@@ -223,6 +223,36 @@ function _reportCanarySaveError(err: unknown): void {
 }
 
 
+/** 必须证明手中的恢复密钥能解开当前数据密钥，不能仅检查勾选框。 */
+export async function confirmVaultRecovery(uid: string, dk: VaultDataKey, recovery: string, guard: () => void) {
+  const c = _readLocalCanary()
+  if (!_isV2(c) || c.kid !== dk.kid || !isWrappedKey(c.wrapped_rk)) throw new Error('recovery')
+  const probe = await encryptSnapshot(dk, true)
+  async function verify(candidate: CanaryV2) {
+    try {
+      const rk = await deriveKey(_parseRecoveryKey(recovery.trim()), _toSaltBytes(candidate.recovery_salt), _itOf(candidate.recovery_it))
+      const key = await unwrapVdek(rk, candidate.wrapped_rk!, candidate.kid)
+      await decryptSnapshot(key, probe)
+    } catch { throw new Error('recovery') }
+  }
+  await verify(c)
+  guard()
+  const res = await dbFrom('user_security').select('vault_canary').eq('user_id', uid).maybeSingle()
+  guard()
+  if (res.error) throw new Error('network')
+  const cloud = res.data?.vault_canary
+  if (cloud != null) {
+    if (!_isV2(cloud) || cloud.kid !== dk.kid) throw new Error('mismatch')
+    await verify(cloud)
+    return
+  }
+  // 先离线建柜、后登录。仅补空值，不能覆盖另一设备刚创建的密钥。
+  const written = await (res.data
+    ? dbFrom('user_security').update({ vault_canary: c }).eq('user_id', uid).is('vault_canary', null)
+    : dbFrom('user_security').insert({ user_id: uid, vault_canary: c }))
+  if (written.error) throw new Error('network')
+}
+
 export function useVault() {
   const vaultStore = useVaultStore()
   const biometric = useVaultBiometric()
@@ -394,12 +424,21 @@ export function useVault() {
 
   /** 解锁保险柜（验证密码 → 解出数据密钥；v1 校验串就地升级；旧明文数据就地加密） */
   async function unlockVault(password: string): Promise<boolean> {
-    const canaryData = await _getCanaryData() as Record<string, unknown> | null
+    const uid = useAuth()?.user?.id
+    let canaryData = await _getCanaryData() as Record<string, unknown> | null
     if (!canaryData || typeof canaryData.canary !== 'string') return false
 
-    const kek = await deriveKey(password, _toSaltBytes(canaryData.salt), _itOf(canaryData.it))
-    const ok = await verifyCanary(canaryData.canary, kek)
-    if (!ok) return false
+    let kek = await deriveKey(password, _toSaltBytes(canaryData.salt), _itOf(canaryData.it))
+    let refreshed = false
+    if (!(await verifyCanary(canaryData.canary, kek))) {
+      if (!uid || !_isV2(canaryData)) return false
+      const cloud = await _getCloudCanary()
+      if (!_isV2(cloud) || cloud.kid !== canaryData.kid || cloud.canary === canaryData.canary) return false
+      kek = await deriveKey(password, _toSaltBytes(cloud.salt), _itOf(cloud.it))
+      if (!(await verifyCanary(cloud.canary as string, kek))) return false
+      canaryData = cloud
+      refreshed = true
+    }
 
     let dk: VaultDataKey | null
     if (_isV2(canaryData)) {
@@ -410,7 +449,8 @@ export function useVault() {
         return false
       }
       // 本机只有云端校验串时把它钉到本地：之后云端被别的设备改写也不影响本机密文的配对
-      if (!_readLocalCanary()) _writeLocalCanary(canaryData)
+      if (uid !== useAuth()?.user?.id) return false
+      if (refreshed || !_readLocalCanary()) _writeLocalCanary(canaryData)
     } else {
       dk = await _upgradeV1(password, kek, canaryData)
       if (!dk) return false

@@ -4,6 +4,8 @@
       <h3 class="sp-tab-title">{{ t('settings.tabData') }}</h3>
     </div>
 
+    <VaultSyncSettings v-if="uiStore.curSpace === 'vault'" />
+
     <div class="sp-card">
       <div class="sp-card-head">{{ t('settings.storageAndSnapshots') }}</div>
       <div v-if="storageInfo" class="sp-card-row">
@@ -119,7 +121,7 @@
 
 <script setup lang="ts">
 /** 设置面板 ·「数据与备份（导入导出 / 回收站 / 历史保留 / 存储用量）」标签页。共享实例经 settingsContext 注入，见该文件说明。 */
-import { computed, onMounted, ref, onBeforeUnmount } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, onBeforeUnmount } from 'vue'
 import { useUIStore } from '../../../stores/ui.js'
 import { useDataStore } from '../../../stores/data.js'
 import { useAppStore } from '../../../stores/app.js'
@@ -133,6 +135,7 @@ import { I } from '../../../config/icons.js'
 import { toast } from '../../../lib/toast.js'
 import { t } from '../../../i18n/index.js'
 
+const VaultSyncSettings = defineAsyncComponent(() => import('./VaultSyncSettings.vue'))
 const uiStore = useUIStore()
 const extStore = useExtPanelStore()
 

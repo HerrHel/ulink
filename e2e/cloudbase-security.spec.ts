@@ -9,13 +9,12 @@
  *  1. 主密码跨设备：A 开启主密码并保存带账号 / 密码的书签 → 云端任何表（含 data_history
  *     版本历史）都不出现明文 → B 登录后处于锁定态，错误主密码解不开且不改动云端，
  *     正确主密码解锁后能看到原文
- *  2. 私密空间不上云：移入私密空间的书签从云端删除且不会复活；私密空间里新建的书签
- *     从不上云；另一台设备看不到
+ *  2. 私密空间默认不上云，主动开启后只有密文；另一台设备须单独解锁并开启。
  */
 import { test, expect, type Page } from '@playwright/test'
 import { createCloudBaseBackend } from './helpers/cloudbaseMock'
 import {
-  card, createBookmark, isProd, newDevice, openCtx, syncNow, liveTitles, type Device,
+  card, createBookmark, isProd, newDevice, openCtx, renameBookmark, syncNow, liveTitles, type Device,
 } from './helpers/cloudbaseDevice'
 
 const MASTER_PW = 'Cb-e2e-master-pw-9x'
@@ -151,7 +150,7 @@ test.describe('CloudBase 加密与私密空间（仅 prod 构建）', () => {
     expectNoLeak(backend.dump())
   })
 
-  test('私密空间不上云：移入的书签从云端删除且不复活，私密空间内新建的书签从不上云', async ({ browser }) => {
+  test('私密空间默认不上云，开启后仅同步密文，另一设备解锁后取回', async ({ browser }) => {
     const backend = createCloudBaseBackend()
     const a = await newDevice(browser, backend, 'A')
     devices.push(a)
@@ -168,6 +167,7 @@ test.describe('CloudBase 加密与私密空间（仅 prod 构建）', () => {
     await a.page.getByTestId('lv-vault-setup-password').fill(VAULT_PW)
     await a.page.getByTestId('lv-vault-setup-password2').fill(VAULT_PW)
     await a.page.getByTestId('lv-vault-setup-next').click()
+    const recovery = await a.page.locator('.recovery-key-box .recovery-key').innerText()
     await expect(a.page.locator('.recovery-key-box')).toBeVisible({ timeout: 5000 })
     await a.page.locator('.check-chip').filter({ hasText: '我已保存恢复密钥' }).click()
     await a.page.getByTestId('lv-vault-setup-confirm').click()
@@ -197,6 +197,20 @@ test.describe('CloudBase 加密与私密空间（仅 prod 构建）', () => {
     await createBookmark(a.page, 'E2E私密内新建', 'https://vault-only.example.com/')
     // 越过自动推送防抖窗口；私密空间内的编辑不得触发任何上云
     await a.page.waitForTimeout(5000)
+    expect(backend.tables.has('vault_items')).toBe(false)
+    async function enableSync(page: Page) {
+      page.setDefaultTimeout(10000)
+      await page.getByTestId('lv-btn-settings').click()
+      await page.getByTestId('settings-tab-data').click()
+      await page.getByPlaceholder('恢复密钥', { exact: true }).fill(recovery)
+      await page.getByRole('button', { name: '验证并开启' }).click()
+      await expect(page.getByTestId('settings-panel-data').getByRole('status')).toHaveText('同步完成', { timeout: 15000 })
+      await closeSettings(page)
+    }
+    await enableSync(a.page)
+    expect(backend.tables.get('vault_items')?.size).toBeGreaterThanOrEqual(2)
+    expect(backend.dump()).not.toContain(recovery)
+    expect(backend.dump()).not.toContain(VAULT_PW)
 
     // 回主页再手动同步一轮
     await a.page.getByTestId('btnBackToMain').click()
@@ -217,5 +231,45 @@ test.describe('CloudBase 加密与私密空间（仅 prod 构建）', () => {
     await expect(card(b.page, 'E2E将移入私密')).toHaveCount(0)
     await expect(card(b.page, 'E2E私密内新建')).toHaveCount(0)
     expect(backend.row('bookmarks', movedId)).toBeUndefined()
+    await b.page.locator('#btnManageCats').click()
+    await b.page.getByTestId('btnVaultEntry').click()
+    await expect(b.page.getByTestId('lv-vault-unlock-password')).toBeVisible({ timeout: 10000 })
+    await b.page.getByTestId('lv-vault-unlock-password').fill(VAULT_PW)
+    await b.page.getByTestId('lv-vault-unlock-submit').click()
+    await expect(b.page.getByTestId('btnBackToMain')).toBeVisible({ timeout: 15000 })
+    await enableSync(b.page)
+    await expect(card(b.page, 'E2E私密内新建')).toBeVisible()
+    await expect(card(b.page, 'E2E将移入私密')).toBeVisible()
+
+    // B 暂停期间两端编辑同一条。A 自动推送，B 重新开启必须先询问。
+    const openData = async (page: Page) => {
+      await page.getByTestId('lv-btn-settings').click()
+      await page.getByTestId('settings-tab-data').click()
+    }
+    await openData(b.page)
+    await b.page.getByRole('button', { name: '暂停本机同步' }).click()
+    await expect(b.page.getByRole('button', { name: '验证并开启' })).toBeVisible()
+    await closeSettings(b.page)
+    await renameBookmark(b.page, 'E2E私密内新建', 'B离线编辑')
+    await a.page.locator('#btnManageCats').click()
+    await a.page.getByTestId('btnVaultEntry').click()
+    await a.page.getByTestId('lv-vault-unlock-password').fill(VAULT_PW)
+    await a.page.getByTestId('lv-vault-unlock-submit').click()
+    await expect(a.page.getByTestId('btnBackToMain')).toBeVisible({ timeout: 15000 })
+    const revision = () => [...backend.tables.get('vault_sync')!.values()][0].version
+    const before = revision()
+    await renameBookmark(a.page, 'E2E私密内新建', 'A自动上传')
+    await expect.poll(revision, { timeout: 15000 }).not.toBe(before)
+    await openData(b.page)
+    await b.page.getByPlaceholder('恢复密钥', { exact: true }).fill(recovery)
+    await b.page.getByRole('button', { name: '验证并开启' }).click()
+    const preferCloud = b.page.getByRole('button', { name: '保留云端版本' })
+    await expect(preferCloud).toBeVisible({ timeout: 15000 })
+    b.page.once('dialog', dialog => dialog.accept())
+    await preferCloud.click()
+    await expect(b.page.getByTestId('settings-panel-data').getByRole('status')).toHaveText('同步完成')
+    await closeSettings(b.page)
+    await expect(card(b.page, 'A自动上传')).toBeVisible()
+    expect(backend.dump()).not.toMatch(/A自动上传|B离线编辑/)
   })
 })

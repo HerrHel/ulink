@@ -359,6 +359,8 @@ const ORDER = [
   'ai_trial_usage', 'user_quota_tz',
   // 20261208000005（F-02 残余）起进快照；无外键
   'group_share_keys',
+  // user_security 删除会级联清除保险柜。旧备份缺表时必须拒绝恢复。
+  'vault_sync', 'vault_items',
 ]
 // 后加进快照的表 → 首次出现在哪一天的备份（北京时间，fn_create_db_backup 按北京日期落 day）。
 // 早于该日的旧备份里缺这些表是正常的：恢复时不 DELETE 也不 INSERT，保持现状（试用计数 / 时区保持当前值，

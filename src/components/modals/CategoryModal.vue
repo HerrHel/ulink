@@ -41,6 +41,7 @@ import { useAppStore } from '../../stores/app.js'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { useVaultStore } from '../../stores/vault.js'
+import { useVault } from '../../composables/domain/useVault.js'
 import { addNewCategory, displayText } from '../../utils.js'
 import { toast, showConfirm } from '../../lib/toast.js'
 import { I } from '../../config/icons.js'
@@ -111,7 +112,12 @@ function onClose() { store.modals.category = false }
 const { onMaskMouseDown, onMaskClick } = useMaskClose(onClose)
 
 /** 私密空间入口：未启用保险柜 → 弹设置；已启用未解锁 → 弹解锁（解锁成功后 App.vue 接 switchSpace，进私密后自动关本弹窗） */
-function onVaultEntry() {
+async function onVaultEntry() {
+  // 首屏可能尚未登录，另一设备已建的保险柜要在进入时再查一次。
+  if (!vaultStore.isVaultEnabled) {
+    await useVault().checkVaultStatus()
+    if (!store.modals.category) return
+  }
   if (!vaultStore.isVaultEnabled) {
     uiStore.modals.vaultSetup = true
     return

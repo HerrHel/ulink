@@ -42,6 +42,10 @@ const AUTH_EXEC = [
   'revoke_my_api_token(p_id uuid)',
   'set_my_timezone(p_tz text, p_initial boolean)',
   'upsert_public_category_share(p_category_id text)',
+  'vault_clear(p_epoch uuid)',
+  'vault_enable(p_kid text)',
+  'vault_pull(p_epoch uuid, p_cursor uuid, p_since bigint)',
+  'vault_put(p_epoch uuid, p_version bigint, p_items jsonb)',
 ].sort()
 
 /** 有意不开 RLS 的表：只能由 service_role / 定义者函数访问，必须对 API 角色零授权 */

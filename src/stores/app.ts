@@ -244,7 +244,7 @@ export const useAppStore = defineStore('app', () => {
     loadFromStorage() { ds().loadFromStorage() },
     tryLoadFromIDB() { return ds().tryLoadFromIDB() },
 
-    save(): Promise<boolean> {
+    save(force = false): Promise<boolean> {
       // 分享只读态：一律拒写。影子数据虽只在 map 层（进不了落盘快照），
       // 但分享态下仍可能有本地路径触发保存，且落盘会连带把 _writeSeq /
       // localStorage 缓存推高。返回 true 表示「无需保存」，避免误报存储失败。
@@ -262,7 +262,7 @@ export const useAppStore = defineStore('app', () => {
       const space = ui().curSpace
       // 待同步标记随主页数据落盘（未登录时不入队，刷新后靠它补推离线修改）
       if (space === 'main') persistDirty(d)
-      if (fp && fp === _lastSavedFp[space]) return Promise.resolve(true)
+      if (!force && fp && fp === _lastSavedFp[space]) return Promise.resolve(true)
       // #56 写入侧 schema 守卫：绝不落盘「读取侧会拒绝」的快照。
       // 读取侧 AppDataSchema 校验失败会回退 DEFAULTS（用户看到整库消失），
       // 所以只要内存态已经不合法，就必须拦在写入前 —— 否则一次坏写会覆盖掉
