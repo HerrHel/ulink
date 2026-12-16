@@ -227,7 +227,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
     //    否则会话退回草稿后仍挂着旧标题，重新提问也不会按新首问命名
     sessions.value = chatTurns.value.length === 0
       ? resetSessionToDraft(currentSessionId.value)
-      : updateSession(currentSessionId.value, chatTurns.value)
+      : updateSession(currentSessionId.value, chatTurns.value, undefined, { space: ui.curSpace })
 
     // 4. 通知对话流变化
     onTurnsChanged?.('revoke')

@@ -184,6 +184,11 @@ export function useAppLifecycle() {
       await bootstrapSignedInSession()
     }
     sync.initOnlineListener()
+    const onAiSyncSchedule = () => {
+      void import('./domain/useAiSync.js').then((m) => m.scheduleAiSync()).catch(() => {})
+    }
+    window.addEventListener('ulink:ai-sync-schedule', onAiSyncSchedule)
+    cleanups.push(() => window.removeEventListener('ulink:ai-sync-schedule', onAiSyncSchedule))
 
     // 休眠唤醒 / 恢复联网 / 切回前台时主动续期，并补救启动阶段因离线失败的登录态
     cleanups.push(

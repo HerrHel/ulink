@@ -22,6 +22,9 @@ const ANON_EXEC = [
 
 /** 允许 authenticated 直接调用的函数（均需在函数体内以 auth.uid() 自证身份） */
 const AUTH_EXEC = [
+  'ai_sync_pull(p_since bigint)',
+  'ai_sync_push(p_sessions jsonb, p_profile jsonb)',
+  'ai_sync_wipe(p_scope text)',
   'ai_quota_check(p_uid text)',
   'audit_log_event(p_action text, p_object_type text, p_object_id text, p_detail jsonb)',
   'claim_legacy_identity()',
@@ -53,7 +56,7 @@ const NO_RLS_TABLES = ['audit_log', 'db_backup']
 
 /** 承载用户数据、必须 FORCE RLS 的表 */
 const FORCE_RLS_TABLES = [
-  'ai_trial_usage', 'bookmarks', 'categories', 'custom_attributes', 'data_history',
+  'ai_chat_sessions', 'ai_trial_usage', 'ai_user_profiles', 'bookmarks', 'categories', 'custom_attributes', 'data_history',
   'deleted_item_graveyard', 'error_logs', 'feedback_messages', 'group_share_keys', 'legacy_identity_map',
   'link_check_history', 'public_category_shares', 'sibling_groups', 'user_quota_tz', 'user_security',
 ]

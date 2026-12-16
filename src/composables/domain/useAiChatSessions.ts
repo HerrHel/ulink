@@ -11,6 +11,8 @@ import { computed, onUnmounted, ref } from 'vue'
 import type { AiChatEnv, AiChatRequestState, AiChatUiHooks } from './aiChatContract.js'
 import { toast, toastWithUndo, showConfirm } from '../../lib/toast.js'
 import { useToastStore } from '../../stores/toast.js'
+import { useUIStore } from '../../stores/ui.js'
+import { onAiSessionsReloaded, scheduleAiSync, unmarkSessionDeleted } from '../../lib/ai/aiSyncBus.js'
 import {
   loadSessions,
   saveSessions,
@@ -114,6 +116,10 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
   // ── 停止生成 ──
   const abortSlot: AbortControllerSlot = { current: null }
 
+  function currentSpace(): 'main' | 'vault' {
+    try { return useUIStore().curSpace === 'vault' ? 'vault' : 'main' } catch { return 'main' }
+  }
+
   /** 持久化当前会话；会话可能已被删除，守卫防 updateSession 重建已删会话 */
   function persistCurrentSession() {
     const id = currentSessionId.value
@@ -126,7 +132,7 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
       sessions.value = sessions.value.filter((s) => s.id !== id)
       return
     }
-    sessions.value = updateSession(id, chatTurns.value)
+    sessions.value = updateSession(id, chatTurns.value, undefined, { space: currentSpace() })
   }
 
   /** 中止在途检索并收尾：终止请求、收起思考气泡、持久化当前会话（停止按钮/切会话/新建会话共用） */
@@ -228,8 +234,12 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
       const all = loadSessions()
       for (const backup of deletedForUndo) {
         if (!all.some((s) => s.id === backup.id)) all.unshift(backup)
+        if (backup.space !== 'vault' && backup.turns.length > 0) {
+          unmarkSessionDeleted(backup.id)
+        }
       }
       saveSessions(all)
+      scheduleAiSync()
       const firstId = deletedForUndo[0]?.id
       deletedForUndo.length = 0
       if (undoBatchTimer) clearTimeout(undoBatchTimer)
@@ -256,6 +266,40 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
     toast(t('ai.clearedAllToast'), true)
   }
 
+  const stopSyncReload = onAiSessionsReloaded(() => {
+    const latest = loadSessions()
+    sessions.value = latest
+    if (aiLoading.value) return
+    const diskCurId = getCurrentSessionId()
+    if (chatTurns.value.length === 0 && diskCurId && diskCurId !== currentSessionId.value) {
+      const diskMatch = latest.find((s) => s.id === diskCurId)
+      if (diskMatch && diskMatch.turns.length > 0) {
+        currentSessionId.value = diskMatch.id
+        chatTurns.value = [...diskMatch.turns]
+        onTurnsChanged?.('session')
+        return
+      }
+    }
+    const curId = currentSessionId.value
+    if (!curId) return
+    const match = latest.find((s) => s.id === curId)
+    if (match) {
+      chatTurns.value = [...match.turns]
+    } else if (chatTurns.value.length > 0) {
+      if (latest.length > 0) {
+        currentSessionId.value = latest[0].id
+        setCurrentSessionId(latest[0].id)
+        chatTurns.value = [...latest[0].turns]
+      } else {
+        const fresh = createNewSession()
+        currentSessionId.value = fresh.id
+        sessions.value = [fresh]
+        chatTurns.value = []
+      }
+      onTurnsChanged?.('session')
+    }
+  })
+
   // AiWorkspace 与 DetailPanel 各持一份本 composable；切视图时旧组件卸载，
   // 若不中止在途请求，旧实例的 finally 会用旧 chatTurns 覆盖磁盘。
   onUnmounted(() => {
@@ -265,6 +309,7 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
     }
     if (chatTurns.value.length > 0) persistCurrentSession()
     if (undoBatchTimer) clearTimeout(undoBatchTimer)
+    stopSyncReload()
   })
 
   return {

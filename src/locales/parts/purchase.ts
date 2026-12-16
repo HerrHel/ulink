@@ -78,6 +78,7 @@ export const purchaseZh = {
       'history.days': '云端版本历史保留',
       'storage.bytes': '云端空间配额（展示值，暂未强制限额）',
       'ai.trial.total': 'AI 试用次数（累计）',
+      'ai.sessions.max': '云端同步对话保留上限',
       'linkcheck.daily': '每日手动死链排查',
       'linkcheck.auto': '每周后台全库自动巡检',
       'linkcheck.auto.max': '单次自动巡检链接上限',

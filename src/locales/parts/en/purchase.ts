@@ -69,6 +69,7 @@ export const purchaseEn = {
       'history.days': 'Cloud version history retention',
       'storage.bytes': 'Cloud storage quota (display only)',
       'ai.trial.total': 'AI trial uses (lifetime)',
+      'ai.sessions.max': 'Synced AI conversations limit',
       'linkcheck.daily': 'Daily manual link checks',
       'linkcheck.auto': 'Weekly autonomous background patrol',
       'linkcheck.auto.max': 'Max links per patrol run',

@@ -42,3 +42,18 @@
 - **用户**　12-01 要求万级检索、RAG 与图谱移入 Worker（`468e372b:3`）。`468e372b:796,901` 的助手报告当时万级热查询从 56–114 ms 降至 0.1–8.6 ms，并注明只完成本地提交，聊天侧接线待另一会话合流。主线可查 b5c99996、cff6a1d7。别把历史本地数字当作移动设备保证。
 - **落地**　小库仍走 Fuse 和拼音。searchClient 按规模切换，首次等待有降级结果，Worker 失败可同进程重算。searchCore 只接收脱水后的数据和增量，不引入 Vue 或 DOM。hybridIndex 做候选召回与原文校验，tagGraph 的关联扩展不用于严格过滤，ragIndex 做 BM25 切片。验证既要测热查也要测单条修改、锁定内容过滤和索引尚未就绪。复测入口为 `npm run bench:search`。
 - **媒体**　11 月已停用常驻下载容器，原因包括固定费用和第三方下载风险。[旧契约](../VIDEO_DEEP_EXTRACT.md)只作回溯。以 `src/lib/ai/unifiedMedia.ts` 的实际分支为准，短片可直传，长片端侧拆音频与带时间戳关键帧，音频由服务端适配模型输入。模型请求经 mimo-chat，网页和平台链接另走 extract-video 与降级阅读链。用户提供的媒体文件、链接摘要和[宣传片制作](video.md)是三个工作场景。未重新调用模型或验证外部平台。
+
+## AI 对话与个人记忆跨端同步（2026-12-15）
+
+- **用户决定（12-15）**：选择「轻量化对话主干 + 自定义偏好（`lv_ai_profile`）」跨端同步；采用常规云同步 + 设置独立开关（脱敏且排除私密空间内容，同步修订 [privacy-policy.md](../legal/privacy-policy.md)）；全登录用户开放并按套餐分层保留最近会话（`plans.features['ai.sessions.max']` 免费 10 / PRO 50）。「个性化」自动学习（`lv_ai_habits`）继续留在本机，不上云。
+- **落地要点（2026-12-16 迁移与发布）**：
+  - 数据库（按 10KB 上限拆分为 3 份：`cloudbase/migrations/20261215000002_ai_chat_sync.sql` / `20261215000003_ai_sync_push.sql` / `20261215000004_ai_sync_purge_dump.sql`）：新增 `public.ai_chat_sessions`（含 `title_updated_at` 保证重命名不改动 `updated_at` 排序）与 `public.ai_user_profiles`（含 `tombstones` 与 `cleared_at` 水位线），均启用并 FORCE RLS 且 `REVOKE ALL`，仅经 `ai_sync_pull` / `ai_sync_push` / `ai_sync_wipe` 三枚 `SECURITY DEFINER` RPC 访问；纳入 `purge_user_data`、`fn_dump_all_tables` 与 `scripts/restore-db-backup.mjs`。已在生产环境 `ulink-d1g5srvjo54b1886a` 依次执行并核对表、RLS、RPC、套餐权益与挂钩就绪。
+  - 前端（`src/lib/ai/aiSyncBus.ts` / `aiSyncMerge.ts` / `src/composables/domain/useAiSync.ts`）：`pruneSessionForCloud` 剔除 `reasoning`、`promptContent`、`sendSummary`、附件 `dataUrl`/`textContent` 及 `space === 'vault'` 私密空间会话，合并时按 `turn.id` 保留本机未上云富字段；`signOut` 调 `clearAllSessions({ localOnly: true })` 只清本机与同步游标不删除云端；`SettingsAiTab.vue` 提供「对话与记忆同步」开关及「清空云端记录」；`useAppLifecycle.ts` 通过 `CustomEvent` 懒加载调度不增首屏请求。
+  - ⚠️ 上线顺序：已严格按先应用生产库迁移 `20261215000002~004`、再隔离合入 `main` 触发 CI 构建与静态托管发布的顺序推进。
+
+
+## 纯网址与网站替代请求（2026-12-16）
+
+- **用户决定（12-16）**：只发送一个普通网址时，先介绍用途、核心功能、特色、适用人群、收费和使用限制，末尾再推荐相关网站，给出理由和差异。明确请求类似网站或替代品时，以推荐和对比为主。保留随文卡片和一键收藏，无法确认的信息要说明。
+- **本地实现**：普通网址复用网页读取服务，把有界的公开网页摘录和按域名匹配的站点资料交给模型。无法读取且没有可靠资料时直接说明。视频内容链接保留提取路径，视频平台首页可介绍，明确比较请求走流式对话。
+- **验证**：本地类型检查、定向 ESLint 和 173 项相关测试通过，1 项跳过。Chromium 的 AI 对话模拟测试 7 项通过，覆盖纯网址卡片收藏落库、显式替代对比、视频分流与流式滚动。真实模型与线上发布未验证。

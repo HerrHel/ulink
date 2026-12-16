@@ -11,11 +11,13 @@
  */
 import { sanitizeForPrompt } from './mimoPrompt.js'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../storageSafe.js'
+import { markProfileDirty, scheduleAiSync } from './aiSyncBus.js'
 
 /** 持久化键 */
 export const K_AI_PROFILE = 'lv_ai_profile'
 /** 条数上限 */
 const MAX_ENTRIES = 30
+const MAX_TOMBSTONES = 60
 /** 单条记忆文本上限（字） */
 const MAX_TEXT_LEN = 100
 
@@ -29,9 +31,17 @@ export interface AiProfileEntry {
   updatedAt: number
 }
 
+export interface AiProfileTombstone {
+  id: string
+  deletedAt: number
+}
+
 export interface AiProfile {
   version: 1
   entries: AiProfileEntry[]
+  tombstones?: AiProfileTombstone[]
+  clearedAt?: number
+  updatedAt?: number
 }
 
 /** 显式记忆句式：「(请|帮我|麻烦)记住/记一下/记下/remember: xxx」 */
@@ -56,11 +66,144 @@ export function loadProfile(): AiProfile {
           !!e && typeof e.text === 'string' && !!e.text && (e.kind === 'explicit' || e.kind === 'implicit'),
       )
     : []
-  return { version: 1, entries }
+  const out: AiProfile = { version: 1, entries }
+  if (Array.isArray(raw.tombstones)) {
+    const tombs = raw.tombstones
+      .filter(
+        (t): t is AiProfileTombstone =>
+          !!t && typeof t === 'object' && typeof t.id === 'string' && typeof t.deletedAt === 'number',
+      )
+      .slice(-MAX_TOMBSTONES)
+    if (tombs.length > 0) out.tombstones = tombs
+  }
+  if (typeof raw.clearedAt === 'number' && raw.clearedAt > 0) out.clearedAt = raw.clearedAt
+  if (typeof raw.updatedAt === 'number' && raw.updatedAt > 0) out.updatedAt = raw.updatedAt
+  return out
 }
 
 function saveProfile(profile: AiProfile): void {
-  safeSetItem(K_AI_PROFILE, JSON.stringify(profile))
+  const payload: AiProfile = { version: 1, entries: profile.entries }
+  if (profile.tombstones?.length) payload.tombstones = profile.tombstones.slice(-MAX_TOMBSTONES)
+  if (profile.clearedAt && profile.clearedAt > 0) payload.clearedAt = profile.clearedAt
+  if (profile.updatedAt && profile.updatedAt > 0) payload.updatedAt = profile.updatedAt
+  safeSetItem(K_AI_PROFILE, JSON.stringify(payload))
+}
+
+/** 云同步拉取合并后直接落盘（不重新置脏） */
+export function saveMergedProfile(profile: AiProfile): void {
+  saveProfile(profile)
+}
+
+/** 构造用于上云同步的完整个人记忆快照 */
+export function buildProfileSyncPayload(profile: AiProfile = loadProfile()): {
+  version: 1
+  entries: AiProfileEntry[]
+  tombstones: AiProfileTombstone[]
+  clearedAt: number
+  updatedAt: number
+} {
+  const maxEntryTs = profile.entries.reduce((m, e) => Math.max(m, e.updatedAt || e.createdAt || 0), 0)
+  const maxTombTs = (profile.tombstones || []).reduce((m, t) => Math.max(m, t.deletedAt || 0), 0)
+  return {
+    version: 1,
+    entries: profile.entries.slice(0, MAX_ENTRIES),
+    tombstones: (profile.tombstones || []).slice(-MAX_TOMBSTONES),
+    clearedAt: profile.clearedAt || 0,
+    updatedAt: Math.max(profile.updatedAt || 0, profile.clearedAt || 0, maxEntryTs, maxTombTs),
+  }
+}
+
+/** 两端个人记忆无冲突合并（条目级 LWW + 删除墓碑 + 清空水位线） */
+export function mergeAiProfiles(
+  local: AiProfile,
+  remote: Partial<AiProfile> | null | undefined,
+): { merged: AiProfile; changedLocal: boolean; needsPush: boolean } {
+  if (!remote || !Array.isArray(remote.entries)) {
+    const hasLocal = local.entries.length > 0 || (local.tombstones?.length ?? 0) > 0 || (local.clearedAt ?? 0) > 0
+    return { merged: local, changedLocal: false, needsPush: hasLocal }
+  }
+  const clearedAt = Math.max(local.clearedAt || 0, remote.clearedAt || 0)
+
+  const tombMap = new Map<string, number>()
+  for (const t of [...(local.tombstones || []), ...(remote.tombstones || [])]) {
+    if (!t || typeof t.id !== 'string' || typeof t.deletedAt !== 'number') continue
+    if (t.deletedAt <= clearedAt) continue
+    tombMap.set(t.id, Math.max(tombMap.get(t.id) ?? 0, t.deletedAt))
+  }
+
+  const byId = new Map<string, AiProfileEntry>()
+  for (const e of [...local.entries, ...remote.entries]) {
+    if (!e || typeof e.id !== 'string' || typeof e.text !== 'string' || !e.text) continue
+    const ts = e.updatedAt || e.createdAt || 0
+    if (ts <= clearedAt) continue
+    const delAt = tombMap.get(e.id)
+    if (delAt !== undefined && delAt >= ts) continue
+    const prev = byId.get(e.id)
+    if (!prev || ts > (prev.updatedAt || prev.createdAt || 0)) {
+      byId.set(e.id, e)
+    }
+  }
+
+  // 同文去重（保留较新或 explicit）
+  const byText = new Map<string, AiProfileEntry>()
+  for (const e of byId.values()) {
+    const key = e.text.toLowerCase()
+    const prev = byText.get(key)
+    if (!prev) {
+      byText.set(key, e)
+      continue
+    }
+    const eTs = e.updatedAt || e.createdAt || 0
+    const pTs = prev.updatedAt || prev.createdAt || 0
+    if (eTs > pTs || (eTs === pTs && e.kind === 'explicit' && prev.kind !== 'explicit')) {
+      byText.set(key, e)
+    }
+  }
+
+  // 超过 MAX_ENTRIES 时先淘汰最旧 implicit，再淘汰最旧 explicit
+  let entries = Array.from(byText.values()).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+  while (entries.length > MAX_ENTRIES) {
+    const impIdx = entries.findIndex((e) => e.kind === 'implicit')
+    entries.splice(impIdx >= 0 ? impIdx : 0, 1)
+  }
+
+  const tombstones = Array.from(tombMap.entries())
+    .map(([id, deletedAt]) => ({ id, deletedAt }))
+    .sort((a, b) => b.deletedAt - a.deletedAt)
+    .slice(0, MAX_TOMBSTONES)
+
+  const localNorm = buildProfileSyncPayload(local)
+  const remoteNorm = buildProfileSyncPayload({
+    version: 1,
+    entries: remote.entries,
+    tombstones: remote.tombstones,
+    clearedAt: remote.clearedAt,
+    updatedAt: remote.updatedAt,
+  })
+  const updatedAt = Math.max(
+    localNorm.updatedAt,
+    remoteNorm.updatedAt,
+    entries.reduce((m, e) => Math.max(m, e.updatedAt || 0), 0),
+    tombstones.reduce((m, t) => Math.max(m, t.deletedAt), 0),
+    clearedAt,
+  )
+
+  const merged: AiProfile = {
+    version: 1,
+    entries,
+    ...(tombstones.length ? { tombstones } : {}),
+    ...(clearedAt > 0 ? { clearedAt } : {}),
+    ...(updatedAt > 0 ? { updatedAt } : {}),
+  }
+
+  const sig = (p: ReturnType<typeof buildProfileSyncPayload>) =>
+    JSON.stringify({ entries: p.entries, tombstones: p.tombstones, clearedAt: p.clearedAt })
+  const mergedSig = sig(buildProfileSyncPayload(merged))
+  return {
+    merged,
+    changedLocal: mergedSig !== sig(localNorm),
+    needsPush: mergedSig !== sig(remoteNorm),
+  }
 }
 
 /** 显式记忆抽取：命中「记住…」句式时返回清洗后的记忆内容，否则 null */
@@ -101,8 +244,12 @@ export function remember(input: string): AiProfileEntry | null {
   const profile = loadProfile()
   const dup = profile.entries.find((e) => e.text.toLowerCase() === text.toLowerCase())
   if (dup) {
-    dup.updatedAt = Date.now()
+    const now = Date.now()
+    dup.updatedAt = now
+    profile.updatedAt = now
     saveProfile(profile)
+    markProfileDirty()
+    scheduleAiSync()
     return dup
   }
 
@@ -122,7 +269,10 @@ export function remember(input: string): AiProfileEntry | null {
   const now = Date.now()
   const entry: AiProfileEntry = { id: 'mem-' + now + '-' + Math.random().toString(36).slice(2, 6), kind, text, createdAt: now, updatedAt: now }
   profile.entries.push(entry)
+  profile.updatedAt = now
   saveProfile(profile)
+  markProfileDirty()
+  scheduleAiSync()
   return entry
 }
 
@@ -152,7 +302,10 @@ export function addManualEntry(raw: string): ManualEntryResult {
   const now = Date.now()
   const entry: AiProfileEntry = { id: 'mem-' + now + '-' + Math.random().toString(36).slice(2, 6), kind: 'explicit', text, createdAt: now, updatedAt: now }
   profile.entries.push(entry)
+  profile.updatedAt = now
   saveProfile(profile)
+  markProfileDirty()
+  scheduleAiSync()
   return { ok: true, entry }
 }
 
@@ -166,10 +319,14 @@ export function updateProfileEntry(id: string, raw: string): ManualEntryResult {
   const entry = profile.entries.find((e) => e.id === id)
   if (!entry || !text) return { ok: false, reason: 'empty' }
   if (profile.entries.some((e) => e.id !== id && e.text.toLowerCase() === text.toLowerCase())) return { ok: false, reason: 'duplicate' }
+  const now = Date.now()
   entry.text = text
   entry.kind = 'explicit'
-  entry.updatedAt = Date.now()
+  entry.updatedAt = now
+  profile.updatedAt = now
   saveProfile(profile)
+  markProfileDirty()
+  scheduleAiSync()
   return { ok: true, entry }
 }
 
@@ -194,14 +351,22 @@ export function removeProfileEntry(id: string): boolean {
   const profile = loadProfile()
   const idx = profile.entries.findIndex((e) => e.id === id)
   if (idx < 0) return false
+  const now = Date.now()
   profile.entries.splice(idx, 1)
+  profile.tombstones = [...(profile.tombstones || []).filter((t) => t.id !== id), { id, deletedAt: now }].slice(-MAX_TOMBSTONES)
+  profile.updatedAt = now
   saveProfile(profile)
+  markProfileDirty()
+  scheduleAiSync()
   return true
 }
 
 /** 清空全部记忆 */
 export function clearProfile(): void {
-  saveProfile({ version: 1, entries: [] })
+  const now = Date.now()
+  saveProfile({ version: 1, entries: [], clearedAt: now, updatedAt: now })
+  markProfileDirty()
+  scheduleAiSync()
 }
 
 /**

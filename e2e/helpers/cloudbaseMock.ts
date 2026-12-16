@@ -356,6 +356,9 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
     const target = decodeURIComponent(m[1])
     if (target.startsWith('rpc/')) {
       const fn = target.slice(4)
+      const auth = req.headers()['authorization'] || ''
+      const caller = backend.users.find((x) => auth.endsWith(`e2e-at.${x.sub}`)) ?? backend.user
+      const callerUid = caller.sub
       if (fn.startsWith('vault_')) {
         const params = req.postDataJSON()
         const store = backend.tables.get('vault_items') ?? new Map<string, Row>()
@@ -372,6 +375,111 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
           backend.tables.set('vault_sync', new Map([[epoch, { version: version + 1 }]]))
           return reply(route, 200, { version: version + 1 })
         }
+      }
+      if (fn === 'ai_sync_pull' || fn === 'ai_sync_push' || fn === 'ai_sync_wipe') {
+        const params = (req.postDataJSON() || {}) as Record<string, unknown>
+        const sessStore = backend.tables.get('ai_chat_sessions') ?? new Map<string, Row>()
+        backend.tables.set('ai_chat_sessions', sessStore)
+        const profStore = backend.tables.get('ai_user_profiles') ?? new Map<string, Row>()
+        backend.tables.set('ai_user_profiles', profStore)
+        const maxSessions = 10
+
+        if (fn === 'ai_sync_wipe') {
+          const scope = String(params.p_scope || 'all')
+          if (scope === 'all' || scope === 'sessions') {
+            for (const [k, v] of [...sessStore.entries()]) {
+              if (v.user_id === callerUid) sessStore.delete(k)
+            }
+          }
+          if (scope === 'all' || scope === 'profile') {
+            profStore.delete(callerUid)
+          }
+          return reply(route, 200, { ok: true })
+        }
+
+        if (fn === 'ai_sync_pull') {
+          const since = Number(params.p_since || 0)
+          const sessions = [...sessStore.values()]
+            .filter((r) => r.user_id === callerUid && Number(r.syncedAt) > since)
+            .sort((a, b) => Number(b.updatedAt) - Number(a.updatedAt))
+          const pRow = profStore.get(callerUid)
+          const profile = pRow && (since === 0 || Number(pRow.syncedAt) > since) ? pRow.profile : null
+          const cursor = Math.max(
+            since,
+            ...sessions.map((s) => Number(s.syncedAt || 0)),
+            pRow ? Number(pRow.syncedAt || 0) : 0,
+          )
+          return reply(route, 200, { cursor, maxSessions, sessions, profile })
+        }
+
+        const prevMax = Math.max(
+          0,
+          ...[...sessStore.values()].filter((s) => s.user_id === callerUid).map((s) => Number(s.syncedAt || 0)),
+          Number(profStore.get(callerUid)?.syncedAt || 0),
+        )
+        const now = Math.max(Date.now(), prevMax + 1)
+        const incoming = Array.isArray(params.p_sessions) ? (params.p_sessions as Row[]) : []
+        let hasActivePush = false
+        for (const item of incoming) {
+          const k = key(callerUid, item.id)
+          const old = sessStore.get(k)
+          const delAt = item.deletedAt ?? null
+          if (delAt != null) {
+            if (!old || Number(item.updatedAt) >= Number(old.updatedAt)) {
+              sessStore.set(k, {
+                user_id: callerUid,
+                id: item.id,
+                title: '',
+                titleUpdatedAt: Number(old?.titleUpdatedAt || 0),
+                turns: [],
+                createdAt: Number(old?.createdAt || item.createdAt || delAt),
+                updatedAt: Number(item.updatedAt || delAt),
+                deletedAt: delAt,
+                syncedAt: now,
+              })
+            }
+          } else {
+            hasActivePush = true
+            const oldTitleTs = Number(old?.titleUpdatedAt || 0)
+            const inTitleTs = Number(item.titleUpdatedAt || 0)
+            const inUpd = Number(item.updatedAt || 0)
+            const oldUpd = Number(old?.updatedAt || 0)
+            if (!old || inUpd > oldUpd || (inTitleTs > oldTitleTs && old.deletedAt == null)) {
+              sessStore.set(k, {
+                user_id: callerUid,
+                id: item.id,
+                title: inTitleTs > oldTitleTs || inUpd > oldUpd ? String(item.title || '') : String(old?.title || ''),
+                titleUpdatedAt: Math.max(oldTitleTs, inTitleTs),
+                turns: inUpd > oldUpd || !old ? (item.turns as unknown[]) : old.turns,
+                createdAt: old ? Math.min(Number(old.createdAt || inUpd), Number(item.createdAt || inUpd)) : Number(item.createdAt || inUpd),
+                updatedAt: Math.max(oldUpd, inUpd),
+                deletedAt: null,
+                syncedAt: now,
+              })
+            }
+          }
+        }
+        const prunedIds: string[] = []
+        if (hasActivePush) {
+          const active = [...sessStore.values()]
+            .filter((r) => r.user_id === callerUid && r.deletedAt == null)
+            .sort((a, b) => Number(b.updatedAt) - Number(a.updatedAt))
+          for (const extra of active.slice(maxSessions)) {
+            sessStore.delete(key(callerUid, extra.id))
+            prunedIds.push(String(extra.id))
+          }
+        }
+        let profileConflict = false
+        if (params.p_profile && typeof params.p_profile === 'object') {
+          const p = params.p_profile as Row
+          const oldP = profStore.get(callerUid)
+          if (oldP && Number((oldP.profile as Row).updatedAt || 0) > Number(p.updatedAt || 0)) {
+            profileConflict = true
+          } else {
+            profStore.set(callerUid, { user_id: callerUid, profile: p, syncedAt: now })
+          }
+        }
+        return reply(route, 200, { ok: true, cursor: now, maxSessions, prunedIds, profileConflict })
       }
       if (fn === 'my_entitlement') {
         return reply(route, 200, { plan_id: 'free', plan_name: '免费版', status: 'active', expires_at: null, features: {} })

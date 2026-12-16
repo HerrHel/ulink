@@ -190,7 +190,7 @@ export function createMimoBranch(deps: MimoBranchDeps) {
             resultText: r.resultText,
             status: r.status,
           }))
-          sessions.value = updateSession(currentSessionId.value, chatTurns.value)
+          sessions.value = updateSession(currentSessionId.value, chatTurns.value, undefined, { space: ui.curSpace })
 
           // 已中止：不再续轮，但已执行工具的真实结果已持久化
           if (controller.signal.aborted) {

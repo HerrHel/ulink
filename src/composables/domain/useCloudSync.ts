@@ -65,6 +65,10 @@ export function __resetInitialSync(): void {
   _lastClaim.value = null
 }
 
+function triggerAiSync(forceFull = false): void {
+  void import('./useAiSync.js').then((m) => m.syncAiData(forceFull)).catch(() => {})
+}
+
 export function useCloudSync() {
   const _auth = useAuth()
   const isLoggedIn = computed(() => _auth.isLoggedIn)
@@ -181,6 +185,7 @@ export function useCloudSync() {
         syncStore.setSyncError(pullErr)
         syncStore.setSyncErrorKind(pullErrKind)
       }
+      triggerAiSync(true)
       return pushed
     })
   }
@@ -466,7 +471,12 @@ export function useCloudSync() {
       await pullChanges(false)
     })
 
-    subscribeRealtime(pullChanges)
+    subscribeRealtime(async (full?: boolean) => {
+      const ok = await pullChanges(full)
+      triggerAiSync(false)
+      return ok
+    })
+    triggerAiSync(false)
     await refreshPendingCount()
   }
 
@@ -490,6 +500,7 @@ export function useCloudSync() {
       await pullChanges()
       await pushFromQueue()
     }))
+    triggerAiSync(false)
   }
 
   function _onVisibilityChange() {
@@ -505,6 +516,7 @@ export function useCloudSync() {
           await pushFromQueue()
         }
       }))
+      triggerAiSync(false)
       return
     }
     void guardedBackgroundSync(() => withLock('linkvault-sync', async () => {
@@ -516,6 +528,7 @@ export function useCloudSync() {
         await pushFromQueue()
       }
     }))
+    triggerAiSync(false)
   }
 
   function initOnlineListener() {
@@ -523,7 +536,13 @@ export function useCloudSync() {
     document.removeEventListener('visibilitychange', _onVisibilityChange)
     window.addEventListener('online', _onOnline)
     document.addEventListener('visibilitychange', _onVisibilityChange)
-    if (isLoggedIn.value) subscribeRealtime(pullChanges)
+    if (isLoggedIn.value) {
+      subscribeRealtime(async (full?: boolean) => {
+        const ok = await pullChanges(full)
+        triggerAiSync(false)
+        return ok
+      })
+    }
   }
 
   function destroyOnlineListener() {
@@ -600,7 +619,12 @@ export function useCloudSync() {
     initOnlineListener, destroyOnlineListener,
     refreshPendingCount,
 
-    subscribeRealtime: () => subscribeRealtime(pullChanges), unsubscribeRealtime,
+    subscribeRealtime: () => subscribeRealtime(async (full?: boolean) => {
+      const ok = await pullChanges(full)
+      triggerAiSync(false)
+      return ok
+    }),
+    unsubscribeRealtime,
     fetchHistory: (itemId: string) => fetchHistory(itemId),
     restoreFromHistory: (historyId: number, itemId: string, itemType: 'bookmark' | 'group') =>
       restoreFromHistory(historyId, itemId, itemType),

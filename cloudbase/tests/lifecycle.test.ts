@@ -39,6 +39,10 @@ async function seedEverything(uid: string) {
   await su(db, `INSERT INTO entitlements (user_id, plan_id) VALUES ($1, 'plus_monthly')`, [uid])
   await svc(`record_usage($1, 'ai.chars', 10, 'r', '2099-01')`, [uid])
   await su(db, `INSERT INTO ai_trial_usage (user_id, used) VALUES ($1, 3)`, [uid])
+  await rpc(db, 'authenticated', uid, `ai_sync_push($1::jsonb, $2::jsonb)`, [
+    JSON.stringify([{ id: 's-' + uid, title: 'T', turns: [{ id: 't1', role: 'user', content: 'hi', timestamp: 1 }], createdAt: 1, updatedAt: 1 }]),
+    JSON.stringify({ version: 1, entries: [{ id: 'm-' + uid, kind: 'explicit', text: 'pref', createdAt: 1, updatedAt: 1 }], tombstones: [], clearedAt: 0, updatedAt: 1 }),
+  ])
   // 20261209000004：开放 API 令牌（注销后令牌必须一并删除，否则注销后仍可访问 API）
   await su(db, `INSERT INTO private.api_tokens (user_id, token_hash, token_prefix, expires_at) VALUES ($1, encode(sha256(convert_to($1 || '-tok','UTF8')),'hex'), 'ulk_test', now() + interval '1 day')`, [uid])
   // 20261210000001：扩展「保存网站密码」的同意记录

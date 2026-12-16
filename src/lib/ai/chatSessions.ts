@@ -14,13 +14,20 @@ import type { AttachedMediaFile } from './attachmentHelper.js'
 import type { ToolExecStatus } from './toolResult.js'
 import { redactSensitivePatterns } from './secretFilter.js'
 import { isThreePartCipher } from '../../crypto.js'
+import {
+  markSessionDirty,
+  markSessionsDeleted,
+  resetAiSyncState,
+  scheduleAiSync,
+} from './aiSyncBus.js'
 
 export type { AttachedMediaFile }
 
 export const K_AI_SESSIONS = 'lv_ai_sessions_v1'
 export const K_AI_CUR_SESSION = 'lv_ai_cur_session_v1'
-const MAX_SESSIONS = 20
+const MAX_SESSIONS = 50
 const MAX_TURNS_PER_SESSION = 30
+const CLOUD_MAX_TURNS_BYTES = 240_000
 
 export interface ChatTurnStep {
   text: string
@@ -99,9 +106,23 @@ export interface ChatTurn {
 export interface AiChatSession {
   id: string
   title: string
+  /** 手动重命名时间戳：跨端同步标题更新但不改 updatedAt（避免重排历史列表） */
+  titleUpdatedAt?: number
   turns: ChatTurn[]
   createdAt: number
   updatedAt: number
+  /** 'vault' 表示会话在私密空间产生，严禁同步到云端明文会话表 */
+  space?: 'main' | 'vault'
+}
+
+export interface CloudAiSessionPayload {
+  id: string
+  title: string
+  titleUpdatedAt?: number
+  turns: ChatTurn[]
+  createdAt: number
+  updatedAt: number
+  deletedAt: number | null
 }
 
 /**
@@ -281,26 +302,119 @@ export function createNewSession(initialTitle?: string): AiChatSession {
   return session
 }
 
+/** 将单条会话裁剪并脱敏为适合云端存储的轻量主干结构（私密空间与空草稿返回 null） */
+export function pruneSessionForCloud(session: AiChatSession): CloudAiSessionPayload | null {
+  if (!session || session.space === 'vault') return null
+  if (!Array.isArray(session.turns) || session.turns.length === 0) return null
+
+  function redactDeep<T>(value: T): T {
+    if (typeof value === 'string') return redactSensitivePatterns(value) as unknown as T
+    if (Array.isArray(value)) return value.map((v) => redactDeep(v)) as unknown as T
+    if (value && typeof value === 'object') {
+      const out: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = redactDeep(v)
+      return out as unknown as T
+    }
+    return value
+  }
+
+  const pruneTurn = (t: ChatTurn): ChatTurn => {
+    const out: ChatTurn = {
+      id: t.id,
+      role: t.role,
+      content: redactSensitivePatterns(t.content || '').slice(0, 16000),
+      timestamp: typeof t.timestamp === 'number' ? t.timestamp : Date.now(),
+    }
+    if (t.attachedCards?.length) out.attachedCards = redactDeep(t.attachedCards.slice(0, 12))
+    if (t.attachedFiles?.length) {
+      out.attachedFiles = t.attachedFiles.slice(0, 10).map((f) => ({
+        id: f.id,
+        name: redactSensitivePatterns(f.name || ''),
+        type: f.type,
+        mimeType: f.mimeType,
+        size: f.size,
+        sizeFormatted: f.sizeFormatted,
+        ...(typeof f.durationSec === 'number' ? { durationSec: f.durationSec } : {}),
+      }))
+    }
+    if (t.candidates?.length) out.candidates = redactDeep(t.candidates.slice(0, 30))
+    if (t.steps?.length) {
+      out.steps = t.steps.slice(0, 10).map((s) => ({
+        text: redactSensitivePatterns(s.text || '').slice(0, 120),
+        ...(s.done !== undefined ? { done: s.done } : {}),
+      }))
+    }
+    if (t.actionCard) out.actionCard = redactDeep(t.actionCard)
+    if (typeof t.reasoningTimeMs === 'number' && t.reasoningTimeMs > 0) {
+      out.reasoningTimeMs = t.reasoningTimeMs
+    }
+    if (t.toolCalls?.length) out.toolCalls = redactDeep(t.toolCalls.slice(0, 12))
+    if (t.toolResults?.length) {
+      out.toolResults = t.toolResults.slice(0, 12).map((r) => ({
+        toolCallId: r.toolCallId,
+        name: r.name,
+        resultText: redactSensitivePatterns(r.resultText || '').slice(0, 1200),
+        ...(r.status ? { status: r.status } : {}),
+      }))
+    }
+    if (t.preToolContent) out.preToolContent = redactSensitivePatterns(t.preToolContent).slice(0, 2000)
+    if (t.suggestedReplies?.length) out.suggestedReplies = t.suggestedReplies.slice(0, 6).map((r) => redactSensitivePatterns(r))
+    return out
+  }
+
+  let turns = session.turns.slice(-MAX_TURNS_PER_SESSION).map(pruneTurn)
+  const utf8Len = (s: string) => new TextEncoder().encode(s).length
+  // 严格低于服务端 256 KiB 上限，防止超长卡片 payload 整批拒写
+  while (utf8Len(JSON.stringify(turns)) > CLOUD_MAX_TURNS_BYTES && turns.length > 1) {
+    turns = turns.slice(1)
+  }
+  if (utf8Len(JSON.stringify(turns)) > CLOUD_MAX_TURNS_BYTES) {
+    turns = turns.map((t) => ({
+      id: t.id,
+      role: t.role,
+      content: (t.content || '').slice(0, 4000),
+      timestamp: t.timestamp,
+      ...(t.candidates?.length ? { candidates: t.candidates.slice(0, 10) } : {}),
+    }))
+  }
+
+  return {
+    id: session.id,
+    title: redactSensitivePatterns(session.title || '').slice(0, 120),
+    ...(session.titleUpdatedAt ? { titleUpdatedAt: session.titleUpdatedAt } : {}),
+    turns,
+    createdAt: session.createdAt || session.updatedAt || Date.now(),
+    updatedAt: session.updatedAt || Date.now(),
+    deletedAt: null,
+  }
+}
+
 /** 更新会话的聊天记录与标题 */
 export function updateSession(
   sessionId: string,
   turns: ChatTurn[],
   customTitle?: string,
+  opts?: { space?: 'main' | 'vault' },
 ): AiChatSession[] {
   const all = loadSessions()
   const idx = all.findIndex((s) => s.id === sessionId)
   const now = Date.now()
+  const hasLoadingTurn = turns.some((t) => t.loading === true)
+  let nextSpace: 'main' | 'vault' | undefined
 
   if (idx > -1) {
     const cur = all[idx]
+    nextSpace = cur.space === 'vault' || opts?.space === 'vault' ? 'vault' : cur.space
     const title = customTitle || (isDefaultSessionTitle(cur.title) && turns.length > 0 ? extractSessionTitle(turns[0].content) : cur.title)
     all[idx] = {
       ...cur,
       title,
       turns: turns.slice(-MAX_TURNS_PER_SESSION),
       updatedAt: now,
+      ...(nextSpace ? { space: nextSpace } : {}),
     }
   } else {
+    nextSpace = opts?.space === 'vault' ? 'vault' : undefined
     const title = customTitle || (turns.length > 0 ? extractSessionTitle(turns[0].content) : '')
     all.unshift({
       id: sessionId,
@@ -308,10 +422,15 @@ export function updateSession(
       turns: turns.slice(-MAX_TURNS_PER_SESSION),
       createdAt: now,
       updatedAt: now,
+      ...(nextSpace ? { space: nextSpace } : {}),
     })
   }
 
   saveSessions(all)
+  if (nextSpace !== 'vault' && turns.length > 0) {
+    markSessionDirty(sessionId)
+    if (!hasLoadingTurn) scheduleAiSync()
+  }
   return all
 }
 
@@ -336,8 +455,12 @@ export function renameSession(
   // 调用方传入内存中的首问（未脱敏、未截断）优先，避免长会话/含密钥时标题错乱。
   const query = fallbackQuery || firstUserTurn?.content || ''
   const next = clean ? truncateCodePoints(clean, 60) : extractSessionTitle(query)
-  all[idx] = { ...cur, title: next }
+  all[idx] = { ...cur, title: next, titleUpdatedAt: Date.now() }
   saveSessions(all)
+  if (cur.turns.length > 0 && cur.space !== 'vault') {
+    markSessionDirty(sessionId)
+    scheduleAiSync()
+  }
   return loadSessions()
 }
 
@@ -350,15 +473,27 @@ export function resetSessionToDraft(sessionId: string): AiChatSession[] {
   const all = loadSessions()
   const idx = all.findIndex((s) => s.id === sessionId)
   if (idx === -1) return all
-  all[idx] = { ...all[idx], title: '', turns: [], updatedAt: Date.now() }
+  const cur = all[idx]
+  const now = Date.now()
+  all[idx] = { ...cur, title: '', turns: [], updatedAt: now }
   saveSessions(all)
+  if (cur.turns.length > 0 && cur.space !== 'vault') {
+    markSessionsDeleted([{ id: sessionId, deletedAt: now }])
+    scheduleAiSync()
+  }
   return all
 }
 
 /** 删除指定会话 */
 export function deleteSessionById(sessionId: string): AiChatSession[] {
-  const all = loadSessions().filter((s) => s.id !== sessionId)
+  const prev = loadSessions()
+  const target = prev.find((s) => s.id === sessionId)
+  const all = prev.filter((s) => s.id !== sessionId)
   saveSessions(all)
+  if (target && target.space !== 'vault' && target.turns.length > 0) {
+    markSessionsDeleted([{ id: sessionId, deletedAt: Date.now() }])
+    scheduleAiSync()
+  }
   if (getCurrentSessionId() === sessionId) {
     if (all.length > 0) {
       setCurrentSessionId(all[0].id)
@@ -369,8 +504,21 @@ export function deleteSessionById(sessionId: string): AiChatSession[] {
   return all
 }
 
-/** 清空全部会话 */
-export function clearAllSessions(): void {
+/** 清空全部会话（localOnly=true 时仅清本机缓存与游标，不删除云端副本，供登出使用） */
+export function clearAllSessions(opts?: { localOnly?: boolean }): void {
+  if (opts?.localOnly) {
+    resetAiSyncState()
+  } else {
+    const prev = loadSessions()
+    const now = Date.now()
+    const targets = prev
+      .filter((s) => s.space !== 'vault' && s.turns.length > 0)
+      .map((s) => ({ id: s.id, deletedAt: now }))
+    if (targets.length > 0) {
+      markSessionsDeleted(targets)
+      scheduleAiSync()
+    }
+  }
   safeSetItem(K_AI_SESSIONS, JSON.stringify([]))
   safeSetItem(K_AI_CUR_SESSION, '')
 }

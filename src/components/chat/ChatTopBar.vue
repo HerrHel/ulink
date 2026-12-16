@@ -183,6 +183,7 @@ import type { AiChatSession } from '../../lib/ai/chatSessions.js'
 import { useI18n } from '../../i18n/index.js'
 import { ref, watch, onBeforeUnmount } from 'vue'
 import { listProfileEntries, removeProfileEntry, clearProfile, type AiProfileEntry } from '../../lib/ai/aiProfile.js'
+import { onAiProfileReloaded } from '../../lib/ai/aiSyncBus.js'
 import { toast, showConfirm } from '../../lib/toast.js'
 
 defineOptions({ name: 'ChatTopBar' })
@@ -257,7 +258,11 @@ watch(memoryOpen, (mem) => {
   if (mem) document.addEventListener('click', onDocClick)
   else document.removeEventListener('click', onDocClick)
 })
-onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
+const stopProfileReload = onAiProfileReloaded(refreshMemory)
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClick)
+  stopProfileReload()
+})
 </script>
 
 <style scoped>

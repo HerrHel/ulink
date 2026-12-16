@@ -677,11 +677,11 @@ export const useAuthStore = defineStore('auth', () => {
     safeRemoveItem(K_CUSTOM_NICKNAME)
     safeRemoveItem(K_CUSTOM_AVATAR)
 
-    // 缺陷7：登出清空 AI 会话，防换账号后把上一账号的隐私对话加载进 UI；
-    // 书签 IDB 数据不动（本地数据权威是有意设计）。
+    // 缺陷7：登出清空本机 AI 会话与同步游标（仅本机清理，不删除云端备份），
+    // 防换账号后把上一账号的隐私对话加载进 UI；书签 IDB 数据不动（本地数据权威是有意设计）。
     try {
       const { clearAllSessions } = await import('../lib/ai/chatSessions.js')
-      clearAllSessions()
+      clearAllSessions({ localOnly: true })
     } catch { /* ignore */ }
 
     // 清空内存限流记录与停止 ticker，避免换号或重登录残留

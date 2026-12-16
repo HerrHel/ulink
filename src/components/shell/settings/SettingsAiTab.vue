@@ -94,6 +94,28 @@
           </div>
         </div>
       </div>
+      <div class="sp-card-row" @click="onToggleAiCloudSync" style="cursor: pointer;" data-testid="lv-ai-cloud-sync-toggle">
+        <div class="sp-row-meta">
+          <span class="sp-row-title">{{ t('settings.aiCloudSync') }}</span>
+          <span class="sp-row-desc">{{ t('settings.aiCloudSyncHint', { n: 10, pro: 50 }) }}</span>
+          <div v-if="auth.isLoggedIn" class="sp-ai-sync-actions">
+            <button
+              type="button"
+              class="btn btn-ghost btn-xs"
+              data-testid="lv-ai-cloud-wipe-btn"
+              :disabled="wipingCloudAi"
+              @click.stop="onWipeCloudAi"
+            >
+              {{ wipingCloudAi ? t('settings.aiCloudWiping') : t('settings.aiCloudWipe') }}
+            </button>
+          </div>
+        </div>
+        <div class="sp-row-ctrl">
+          <div class="sp-toggle-pill" :class="{ active: uiStore.aiEnabled && uiStore.aiCloudSync }">
+            <span class="sp-switch"></span>
+          </div>
+        </div>
+      </div>
       <div class="sp-card-row" @click="onToggleSemanticSearch" style="cursor: pointer;">
         <div class="sp-row-meta">
           <span class="sp-row-title">
@@ -114,13 +136,14 @@
 
 <script setup lang="ts">
 /** 设置面板 ·「AI 与智能（总开关 / 智能预填 / 语义搜索 / AI 侧栏）」标签页。共享实例经 settingsContext 注入，见该文件说明。 */
-import { ref, computed } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import { useUIStore } from '../../../stores/ui.js'
 import { useDataStore } from '../../../stores/data.js'
-import { toast } from '../../../lib/toast.js'
+import { toast, showConfirm } from '../../../lib/toast.js'
 import { t, isZh } from '../../../i18n/index.js'
 import { listLearnedHabits, removeCorrection, clearHabits } from '../../../lib/ai/habitProfile.js'
 import { listProfileEntries, addManualEntry, updateProfileEntry, removeProfileEntry, MANUAL_MAX_LEN } from '../../../lib/ai/aiProfile.js'
+import { onAiProfileReloaded } from '../../../lib/ai/aiSyncBus.js'
 import { useSettingsContext } from './settingsContext.js'
 
 const { showPurchase, entService, auth } = useSettingsContext()
@@ -128,9 +151,12 @@ const { showPurchase, entService, auth } = useSettingsContext()
 const uiStore = useUIStore()
 const ds = useDataStore()
 
-// 「AI 学到了什么」：数据来自 localStorage，删除后用 habitsRev 触发重算
+// 「AI 学到了什么」：数据来自 localStorage，删除或云同步拉取后用 habitsRev 触发重算
 const habitsOpen = ref(false)
 const habitsRev = ref(0)
+const wipingCloudAi = ref(false)
+const stopProfileReload = onAiProfileReloaded(() => { habitsRev.value++ })
+onBeforeUnmount(() => stopProfileReload())
 const learned = computed(() => {
   void habitsRev.value
   return listLearnedHabits({ groups: ds.siblingGroups, categories: ds.categories, isZh: isZh.value })
@@ -247,9 +273,39 @@ function onToggleAiRail() {
   uiStore.saveUIState()
   toast(uiStore.aiRailEnabled ? t('settings.aiRailOnToast') : t('settings.aiRailOffToast'), true)
 }
+
+function onToggleAiCloudSync() {
+  if (!uiStore.aiEnabled) {
+    toast(t('settings.aiDisabledTip'), false)
+    return
+  }
+  uiStore.aiCloudSync = !uiStore.aiCloudSync
+  uiStore.saveUIState()
+  toast(uiStore.aiCloudSync ? t('settings.aiCloudSyncOnToast') : t('settings.aiCloudSyncOffToast'), true)
+  if (uiStore.aiCloudSync && auth.isLoggedIn) {
+    void import('../../../composables/domain/useAiSync.js').then((m) => m.syncAiData(true)).catch(() => {})
+  }
+}
+
+async function onWipeCloudAi() {
+  if (!auth.isLoggedIn || wipingCloudAi.value) return
+  const ok = await showConfirm(t('settings.aiCloudWipeConfirm'))
+  if (!ok) return
+  wipingCloudAi.value = true
+  try {
+    const { wipeCloudAiData } = await import('../../../composables/domain/useAiSync.js')
+    const wiped = await wipeCloudAiData('all')
+    toast(wiped ? t('settings.aiCloudWipeDone') : t('settings.aiCloudWipeFailed'), wiped)
+  } catch {
+    toast(t('settings.aiCloudWipeFailed'), false)
+  } finally {
+    wipingCloudAi.value = false
+  }
+}
 </script>
 
 <style scoped>
+.sp-ai-sync-actions { margin-top: 6px; }
 .sp-habits-list { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .sp-habit-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); }
 .sp-habit-text { color: var(--text-secondary); line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }

@@ -123,6 +123,8 @@ export interface UIState {
   aiEnabled: boolean
   /** AI 预填模仿用户自己的备注写法（默认开启）：读取由 lib/ai/styleSamples.isAiStyleAdaptEnabled 直接从 UI_STATE_KEY 取 */
   aiStyleAdapt: boolean
+  /** AI 对话主干与个人记忆多端同步开关（默认开启，私密空间内容除外） */
+  aiCloudSync: boolean
   /** 左侧分类栏顶部 AI 对话入口开关（默认开启，设置中可关闭） */
   aiRailEnabled: boolean
   /** 主区域当前视图：bookmarks 书签列表 / ai 沉浸式对话工作区 */
@@ -203,6 +205,7 @@ export const useUIStore = defineStore('ui', {
       smartFillEnabled: true,
       aiEnabled: true,
       aiStyleAdapt: true,
+      aiCloudSync: true,
       aiRailEnabled: true,
       activeView: 'bookmarks',
       aiNewChatTrigger: 0,
@@ -484,6 +487,7 @@ export const useUIStore = defineStore('ui', {
           smartFillEnabled: this.smartFillEnabled,
           aiEnabled: this.aiEnabled,
           aiStyleAdapt: this.aiStyleAdapt,
+          aiCloudSync: this.aiCloudSync,
           aiRailEnabled: this.aiRailEnabled,
           // 搜索词不跨刷新保留：刷新后残留的旧词会让列表显示「无匹配结果」，像是数据丢了
           sortMode: this.sortMode || 'order',
@@ -522,6 +526,7 @@ export const useUIStore = defineStore('ui', {
           smartFillEnabled?: boolean
           aiEnabled?: boolean
           aiStyleAdapt?: boolean
+          aiCloudSync?: boolean
           aiRailEnabled?: boolean
           expandedIds?: string[]
           _preferredLayoutMode?: LayoutMode
@@ -589,6 +594,9 @@ export const useUIStore = defineStore('ui', {
         }
         if (typeof s.aiStyleAdapt === 'boolean') {
           this.aiStyleAdapt = s.aiStyleAdapt
+        }
+        if (typeof s.aiCloudSync === 'boolean') {
+          this.aiCloudSync = s.aiCloudSync
         }
         if (typeof s.aiRailEnabled === 'boolean') {
           this.aiRailEnabled = s.aiRailEnabled

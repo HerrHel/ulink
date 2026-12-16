@@ -361,13 +361,21 @@ const ORDER = [
   'group_share_keys',
   // user_security 删除会级联清除保险柜。旧备份缺表时必须拒绝恢复。
   'vault_sync', 'vault_items',
+  // 20261215000002：AI 对话与个人记忆云同步（无外键）
+  'ai_chat_sessions', 'ai_user_profiles',
 ]
 // 后加进快照的表 → 首次出现在哪一天的备份（北京时间，fn_create_db_backup 按北京日期落 day）。
 // 早于该日的旧备份里缺这些表是正常的：恢复时不 DELETE 也不 INSERT，保持现状（试用计数 / 时区保持当前值，
 // 比清零更安全），并在输出里明确提示；该日及之后的备份缺表仍按 #16 一律拒绝。
 // 20261201000007 于 2026-12-02（北京时间）白天上线，当天 03:00 的备份已先跑完，故从 12-03 起才有。
 // group_share_keys（20261208000005）于 2026-12-15（北京时间）白天上线，当天 03:00 的备份已先跑完，故从 12-16 起才有。
-const LATE_TABLES = { ai_trial_usage: '2026-12-03', user_quota_tz: '2026-12-03', group_share_keys: '2026-12-16' }
+const LATE_TABLES = {
+  ai_trial_usage: '2026-12-03',
+  user_quota_tz: '2026-12-03',
+  group_share_keys: '2026-12-16',
+  ai_chat_sessions: '2026-12-17',
+  ai_user_profiles: '2026-12-17',
+}
 // GENERATED ALWAYS AS IDENTITY：显式写 id 的 INSERT 必须带 OVERRIDING SYSTEM VALUE
 const IDENTITY_ALWAYS = new Set(['audit_log'])
 // BIGSERIAL / identity 表：补显式 id 后必须把序列推进到 max(id)，否则后续自增撞主键
