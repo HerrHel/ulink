@@ -261,9 +261,9 @@
   position:fixed;inset:0;z-index:var(--z-popover);
   background:rgba(0,0,0,0.4);-webkit-backdrop-filter:blur(8px) saturate(160%);backdrop-filter:blur(8px) saturate(160%);
   display:flex;align-items:flex-start;justify-content:center;padding-top:min(20vh,160px);
-  opacity:0;pointer-events:none;transition:opacity 0.15s ease;
+  opacity:0;visibility:hidden;pointer-events:none;transition:opacity 0.15s ease,visibility 0s linear 0.15s;
 }
-.cmd-mask.open{opacity:1;pointer-events:auto}
+.cmd-mask.open{opacity:1;visibility:visible;pointer-events:auto;transition:opacity 0.15s ease,visibility 0s}
 .cmd-palette{
   width:520px;max-width:90vw;max-height:420px;
   background:var(--surface);border:1px solid var(--border);

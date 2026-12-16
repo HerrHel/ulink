@@ -200,8 +200,11 @@ test.describe('全站输入框右键原生菜单与剪贴板兼容', () => {
     await page.goto('/app')
     await expect(page.getByTestId('lv-card-grid')).toBeVisible({ timeout: 10000 })
 
-    // 1. 命令面板
+    // 1. 命令面板（CommandPalette 为异步分包：须等挂载后再发 Ctrl+K，并确认 .open 生效防穿透命中背景卡片）
+    const cmdMask = page.locator('.cmd-mask')
+    await expect(cmdMask).toBeAttached({ timeout: 5000 })
     await page.keyboard.press('Control+k')
+    await expect(cmdMask).toHaveClass(/\bopen\b/, { timeout: 5000 })
     await check(page.getByTestId('lv-cmd-input'), '命令面板输入', 'input')
     await page.keyboard.press('Escape')
 
