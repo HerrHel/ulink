@@ -8,7 +8,9 @@ export const aiEn = {
     searching: 'Searching…',
     searchSuggestPrompt: 'Let AI discover sites matching "{q}"…',
     intentSearch: 'Find sites by need',
-    analyzing: 'Analyzing…',
+    analyzing: 'Reading the website…',
+    websitePrivate: 'This address is on a local or private network. Paste any page content you want to share and I can help explain it.',
+    websiteUnreadable: 'I couldn’t read the public page, so I can’t confirm what the site does, what it costs, or what limits apply. Paste a description or pricing details and I can help explain them.',
     extracting: 'Extracting…',
     videoSummaryLabel: 'Content overview',
     reply: {

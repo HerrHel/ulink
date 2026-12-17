@@ -4,17 +4,17 @@
     "app": {
       "jsGzip": 499712,
       "cssGzip": 36864,
-      "requests": 31
+      "requests": 30
     }
   },
   "chunkGzipMax": 61440,
   "chunkGzipOverrides": {
     "pinyin-pro": 151552,
     "cloudbase": 135168,
-    "app": 104448,
+    "app": 106496,
     "data": 84992,
     "prosemirror": 69632,
-    "useRotatingPlaceholder": 65536
+    "useRotatingPlaceholder": 67584
   },
   "totalJsGzip": 1107968
 }

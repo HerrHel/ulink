@@ -19,7 +19,7 @@ import {
   enqueueSyncOps, syncOpsCount, clearAllSyncOps, type SyncOp,
 } from '../../stores/storage.js'
 import {
-  resolveConflict, resolveAllConflicts,
+  resolveConflict, resolveAllConflicts, _remoteSnapshots,
 } from './useSyncConflict.js'
 import {
   fetchHistory, restoreFromHistory, _getUserId,
@@ -572,11 +572,8 @@ export function useCloudSync() {
     _claimTried = false
     _lastClaim.value = null
     // 跨账号残留的远端快照会让「内容去重」判定串号（A 的快照参与 B 的 pull 决策），
-    // 登出/切账号必须清掉。动态 import 避免 useCloudSync ↔ useSyncConflict 的循环求值。
-    try {
-      const { _remoteSnapshots } = await import('./useSyncConflict.js')
-      _remoteSnapshots.clear()
-    } catch { /* 模块未初始化时忽略 */ }
+    // 登出/切账号必须清掉。
+    _remoteSnapshots.clear()
     if (_syncTimer) {
       clearTimeout(_syncTimer)
       _syncTimer = null

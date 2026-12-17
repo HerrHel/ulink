@@ -46,14 +46,14 @@
 ## AI 对话与个人记忆跨端同步（2026-12-15）
 
 - **用户决定（12-15）**：选择「轻量化对话主干 + 自定义偏好（`lv_ai_profile`）」跨端同步；采用常规云同步 + 设置独立开关（脱敏且排除私密空间内容，同步修订 [privacy-policy.md](../legal/privacy-policy.md)）；全登录用户开放并按套餐分层保留最近会话（`plans.features['ai.sessions.max']` 免费 10 / PRO 50）。「个性化」自动学习（`lv_ai_habits`）继续留在本机，不上云。
-- **落地要点（2026-12-16 迁移与发布）**：
+- **落地要点与上线回执（2026-12-16）**：
   - 数据库（按 10KB 上限拆分为 3 份：`cloudbase/migrations/20261215000002_ai_chat_sync.sql` / `20261215000003_ai_sync_push.sql` / `20261215000004_ai_sync_purge_dump.sql`）：新增 `public.ai_chat_sessions`（含 `title_updated_at` 保证重命名不改动 `updated_at` 排序）与 `public.ai_user_profiles`（含 `tombstones` 与 `cleared_at` 水位线），均启用并 FORCE RLS 且 `REVOKE ALL`，仅经 `ai_sync_pull` / `ai_sync_push` / `ai_sync_wipe` 三枚 `SECURITY DEFINER` RPC 访问；纳入 `purge_user_data`、`fn_dump_all_tables` 与 `scripts/restore-db-backup.mjs`。已在生产环境 `ulink-d1g5srvjo54b1886a` 依次执行并核对表、RLS、RPC、套餐权益与挂钩就绪。
   - 前端（`src/lib/ai/aiSyncBus.ts` / `aiSyncMerge.ts` / `src/composables/domain/useAiSync.ts`）：`pruneSessionForCloud` 剔除 `reasoning`、`promptContent`、`sendSummary`、附件 `dataUrl`/`textContent` 及 `space === 'vault'` 私密空间会话，合并时按 `turn.id` 保留本机未上云富字段；`signOut` 调 `clearAllSessions({ localOnly: true })` 只清本机与同步游标不删除云端；`SettingsAiTab.vue` 提供「对话与记忆同步」开关及「清空云端记录」；`useAppLifecycle.ts` 通过 `CustomEvent` 懒加载调度不增首屏请求。
-  - ⚠️ 上线顺序：已严格按先应用生产库迁移 `20261215000002~004`、再隔离合入 `main` 触发 CI 构建与静态托管发布的顺序推进。
+  - 发布回执：先于生产库执行 `20261215000002~004`，再隔离提交 `e2e0b01e`（与扩展 2.3.0 / `promo/` / 纯网址概览并行工作区改动完全剥离）及 CI 安全/稳定修复 `9604a5a2`（升级 `semver` 6.3.2/7.8.6 清零 GHSA-rfgr-cjwv-66j6、补齐 `.cmd-mask` `visibility:hidden` 与 `input-contextmenu` E2E 等待）推入 `main`；GitHub Actions [Run 49746502694](https://github.com/HerrHel/ulink/actions/runs/49746502694) 全部 7 个 job（含 3 分片单测、覆盖率、dev+prod E2E 与 CloudBase `deploy`）通过，`npm run check:prod` 核实 `https://ulink.ren` 已于 `2026/12/16 02:46:42`（EST / 北京时间 15:46）生效 `9604a5a`；尚待真实账号多端登录实操复核。
 
 
 ## 纯网址与网站替代请求（2026-12-16）
 
 - **用户决定（12-16）**：只发送一个普通网址时，先介绍用途、核心功能、特色、适用人群、收费和使用限制，末尾再推荐相关网站，给出理由和差异。明确请求类似网站或替代品时，以推荐和对比为主。保留随文卡片和一键收藏，无法确认的信息要说明。
 - **本地实现**：普通网址复用网页读取服务，把有界的公开网页摘录和按域名匹配的站点资料交给模型。无法读取且没有可靠资料时直接说明。视频内容链接保留提取路径，视频平台首页可介绍，明确比较请求走流式对话。
-- **验证**：本地类型检查、定向 ESLint 和 173 项相关测试通过，1 项跳过。Chromium 的 AI 对话模拟测试 7 项通过，覆盖纯网址卡片收藏落库、显式替代对比、视频分流与流式滚动。真实模型与线上发布未验证。
+- **验证与发布（2026-12-17）**：补充 [websiteOverview.test.ts](../../src/__tests__/lib/websiteOverview.test.ts)（3 项）并加固 `loginViaUi` 动画稳定等待后，与 `shareSsrChild` 测试抽取、`useCloudSync` 去无效动态导入（使首屏请求由 31 降至 30）及 [bundle-budget.json](../../build/bundle-budget.json)（`app` 102→104KB、`useRotatingPlaceholder` 64→66KB、请求上限 31→30）一并隔离提交推入 `main` 发布。通过 `lint`、`typecheck`、`test:db`、`ULINK_BUILD_STRICT=1 npm run build`、全量单测、`ai-chat.spec.ts` 连跑 2 轮（14/14）及生产构建 E2E（40/40）；真模型对话链路与线上实操尚待复核。

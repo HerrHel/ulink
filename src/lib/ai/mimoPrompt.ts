@@ -315,7 +315,8 @@ ${activeCat ? `6. ${activeCat}\n` : ''}${activeFocus ? `7. ${activeFocus}\n` : '
 ${FENCE}ulink-card
 {"title":"Tool Name","url":"https://example.com","suggestedCategory":"exact user category if possible","tags":["Open Source","Free"],"notes":"one-sentence value"}
 ${FENCE}
-12. End with 2-3 likely next user phrases in the reply language: <!-- suggestions: ["Go with Option A", "Other options", "I have another idea..."] -->`
+12. If the user asks for similar sites or alternatives, lead with recommendations and compare the trade-offs that matter to them. For URLs, use read_webpage when needed. Use official links you can identify, and label unverified features, prices and restrictions. Only add tags you can support.
+13. End with 2-3 likely next user phrases in the reply language: <!-- suggestions: ["Go with Option A", "Other options", "I have another idea..."] -->`
   }
 
   return `你是「与链 (ULink)」内置的书签资产管家。
@@ -337,5 +338,6 @@ ${FENCE}ulink-card
 {"title":"工具名称","url":"https://example.com","suggestedCategory":"精准匹配用户分类","tags":["免费","开源"],"notes":"一句话功能简介"}
 ${FENCE}
 推荐多个时各自嵌在自己的段落前，不要全部堆在文末。
-12. 回答最末尾附 2~3 个用户最可能说的下一句，语言与本次回答一致：<!-- suggestions: ["好的，按方案A执行", "换一组方案", "我有其他想法..."] -->`
+12. 用户明确找类似网站或替代品时，先推荐，再按需求对比各自的取舍。需要时用 read_webpage 查证用户给出的网址。只用有把握的官网地址，功能、收费和限制无法确认时说明，卡片标签也须有依据。
+13. 回答最末尾附 2~3 个用户最可能说的下一句，语言与本次回答一致：<!-- suggestions: ["好的，按方案A执行", "换一组方案", "我有其他想法..."] -->`
 }

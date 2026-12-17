@@ -7,9 +7,7 @@
  *    带参数的自然语言一律交大模型——意图是封闭集合（可穷举），参数是开放集合（无法穷举），
  *    拿正则做后者只能猜边界，猜错就是灾难：「把 X 移到 Y」家族累计 6 处误判，
  *    「新建分类 Z」曾真的建出名叫「来放工作用的东西」的分类。
- * 3. 唯二例外：parseBatchMoveIntent（依赖 UI 勾选状态，模型看不见这份信息）、
- *    parseSimilarSiteIntent（LLM 侧没有 find-similar 工具，删掉是功能损失）。
- * 4. 每个解析函数与调度层一个意图块一一对应，匹配顺序即调度层短路顺序。
+ * 3. 批量移动依赖 UI 勾选状态，保留参数提取。网站对比检测用于提交分流，目标解析和对比由模型完成。
  */
 
 // ── 1. 帮助说明 (/help, /?, 帮助) ──
@@ -323,4 +321,12 @@ export function parseSimilarSiteIntent(query: string): { target: string } | null
   // 泛化/指代性目标（「像这样的工具」→ 捕获到「这样的工具」）不是实体名，交回大模型
   if (GENERIC_TARGET_RE.test(target)) return null
   return { target }
+}
+
+/** 显式寻找同类网站时，平台链接也作为对比对象交给对话链路。 */
+export function isWebsiteComparisonRequest(query: string): boolean {
+  return parseSimilarSiteIntent(query) !== null ||
+    /(?:找|推荐|有没有|有哪些|有什么).*?(?:类似|同类|平替|替代)/s.test(query) ||
+    /(?:类似(?:的)?(?:网站|工具|平台)|同类(?:网站|工具|平台)|平替|替代(?:品|方案|网站|工具))/u.test(query) ||
+    /\b(?:alternatives?|similar (?:sites?|websites?|tools?|platforms?)|(?:sites?|websites?|tools?|platforms?) like)\b/i.test(query)
 }

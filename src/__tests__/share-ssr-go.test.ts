@@ -12,34 +12,14 @@
  * （所有 rpc 返回 data:null = 分享不存在，并在 stdout 打 `[fake-rpc] <名>`）。
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { spawn, type ChildProcess } from 'node:child_process'
-import { createServer } from 'node:net'
-import { resolve } from 'node:path'
+import { startShareSsrChild, type ShareSsrHandle } from './helpers/shareSsrChild'
 
-const ROOT = resolve(__dirname, '../..')
-const ENTRY = resolve(ROOT, 'cloudbase/functions/share-ssr/index.js')
-const FAKE_SDK = resolve(__dirname, 'helpers/share-ssr-fake-sdk.cjs')
 const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
 
-let child: ChildProcess
-let base = ''
-let stdout = ''
+let srv: ShareSsrHandle
 
-function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
-    const srv = createServer()
-    srv.once('error', fail)
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address()
-      const port = typeof addr === 'object' && addr ? addr.port : 0
-      srv.close(() => done(port))
-    })
-  })
-}
-
-function req(path: string, init?: RequestInit) {
-  return fetch(base + path, {
-    redirect: 'manual',
+function req(path: string, init?: { method?: string; headers?: Record<string, string> }) {
+  return srv.request(path, {
     ...init,
     headers: { 'user-agent': CHROME, ...(init?.headers || {}) },
   })
@@ -47,44 +27,18 @@ function req(path: string, init?: RequestInit) {
 
 /** 统计某段请求期间产生的假 RPC 调用名 */
 async function rpcNamesDuring(fn: () => Promise<unknown>): Promise<string[]> {
-  const before = stdout.length
+  const before = srv.getStdout().length
   await fn()
   await new Promise((r) => setTimeout(r, 80))
-  return [...stdout.slice(before).matchAll(/\[fake-rpc\] (\S+)/g)].map((m) => m[1])
+  return [...srv.getStdout().slice(before).matchAll(/\[fake-rpc\] (\S+)/g)].map((m) => m[1])
 }
 
 beforeAll(async () => {
-  const port = await freePort()
-  child = spawn(process.execPath, ['-r', FAKE_SDK, ENTRY], {
-    cwd: resolve(ROOT, 'cloudbase/functions/share-ssr'),
-    env: {
-      ...process.env,
-      PORT: String(port),
-      CLOUDBASE_ENV_ID: 'test-env',
-      CLOUDBASE_APIKEY: 'test-key',
-      APP_ORIGIN: 'https://ulink.ren',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  child.stdout?.on('data', (d) => (stdout += String(d)))
-  await new Promise<void>((done, fail) => {
-    const timer = setTimeout(() => fail(new Error('share-ssr 子进程 10s 内未就绪')), 10_000)
-    child.stdout?.on('data', () => {
-      if (stdout.includes('listening')) {
-        clearTimeout(timer)
-        done()
-      }
-    })
-    child.once('exit', (code) => {
-      clearTimeout(timer)
-      fail(new Error(`share-ssr 子进程提前退出，code=${code}`))
-    })
-  })
-  base = `http://127.0.0.1:${port}`
+  srv = await startShareSsrChild()
 }, 15_000)
 
-afterAll(() => {
-  child?.kill()
+afterAll(async () => {
+  await srv?.stop()
 })
 
 describe('share-ssr /go 出站跳转', () => {

@@ -2,15 +2,17 @@
  * useAiChatSubmit.ts — AI 核心提交调度（自 useAiChat.ts 纯搬运拆出）
  * 职责：handleAiSubmit 主流程：
  * 1. 附件解析 → 提问组装（含卡片/笔记深度结构化数据注入）；
- * 2. 分流：站内指令 → 视频提取 → 网址相似检索 → MiMo 自然语言（Tool Calling 循环）；
+ * 2. 分流：站内指令 → 视频提取 / MiMo 网站介绍与自然语言对话；
  * 3. 终端式输入历史记录与收尾（思考气泡置停、会话持久化）。
- * 分支实现拆在 ./aiChatSubmit/（2026-12-01）：quickBranches（站内指令 / 视频 / 相似站点）、
+ * 分支实现拆在 ./aiChatSubmit/（2026-12-01）：quickBranches（站内指令 / 视频）、
  * mimoBranch（MiMo 主链路）、agentLoop（工具执行与多步续轮）、vaultRetrieval（端侧召回）、
  * turnOutcome（失败收尾与结果摘要）。共享状态由 useAiChat Facade 显式注入。
  */
 import { wrapUntrustedData } from '../../lib/ai/mimoPrompt.js'
-import { containsVideoPlatformUrl } from '../../lib/ai/videoPlatforms.js'
+import { containsVideoPlatformUrl, isVideoPlatformUrl, isVideoShortLink } from '../../lib/ai/videoPlatforms.js'
 import { normalizeWorkspaceTopic, extractWorkspaceTopic } from '../../lib/ai/siteActions.js'
+import { isWebsiteComparisonRequest } from '../../lib/ai/siteIntents.js'
+import { getSingleWebsiteUrl } from '../../lib/ai/websiteOverview.js'
 import type { ChatTurn } from '../../lib/ai/chatSessions.js'
 import {
   resolveCardContext,
@@ -57,7 +59,6 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
     aiQuery,
     aiLoading,
     loadingTextKey,
-    preferences,
     inputHistory,
     historyCursor,
     chatTurns,
@@ -81,7 +82,7 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
   // 提交分支（拆在 ./aiChatSubmit/）：每个分支返回 'stop' | 'continue'
   //   stop     = 已中止或已自行收尾，handleAiSubmit 直接 return（跳过卡片 / 预判挂载，finally 照常）
   //   continue = 交给 handleAiSubmit 统一挂载工作台卡片与预判胶囊
-  const { runSiteCommandBranch, runVideoBranch, runSimilarSitesBranch } = createQuickBranches({ ds, ui, t, app, preferences })
+  const { runSiteCommandBranch, runVideoBranch } = createQuickBranches({ ds, ui, t, app })
   const { runMimoBranch } = createMimoBranch({
     ds, ui, t, tN, isZh, chatTurns, sessions, currentSessionId, persistCurrentSession, onTurnsChanged,
   })
@@ -310,27 +311,22 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
     }
 
     try {
-      // 优先尝试站内指令/In-App Agent CLI 调度（命中即收尾，不挂预判胶囊）
-      if ((await runSiteCommandBranch(run)) === 'stop') return
+      const singleUrl = attachedRefs.length || attachedFiles.length ? null : getSingleWebsiteUrl(raw)
+      if (!singleUrl && (await runSiteCommandBranch(run)) === 'stop') return
 
-      // 视频平台判定统一走单一真源（src/config/videoPlatforms.json），
-      // 不再手写域名正则——历史上客户端/云函数/worker 三份清单各写一份导致漂移。
-      const isVideo = containsVideoPlatformUrl(raw)
-      // 仅「纯 URL」走相似站点分支；URL + 用户问题（含空白）必须交给模型，
-      // 否则 domain(raw) 解析失败 → 相似站点返回空，用户的问题被整段丢弃。
-      const isUrl = !/\s/.test(raw) && /^(https?:\/\/|[a-zA-Z0-9-]+\.[a-zA-Z]{2,})/.test(raw)
-      loadingTextKey.value = isVideo ? 'ai.extracting' : isUrl ? 'ai.analyzing' : 'ai.thinking'
+      // 平台首页可作为网站介绍，具体内容页和分享短链仍进入视频提取。
+      const isVideo = singleUrl
+        ? isVideoShortLink(singleUrl.href) || (singleUrl.pathname !== '/' && isVideoPlatformUrl(singleUrl.href))
+        : containsVideoPlatformUrl(raw) && !isWebsiteComparisonRequest(raw)
+      const websiteUrl = singleUrl && !isVideo ? singleUrl : undefined
+      loadingTextKey.value = isVideo ? 'ai.extracting' : websiteUrl ? 'ai.analyzing' : 'ai.thinking'
 
-      const outcome = isVideo
-        ? await runVideoBranch(run)
-        : isUrl
-          ? await runSimilarSitesBranch(run)
-          : await runMimoBranch(run)
+      const outcome = isVideo ? await runVideoBranch(run) : await runMimoBranch(run, websiteUrl)
       // 'stop'：已中止 / 已自行收尾，跳过下方卡片与预判挂载（finally 照常执行）
       if (outcome === 'stop') return
 
       // 智能挂载行动卡片：当单轮甄选到 3 个及以上候选站点且未挂载卡片时，出具一键装配工作台卡片
-      if (assistantTurn.candidates && assistantTurn.candidates.length >= 3 && !assistantTurn.actionCard) {
+      if (!websiteUrl && assistantTurn.candidates && assistantTurn.candidates.length >= 3 && !assistantTurn.actionCard) {
         const topicRaw = extractWorkspaceTopic(raw) || t('ai.wsTopicFallback')
         const cleanTopic = normalizeWorkspaceTopic(topicRaw)
         assistantTurn.actionCard = {

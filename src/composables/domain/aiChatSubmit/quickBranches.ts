@@ -2,14 +2,11 @@
  * aiChatSubmit/quickBranches.ts — 不走大模型主链路的三条提交分支（自 useAiChatSubmit.ts 拆出，行为不变）
  * 站内指令（命中即收尾）→ 视频平台链接（服务端解析）→ 纯网址（相似站点检索）。
  */
-import { domain } from '../../../utils.js'
-import { findSimilarWebsites, extractBookmarksFromVideo } from '../../../lib/ai/cloudAiClient.js'
+import { extractBookmarksFromVideo } from '../../../lib/ai/cloudAiClient.js'
 import { dispatchSiteCommand } from '../../../lib/ai/siteCommander.js'
 import { isAiEnabled } from '../../../lib/ai/aiEnabled.js'
 import { presetReplies } from '../../../lib/ai/suggestedReplies.js'
 import { toast } from '../../../lib/toast.js'
-import type { AiSearchPreference } from '../../../types/ai.js'
-import type { Ref } from 'vue'
 import type { AiChatEnv } from '../aiChatContract.js'
 import type { useAppStore } from '../../../stores/app.js'
 import { formatFoundCount } from './turnOutcome.js'
@@ -17,10 +14,9 @@ import type { BranchOutcome, SubmitRun } from './types.js'
 
 export interface QuickBranchDeps extends Pick<AiChatEnv, 'ds' | 'ui' | 't'> {
   app: ReturnType<typeof useAppStore>
-  preferences: Ref<AiSearchPreference[]>
 }
 
-export function createQuickBranches({ ds, ui, t, app, preferences }: QuickBranchDeps) {
+export function createQuickBranches({ ds, ui, t, app }: QuickBranchDeps) {
   /** 站内指令 / In-App Agent CLI（传 abort 信号：停止生成后不再执行命令副作用） */
   async function runSiteCommandBranch(run: SubmitRun): Promise<BranchOutcome> {
     const { raw, assistantTurn, controller } = run
@@ -73,19 +69,5 @@ export function createQuickBranches({ ds, ui, t, app, preferences }: QuickBranch
     return 'continue'
   }
 
-  /** 纯网址：相似站点检索 */
-  async function runSimilarSitesBranch(run: SubmitRun): Promise<BranchOutcome> {
-    const { raw, assistantTurn, controller } = run
-    const res = await findSimilarWebsites(raw, domain(raw), preferences.value, ds.categories, ds.customAttributes)
-    if (controller.signal.aborted) return 'stop'
-    assistantTurn.loading = false
-    assistantTurn.candidates = res
-    assistantTurn.content = formatFoundCount(t, res.length, undefined, res)
-    if (res.length > 0) {
-      assistantTurn.suggestedReplies = presetReplies('sites')
-    }
-    return 'continue'
-  }
-
-  return { runSiteCommandBranch, runVideoBranch, runSimilarSitesBranch }
+  return { runSiteCommandBranch, runVideoBranch }
 }

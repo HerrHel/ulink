@@ -9,7 +9,7 @@
  *    → 点执行 → createTopicWorkspace 建书签+组 → 完成态 + 续轮结论 + 落库
  * 3. 视频分流链路：b23 短链 + 用户提问 → extract-video Edge Function 提炼（URL 不吞中文、
  *    问题透传总结提示词）→ 来源分区候选卡 + 「AI 回答」总结
- * 4. 网址分流链路：普通网址 → 本地平替知识库挖掘（不进 MiMo / 视频链路）
+ * 4. 网址分流链路：普通网址 → 读取网页 → 网站介绍与随文推荐卡片
  *
  * 查询语句刻意避开 siteCommander 的站内指令/意图正则（新建分类/搭建XX工作台/移动到…等），
  * 确保走 MiMo 自然语言链路。分流用例均断言 mock 被调用/未被调用，确认真实经过目标分支（防假绿）。
@@ -20,6 +20,8 @@ import { gotoAppSignedIn, installCloudBaseSession } from './helpers/cloudbaseSes
 
 // 锁定 zh-CN：CI 浏览器默认 en-US，i18n 会渲染英文导致中文断言失配
 test.beforeEach(async ({ page }) => {
+  // app.html 的爬虫首图使用生产地址，本组用例从本地素材应答。
+  await page.route('https://ulink.ren/logo.png', (route) => route.fulfill({ path: 'public/logo.png' }))
   await page.addInitScript(() => {
     localStorage.setItem('lv_locale', 'zh-CN')
   })
@@ -75,9 +77,17 @@ function cardBlock(): string {
 }
 
 /** 拦截 mimo-chat Edge Function，返回给定 SSE 流 */
-async function mockMimoSse(page: Page, handler: (reqCount: number) => string) {
+async function mockMimoSse(page: Page, handler: (reqCount: number, requestBody: string) => string) {
   let count = 0
   await page.route((u) => /\/(functions\/v1\/)?mimo-chat$/.test(u.pathname), async (route: Route) => {
+    const payload = route.request().postDataJSON() as { stream?: boolean }
+    if (payload.stream === false) {
+      await route.fulfill({
+        headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' },
+        json: { choices: [{ message: { content: '[]' } }] },
+      })
+      return
+    }
     count++
     await route.fulfill({
       status: 200,
@@ -86,7 +96,7 @@ async function mockMimoSse(page: Page, handler: (reqCount: number) => string) {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Headers': '*',
       },
-      body: handler(count),
+      body: handler(count, route.request().postData() || ''),
     })
   })
 }
@@ -112,7 +122,8 @@ async function expectPersisted(page: Page, urlPart: string) {
 
 test.describe('AI 对话全链路（mock SSE）', () => {
   test('流式渲染 + 候选卡片快捷存入落库', async ({ page }) => {
-    test.setTimeout(60000)
+    // dev 套件首条用例承接 Vite 依赖首次预构建，留足 90s 预算避免冷启抢时
+    test.setTimeout(90000)
     const cb = await installCloudBaseSession(page)
     await mockMimoSse(page, () =>
       sse([
@@ -274,52 +285,66 @@ test.describe('AI 提问分流路由（mock）', () => {
     await expect(turnText.first()).toContainText('本视频推荐了 Excalidraw 与 tldraw 等设计工具')
   })
 
-  test('网址分流：平替挖掘走本地知识库，不进 MiMo / 视频链路', async ({ page }) => {
+  test('纯网址：先介绍网站，再展示可收藏的相关推荐', async ({ page }) => {
     test.setTimeout(60000)
     const cb = await installCloudBaseSession(page)
-
-    // 两个旁路 mock 均带计数：断言分流未误入其它链路（防假绿）
-    let extractCalls = 0
-    let mimoCalls = 0
-    await page.route((u) => u.pathname.includes('/api/ai-candidates'), async (route: Route) => {
-      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ success: false }) })
-    })
-    await page.route((u) => /\/(functions\/v1\/)?extract-video$/.test(u.pathname), async (route: Route) => {
-      extractCalls++
-      await route.fulfill({ status: 500, contentType: 'application/json', body: '{}' })
-    })
-    await page.route((u) => /\/(functions\/v1\/)?mimo-chat$/.test(u.pathname), async (route: Route) => {
-      mimoCalls++
+    const pageCalls: unknown[] = []
+    const mimoBodies: string[] = []
+    await page.route((u) => /\/jina-proxy$/.test(u.pathname), async (route) => {
+      pageCalls.push(route.request().postDataJSON())
       await route.fulfill({
-        status: 200,
-        contentType: 'text/event-stream',
-        headers: {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Headers': '*',
-        },
-        body: sse([deltaContent('误入自然语言链路的错误响应')]),
+        headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' },
+        json: { text: 'Title: Figma\nMarkdown Content:\n在线界面设计、交互原型和团队协作。' },
       })
+    })
+    await mockMimoSse(page, (_count, body) => {
+      mimoBodies.push(body)
+      return sse([
+        deltaContent('Figma 是在线界面设计与原型工具，适合设计团队。具体收费和使用限制未能从此页确认。\n\n也可以看看：\n'),
+        deltaContent(cardBlock()),
+        deltaContent('\n如果主要做草图和流程图，Excalidraw 的手绘白板更轻量。'),
+      ])
     })
 
     await gotoAppSignedIn(page, cb)
     await openAiPanel(page)
-
     await page.locator('.chat-textarea').fill('https://www.figma.com/design/mock')
     await page.locator('.chat-send-btn').click()
 
-    // 本地平替知识库真实命中 figma.com → Penpot / Framer / MasterGo 3 张候选卡
-    const cards = page.locator('.ai-inline-card')
-    await expect(cards).toHaveCount(3, { timeout: 10000 })
-    await expect(cards.nth(0)).toContainText('Penpot')
-    await expect(cards.nth(1)).toContainText('Framer')
-    await expect(cards.nth(2)).toContainText('MasterGo')
-    await expect(page.locator('.chat-flow-text').first()).toContainText('为你找到 3 个匹配站点', {
-      timeout: 5000,
-    })
+    await expect(page.locator('.chat-flow-text').first()).toContainText('Figma 是在线界面设计与原型工具', { timeout: 15000 })
+    await expect(page.locator('.chat-flow-text').last()).toContainText('主要做草图和流程图')
+    expect(pageCalls).toEqual([{ url: 'https://www.figma.com/design/mock' }])
+    expect(mimoBodies).toHaveLength(1)
+    expect(mimoBodies[0]).toContain('在线界面设计、交互原型和团队协作')
+    expect(mimoBodies[0]).toContain('核心功能、特色、适用人群、收费情况和使用限制')
 
-    // 分流断言：视频链路与 MiMo 自然语言链路均未被触达
-    expect(extractCalls).toBe(0)
-    expect(mimoCalls).toBe(0)
+    const cards = page.locator('.ai-inline-card')
+    await expect(cards).toHaveCount(2)
+    await expect(cards.first()).toContainText('Excalidraw')
+    await cards.first().locator('.inline-save-btn').click()
+    await expect(cards.first().locator('.inline-added-actions')).toBeVisible()
+    await expectPersisted(page, 'excalidraw.com')
+  })
+
+  test('明确寻找替代品进入带卡片的对比回答', async ({ page }) => {
+    const cb = await installCloudBaseSession(page)
+    const mimoBodies: string[] = []
+    await mockMimoSse(page, (_count, body) => {
+      mimoBodies.push(body)
+      return sse([
+        deltaContent('两款替代工具各有取舍。\n\n'),
+        deltaContent(cardBlock()),
+        deltaContent('\n喜欢手绘草图可选 Excalidraw，需要探索无限画布可试 tldraw。'),
+      ])
+    })
+    await gotoAppSignedIn(page, cb)
+    await openAiPanel(page)
+    await page.locator('.chat-textarea').fill('找类似 Figma 的网站')
+    await page.locator('.chat-send-btn').click()
+    await expect(page.locator('.ai-inline-card')).toHaveCount(2, { timeout: 15000 })
+    await expect(page.locator('.chat-flow-text').first()).toContainText('替代工具各有取舍')
+    expect(mimoBodies[0]).toContain('找类似 Figma 的网站')
+    expect(mimoBodies[0]).toContain('先推荐，再按需求对比')
   })
 })
 

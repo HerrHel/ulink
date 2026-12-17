@@ -9,6 +9,8 @@ import { updateSession, type AiChatSession, type ChatTurn } from '../../../lib/a
 import { buildProfilePrompt } from '../../../lib/ai/aiProfile.js'
 import { buildReplayHistory } from '../../../lib/ai/chatHistoryReplay.js'
 import { collectViewContext, collectLibraryContext } from '../../../lib/ai/chatContextSlice.js'
+import { isPrivateHost, sanitizeUrlForExternalService } from '../../../lib/ai/urlGuard.js'
+import { loadWebsiteOverview } from '../../../lib/ai/websiteOverview.js'
 import { buildSendSummary } from '../../../lib/ai/sendSummary.js'
 import { createAiAgentToolRunner } from '../useAiChatAgent.js'
 import type { AiChatEnv, AiChatUiHooks } from '../aiChatContract.js'
@@ -29,9 +31,22 @@ export function createMimoBranch(deps: MimoBranchDeps) {
   const { ds, ui, t, tN, isZh, chatTurns, sessions, currentSessionId, persistCurrentSession, onTurnsChanged } = deps
   const { runAgentFollowUps } = createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessionId, onTurnsChanged })
 
-  /** 自然语言：MiMo 流式首轮（Tool Calling）+ Agent 续轮；失败如实报错，绝不伪装离线结果 */
-  async function runMimoBranch(run: SubmitRun): Promise<BranchOutcome> {
+  /** 自然语言：MiMo 流式首轮或网站介绍，必要时进入 Agent 续轮 */
+  async function runMimoBranch(run: SubmitRun, websiteUrl?: URL): Promise<BranchOutcome> {
     const { raw, promptWithCards, turnId, resolvedCards, unifiedMedia, assistantTurn, controller, failTurn, onStreamStall } = run
+    const userTurn = chatTurns.value.find((turn) => turn.id === turnId + '-user')
+    let publicWebsiteUrl: string | undefined
+    if (websiteUrl) {
+      const host = websiteUrl.hostname.replace(/\.$/, '')
+      if (isPrivateHost(host) || (!host.includes('.') && !host.startsWith('['))) {
+        assistantTurn.content = t('ai.websitePrivate')
+        assistantTurn.loading = false
+        if (userTurn) userTurn.promptContent = assistantTurn.content
+        return 'stop'
+      }
+      publicWebsiteUrl = sanitizeUrlForExternalService(websiteUrl.href).split('#', 1)[0]
+      if (userTurn) userTurn.promptContent = publicWebsiteUrl
+    }
     const mimoConf = getMiMoConfig()
     let mimoSuccess = false
     // 一次用户提交（最多 1 首轮 + 4 续轮 = 5 次 LLM 调用）共用同一个 traceId：
@@ -43,7 +58,18 @@ export function createMimoBranch(deps: MimoBranchDeps) {
 
     if (mimoConf.enabled) {
       try {
-        // 本轮 user 轮不进 history：其内容会以 promptWithCards 作为 query 再发一次（防双份注入）
+        let query = promptWithCards
+        if (publicWebsiteUrl) {
+          const overviewPrompt = await loadWebsiteOverview(publicWebsiteUrl, isZh.value, controller.signal)
+          if (controller.signal.aborted) return 'stop'
+          if (!overviewPrompt) {
+            assistantTurn.content = t('ai.websiteUnreadable')
+            assistantTurn.loading = false
+            return 'stop'
+          }
+          query = overviewPrompt
+        }
+        // 本轮 user 轮不进 history：本轮请求已包含其内容（防双份注入）
         const history = buildReplayHistory(chatTurns.value, {
           excludeIds: new Set([assistantTurn.id, turnId + '-user']),
           isZh: isZh.value,
@@ -53,7 +79,7 @@ export function createMimoBranch(deps: MimoBranchDeps) {
 
         // 动态情境切片：视图情境在 RAG 的 await 之前读取（与拆分前时序一致），库级情境在其后
         const view = collectViewContext(ds, ui)
-        const retrievedVaultKnowledge = await retrieveVaultKnowledge({ ds, isZh: isZh.value }, raw, controller, requestTraceId)
+        const retrievedVaultKnowledge = websiteUrl ? undefined : await retrieveVaultKnowledge({ ds, isZh: isZh.value }, raw, controller, requestTraceId)
         const library = collectLibraryContext(ds, ui, raw, isZh.value)
 
         // 请求与发送摘要共用同一对象，保证「披露的即所发」
@@ -80,7 +106,6 @@ export function createMimoBranch(deps: MimoBranchDeps) {
 
         // 发送前透明摘要：如实记录本次实际发给 AI 的数据构成（条数/字段/截断情况），
         // 挂在用户气泡下可展开查看（隐私透明）。历史裁剪与系统提示词口径均与请求一致。
-        const userTurn = chatTurns.value.find((tt) => tt.id === turnId + '-user')
         if (userTurn) {
           userTurn.sendSummary = buildSendSummary({
             categories: ds.categories,
@@ -89,7 +114,7 @@ export function createMimoBranch(deps: MimoBranchDeps) {
             focusedGroupTotal: view.focusedGroupTotal,
             selectedTotal: view.selectedTotal,
             history,
-            userPrompt: promptWithCards,
+            userPrompt: query,
             profilePrompt,
             // 多模态载荷过去完全没进「披露的即所发」统计
             mediaPartsCount: (unifiedMedia.images?.length || 0) + (unifiedMedia.mediaParts?.length || 0),
@@ -99,15 +124,15 @@ export function createMimoBranch(deps: MimoBranchDeps) {
           })
         }
 
-        // 首轮不按关键词阉割工具：是否调工具交还模型判断（旧实现 tool_choice:'none' 的误判
-        // 导致「只有思考、没有回复」）。enableTools 仅保留给续轮最后一轮强制收束与视频提取。
+        // 已预读网页的介绍轮只生成说明与卡片，其余首轮由模型选择工具。
         const mimoRes = await askMiMoStream(
-          promptWithCards,
+          query,
           {
             categories: ds.categories,
             customAttributes: ds.customAttributes,
             isZh: isZh.value,
             signal: controller.signal,
+            enableTools: websiteUrl ? false : undefined,
             history,
             contextSlice,
             profilePrompt,
@@ -161,7 +186,7 @@ export function createMimoBranch(deps: MimoBranchDeps) {
         assistantTurn.steps = []
 
         // 兜底 A：模型只输出思考、不给正文（长 reasoning 后收束失败）时不得留白
-        if (!mimoRes.toolCalls?.length && !assistantTurn.content.trim()) {
+        if ((websiteUrl || !mimoRes.toolCalls?.length) && !assistantTurn.content.trim()) {
           assistantTurn.content = t('ai.emptyReply')
         }
 
@@ -169,7 +194,7 @@ export function createMimoBranch(deps: MimoBranchDeps) {
         const runner = createAiAgentToolRunner({ ds, ui, t, tN })
 
         // 若大模型自主触发了标准 Tool Calling，即刻调度并挂载行动卡片
-        if (mimoRes.toolCalls?.length) {
+        if (!websiteUrl && mimoRes.toolCalls?.length) {
           // 工具调用流已触发：清空首轮预发言草稿，避免续轮流式输出时突兀覆盖闪烁
           assistantTurn.content = ''
           const toolResults: ToolResultRecord[] = []

@@ -1,19 +1,12 @@
 /**
- * siteIntents — 仅存的两处「参数提取类指令」护栏
+ * siteIntents — 批量移动与同类网站意图的名称护栏
  *
  * 背景：`parseSpecificMoveIntent` 曾把「将此书签移到合适的分类去，并补上合适标签」
  * 整句后半段当成分类名。审计后确认根因不是某个正则写错，而是**拿正则做开放集合的
  * 参数提取**：意图是封闭集合（可穷举），参数是开放集合（无法穷举）。
  * 因此带参数的自然语言指令已整体交还大模型（见 siteCommander.test.ts 里
- * 「对应的自然语言说法一律交回大模型」），只保留两处有独特理由的：
- *
- * - parseBatchMoveIntent：依赖 UI 勾选状态（ui.batchMode / batchSelected），
- *   这是大模型看不见的信息，正则才有优势；
- * - parseSimilarSiteIntent：LLM 侧没有对应工具（tools.ts 只有 read_webpage，
- *   没有 find-similar），删掉是实打实的功能损失。
- *
- * 这两处仍需形似度护栏兜底——没护栏时它们分别会报「未找到目标分类『合适的分类去…』」
- * 和拿「这样的工具」当关键词搜平替。
+ * 「对应的自然语言说法一律交回大模型」），批量移动仍使用 UI 勾选状态。
+ * 同类网站的实体名匹配只辅助识别提交意图，实际对比交给对话链路。
  */
 import {
   parseBatchMoveIntent,
@@ -32,7 +25,7 @@ describe('parseBatchMoveIntent — 目标必须是分类名（依赖 UI 勾选�
   })
 })
 
-describe('parseSimilarSiteIntent — 泛化/指代目标不是实体名（LLM 无对应工具，保留）', () => {
+describe('parseSimilarSiteIntent — 泛化或指代目标不作为实体名', () => {
   it('指代性目标交回大模型', () => {
     expect(parseSimilarSiteIntent('像这样的工具')).toBeNull()
     expect(parseSimilarSiteIntent('找一些这种网站')).toBeNull()

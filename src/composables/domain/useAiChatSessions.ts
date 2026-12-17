@@ -7,7 +7,7 @@
  * 共享状态（aiQuery/aiLoading/在途控制器槽位）由 useAiChat Facade 显式注入，
  * 不建模块级单例；行为与拆分前逐字一致。
  */
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, getCurrentInstance, onUnmounted, ref } from 'vue'
 import type { AiChatEnv, AiChatRequestState, AiChatUiHooks } from './aiChatContract.js'
 import { toast, toastWithUndo, showConfirm } from '../../lib/toast.js'
 import { useToastStore } from '../../stores/toast.js'
@@ -302,15 +302,18 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
 
   // AiWorkspace 与 DetailPanel 各持一份本 composable；切视图时旧组件卸载，
   // 若不中止在途请求，旧实例的 finally 会用旧 chatTurns 覆盖磁盘。
-  onUnmounted(() => {
-    if (abortSlot.current) {
-      abortSlot.current.abort()
-      abortSlot.current = null
-    }
-    if (chatTurns.value.length > 0) persistCurrentSession()
-    if (undoBatchTimer) clearTimeout(undoBatchTimer)
-    stopSyncReload()
-  })
+  // 非组件上下文（如单测直接调 useAiChat）无宿主实例，跳过注册以免 Vue 打生命周期告警。
+  if (getCurrentInstance()) {
+    onUnmounted(() => {
+      if (abortSlot.current) {
+        abortSlot.current.abort()
+        abortSlot.current = null
+      }
+      if (chatTurns.value.length > 0) persistCurrentSession()
+      if (undoBatchTimer) clearTimeout(undoBatchTimer)
+      stopSyncReload()
+    })
+  }
 
   return {
     sessions,

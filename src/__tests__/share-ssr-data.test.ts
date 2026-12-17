@@ -11,15 +11,12 @@
  * get_share_secret / get_public_group_verified 的返回。
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { spawn, type ChildProcess } from 'node:child_process'
-import { createServer } from 'node:net'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { startShareSsrChild, type ShareSsrHandle } from './helpers/shareSsrChild'
 
 const ROOT = resolve(__dirname, '../..')
-const ENTRY = resolve(ROOT, 'cloudbase/functions/share-ssr/index.js')
-const FAKE_SDK = resolve(__dirname, 'helpers/share-ssr-fake-sdk.cjs')
 const require = createRequire(import.meta.url)
 const { makeTicket, ticketCookieName } = require(resolve(ROOT, 'cloudbase/functions/share-ssr/share-lock.js')) as {
   makeTicket: (gid: string, secret: string, nowMs?: number, ttlSec?: number, pwVersion?: string) => string
@@ -43,60 +40,21 @@ const FAKE_RPC = {
   get_public_group_verified: { gpub: payload('gpub'), glock: payload('glock') },
 }
 
-let child: ChildProcess
-let base = ''
-let stdout = ''
-
-function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
-    const srv = createServer()
-    srv.once('error', fail)
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address()
-      const port = typeof addr === 'object' && addr ? addr.port : 0
-      srv.close(() => done(port))
-    })
-  })
-}
+let srv: ShareSsrHandle
 
 function get(path: string, cookie?: string, method = 'GET') {
-  return fetch(base + path, { method, redirect: 'manual', headers: cookie ? { cookie } : {} })
+  return srv.request(path, { method, headers: cookie ? { cookie } : {} })
 }
 
 beforeAll(async () => {
-  const port = await freePort()
-  child = spawn(process.execPath, ['-r', FAKE_SDK, ENTRY], {
-    cwd: resolve(ROOT, 'cloudbase/functions/share-ssr'),
-    env: {
-      ...process.env,
-      PORT: String(port),
-      CLOUDBASE_ENV_ID: 'test-env',
-      CLOUDBASE_APIKEY: 'test-key',
-      APP_ORIGIN: 'https://ulink.ren',
-      SHARE_LOCK_SECRET: SECRET,
-      FAKE_RPC: JSON.stringify(FAKE_RPC),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
+  srv = await startShareSsrChild({
+    SHARE_LOCK_SECRET: SECRET,
+    FAKE_RPC: JSON.stringify(FAKE_RPC),
   })
-  child.stdout?.on('data', (d) => (stdout += String(d)))
-  await new Promise<void>((done, fail) => {
-    const timer = setTimeout(() => fail(new Error('share-ssr 子进程 10s 内未就绪')), 10_000)
-    child.stdout?.on('data', () => {
-      if (stdout.includes('listening')) {
-        clearTimeout(timer)
-        done()
-      }
-    })
-    child.once('exit', (code) => {
-      clearTimeout(timer)
-      fail(new Error(`share-ssr 子进程提前退出，code=${code}`))
-    })
-  })
-  base = `http://127.0.0.1:${port}`
 }, 15_000)
 
-afterAll(() => {
-  child?.kill()
+afterAll(async () => {
+  await srv?.stop()
 })
 
 describe('share-ssr /s/<gid>/data', () => {
@@ -107,7 +65,7 @@ describe('share-ssr /s/<gid>/data', () => {
     expect(res.headers.get('cache-control')).toBe('private, no-store')
     expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow')
     expect(res.headers.get('access-control-allow-origin')).toBeNull()
-    const body = await res.json()
+    const body = await res.json<ReturnType<typeof payload>>()
     expect(body.group.id).toBe('gpub')
     expect(body.bookmarks).toHaveLength(1)
   })
@@ -135,7 +93,7 @@ describe('share-ssr /s/<gid>/data', () => {
     const ticket = makeTicket('glock', SECRET, undefined, undefined, pwVersion(PW_HASH))
     const res = await get('/s/glock/data', `${ticketCookieName('glock')}=${encodeURIComponent(ticket)}`)
     expect(res.status).toBe(200)
-    const body = await res.json()
+    const body = await res.json<ReturnType<typeof payload>>()
     expect(body.group.id).toBe('glock')
     expect(body.group.notes).toContain('秘密')
   })

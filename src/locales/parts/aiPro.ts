@@ -5,7 +5,9 @@ export const aiZh = {
     searching: '甄选中…',
     searchSuggestPrompt: '让 AI 在全网甄选「{q}」相关网站…',
     intentSearch: '按需求找网站',
-    analyzing: '分析中…',
+    analyzing: '正在读取网站…',
+    websitePrivate: '这是本机或内网地址，无法读取。你可以贴出愿意分享的页面内容，我可以帮你解读。',
+    websiteUnreadable: '未能读取这个网站的公开页面，暂时无法确认它的用途、收费或使用限制。你可以贴出页面简介或定价说明，我可以帮你解读。',
     extracting: '提炼中…',
     videoSummaryLabel: '内容速览',
     /** 对话预判快捷回复胶囊（src/lib/ai/suggestedReplies.ts） */

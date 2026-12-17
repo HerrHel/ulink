@@ -1017,19 +1017,11 @@ describe('siteCommander — 站内指令调度器 (In-App Agent CLI)', () => {
     expect(mockDs.bookmarkMap.b1.categoryId).toBe('c1')
   })
 
-  // ── 31. 管家式大白话：找类似网站与平替 ──
-  it('管家式大白话：支持用户直接说“找类似 XX 的网站”并附带预判小按钮', async () => {
+  it('同类网站请求交给对话链路生成对比', async () => {
     const res = await dispatchSiteCommand('找类似 Excalidraw 的网站', {
-      ds: mockDs,
-      ui: mockUi,
-      app: mockApp,
+      ds: mockDs, ui: mockUi, app: mockApp,
     })
-
-    expect(res.handled).toBe(true)
-    expect(res.action).toBe('find_similar')
-    expect(res.reply).toContain('类似「Excalidraw」的平替与精选同类工具')
-    expect(res.suggestedReplies).toContain('全部一键加入收藏')
-    expect(res.suggestedReplies).toContain('🇨🇳 只要国内免翻直连的')
+    expect(res).toEqual({ handled: false, reply: '' })
   })
 
   // ── 32. 回归：模糊整理请求不得被「把 X 移到 Y」正则误吞 ──

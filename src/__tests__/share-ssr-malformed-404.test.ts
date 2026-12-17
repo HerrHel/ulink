@@ -15,30 +15,9 @@
  * 就 listen），用 -r 预加载桩替换 @cloudbase/node-sdk，再发真实 HTTP 请求比对。
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { spawn, type ChildProcess } from 'node:child_process'
-import { createServer } from 'node:net'
-import { resolve } from 'node:path'
+import { startShareSsrChild, type ShareSsrHandle } from './helpers/shareSsrChild'
 
-const ROOT = resolve(__dirname, '../..')
-const ENTRY = resolve(ROOT, 'cloudbase/functions/share-ssr/index.js')
-const FAKE_SDK = resolve(__dirname, 'helpers/share-ssr-fake-sdk.cjs')
-
-let child: ChildProcess
-let base = ''
-let stdout = ''
-
-/** 向系统要一个空闲端口（share-ssr 的 PORT=0 会回落到 9000，不能直接用 0） */
-function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
-    const srv = createServer()
-    srv.once('error', fail)
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address()
-      const port = typeof addr === 'object' && addr ? addr.port : 0
-      srv.close(() => done(port))
-    })
-  })
-}
+let srv: ShareSsrHandle
 
 interface Snapshot {
   status: number
@@ -49,8 +28,8 @@ interface Snapshot {
   robots: string | null
 }
 
-async function get(path: string, init?: RequestInit): Promise<Snapshot> {
-  const res = await fetch(base + path, { redirect: 'manual', ...init })
+async function get(path: string, init?: { method?: string; headers?: Record<string, string> }): Promise<Snapshot> {
+  const res = await srv.request(path, init)
   return {
     status: res.status,
     body: await res.text(),
@@ -63,45 +42,19 @@ async function get(path: string, init?: RequestInit): Promise<Snapshot> {
 
 /** 统计某段请求期间产生的假 RPC 调用次数 */
 async function rpcCallsDuring(fn: () => Promise<unknown>): Promise<number> {
-  const before = stdout.length
+  const before = srv.getStdout().length
   await fn()
   // 子进程 stdout 异步到达，给一个很短的冲刷窗口
   await new Promise((r) => setTimeout(r, 50))
-  return (stdout.slice(before).match(/\[fake-rpc\]/g) || []).length
+  return (srv.getStdout().slice(before).match(/\[fake-rpc\]/g) || []).length
 }
 
 beforeAll(async () => {
-  const port = await freePort()
-  child = spawn(process.execPath, ['-r', FAKE_SDK, ENTRY], {
-    cwd: resolve(ROOT, 'cloudbase/functions/share-ssr'),
-    env: {
-      ...process.env,
-      PORT: String(port),
-      CLOUDBASE_ENV_ID: 'test-env',
-      CLOUDBASE_APIKEY: 'test-key',
-      APP_ORIGIN: 'https://ulink.ren',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  child.stdout?.on('data', (d) => (stdout += String(d)))
-  await new Promise<void>((done, fail) => {
-    const timer = setTimeout(() => fail(new Error('share-ssr 子进程 10s 内未就绪')), 10_000)
-    child.stdout?.on('data', () => {
-      if (stdout.includes('listening')) {
-        clearTimeout(timer)
-        done()
-      }
-    })
-    child.once('exit', (code) => {
-      clearTimeout(timer)
-      fail(new Error(`share-ssr 子进程提前退出，code=${code}`))
-    })
-  })
-  base = `http://127.0.0.1:${port}`
+  srv = await startShareSsrChild()
 }, 15_000)
 
-afterAll(() => {
-  child?.kill()
+afterAll(async () => {
+  await srv?.stop()
 })
 
 /** 畸形输入：扫描器常用的注入 payload + 结构性畸形 */

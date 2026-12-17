@@ -513,6 +513,15 @@ export async function loginViaUi(page: Page, email = CB_USER.email) {
   await modal.getByText('密码登录').click()
   await modal.locator('input[type=email]:visible').fill(email)
   await modal.locator('input[type=password]:visible').fill('Passw0rd123')
-  await modal.locator('button:visible', { hasText: /^登录$/ }).click()
+  const loginBtn = modal.locator('#authPasswordLoginBtn')
+  await expect(loginBtn).toBeEnabled({ timeout: 5000 })
+  // 等待弹窗 spring 与密码槽 0fr→1fr CSS 动画结束再点，避免首轮冷启下 Playwright 报 element is not stable
+  await modal.evaluate((el) =>
+    Promise.race([
+      Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)),
+      new Promise((r) => setTimeout(r, 600)),
+    ]),
+  )
+  await loginBtn.click()
   await expect(page.locator('.modal-mask.open')).toHaveCount(0, { timeout: 15000 })
 }
