@@ -75,7 +75,9 @@ export function manualChunks(id: string): string | undefined {
     norm.endsWith('/src/lib/ai/knowledge.ts') ||
     norm.includes('/src/lib/ai/knowledge/') ||
     norm.endsWith('/src/lib/ai/secretFilter.ts') ||
-    norm.endsWith('/src/lib/searchCore/text.ts')
+    norm.endsWith('/src/lib/searchCore/text.ts') ||
+    // 扩展纯协议层：首屏（useExtPanel）与多个懒加载扩展子分包共用，归入 core-shared 避免拆出微小 chunk。
+    norm.endsWith('/src/lib/extPanel.ts')
   ) {
     return 'core-shared'
   }

@@ -7,6 +7,7 @@
 // 协议见 panel-bridge.js（与主站 src/lib/extPanel.ts 对应）。
 
 import {
+  APP_ORIGIN as PRODUCTION_ORIGIN,
   appPanelUrl,
   BOOKMARK_PERMISSIONS,
   buildCaps,
@@ -18,6 +19,8 @@ import {
   SITE_ORIGINS,
   toAppMessage,
 } from './panel-bridge.js'
+import { passwordFillInTab } from './password-fill.js'
+import { readVisibleCaptions } from './visible-captions.js'
 
 if (typeof globalThis.chrome === 'undefined' && typeof globalThis.browser !== 'undefined') {
   globalThis.chrome = globalThis.browser
@@ -36,6 +39,8 @@ let readyTimer = null
 let pushTimer = null
 /** 每次推送当前页递增；异步读取返回时序号已变（期间有更新的推送或保存）则丢弃，防旧结果覆盖新页面 */
 let pushSeq = 0
+let fillRequest = null
+let fillSequence = 0
 /** 最近推给主站的页面（含快捷键保存的页面）：主站回报 matched 时按网址找回标签页设角标 */
 const recentPushed = []
 const RECENT_MAX = 8
@@ -64,6 +69,8 @@ function showOffline() {
 }
 
 function loadApp() {
+  fillRequest = null
+  fillSequence++
   ready = false
   showLoading()
   clearTimeout(readyTimer)
@@ -74,6 +81,73 @@ function loadApp() {
 function post(message) {
   if (!frame.contentWindow) return
   frame.contentWindow.postMessage(message, APP_ORIGIN)
+}
+
+async function takePasswordFill(noticeWindowId) {
+  if (!ready || APP_ORIGIN !== PRODUCTION_ORIGIN) return
+  try {
+    const { id: windowId } = await chrome.windows.getCurrent()
+    if (noticeWindowId != null && noticeWindowId !== windowId) return
+    const seq = fillSequence
+    const request = await chrome.runtime.sendMessage({ type: 'PANEL_TAKE_FILL', windowId })
+    if (!request || !ready || seq !== fillSequence) return
+    const currentSequence = ++fillSequence
+    fillRequest = null
+    if (!request.documentId) {
+      post(toAppMessage('fill-result', { ok: false }))
+      return
+    }
+    const tab = await chrome.tabs.get(request.tabId)
+    if (currentSequence !== fillSequence || !tab.active || tab.incognito || tab.windowId !== windowId ||
+        tab.url !== request.url || Date.now() >= request.expiresAt) return
+    fillRequest = { ...request, windowId }
+    post(toAppMessage('fill-request', {
+      id: request.id, origin: new URL(request.url).origin, expiresAt: request.expiresAt,
+    }))
+  } catch (_) {}
+}
+
+async function applyPasswordFill(message) {
+  const request = fillRequest
+  if (!request || request.id !== message.id) {
+    post(toAppMessage('fill-result', { ok: false }))
+    return
+  }
+  fillRequest = null
+  let ok = false
+  const seq = fillSequence
+  try {
+    const tab = await chrome.tabs.get(request.tabId)
+    const panelWindow = await chrome.windows.getCurrent()
+    if (seq === fillSequence && panelWindow.id === request.windowId && panelWindow.focused &&
+        tab.active && !tab.incognito && tab.windowId === request.windowId &&
+        tab.url === request.url && Date.now() < request.expiresAt) {
+      const [injection] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, documentIds: [request.documentId] },
+        func: passwordFillInTab,
+        args: [request, { username: message.username, password: message.password }],
+      })
+      ok = injection?.result === true
+    }
+  } catch (_) {}
+  post(toAppMessage('fill-result', { ok }))
+}
+
+async function getVisibleCaptions(message) {
+  let captions = null
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+    if (tab?.id != null && tab.url === message.url && !tab.incognito) {
+      const [injection] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, frameIds: [0] },
+        func: readVisibleCaptions,
+        args: [message.url],
+      })
+      const current = await chrome.tabs.get(tab.id)
+      if (current.active && current.url === message.url) captions = injection?.result || null
+    }
+  } catch (_) {}
+  post(toAppMessage('captions-result', { id: message.id, captions }))
 }
 
 function sendTab(tabId, payload) {
@@ -233,6 +307,7 @@ window.addEventListener('message', function (e) {
     offlineEl.hidden = true
     // 侧边栏是被快捷键 / 右键菜单拉起时，background 里有一条待处理的保存
     sendCaps()
+    void takePasswordFill()
     chrome.runtime.sendMessage({ type: 'PANEL_READY' }).then(function (res) {
       if (res && res.save && res.save.tab) performSave(res.save)
       else pushCurrentTab()
@@ -256,13 +331,19 @@ window.addEventListener('message', function (e) {
     chrome.runtime.sendMessage({ type: 'UNHIDE_ASSIST' }).catch(function () {}).then(sendCaps)
   } else if (m.type === 'site-index') {
     chrome.runtime.sendMessage({ type: 'SITE_INDEX', hashes: m.hashes }).catch(function () {})
+  } else if (m.type === 'fill-apply') {
+    void applyPasswordFill(m)
+  } else if (m.type === 'captions-request') {
+    void getVisibleCaptions(m)
   }
 })
 
 // background 在侧边栏已打开时直接转发保存请求；主站未就绪则回 false，由 PANEL_READY 补取
 chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
   if (!sender || sender.id !== chrome.runtime.id) return
-  if (message && message.type === 'PANEL_SAVE' && message.save && message.save.tab) {
+  if (message?.type === 'PANEL_FILL_AVAILABLE' && !sender.tab) {
+    void takePasswordFill(message.windowId)
+  } else if (message && message.type === 'PANEL_SAVE' && message.save && message.save.tab) {
     if (!ready) { sendResponse({ ok: false }); return }
     performSave(message.save)
     sendResponse({ ok: true })
@@ -280,9 +361,21 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
   }
 })
 
-if (chrome.tabs && chrome.tabs.onActivated) chrome.tabs.onActivated.addListener(schedulePush)
+if (chrome.tabs && chrome.tabs.onActivated) {
+  chrome.tabs.onActivated.addListener(function ({ windowId }) {
+    if (fillRequest?.windowId === windowId) {
+      fillRequest = null
+      fillSequence++
+    }
+    schedulePush()
+  })
+}
 if (chrome.tabs && chrome.tabs.onUpdated) {
-  chrome.tabs.onUpdated.addListener(function (_tabId, changeInfo, tab) {
+  chrome.tabs.onUpdated.addListener(function (tabId, changeInfo, tab) {
+    if (fillRequest?.tabId === tabId && (changeInfo.url || changeInfo.status === 'loading')) {
+      fillRequest = null
+      fillSequence++
+    }
     if (tab && tab.active && (changeInfo.status === 'complete' || changeInfo.url)) schedulePush()
   })
 }

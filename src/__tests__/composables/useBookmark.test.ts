@@ -73,6 +73,8 @@ const mockData = {
 
 const mockUI = {
   curCat: 'all' as string,
+  curSpace: 'main' as string,
+  shareMode: null as unknown,
   editingId: null as string | null,
   lastFocusedEl: null as HTMLElement | null,
   saveToGroup: null as string | null,
@@ -2070,6 +2072,30 @@ describe('openBookmark 打开书签弹新窗口编排', () => {
     expect(toast).not.toHaveBeenCalled()
     expect(mockData.bumpBookmarkUseCount).not.toHaveBeenCalled()
     expect(window.open).not.toHaveBeenCalled()
+  })
+
+  it('I：扩展侧栏激活且在主页非分享态点击 http(s) 书签：写入 readerBookmarkId 不开新窗口；私密空间仍 window.open', async () => {
+    const { useExtPanelStore } = await import('../../stores/extPanel.js')
+    const ext = useExtPanelStore()
+    ext.active = true
+    mockUI.curSpace = 'main'
+    mockUI.shareMode = false
+    const bm: any = { id: 'b-reader', url: 'https://reader.example/post', useCount: 1 }
+    mockData.bookmarkMap['b-reader'] = bm
+
+    openBookmark(bm)
+    expect(ext.readerBookmarkId).toBe('b-reader')
+    expect(window.open).not.toHaveBeenCalled()
+
+    ext.readerBookmarkId = null
+    mockUI.curSpace = 'vault'
+    openBookmark(bm)
+    expect(ext.readerBookmarkId).toBeNull()
+    expect(window.open).toHaveBeenCalledWith('https://reader.example/post', '_blank')
+
+    ext.active = false
+    mockUI.curSpace = 'main'
+    mockUI.shareMode = null
   })
 })
 

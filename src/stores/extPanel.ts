@@ -25,5 +25,8 @@ export const useExtPanelStore = defineStore('extPanel', () => {
   const bookmarksPending = ref(false)
   /** 已请求开关划词保存、等待扩展回报 */
   const assistPending = ref(false)
-  return { active, tab, matchedId, caps, consentPending, bookmarksPending, assistPending }
+  const captionsPending = ref(false)
+  /** 侧栏阅读弹窗当前查看的书签 ID */
+  const readerBookmarkId = ref<string | null>(null)
+  return { active, tab, matchedId, caps, consentPending, bookmarksPending, assistPending, captionsPending, readerBookmarkId }
 })

@@ -10,6 +10,8 @@ export interface PanelTabPayload {
 
 export type AppMessage =
   | { type: 'ready' }
+  | { type: 'captions-request'; id: string; url: string }
+  | { type: 'fill-apply'; id: string; username: string; password: string }
   | { type: 'matched'; url: string; saved: boolean }
   | { type: 'consent-request' }
   | { type: 'consent-revoke' }

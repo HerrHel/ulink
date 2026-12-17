@@ -19,6 +19,10 @@
     "message": "Save to ulink",
     "description": "Context menu: save page/link"
   },
+  "menu_password_fill": {
+    "message": "Fill password with ulink",
+    "description": "Context menu: fill one login"
+  },
   "menu_save_selection": {
     "message": "Save selected text to ulink",
     "description": "Context menu: save selected text"

@@ -28,6 +28,8 @@
 | `docs/MCP_OPEN_API_DESIGN.md` | **个人知识库 MCP Server / 开放 API 设计**：三层零知识边界（A/B/C 层）、云轨只读与本地轨路线图 | 2026-12-09 |
 | `docs/VAULT_CLOUD_SYNC_DESIGN.md` | **私密空间加密 2.0**：本地静态加密 + 跨设备端到端加密增量同步设计及 P2 实现记录（`20261215000001`） | 2026-12-14 |
 | `docs/SYNC_E2E_SCALE_AUDIT.md` | **万级规模 Sync × E2E × IDB 压测与容灾审计**：10k 书签压测、4 项丢数据/明文回归锁死 | 2026-12-06 |
+| `docs/EXTENSION_ROADMAP.md` | **浏览器扩展路线图**：扩展定位、权限边界及 2.0～2.3.0 演进计划（2026-12-17 只发 Edge 2.3.0） | 2026-12-17 |
+| `docs/EXTENSION_PASSWORD_FILL.md` | **扩展 2.3 密码代填安全协议**：使用路径、信任边界、拒绝条件与 Edge/Chrome/Firefox 发布顺序 | 2026-12-15 |
 | `docs/PRICING.md` | 定价与额度口径（唯一真源是 `plans` 表，PRO 月付 ¥15 / 季付 ¥36 / 年付 ¥108；早期 ¥12/¥32 论证仅作历史记录） | 2026-12-06 |
 | `docs/BILLING_OPS.md` | 计费运维（套餐/订单/退款/迁移操作；`mimo-chat` 线上已实测 `enforce` 两段式计费） | 2026-11-10 |
 | `docs/SHARE_PASSWORD.md` | 分享访问密码实施与运维：最短 6 位、`share-admin` CORS fail-closed、票据 HMAC 绑定、三层 PoW 防爆破 | 2026-12-06 |

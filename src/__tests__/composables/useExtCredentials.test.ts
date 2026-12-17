@@ -74,7 +74,13 @@ describe('前提', () => {
 describe('pickCredentialTarget：保存到哪条书签', () => {
   const list = [bm('home', 'https://github.com/'), bm('docs', 'https://docs.github.com/'), bm('sub', 'https://github.com/x', { parentId: 'home' })]
   it('网址完全一致优先', () => {
-    expect(pickCredentialTarget(list, 'https://github.com/login', 'exact-id')).toEqual({ id: 'exact-id' })
+    const exact = bm('exact-id', 'https://github.com/login')
+    expect(pickCredentialTarget([...list, exact], exact.url, exact.id)).toEqual({ id: exact.id })
+  })
+  it('网址归一化命中也不能把密码存给不同来源', () => {
+    expect(pickCredentialTarget(list, 'https://www.github.com/login', 'home')).toEqual({ newUrl: 'https://www.github.com/' })
+    expect(pickCredentialTarget(list, 'https://github.com:8443/login', 'home')).toEqual({ newUrl: 'https://github.com:8443/' })
+    expect(pickCredentialTarget(list, 'http://github.com/login', 'home')).toEqual({ newUrl: 'http://github.com/' })
   })
   it('同主机只有一条顶层书签：用它（登录页常是 /login）', () => {
     expect(pickCredentialTarget(list, 'https://github.com/login', null)).toEqual({ id: 'home' })

@@ -76,6 +76,15 @@ export function parseAppMessage(origin, data, appOrigin) {
   if (origin !== appOrigin || !data || typeof data !== 'object') return null
   if (data.ns !== MSG_NS || data.v !== MSG_VERSION) return null
   if (data.type === 'ready') return { type: 'ready' }
+  if (data.type === 'captions-request' && typeof data.id === 'string' && data.id.length === 36 && isHttpUrl(data.url)) {
+    return { type: 'captions-request', id: data.id, url: data.url }
+  }
+  if (data.type === 'fill-apply' && typeof data.id === 'string' && /^[a-f0-9-]{36}$/.test(data.id) &&
+      typeof data.username === 'string' && data.username.length <= 1024 &&
+      typeof data.password === 'string' && data.password.length > 0 && data.password.length <= 4096 &&
+      !/[\r\n]/.test(data.username) && !/[\r\n]/.test(data.password)) {
+    return { type: 'fill-apply', id: data.id, username: data.username, password: data.password }
+  }
   if (data.type === 'matched' && typeof data.url === 'string') {
     return { type: 'matched', url: data.url, saved: data.saved === true }
   }

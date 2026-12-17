@@ -20,10 +20,9 @@ import { postToExtension } from './extPanelChannel.js'
 import { findDuplicateBookmarks, openBmModal, bmForm, autoFetchFromUrl } from './domain/useBookmark.js'
 import { whenDataReady } from '../lib/dataReady.js'
 import { recordSiteCredentialsConsent } from '../lib/extConsent.js'
-import { siteHost } from '../lib/siteRecall.js'
 import { toast } from '../lib/toast.js'
 import { t } from '../i18n/index.js'
-import type { ExtCredential, ExtInboundMessage } from '../lib/extPanel.js'
+import { credentialOrigin, type ExtCredential, type ExtInboundMessage } from '../lib/extPanel.js'
 import type { Bookmark } from '../types.js'
 
 /** 开启前提：已登录且已开启端到端加密（是否解锁不影响开启，保存时再解锁） */
@@ -84,19 +83,22 @@ export async function handleConsentResult(msg: Extract<ExtInboundMessage, { type
 }
 
 /**
- * 选保存到哪条书签：网址完全一致的优先；否则同一主机下只有一条顶层书签就用它（登录页网址
+ * 选保存到哪条书签：网址完全一致的优先；否则同一 origin 下只有一条顶层书签就用它（登录页网址
  * 常是 /login，与收藏的首页不同）；都没有就新建一条，网址取网站首页。
  */
 export function pickCredentialTarget(bookmarks: readonly Bookmark[], url: string, exactId: string | null): { id: string } | { newUrl: string } {
-  if (exactId) return { id: exactId }
-  const host = siteHost(url)
-  const sameHost = bookmarks.filter((b) => !b.deletedAt && !b.parentId && siteHost(b.url) === host)
-  if (host && sameHost.length === 1) return { id: sameHost[0].id }
+  const origin = credentialOrigin(url)
+  const sameOrigin = bookmarks.filter((b) => !b.deletedAt && origin && credentialOrigin(b.url) === origin)
+  if (exactId && sameOrigin.some((b) => b.id === exactId)) return { id: exactId }
+  const topLevel = sameOrigin.filter((b) => !b.parentId)
+  if (topLevel.length === 1) return { id: topLevel[0].id }
   return { newUrl: new URL(url).origin + '/' }
 }
 
 /** 扩展发来一条网站登录（用户已在网页提示框里点了「保存」） */
 export async function openCredentialSave(cred: ExtCredential): Promise<void> {
+  const auth = useAuthStore()
+  const account = auth.user?.id
   const need = siteCredentialsPrereq()
   if (need) {
     // 不满足前提：密码直接丢弃，不进表单、不落任何存储
@@ -112,6 +114,7 @@ export async function openCredentialSave(cred: ExtCredential): Promise<void> {
     }
   }
   await whenDataReady()
+  if (auth.user?.id !== account || !e2e.isE2EEnabled || !e2e.isUnlocked) return
   const ds = useDataStore()
   const exact = findDuplicateBookmarks(cred.url).exact
   const target = pickCredentialTarget(ds.bookmarks, cred.url, exact ? exact.id : null)
@@ -119,8 +122,9 @@ export async function openCredentialSave(cred: ExtCredential): Promise<void> {
     await openBmModal(target.id)
   } else {
     await openBmModal()
-    bmForm.url = target.newUrl
   }
+  if (auth.user?.id !== account || !e2e.isE2EEnabled || !e2e.isUnlocked) return
+  if (!('id' in target)) bmForm.url = target.newUrl
   bmForm.username = cred.username
   bmForm.password = cred.password
   bmForm._requireEncryption = true

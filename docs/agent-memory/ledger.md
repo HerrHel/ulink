@@ -11,6 +11,7 @@
 | 只读 API / MCP | 待验证 | 主线已合并并有历史上线冒烟。真实 PRO 客户端验收待补。见 `716005e2:3207`。[架构记录](architecture.md) |
 | 长期登录态稳定性（方案 1） | 进行中 | 2026-12-15 用户确认方案 1；CloudBase `MaxDevice` 已线上改为 `50`（`RefreshTokenExpiresIn` 维持平台上限 `2592000` 秒）；前端 `cbAuthGuard`、主动续期与联网恢复已通过门禁检验并推入 `main` 发布至 `ulink.ren`，待线上长期留存复核。[架构记录](architecture.md) |
 | Edge 2.1.1 正式版 | 待验证 | 12-12 用户报告上线。首次授权和更新路径待核实。见 `3e68e847:1635`。[产品记录](product.md) |
+| Edge 扩展 2.3.0 | 待验证 | 2026-12-17 用户确认只发 Edge 2.3.0（Chrome/Firefox 延后）。已修 `preparePasswordFill` 冷启动 `documentId` 丢失、压平首屏 30 请求与 `ExtReaderDialog`/`useExtCaptions`/`visible-captions`/`background-fill-coldstart` 测试并通过本地门禁与 `ext:pack` 出包；待 Edge 商店正式 ID 真机验收与提审发布。[代填协议](../EXTENSION_PASSWORD_FILL.md) |
 | AI 对话与个人记忆跨端同步 | 待验证 | 2026-12-15 用户确认方案（轻量化主干 + 个人记忆 `lv_ai_profile`、设置开关 + 隐私政策同步修订、排除私密空间、免费留最近 10 个 / PRO 50 个）。2026-12-16 生产库 `ulink-d1g5srvjo54b1886a` 已执行并核对迁移 `20261215000002~004`；功能提交 `e2e0b01e` 与 CI 修复 `9604a5a2` 已通过 GitHub Actions Run `49746502694` 全门禁并发布上线 `https://ulink.ren`（`check:prod` 核对 `9604a5a` 已生效），待真实多端登录跨设备同步复核。[AI 记录](ai.md) |
 | AI 纯网址与网站替代推荐 | 待验证 | 2026-12-16 用户确认纯网址先介绍用途/核心功能/限制再推荐相关网站，替代比较直走对比回答。2026-12-17 补齐 `websiteOverview` 单测、加固 E2E 登录稳定性并与 `shareSsrChild` / `useCloudSync` 优化隔离推入 `main` 发布（通过全套单测与生产 E2E），待真实模型与线上实操复核。[AI 记录](ai.md) |
 | 旗舰片精剪 | 待验证 | 核对 v6、v7 和一句话分类镜头，查最终验收。[视频记录](video.md) |

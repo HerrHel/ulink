@@ -70,6 +70,9 @@ export interface ExtCredential {
 /** 扩展 → 主站 */
 export type ExtInboundMessage =
   | { type: 'tab'; tab: ExtTabInfo | null }
+  | { type: 'captions-result'; id: string; captions: { text: string; title: string; description: string } | null }
+  | { type: 'fill-request'; id: string; origin: string; expiresAt: number }
+  | { type: 'fill-result'; ok: boolean }
   | { type: 'save' }
   | { type: 'caps'; caps: ExtCaps }
   /** 授权结果：source=dialog 为用户刚在浏览器授权框里的选择；browser 为用户在浏览器设置里撤掉了权限 */
@@ -84,6 +87,8 @@ export type ExtInboundMessage =
 /** 主站 → 扩展 */
 export type ExtOutboundMessage =
   | { type: 'ready' }
+  | { type: 'captions-request'; id: string; url: string }
+  | { type: 'fill-apply'; id: string; username: string; password: string }
   | { type: 'matched'; url: string; saved: boolean }
   /** 用户在主站同意弹窗里点了「同意并开启」：外壳收到后必须立即（同步）申请浏览器权限 */
   | { type: 'consent-request' }
@@ -172,6 +177,19 @@ export function parseInboundMessage(data: unknown): ExtInboundMessage | null {
   if (!data || typeof data !== 'object') return null
   const d = data as Record<string, unknown>
   if (d.ns !== EXT_MSG_NS || d.v !== EXT_MSG_VERSION) return null
+  if (d.type === 'captions-result' && typeof d.id === 'string' && d.id.length === 36) {
+    const c = d.captions as Record<string, unknown> | null
+    const text = str(c?.text, 10000)
+    return { type: 'captions-result', id: d.id, captions: text ? {
+      text, title: str(c?.title, LIMITS.title), description: str(c?.description, LIMITS.description),
+    } : null }
+  }
+  if (d.type === 'fill-result' && typeof d.ok === 'boolean') return { type: 'fill-result', ok: d.ok }
+  if (d.type === 'fill-request' && typeof d.id === 'string' && /^[a-f0-9-]{36}$/.test(d.id) &&
+      typeof d.origin === 'string' && /^https:\/\//.test(d.origin) && d.origin === credentialOrigin(d.origin) &&
+      typeof d.expiresAt === 'number' && Number.isSafeInteger(d.expiresAt)) {
+    return { type: 'fill-request', id: d.id, origin: d.origin, expiresAt: d.expiresAt }
+  }
   if (d.type === 'tab') return { type: 'tab', tab: parseTabInfo(d.tab) }
   if (d.type === 'save') return { type: 'save' }
   if (d.type === 'caps' && d.caps && typeof d.caps === 'object') {
@@ -210,6 +228,17 @@ export function parseInboundMessage(data: unknown): ExtInboundMessage | null {
     return credential ? { type: 'credential', credential } : null
   }
   return null
+}
+
+/** 密码范围使用完整 origin，保留方案、www、子域和非默认端口。 */
+export function credentialOrigin(url: string): string | null {
+  try {
+    const parsed = new URL(url)
+    return ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password
+      ? parsed.origin : null
+  } catch {
+    return null
+  }
 }
 
 /** 组装出站消息（统一带命名空间与版本） */

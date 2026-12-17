@@ -5,8 +5,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 
 const openBookmark = vi.fn()
+const summarizeVisibleCaptions = vi.fn()
 vi.mock('../../composables/domain/useBookmark.js', () => ({ openBookmark: (...a: unknown[]) => openBookmark(...a) }))
 vi.mock('../../composables/useExtPanel.js', () => ({ openPanelSave: vi.fn() }))
+vi.mock('../../composables/useExtCaptions.js', () => ({ summarizeVisibleCaptions: () => summarizeVisibleCaptions() }))
 
 import ExtPanelCurrentPage from '../../components/shell/ExtPanelCurrentPage.vue'
 import { useExtPanelStore } from '../../stores/extPanel.js'
@@ -85,5 +87,23 @@ describe('ExtPanelCurrentPage 本站回想', () => {
     await loadLocale('en-US')
     const { w } = setup([makeBm({ id: 'a', url: 'https://github.com/a' })], 'https://github.com/x')
     expect(w.find('.ext-site-head').text()).toBe('You saved 1 page on github.com')
+  })
+
+  it('2.3.0 起显示「摘要可见字幕」按钮并受 version 与 captionsPending 门控', async () => {
+    const { w, store } = setup([], 'https://video.example/watch')
+    store.caps = { ...store.caps, version: '2.1.1' }
+    await w.vm.$nextTick()
+    expect(w.text()).not.toContain('摘要可见字幕')
+
+    store.caps = { ...store.caps, version: '2.3.0' }
+    await w.vm.$nextTick()
+    const btn = w.findAll('button').find(b => b.text().includes('摘要可见字幕'))
+    expect(btn).toBeTruthy()
+    await btn!.trigger('click')
+    await vi.waitFor(() => expect(summarizeVisibleCaptions).toHaveBeenCalledTimes(1))
+
+    store.captionsPending = true
+    await w.vm.$nextTick()
+    expect((w.findAll('button').find(b => b.text().includes('正在处理字幕'))?.element as HTMLButtonElement).disabled).toBe(true)
   })
 })

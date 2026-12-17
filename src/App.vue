@@ -108,6 +108,7 @@
 <ConfirmModal />
 <ChoiceModal />
 <AuthModal />
+<ExtReaderDialog v-if="extPanelStore.readerBookmarkId && extPanelActive" />
 <ToastContainer />
 </template>
 
@@ -143,6 +144,7 @@ import SiteBeian from './components/shell/SiteBeian.vue'
 import AppNav from './components/shell/AppNav.vue'
 import ErrorBoundary from './components/ui/ErrorBoundary.vue'
 import { useExtPanel } from './composables/useExtPanel.js'
+import { useExtPanelStore } from './stores/extPanel.js'
 import AiWorkspaceSkeleton from './components/chat/AiWorkspaceSkeleton.vue'
 import DetailPanelSkeleton from './components/shell/DetailPanelSkeleton.vue'
 /** 异步分包超过该时长仍未就绪才显示骨架屏，快网下不闪 */
@@ -164,8 +166,10 @@ const isZh = computed(() => curLocale.value === 'zh-CN')
 const currentYear = new Date().getUTCFullYear()
 // PERF-5：非首屏 overlay / modal 全部 async，切断启动链
 // 浏览器扩展侧边栏模式（/app?mode=panel，被扩展 iframe 嵌入）：尽早判定，后续 ext_save 会清掉 URL 参数
+const extPanelStore = useExtPanelStore()
 const extPanelActive = useExtPanel()
 const ExtPanelCurrentPage = defineAsyncComponent(() => import('./components/shell/ExtPanelCurrentPage.vue'))
+const ExtReaderDialog = defineAsyncComponent(() => import('./components/shell/ExtReaderDialog.vue'))
 
 // 点「AI 助手」后书签列表即隐藏，分包未到时用骨架屏占住主区域，避免整块空白
 const AiWorkspace = defineAsyncComponent({

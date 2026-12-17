@@ -30,6 +30,10 @@
         {{ t('extPanel.save') }}
       </button>
     </div>
+    <button v-if="supportsCaptionSummary" type="button" class="btn btn-ghost btn-sm"
+      :disabled="store.captionsPending" @click="requestCaptionSummary">
+      {{ t(store.captionsPending ? 'extPanel.captionsWaiting' : 'extPanel.captionsButton') }}
+    </button>
     <!-- 本站回想：这个网站你还存过哪些（不含当前页本身），点开即访问 -->
     <div v-if="siteHits.length" class="ext-site" data-testid="lv-ext-site-recall">
       <div class="ext-site-head">{{ siteHeading }}</div>
@@ -70,6 +74,14 @@ import type { Bookmark } from '../../types.js'
 const { t, tN } = useI18n()
 const store = useExtPanelStore()
 const ds = useDataStore()
+const supportsCaptionSummary = computed(() => {
+  const [major, minor] = store.caps.version.split('.').map(Number)
+  return major > 2 || (major === 2 && minor >= 3)
+})
+async function requestCaptionSummary() {
+  const { summarizeVisibleCaptions } = await import('../../composables/useExtCaptions.js')
+  await summarizeVisibleCaptions()
+}
 
 /** 默认展示条数，其余折叠 */
 const SITE_PREVIEW = 3

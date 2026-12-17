@@ -19,6 +19,10 @@
     "message": "保存到与链",
     "description": "右键菜单：保存页面/链接"
   },
+  "menu_password_fill": {
+    "message": "用与链填写密码",
+    "description": "右键菜单中的代填入口"
+  },
   "menu_save_selection": {
     "message": "保存选中文本到与链",
     "description": "右键菜单：保存选中文本"

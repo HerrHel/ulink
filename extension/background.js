@@ -16,6 +16,7 @@ if (typeof globalThis.chrome === 'undefined' && typeof globalThis.browser !== 'u
 
 import { decideOpenPwa } from './pwa-open.js'
 import { extractPageMetadataInTab } from './meta-extract.js'
+import { FILL_TTL_MS, passwordFillInTab } from './password-fill.js'
 import {
   ASSIST_SCRIPT_ID,
   buildTabPayload,
@@ -91,6 +92,14 @@ chrome.contextMenus.removeAll(function () {
     title: chrome.i18n.getMessage('menu_save_selection'),
     contexts: ['selection'],
   })
+  if (chrome.sidePanel?.open) {
+    chrome.contextMenus.create({
+      id: 'ulink-password-fill',
+      title: chrome.i18n.getMessage('menu_password_fill'),
+      contexts: ['editable'],
+      documentUrlPatterns: ['https://*/*'],
+    })
+  }
 })
 
 // ── 安装/更新时：点击工具栏图标直接打开侧边栏 ──
@@ -119,6 +128,48 @@ function openPanel(tab) {
 
 /** 等侧边栏领取的保存：{ save: { tabId, tab }, at } */
 let pendingSave = null
+// 只在后台传递目标和挑战编号。密码由侧栏直接送往绑定的文档。
+const pendingFills = new Map()
+
+async function preparePasswordFill(info, tab) {
+  if (!tab?.active || tab.incognito || tab.id == null || !info.editable ||
+      (info.frameId != null && info.frameId !== 0) || (info.frameUrl && info.frameUrl !== info.pageUrl) ||
+      !tab.url?.startsWith('https://') || info.pageUrl !== tab.url) return
+  const opened = openPanel(tab)
+  const request = {
+    id: crypto.randomUUID(),
+    url: tab.url,
+    tabId: tab.id,
+    expiresAt: Date.now() + FILL_TTL_MS,
+  }
+  pendingFills.set(tab.windowId, request)
+  setTimeout(() => {
+    if (pendingFills.get(tab.windowId) === request) pendingFills.delete(tab.windowId)
+  }, FILL_TTL_MS)
+  try {
+    const [injection] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, frameIds: [0] },
+      func: passwordFillInTab,
+      args: [request, null],
+    })
+    if (await opened) {
+      if (pendingFills.get(tab.windowId) === request) {
+        request.documentId = injection?.result === true ? injection.documentId : null
+        request.prepared = true
+        try {
+          await chrome.runtime.sendMessage({ type: 'PANEL_FILL_AVAILABLE', windowId: tab.windowId })
+        } catch (_) { /* 侧边栏尚未加载完成，等就绪后由 takePasswordFill 领取 */ }
+      }
+    } else if (pendingFills.get(tab.windowId) === request) {
+      pendingFills.delete(tab.windowId)
+    }
+  } catch (_) {
+    if (pendingFills.get(tab.windowId) !== request) return
+    request.prepared = true
+    request.documentId = null
+    chrome.runtime.sendMessage({ type: 'PANEL_FILL_AVAILABLE', windowId: tab.windowId }).catch(function () {})
+  }
+}
 
 /**
  * 保存入口（右键菜单 / 快捷键共用）：侧边栏能打开就在侧边栏里保存，否则退回新标签打开主站保存。
@@ -160,6 +211,8 @@ chrome.contextMenus.onClicked.addListener(function (info, tab) {
     saveViaPanel(tab, info.linkUrl ? { url: info.linkUrl } : null)
   } else if (info.menuItemId === 'save-selection-to-linkvault') {
     saveViaPanel(tab, { selection: info.selectionText || '' })
+  } else if (info.menuItemId === 'ulink-password-fill') {
+    void preparePasswordFill(info, tab)
   }
 })
 
@@ -352,11 +405,15 @@ async function refreshSiteBadge(tabId, url) {
 
 if (chrome.tabs && chrome.tabs.onUpdated) {
   chrome.tabs.onUpdated.addListener(function (tabId, changeInfo, tab) {
+    if (pendingFills.get(tab.windowId)?.tabId === tabId && (changeInfo.url || changeInfo.status === 'loading')) {
+      pendingFills.delete(tab.windowId)
+    }
     if (changeInfo.status === 'complete' && tab && tab.url) refreshSiteBadge(tabId, tab.url)
   })
 }
 if (chrome.tabs && chrome.tabs.onActivated) {
   chrome.tabs.onActivated.addListener(function (info) {
+    pendingFills.delete(info.windowId)
     chrome.tabs.get(info.tabId).then(function (tab) {
       if (tab && tab.url) refreshSiteBadge(tab.id, tab.url)
     }).catch(function () {})
@@ -413,6 +470,7 @@ if (chrome.permissions && chrome.permissions.onRemoved) {
 if (chrome.tabs && chrome.tabs.onRemoved) {
   chrome.tabs.onRemoved.addListener(function (tabId) { capturedLogins.delete(tabId) })
 }
+chrome.windows?.onRemoved?.addListener(windowId => pendingFills.delete(windowId))
 
 // ── 消息路由：侧边栏 / 提示框 / 内容脚本 ↔ 后台 ──
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
@@ -421,10 +479,10 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   const page = extPage(sender)
   const tabId = sender.tab && sender.tab.id
 
-  // 内容脚本（网页里）：报上一组登录。网址以浏览器给的 sender.tab.url 为准，不信任页面
+  // 用发消息时的文档 URL，避免提交跳转时用新页面 URL 错配凭据。
   if (msg.type === 'LOGIN_CAPTURED' && !page && tabId != null && sender.frameId === 0) {
     const login = sanitizeCapturedLogin(msg)
-    const url = sender.tab.url || sender.url || ''
+    const url = sender.url || ''
     const host = hostOf(url)
     if (!login || !host) { sendResponse({ ok: false }); return }
     // 先同步记下：登录提交后页面立刻跳转，新页面的 LOGIN_PENDING 可能比读存储还快；
@@ -527,6 +585,12 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
       enableLoginDetect().then(function (ok) { sendResponse({ ok }) })
       return true
     }
+    if (msg.type === 'PANEL_TAKE_FILL') {
+      const request = pendingFills.get(msg.windowId)
+      if (request?.prepared) pendingFills.delete(msg.windowId)
+      sendResponse(request?.prepared && Date.now() < request.expiresAt ? request : null)
+      return
+    }
     // release：另一项也没开时，外壳可以交还「读取所有网站」权限
     if (msg.type === 'DISABLE_LOGIN_DETECT') {
       disableLoginDetect().then(assistOn).then(function (other) { sendResponse({ ok: true, release: !other }) })
@@ -565,7 +629,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
       return
     }
   }
-  if (msg.type === 'GET_CURRENT_TAB') {
+  if (msg.type === 'GET_CURRENT_TAB' && page === 'sidepanel.html') {
     chrome.tabs.query({ active: true, currentWindow: true }).then(async function (tabs) {
       const tab = tabs && tabs[0]
       if (!tab) { sendResponse(null); return }
@@ -588,7 +652,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     return true
   }
 
-  if (msg.type === 'PANEL_READY') {
+  if (msg.type === 'PANEL_READY' && page === 'sidepanel.html') {
     const p = pendingSave
     pendingSave = null
     const c = pendingCredential

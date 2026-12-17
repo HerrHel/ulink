@@ -3,6 +3,7 @@ import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { useE2EStore } from '../../stores/e2e.js'
 import { saveAppData, debouncedSaveAppData } from '../../stores/app.js'
+import { useExtPanelStore } from '../../stores/extPanel.js'
 import { favicon, domain, fixUrl, displayText } from '../../utils.js'
 
 import { toast, toastWithUndo, showConfirm, showChoice } from '../../lib/toast.js'
@@ -179,6 +180,12 @@ export function openBookmark(bm: Bookmark) {
   // op，避免离线积压的存活快照上线后复活远端墓碑。
   ds.bumpBookmarkUseCount(bm.id)
   debouncedSaveAppData()
+  const ui = useUIStore()
+  const extPanel = useExtPanelStore()
+  if (extPanel.active && ui.curSpace === 'main' && !ui.shareMode && /^https?:\/\//i.test(bm.url)) {
+    extPanel.readerBookmarkId = bm.id
+    return
+  }
   window.open(safeUrl, '_blank')
 }
 

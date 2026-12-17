@@ -25,7 +25,7 @@
     <main>
       <h1>与链浏览器扩展与视频解析说明</h1>
       <p class="muted">
-        扩展 2.0 起，侧边栏里打开的就是完整的与链（书签、笔记、搜索、AI 整理都在），按 <code>Ctrl+Shift+S</code> 或右键即可在侧边栏里保存当前页面/选中文本；2.1 起可选开启<a href="#save-passwords">在网页上保存密码</a>；2.1.1 起可以<a href="#import-browser">一键导入浏览器书签</a>，并可开启<a href="#select-save">划词保存与已收藏提示</a>。平台视频深度解析已下线。需要分析视频/音频/图片时，直接在 AI 聊天框上传文件即可。
+        在侧边栏中管理书签、笔记和搜索结果。按 <code>Ctrl+Shift+S</code> 或右键保存当前网页；可以<a href="#save-passwords">开启网站密码保存</a>、<a href="#import-browser">导入浏览器书签</a>或<a href="#select-save">开启划词保存与已收藏提示</a>。更新到 2.3 后即可使用<a href="#fill-passwords">密码代填</a>与<a href="#reading">阅读和字幕摘要</a>。
       </p>
 
       <div class="card">
@@ -81,6 +81,23 @@
           <li><b>已收藏提示</b>：打开你存过的网站时，工具栏上的与链图标会显示一个小圆点；当前这一页本身已收藏时显示「✓」（需打开侧边栏）。</li>
         </ul>
         <p class="muted">隐私：选中的文字只在你点按钮后才读取；已收藏的网站只以无法还原的摘要存在扩展本地，不含网址、不上传，私密空间的书签不参与。详见<a href="https://ulink.ren/legal/privacy-policy.html">《隐私政策》第 1.5 节</a>。</p>
+      </div>
+
+      <div class="card">
+        <h2 id="fill-passwords">代填网站密码（Edge 扩展 2.3 起）</h2>
+        <ol>
+          <li>登录与链并开启端到端加密，将站点凭据保存到主页书签。</li>
+          <li>在 HTTPS 网页聚焦空密码框，右键选择「用与链填写密码」。</li>
+          <li>在侧栏解锁并核对网站来源，选中需要的账号。</li>
+          <li>回到网页确认填写结果，再自行提交。</li>
+        </ol>
+        <p class="muted">仅匹配完全一致的 HTTPS 来源。密码在本机解密，填写后目标网站可以读取表单中的值。</p>
+      </div>
+
+      <div class="card">
+        <h2 id="reading">阅读视图与字幕摘要</h2>
+        <p>在侧栏主页点击书签即可看本地笔记。点击「通过 Jina 获取正文」查看网页正文和简介，或选择「在新标签打开」。</p>
+        <p>打开视频网页的字幕后，在侧栏点击「摘要可见字幕」，确认将当前可见内容发送给与链 AI。生成的备注可在书签弹窗里修改和保存。</p>
       </div>
 
       <div class="card">

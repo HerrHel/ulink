@@ -22,7 +22,7 @@ describe('扩展结构护栏', () => {
     ]) {
       expect(fs.existsSync(path.resolve('extension', f)), f + ' 应已删除').toBe(false)
     }
-    const all = ['background.js', 'sidepanel.js', 'sidepanel.html', 'panel-bridge.js', 'login-core.js', 'login-detect.js', 'login-prompt.js', 'assist.js', 'assist-button.js'].map(read).join('\n')
+    const all = ['background.js', 'sidepanel.js', 'sidepanel.html', 'panel-bridge.js', 'login-core.js', 'login-detect.js', 'login-prompt.js', 'assist.js', 'assist-button.js', 'password-fill.js', 'visible-captions.js'].map(read).join('\n')
     // 扩展内不得再出现直连数据库 / 认证的代码
     expect(all).not.toMatch(/cloudbase|supabase|createClient|\.from\(['"]bookmarks['"]\)|signInWithOtp|setSession/i)
     expect(all).not.toContain('deep-extract-video')
@@ -30,7 +30,7 @@ describe('扩展结构护栏', () => {
 
   it('2. 权限不扩张：无 tabs、无静态内容脚本；必需 host 只有主站，读取网站只能是可选权限', () => {
     const m = JSON.parse(read('manifest.json'))
-    expect(m.version).toBe('2.1.1')
+    expect(m.version).toBe('2.3.0')
     // storage 只存「此网站不再询问」的域名列表；不加 tabs
     expect([...m.permissions].sort()).toEqual(['activeTab', 'contextMenus', 'scripting', 'sidePanel', 'storage'])
     // 必需权限里加读取网站会让已安装用户更新时被浏览器停用：只能放 optional，且只要 http / https
@@ -116,15 +116,15 @@ describe('扩展结构护栏', () => {
     expect(bg).toContain('chrome.storage.local.set({ [NEVER_KEY]: never.slice(-500) })')
     expect(bg).toContain('chrome.storage.local.set({ [HIDDEN_KEY]: hidden.slice(-500) })')
     expect(bg).toContain('chrome.storage.local.set({ [INDEX_KEY]: msg.hashes })')
-    for (const f of ['login-detect.js', 'login-prompt.js', 'sidepanel.js', 'assist.js', 'assist-button.js']) expect(read(f), f).not.toMatch(/storage\.(local|sync|session)/)
+    for (const f of ['login-detect.js', 'login-prompt.js', 'sidepanel.js', 'assist.js', 'assist-button.js', 'password-fill.js', 'visible-captions.js']) expect(read(f), f).not.toMatch(/storage\.(local|sync|session)/)
     // 提示框只拿域名与用户名
     expect(bg).toContain('sendResponse(c ? { host: c.host, username: c.username } : null)')
   })
 
-  it('11. 网址以浏览器给的 sender.tab.url 为准，内容脚本只报用户名与密码；提示框只认自己的页面', () => {
+  it('11. 网址以浏览器给的 sender.url 为准（防提交跳转错配），内容脚本只报用户名与密码；提示框只认自己的页面', () => {
     const bg = read('background.js')
     expect(bg).toContain("msg.type === 'LOGIN_CAPTURED' && !page && tabId != null && sender.frameId === 0")
-    expect(bg).toContain('const url = sender.tab.url || sender.url')
+    expect(bg).toContain("const url = sender.url || ''")
     for (const t of ['PROMPT_INFO', 'PROMPT_SAVE', 'PROMPT_DISMISS']) {
       expect(bg).toContain(`msg.type === '${t}' && page === 'login-prompt.html'`)
     }
@@ -190,5 +190,29 @@ describe('扩展结构护栏', () => {
   it('19. 撤掉网站权限时划词保存一并停用', () => {
     const bg = read('background.js')
     expect(bg).toContain("chrome.runtime.sendMessage({ type: 'ASSIST_REVOKED' })")
+  })
+
+  it('20. 密码代填（2.3.0）：冷启动不丢 documentId、侧边栏锁生产来源与 documentIds、不代填 HTTP 与本域、不派发提交事件', () => {
+    const bg = read('background.js')
+    expect(bg).toContain("documentUrlPatterns: ['https://*/*']")
+    expect(bg).toContain('target: { tabId: tab.id, frameIds: [0] }')
+    // 侧边栏冷启动时 PANEL_FILL_AVAILABLE 发信失败不得覆盖已拿到的 documentId
+    const prepareFn = bg.slice(bg.indexOf('async function preparePasswordFill'), bg.indexOf('function saveViaPanel'))
+    expect(prepareFn).toMatch(/try\s*\{\s*await chrome\.runtime\.sendMessage\(\{ type: 'PANEL_FILL_AVAILABLE'/)
+
+    const sp = read('sidepanel.js')
+    expect(sp).toContain('APP_ORIGIN !== PRODUCTION_ORIGIN')
+    expect(sp).toContain('documentIds: [request.documentId]')
+
+    const pf = read('password-fill.js')
+    expect(pf).toContain("location.protocol !== 'https:' || location.hostname === 'ulink.ren'")
+    expect(pf).toContain('window !== window.top')
+    expect(pf).not.toMatch(/dispatchEvent|\.submit\(/)
+  })
+
+  it('21. 可见字幕摘要（2.3.0）：只在激活顶层可见文档按预期 URL 读取字幕，不碰播放地址', () => {
+    const vc = read('visible-captions.js')
+    expect(vc).toContain('window !== window.top || location.href !== expectedUrl')
+    expect(vc).not.toMatch(/__playinfo__|currentSrc/)
   })
 })

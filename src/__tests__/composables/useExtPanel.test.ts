@@ -19,6 +19,16 @@ vi.mock('../../composables/useExtCredentials.js', () => ({
   openCredentialSave: vi.fn(async () => {}),
 }))
 
+const fillMock = vi.hoisted(() => ({
+  requestPasswordFill: vi.fn(async () => {}),
+  notifyPasswordFillResult: vi.fn(),
+}))
+const captionsMock = vi.hoisted(() => ({
+  receiveCaptions: vi.fn(),
+}))
+vi.mock('../../composables/useExtPasswordFill.js', () => fillMock)
+vi.mock('../../composables/useExtCaptions.js', () => captionsMock)
+
 import { useExtPanel, openPanelSave, __resetExtPanelForTest } from '../../composables/useExtPanel'
 vi.mock('../../composables/useExtBrowserTools.js', () => ({
   handleBrowserBookmarks: vi.fn(),
@@ -201,5 +211,55 @@ describe('标题清洗与回报去重', () => {
     await flush()
     const matched = postSpy.mock.calls.filter((c: unknown[]) => (c[0] as { type?: string }).type === 'matched')
     expect(matched).toHaveLength(1)
+  })
+})
+
+describe('useExtPanel 2.3 代填与字幕消息分发', () => {
+  const EDGE_PROD = 'chrome-extension://epjlkfndeonlpjocdafoiaomdigopeeh'
+
+  beforeEach(() => {
+    fillMock.requestPasswordFill.mockClear()
+    fillMock.notifyPasswordFillResult.mockClear()
+    captionsMock.receiveCaptions.mockClear()
+  })
+
+  it('captions-result 转发到 useExtCaptions.receiveCaptions', async () => {
+    window.history.replaceState(null, '', '/app?mode=panel')
+    useExtPanel({ framed: true, ancestorOrigins: [EXT] })
+    window.history.replaceState(null, '', '/')
+
+    const id = '11111111-2222-3333-4444-555555555555'
+    send({ ns: EXT_MSG_NS, v: EXT_MSG_VERSION, type: 'captions-result', id, captions: { text: '字幕', title: 'T', description: 'D' } })
+    await vi.waitFor(() => expect(captionsMock.receiveCaptions).toHaveBeenCalledWith({
+      type: 'captions-result',
+      id,
+      captions: { text: '字幕', title: 'T', description: 'D' },
+    }))
+  })
+
+  it('fill-request 与 fill-result 仅放行 Edge 发行版 ID（非信任扩展被拒）', async () => {
+    window.history.replaceState(null, '', '/app?mode=panel')
+    useExtPanel({ framed: true, ancestorOrigins: [EXT] })
+    window.history.replaceState(null, '', '/')
+
+    const id = '11111111-2222-4333-8444-555555555555'
+    send({ ns: EXT_MSG_NS, v: EXT_MSG_VERSION, type: 'fill-request', id, origin: 'https://example.com', expiresAt: Date.now() + 5000 })
+    send({ ns: EXT_MSG_NS, v: EXT_MSG_VERSION, type: 'fill-result', ok: true })
+    await flush()
+    expect(fillMock.requestPasswordFill).not.toHaveBeenCalled()
+    expect(fillMock.notifyPasswordFillResult).not.toHaveBeenCalled()
+
+    __resetExtPanelForTest()
+    window.history.replaceState(null, '', '/app?mode=panel')
+    useExtPanel({ framed: true, ancestorOrigins: [EDGE_PROD] })
+    window.history.replaceState(null, '', '/')
+
+    const req = { ns: EXT_MSG_NS, v: EXT_MSG_VERSION, type: 'fill-request', id, origin: 'https://example.com', expiresAt: Date.now() + 5000 }
+    send(req, EDGE_PROD)
+    await vi.waitFor(() => expect(fillMock.requestPasswordFill).toHaveBeenCalledWith({
+      type: 'fill-request', id, origin: 'https://example.com', expiresAt: req.expiresAt,
+    }))
+    send({ ns: EXT_MSG_NS, v: EXT_MSG_VERSION, type: 'fill-result', ok: true }, EDGE_PROD)
+    await vi.waitFor(() => expect(fillMock.notifyPasswordFillResult).toHaveBeenCalledWith(true))
   })
 })

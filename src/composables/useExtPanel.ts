@@ -23,6 +23,9 @@ import { whenDataReady } from '../lib/dataReady.js'
 import { cleanWebTitle } from '../lib/ai/smartIntake.js'
 
 let _installed = false
+let _cleanup: (() => void) | null = null
+// 密码代填只允许发行版可信外壳。新增商店时同步扩展 ID 与网关嵌入白名单。
+const PASSWORD_FILL_PARENT = 'chrome-extension://epjlkfndeonlpjocdafoiaomdigopeeh'
 /** 上次回报给扩展的「网址|是否已收藏」，相同则不重复发送 */
 let _lastMatchedKey = ''
 
@@ -90,7 +93,7 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
   try { sessionStorage.setItem(PANEL_MODE_SESSION_KEY, '1') } catch { /* 存储受限时仅本次有效 */ }
   setParentOrigin(guessParentOrigin(env.ancestorOrigins ?? window.location.ancestorOrigins))
 
-  window.addEventListener('message', (e: MessageEvent) => {
+  const onMessage = (e: MessageEvent) => {
     if (e.source !== window.parent || !isExtensionOrigin(e.origin)) return
     // 首条合法消息确定父 origin；之后只认同一个
     const known = getParentOrigin()
@@ -112,13 +115,20 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
     // 2.1.1：从浏览器书签导入 / 划词保存开关结果，同样按需加载
     else if (msg.type === 'browser-bookmarks') void import('./useExtBrowserTools.js').then((m) => m.handleBrowserBookmarks(msg))
     else if (msg.type === 'assist') void import('./useExtBrowserTools.js').then((m) => m.handleAssistResult(msg))
-  })
+    else if (msg.type === 'captions-result') void import('./useExtCaptions.js').then((m) => m.receiveCaptions(msg))
+    else if (e.origin === PASSWORD_FILL_PARENT && msg.type === 'fill-request') {
+      void import('./useExtPasswordFill.js').then((m) => m.requestPasswordFill(msg))
+    } else if (e.origin === PASSWORD_FILL_PARENT && msg.type === 'fill-result') {
+      void import('./useExtPasswordFill.js').then((m) => m.notifyPasswordFillResult(msg.ok))
+    }
+  }
+  window.addEventListener('message', onMessage)
 
   // 当前页 ↔ 书签库任一变化都重新判定「是否已收藏」，并回报扩展
   const ds = useDataStore()
   // 不 deep 监听整个书签数组（几千条时代价高）：数组引用变化覆盖跨实例重载，条数覆盖增删，
   // _saveCount 覆盖编辑 / 恢复 / 同步落盘
-  watch(
+  const stopWatch = watch(
     () => [store.tab?.url, ds.bookmarks, ds.bookmarks.length, ds._saveCount] as const,
     async () => {
       await whenDataReady()
@@ -133,6 +143,10 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
     },
     { immediate: true },
   )
+  _cleanup = () => {
+    window.removeEventListener('message', onMessage)
+    stopWatch()
+  }
 
   // 握手不含任何数据，Firefox 无 ancestorOrigins 时允许广播，扩展收到后再推标签页
   post({ type: 'ready' }, true)
@@ -141,6 +155,8 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
 
 /** 仅测试用：重置模块级状态 */
 export function __resetExtPanelForTest(): void {
+  _cleanup?.()
+  _cleanup = null
   _installed = false
   setParentOrigin(null)
   _lastMatchedKey = ''
