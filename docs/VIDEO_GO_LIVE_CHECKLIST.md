@@ -2,7 +2,7 @@
 
 > ## ⚠️ 状态更新（2026-11-10 核实，务必先读）：**容器微服务已下线删除**
 >
-> **线上 `ulink-video-worker` 云托管容器已下线并删除**（见 `docs/VIDEO_DEEP_EXTRACT.md` 与 `scripts/video-worker/README.md`）。
+> **线上 `ulink-video-worker` 云托管容器已下线并删除**（见 `docs/VIDEO_DEEP_EXTRACT.md`，源码已于 2026-12-20 归档）。
 > 原因：
 > 1. 常驻容器约 365 元/月，且开启固定出口 IP 将产生额外 1000 资源点/天费用；
 > 2. yt-dlp 在线视频下载存在《著作权法》第 53 条(六) 版权合规风险；
@@ -11,8 +11,7 @@
 > **下文所有关于 `$WORKER` 云托管配置、镜像构建与 ASR/OCR 环境变量的内容均为历史记录，请勿重新部署该容器。**
 > 普通视频轻量解析（标题/简介/自带字幕）由云函数 `extract-video` 的 B 站原生适配器与 r.jina.ai 正常支撑，不受容器下线影响。
 
-> 配套：接口契约见 [`VIDEO_DEEP_EXTRACT.md`](./VIDEO_DEEP_EXTRACT.md)，worker 历史运维细节见
-> [`scripts/video-worker/README.md`](../scripts/video-worker/README.md)。
+> 历史接口契约见 [VIDEO_DEEP_EXTRACT.md](./VIDEO_DEEP_EXTRACT.md)。
 
 先定义本文反复用到的命令变量（PowerShell，仓库根执行）：
 

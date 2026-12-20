@@ -1,5 +1,5 @@
 {
-  "_comment": "视频/图文平台域名的唯一真源。客户端（src/lib/ai/videoPlatforms.ts）、云函数（经 build-fn-assets 内联）、worker（scripts/video-worker/video-platforms.json 由 scripts/build-fn-assets.mjs 复制）都从这里派生，禁止三处各写一份。改这里后执行 node scripts/build-fn-assets.mjs。",
+  "_comment": "视频与图文平台域名的唯一真源。客户端直接读取，云函数派生文件由 scripts/build-fn-assets.mjs 生成。",
   "videoHosts": [
     "douyin.com",
     "iesdouyin.com",

@@ -10,7 +10,7 @@
  * 2026-11-13：把纯逻辑抽到本文件，供两种形态复用（避免又出现「两份探测逻辑各自漂移」）：
  *   1. `functions/api/check-link.ts` —— Pages Functions 薄壳（历史兼容，已无生产流量）
  *   2. `probe-pages/`                —— 当前生产形态（Pages 项目 ulink-probe）
- *   3. `probe-worker/src/index.ts`   —— Worker 备选（workers.dev 国内不可直连，未启用）
+ *   3. `probe-worker/src/index.ts`   —— 旧 Worker 备选（2026-12-20 已归档）
  *
  * 判定口径（三态，刻意保守）：
  * - 2xx/3xx       → alive（海外可达；配合国内不可达 = 确认被墙）

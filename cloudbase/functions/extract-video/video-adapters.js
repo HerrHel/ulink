@@ -160,7 +160,7 @@ function isTargetDnsSafeSyncResults(hostname, records) {
 
 // src/config/videoPlatforms.json
 var videoPlatforms_default = {
-  _comment: "\u89C6\u9891/\u56FE\u6587\u5E73\u53F0\u57DF\u540D\u7684\u552F\u4E00\u771F\u6E90\u3002\u5BA2\u6237\u7AEF\uFF08src/lib/ai/videoPlatforms.ts\uFF09\u3001\u4E91\u51FD\u6570\uFF08\u7ECF build-fn-assets \u5185\u8054\uFF09\u3001worker\uFF08scripts/video-worker/video-platforms.json \u7531 scripts/build-fn-assets.mjs \u590D\u5236\uFF09\u90FD\u4ECE\u8FD9\u91CC\u6D3E\u751F\uFF0C\u7981\u6B62\u4E09\u5904\u5404\u5199\u4E00\u4EFD\u3002\u6539\u8FD9\u91CC\u540E\u6267\u884C node scripts/build-fn-assets.mjs\u3002",
+  _comment: "\u89C6\u9891\u4E0E\u56FE\u6587\u5E73\u53F0\u57DF\u540D\u7684\u552F\u4E00\u771F\u6E90\u3002\u5BA2\u6237\u7AEF\u76F4\u63A5\u8BFB\u53D6\uFF0C\u4E91\u51FD\u6570\u6D3E\u751F\u6587\u4EF6\u7531 scripts/build-fn-assets.mjs \u751F\u6210\u3002",
   videoHosts: [
     "douyin.com",
     "iesdouyin.com",

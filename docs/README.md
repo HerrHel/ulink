@@ -81,7 +81,7 @@
 - `docs/BACKEND_AUDIT.md` — 2026-09-02 Supabase 时代后端审查快照（已全量迁 CloudBase，门禁已下线）
 - `docs/CODE_CRITIQUE.md` — 2026-08-17 代码审查快照（经核实成立的问题已全部修复收口）
 - `docs/BILLING_DESIGN.md` — 2026-10-25 计费早期设计草案（已实施上线，以 `BILLING_OPS.md` 为准）
-- `scripts/video-worker/README.md` — `ulink-video-worker` 容器微服务实现与归档说明（已停用）
+- [视频深度解析历史设计](VIDEO_DEEP_EXTRACT.md) — 已退役的容器微服务与接口记录
 
 ---
 

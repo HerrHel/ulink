@@ -8,7 +8,7 @@
  * `probe-pages/functions/api/check-link.js` 部署到 Pages 项目 `ulink-probe`
  * （生产端点 `https://ulink-probe.pages.dev/api/check-link`）。
  *
- * Worker 形态（`probe-worker/`）当前不用：`*.workers.dev` 国内直连超时。
+ * 旧 Worker 形态已归档：`*.workers.dev` 国内直连超时。
  * 两者共用同一份 probe-core，切换只改薄壳。
  */
 

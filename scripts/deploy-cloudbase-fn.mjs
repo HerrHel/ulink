@@ -404,13 +404,6 @@ const FN_EXTRA_ENV = {
     if (origins) out.ALLOWED_ORIGINS = origins
     const yt = readEnvLocal('YOUTUBE_API_KEY')
     if (yt) out.YOUTUBE_API_KEY = yt
-    // 视频微服务（scripts/video-worker）：未配置则函数保持旧链路（平台适配器 + r.jina.ai）
-    const worker = readEnvLocal('VIDEO_WORKER_URL')
-    if (worker) out.VIDEO_WORKER_URL = worker
-    const workerToken = readEnvLocal('VIDEO_WORKER_TOKEN')
-    if (workerToken) out.VIDEO_WORKER_TOKEN = workerToken
-    const workerTimeout = readEnvLocal('EXTRACT_VIDEO_WORKER_TIMEOUT_MS')
-    if (workerTimeout) out.EXTRACT_VIDEO_WORKER_TIMEOUT_MS = workerTimeout
     // 视频日配额：默认免费 1/日、匿名 1/日/IP；本地可覆盖或临时关闭（EXTRACT_VIDEO_QUOTA_ENFORCE=false）
     const anonQuota = readEnvLocal('EXTRACT_VIDEO_ANON_DAILY_LIMIT')
     if (anonQuota) out.EXTRACT_VIDEO_ANON_DAILY_LIMIT = anonQuota
@@ -418,13 +411,6 @@ const FN_EXTRA_ENV = {
     if (freeQuota) out.EXTRACT_VIDEO_FREE_DAILY = freeQuota
     const quotaMode = readEnvLocal('EXTRACT_VIDEO_QUOTA_ENFORCE')
     if (quotaMode) out.EXTRACT_VIDEO_QUOTA_ENFORCE = quotaMode
-    // 深度解析（ASR 口播转写 + 画面 OCR）：独立日额度，默认 PRO 2 次/日、free 0（需登录）
-    const deepQuota = readEnvLocal('EXTRACT_VIDEO_DEEP_DAILY')
-    if (deepQuota) out.EXTRACT_VIDEO_DEEP_DAILY = deepQuota
-    const deepSubmitTimeout = readEnvLocal('EXTRACT_VIDEO_DEEP_SUBMIT_TIMEOUT_MS')
-    if (deepSubmitTimeout) out.EXTRACT_VIDEO_DEEP_SUBMIT_TIMEOUT_MS = deepSubmitTimeout
-    const deepStatusTimeout = readEnvLocal('EXTRACT_VIDEO_DEEP_STATUS_TIMEOUT_MS')
-    if (deepStatusTimeout) out.EXTRACT_VIDEO_DEEP_STATUS_TIMEOUT_MS = deepStatusTimeout
     // 与 IP 无关的全局兜底限流/匿名额度：X-Forwarded-For 可伪造时防止外呼成本被刷爆
     const rateGlobal = readEnvLocal('EXTRACT_VIDEO_RATE_LIMIT_GLOBAL_PER_MIN')
     if (rateGlobal) out.EXTRACT_VIDEO_RATE_LIMIT_GLOBAL_PER_MIN = rateGlobal

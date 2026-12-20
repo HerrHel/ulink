@@ -136,7 +136,6 @@ export default [
     files: [
       'e2e/**/*.{js,ts}',
       'scripts/**/*.ts',
-      'probe-worker/**/*.ts',
       'functions/_lib/probe-core.ts',
       'functions/api/check-link.ts',
       'playwright.config.ts',

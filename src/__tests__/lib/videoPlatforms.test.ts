@@ -1,14 +1,9 @@
 /**
- * videoPlatforms.test.ts — 视频平台域名单一真源的域名判定 + 三份副本漂移守卫
+ * videoPlatforms.test.ts — 视频平台域名单一真源的域名判定
  *
  * 真源：src/config/videoPlatforms.json
- * 派生：scripts/video-worker/video-platforms.json（node scripts/build-fn-assets.mjs 复制）
- *
- * 漂移守卫只在副本存在时断言（构建脚本可能尚未生成的干净 checkout 不报红）。
  */
 import { describe, it, expect } from 'vitest'
-import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import {
   VIDEO_PLATFORM_HOSTS,
   VIDEO_SHORT_LINK_HOSTS,
@@ -49,21 +44,6 @@ describe('videoPlatforms — JSON 结构与单一真源', () => {
     expect([...VIDEO_SHORT_LINK_HOSTS]).toEqual(platformConfig.videoShortLinkHosts)
     expect([...VIDEO_RESOLVER_SHORT_LINK_HOSTS]).toEqual(platformConfig.resolverShortLinkHosts)
     expect([...VIDEO_BROWSER_FIRST_HOSTS]).toEqual(platformConfig.browserFirstHosts)
-  })
-
-  it('漂移守卫：worker / 云函数副本（若已生成）必须与真源完全一致', () => {
-    for (const rel of [
-      'scripts/video-worker/video-platforms.json',
-      'cloudbase/functions/extract-video/video-platforms.json',
-    ]) {
-      const copyPath = resolve(process.cwd(), rel)
-      if (!existsSync(copyPath)) continue
-      const copy = JSON.parse(readFileSync(copyPath, 'utf8')) as Record<string, unknown>
-      expect(copy.videoHosts, rel).toEqual(platformConfig.videoHosts)
-      expect(copy.videoShortLinkHosts, rel).toEqual(platformConfig.videoShortLinkHosts)
-      expect(copy.resolverShortLinkHosts, rel).toEqual(platformConfig.resolverShortLinkHosts)
-      expect(copy.browserFirstHosts, rel).toEqual(platformConfig.browserFirstHosts)
-    }
   })
 })
 

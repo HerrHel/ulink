@@ -7,7 +7,7 @@
  *
  *   functions/api/check-link.ts  ──bundle──▶  probe-pages/functions/api/check-link.js
  *
- * 部署（详见 probe-worker/README.md 的 Pages 章节）：
+ * 部署（详见 probe-pages/README.md）：
  *   cd probe-pages && npx wrangler pages deploy dist --project-name ulink-probe
  *
  * 为何不用 Worker：`*.workers.dev` 在国内直连超时（2026-11-13 实测），而

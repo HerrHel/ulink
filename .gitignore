@@ -35,7 +35,6 @@ task_plan.md
 # 否则发布过的条款可能被无声改动，事后无法举证"当时约定的是什么"。
 !docs/**/*.md
 # 视频解析 worker 的部署/接口/安全说明是运维必需文档，必须入库（.md 全局忽略需显式豁免）
-!scripts/video-worker/README.md
 # 数据库契约断言集的使用说明（npm run test:db）
 !cloudbase/tests/README.md
 # Python 本地自测产物
@@ -72,7 +71,6 @@ cloudbase/data-export/
 
 # 海外探针：部署方式与安全边界是运维必需文档（.md 全局忽略需显式豁免）
 !probe-pages/README.md
-!probe-worker/README.md
 # 探针 Pages 项目的静态占位产物：dist/ 被全局忽略，但 Pages 部署必须有产物目录，
 # 这份 index.html 是唯一需要入库的 dist 文件（noindex 占位页，不含业务）
 !probe-pages/dist/

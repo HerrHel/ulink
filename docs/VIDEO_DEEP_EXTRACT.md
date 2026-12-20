@@ -14,8 +14,7 @@
 >    （1M 上下文，API 接受 `video_url`/`audio_url`/`input_audio`），
 >    用户上传的文件可以直接喂模型，无需下载/转码/抽帧。
 >
-> 恢复方法：`cd scripts/video-worker && tcb cloudrun deploy`（配置见 `cloudbaserc.json`）。
-> **恢复前请先决定是否保留 `_deep_download` 的在线视频下载分支**（见第 2 点）。
+> 2026-12-20：仓库已归档旧容器，移除转发、部署变量、派生清单和任务客户端。更新后的云函数对旧任务请求返回 HTTP 410。下文路径和命令仅作历史记录。
 >
 > 不受影响：**普通解析照常工作**（`extract-video` 的 `bilibili-native` 适配器与
 > yt-dlp 元数据探测 `skip_download=True` 均不依赖容器）。实测 B 站链接仍返回 200。
@@ -23,7 +22,7 @@
 > ---
 
 > 状态：**深度解析已下线**（见上方）；本文件保留作为接口契约与历史设计记录。
-> 关联：[`scripts/video-worker/README.md`](../scripts/video-worker/README.md)、[`AGENTS.md`](../AGENTS.md) 安全段。
+> 关联：旧 worker 运维记录（Git 历史）、[`AGENTS.md`](../AGENTS.md) 安全段。
 
 ## 0. 背景与边界
 
@@ -45,8 +44,8 @@ yt-dlp 本身**不做 ASR、不做 OCR**。本设计新增「深度解析」异�
 - 平台域名清单：`src/config/videoPlatforms.json`（唯一真源）
   - 客户端：`src/lib/ai/videoPlatforms.ts` 直接 import；
   - 云函数：`supabase/functions/extract-video/video-adapters.ts` 与 `cloudbase/functions/extract-video/index.js` 经 `node scripts/build-fn-assets.mjs` 内联/复制；
-  - worker：`scripts/build-fn-assets.mjs` 复制为 `scripts/video-worker/video-platforms.json`，镜像里 `COPY` 进容器，`server.py` 启动时读取；
-  - 漂移守卫：`src/__tests__/lib/videoPlatforms.test.ts` 断言三份一致。
+  - 历史 worker：`scripts/build-fn-assets.mjs` 复制为 `scripts/video-worker/video-platforms.json`，镜像里 `COPY` 进容器，`server.py` 启动时读取；
+  - 历史漂移守卫：`src/__tests__/lib/videoPlatforms.test.ts` 校验云函数副本与真源一致。
 
 ## 2. 云函数接口（extract-video，POST JSON）
 

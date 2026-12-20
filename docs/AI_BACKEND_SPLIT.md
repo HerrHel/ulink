@@ -49,7 +49,7 @@
 > `herrhel.pages.dev`，绑自定义域 `ulink.ren` / `www.ulink.ren`）与 `ulink-probe`。
 > 前者 DNS 已指 CloudBase、不承载流量，但自定义域绑定仍在，若 DNS 被误改会回退到旧站。
 >
-> 曾尝试 Worker 形态（`probe-worker/`，代码保留作绑自有域名时的备选）：
+> 曾尝试 Worker 形态（2026-12-20 已从工作树归档）：
 > `*.workers.dev` 在国内**直连超时**（DNS 通、TCP 20s 不通），同一时刻
 > `*.pages.dev` 直连 200 / 0.43s 建连，故最终仍用 Pages。
 > 部署与安全边界见 `probe-pages/README.md`。

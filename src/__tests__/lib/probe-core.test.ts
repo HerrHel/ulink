@@ -1,7 +1,7 @@
 /**
  * probe-core 回归测试（海外探针）
  *
- * 背景：探针从 CF Pages 迁到独立 Worker（probe-worker/），逻辑抽到
+ * 背景：探针从 CF Pages 迁到独立 Worker（历史实现已归档），逻辑抽到
  * functions/_lib/probe-core.ts 后，Pages 薄壳与 Worker 共用同一份实现。
  * 这里锁住最容易出事的三类行为：
  *   1. 三态判定口径：只有 2xx/3xx 算 alive，404/410 算 dead，403/5xx 必须 error

@@ -2,11 +2,10 @@
  * videoPlatforms.ts — 视频/图文平台域名的单一真源（客户端）
  *
  * 真源文件：src/config/videoPlatforms.json。
- * 云函数（经 scripts/build-fn-assets.mjs 内联/复制）与 worker
- * （scripts/video-worker/video-platforms.json）都从同一份 JSON 派生，
- * 禁止在客户端再手写第三份域名清单（历史漂移根源）。
+ * 云函数派生文件由 scripts/build-fn-assets.mjs 统一生成。
+ * 域名增删统一修改 JSON 真源。
  *
- * 判定口径（与云函数/worker 保持一致）：
+ * 判定口径（与云函数保持一致）：
  * - 主站与任意子域命中 videoHosts/videoShortLinkHosts 即算视频平台；
  * - 短链域名单独提供 isVideoShortLink（供需要区分「需先解析跳转」的调用方）；
  * - 从自由文本中判定时先抽 URL（含裸域名），再按主机名匹配，避免把
