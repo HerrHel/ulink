@@ -11,8 +11,7 @@
 import DOMPurify from 'dompurify'
 import type { Category, CustomAttribute } from '../../types.js'
 import type { AiCandidateBookmark } from '../../types/ai.js'
-import { t } from '../../i18n/index.js'
-import { getSmartPrefill } from './smartPrefill.js'
+import { parseCandidateDetails } from './candidateDetails.js'
 import { isPrivateUrl } from './urlGuard.js'
 import { fixUrl } from '../../utils.js'
 
@@ -394,21 +393,7 @@ export function parseTurnContentSegments(
             // 拒绝非 http/https 协议或私有/局域网内网地址
             if (!fixedUrl || isPrivateUrl(fixedUrl)) continue
 
-            const prefill = getSmartPrefill(fixedUrl, [], categories, attributes)
-            const matchedCat = categories.find(
-              c => !c.deletedAt && c.name === item.suggestedCategory && c.id !== 'all' && c.id !== 'uncategorized'
-            )
-
-            const candidate: AiCandidateBookmark = {
-              title: String(item.title).trim(),
-              url: fixedUrl,
-              notes: item.notes ? String(item.notes).trim() : (prefill.notes || ''),
-              categoryId: matchedCat?.id || prefill.categoryId || undefined,
-              suggestedAttrIds: prefill.suggestedAttrIds?.length ? prefill.suggestedAttrIds : undefined,
-              tag: item.tags?.[0] || (item.notes?.includes('开源') ? t('ai.tagOpenFree') : t('ai.tagSmartRec')),
-              highlight: item.notes || item.title,
-            }
-
+            const candidate = parseCandidateDetails(item, fixedUrl, categories, attributes)
             segments.push({
               type: 'card',
               candidate,

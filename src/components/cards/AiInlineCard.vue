@@ -104,7 +104,7 @@ import { analyzeImageElement } from '../../lib/iconAnalyzer.js'
 import { toast } from '../../lib/toast.js'
 import { I } from '../../config/icons.js'
 import { t } from '../../i18n/index.js'
-import { candidateToBookmark } from '../../lib/ai/candidateSave.js'
+import { saveCandidate } from '../../lib/ai/candidateSave.js'
 import { saveAppData } from '../../stores/app.js'
 import { locateAndHighlightCard } from '../../lib/ai/cardLocator.js'
 
@@ -205,8 +205,7 @@ function saveToVault() {
   const cleanUrl = fixUrl(props.candidate.url)
   if (!cleanUrl) return
 
-  const bm = candidateToBookmark(ds, props.candidate, props.candidate.icon)
-  ds.addBookmark(bm)
+  saveCandidate(ds, props.candidate)
   saveAppData()
   localSaved.value = true
 

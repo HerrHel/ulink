@@ -13,7 +13,7 @@
       <div class="card-logo tile-icon" :style="tileFallbackStyle">
         <BrandLogo v-if="isOfficialBrand" :size="30" />
         <template v-else>
-          <img v-if="iconSrc" :src="iconSrc" alt="" loading="lazy" decoding="async" :class="{ 'img-loaded': imgLoaded, 'dark-invert': isDarkInvert }" @load="onImgLoad" @error="onImgError">
+          <img v-if="iconSrc" :key="iconSrc" :src="iconSrc" alt="" loading="lazy" decoding="async" :class="{ 'img-loaded': imgLoaded, 'dark-invert': isDarkInvert }" @load="onImgLoad" @error="onImgError">
           <span class="card-logo-fallback">{{ tileInitial }}</span>
         </template>
         <span v-if="isPinned" class="tile-badge tile-badge-pin" :title="t('cards.pinned')" v-html="I.pin"></span>
@@ -32,7 +32,7 @@
         <div class="card-logo" :title="t('cards.openLink')" @click.stop="onOpenClick">
           <BrandLogo v-if="isOfficialBrand" :size="28" />
           <template v-else>
-            <img v-if="iconSrc" :src="iconSrc" alt="" loading="lazy" decoding="async" :class="{ 'img-loaded': imgLoaded, 'dark-invert': isDarkInvert }" @load="onImgLoad" @error="onImgError">
+            <img v-if="iconSrc" :key="iconSrc" :src="iconSrc" alt="" loading="lazy" decoding="async" :class="{ 'img-loaded': imgLoaded, 'dark-invert': isDarkInvert }" @load="onImgLoad" @error="onImgError">
             <span class="card-logo-fallback">{{ displayText(bookmark.title).charAt(0) || '?' }}</span>
           </template>
         </div>
@@ -142,7 +142,15 @@ import { OFFICIAL_SITE_BM_ID, OFFICIAL_SITE_LANDING_ID, OFFICIAL_SITE_APP_ID } f
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 
 function onImgError(e: Event) {
-  (e.target as HTMLImageElement).classList.add('img-error')
+  const img = e.target as HTMLImageElement
+  imgLoaded.value = false
+  // 自定义或深色资源失效时，仍可使用与推荐卡相同的站点图标。
+  const fallback = favicon(props.bookmark.url)
+  if (fallback && img.getAttribute('src') !== fallback) {
+    img.src = fallback
+    return
+  }
+  img.classList.add('img-error')
 }
 
 // 子书签图标加载失败时先回退用父书签（本卡片）的图标，父图标也不可用再降级为首字母占位，避免破图
@@ -226,6 +234,10 @@ const iconSrc = computed(() => {
   return favicon(props.bookmark.url, props.bookmark.icon)
 })
 const dynamicInvert = ref<boolean | null>(null)
+watch(iconSrc, () => {
+  imgLoaded.value = false
+  dynamicInvert.value = null
+})
 const isDarkInvert = computed(() => {
   // 梯队 1：命中官方原生深色图标时直接呈现原画，绝对不反色
   if (officialDarkIcon.value) return false
@@ -234,6 +246,7 @@ const isDarkInvert = computed(() => {
 })
 
 function onImgLoad(e: Event) {
+  (e.target as HTMLImageElement).classList.remove('img-error')
   imgLoaded.value = true
   if (officialDarkIcon.value) return
   const img = e.target as HTMLImageElement

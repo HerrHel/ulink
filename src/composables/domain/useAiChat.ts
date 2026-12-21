@@ -15,7 +15,7 @@ import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
 import { useI18n } from '../../i18n/index.js'
 import { toast } from '../../lib/toast.js'
-import { candidateToBookmark } from '../../lib/ai/candidateSave.js'
+import { saveCandidate } from '../../lib/ai/candidateSave.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { saveAppData } from '../../stores/app.js'
 import { updateSession, resetSessionToDraft, type ChatTurn } from '../../lib/ai/chatSessions.js'
@@ -245,7 +245,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
     let count = 0
     for (const c of turn.candidates) {
       if (!c.isAdded) {
-        ds.addBookmark(candidateToBookmark(ds, c))
+        saveCandidate(ds, c)
         c.isAdded = true
         count++
       }

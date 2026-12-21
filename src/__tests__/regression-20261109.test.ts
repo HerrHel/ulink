@@ -92,13 +92,13 @@ describe('2026-11-09 回归护栏', () => {
     expect(vite).not.toContain("script-src 'self' 'unsafe-eval'")
   })
 
-  it('extract-video 的 action=deep 分支也做 DNS/私网校验', () => {
+  it('extract-video 已退役 action=deep，但保留入口 URL 与短链每跳的 DNS/私网校验', () => {
     const s = read('cloudbase/functions/extract-video/index.js')
-    const a = s.indexOf('async function handleDeepSubmit')
-    expect(a).toBeGreaterThan(0)
-    const body = s.slice(a, a + 2500)
-    expect(body).toContain('isUrlDnsSafe')
-    expect(body).toContain('private_dns')
+    expect(s).not.toContain('handleDeepSubmit')
+    expect(s).toContain("code: 'deep_unavailable'")
+    expect(s).toContain('isUrlDnsSafe(parsed, nodeDnsResolver)')
+    expect(s).toContain('isUrlDnsSafe(current, nodeDnsResolver)')
+    expect(s).toContain('private_dns')
   })
 
   it('AI 工具 runner 返回 success=false 时不会被判成 executed', () => {

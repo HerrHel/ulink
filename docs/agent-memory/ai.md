@@ -57,3 +57,5 @@
 - **用户决定（12-16）**：只发送一个普通网址时，先介绍用途、核心功能、特色、适用人群、收费和使用限制，末尾再推荐相关网站，给出理由和差异。明确请求类似网站或替代品时，以推荐和对比为主。保留随文卡片和一键收藏，无法确认的信息要说明。
 - **本地实现**：普通网址复用网页读取服务，把有界的公开网页摘录和按域名匹配的站点资料交给模型。无法读取且没有可靠资料时直接说明。视频内容链接保留提取路径，视频平台首页可介绍，明确比较请求走流式对话。
 - **验证与发布（2026-12-17）**：补充 [websiteOverview.test.ts](../../src/__tests__/lib/websiteOverview.test.ts)（3 项）并加固 `loginViaUi` 动画稳定等待后，与 `shareSsrChild` 测试抽取、`useCloudSync` 去无效动态导入（使首屏请求由 31 降至 30）及 [bundle-budget.json](../../build/bundle-budget.json)（`app` 102→104KB、`useRotatingPlaceholder` 64→66KB、请求上限 31→30）一并隔离提交推入 `main` 发布。通过 `lint`、`typecheck`、`test:db`、`ULINK_BUILD_STRICT=1 npm run build`、全量单测、`ai-chat.spec.ts` 连跑 2 轮（14/14）及生产构建 E2E（40/40）；真模型对话链路与线上实操尚待复核。
+
+2026-12-20 ～ 2026-12-21 · 候选卡片在单条、整轮、工作区存入时保存明确标签（每站最多三个，复用已有名称），备注优先 notes、description、highlight，并同步修复 `BookmarkCard.vue` 自定义/深色图标失败回退站点默认图标。见 `src/lib/ai/candidateDetails.ts`、`candidateTags.ts`、`candidateSave.ts`、`BookmarkCard.vue`。已通过全量单测（515 文件 / 6892 用例）、`lint`/`typecheck`/`test:db` 与生产构建 E2E（`ai-chat.spec.ts` 7/7），随 `main` 推入 CI 部署。

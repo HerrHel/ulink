@@ -7,8 +7,7 @@
 
 import type { Category, CustomAttribute } from '../../types.js'
 import type { AiCandidateBookmark } from '../../types/ai.js'
-import { t } from '../../i18n/index.js'
-import { getSmartPrefill } from './smartPrefill.js'
+import { parseCandidateDetails } from './candidateDetails.js'
 import { isPrivateUrl } from './urlGuard.js'
 import { fixUrl } from '../../utils.js'
 import { FENCE } from './mimoPrompt.js'
@@ -53,22 +52,8 @@ export function parseMiMoReply(
             // 拒绝非 http/https 协议或私有/局域网内网地址（防范提示词注入伪造钓鱼或 SSRF 内网探针）
             if (!fixedUrl || isPrivateUrl(fixedUrl)) continue
 
-            const prefill = getSmartPrefill(fixedUrl, [], categories, attributes)
-            const matchedCat = categories.find(
-              c => !c.deletedAt && c.name === item.suggestedCategory && c.id !== 'all' && c.id !== 'uncategorized'
-            )
-            // 低置信度的本地启发式不得冒充推荐语——fallback 级 prefill 只用于分类/属性建议
-            const fallbackNotes = prefill.confidence !== 'fallback' ? (prefill.notes || '') : ''
-
-            candidates.push({
-              title: String(item.title).trim(),
-              url: fixedUrl,
-              notes: item.notes ? String(item.notes).trim() : fallbackNotes,
-              categoryId: matchedCat?.id || prefill.categoryId || undefined,
-              suggestedAttrIds: prefill.suggestedAttrIds?.length ? prefill.suggestedAttrIds : undefined,
-              tag: item.tags?.[0] || (item.notes?.includes('开源') ? t('ai.tagOpenFree') : t('ai.tagSmartRec')),
-              highlight: item.notes || item.title,
-            })
+            const candidate = parseCandidateDetails(item, fixedUrl, categories, attributes)
+            candidates.push(candidate)
           }
         }
       } catch (err) {

@@ -4,9 +4,10 @@
  * DetailPanel / AiInlineCard 曾各自传残缺对象导致入库链路损坏。
  * 这里统一补齐字段，调用方只需 ds.addBookmark(bm) + saveAppData()。
  */
+import { candidateTags } from './candidateTags.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
-import { newBookmarkId } from '../newId.js'
-import { fixUrl } from '../../utils.js'
+import { newBookmarkId, newId } from '../newId.js'
+import { fixUrl, safeIconUrl } from '../../utils.js'
 import type { Bookmark } from '../../types.js'
 import type { AiCandidateBookmark } from '../../types/ai.js'
 import type { useDataStore } from '../../stores/data.js'
@@ -27,7 +28,7 @@ export function candidateToBookmark(
     )
     for (const aid of c.suggestedAttrIds) {
       if (aid === 'is-group') continue
-      if (validAttrIds.size === 0 || validAttrIds.has(aid)) {
+      if (validAttrIds.has(aid)) {
         attributes[aid] = true
       }
     }
@@ -47,9 +48,9 @@ export function candidateToBookmark(
     url: fixUrl(c.url) || c.url,
     username: '',
     password: '',
-    notes: c.notes || '',
-    icon: icon || c.icon || '',
-    iconDark: c.iconDark || '',
+    notes: c.notes?.trim() || (c.highlight?.trim() !== c.title.trim() ? c.highlight?.trim() : '') || '',
+    icon: safeIconUrl(icon) || safeIconUrl(c.icon),
+    iconDark: safeIconUrl(c.iconDark),
     categoryId,
     parentId: null,
     order:
@@ -62,4 +63,23 @@ export function candidateToBookmark(
     createdAt: now,
     updatedAt: now,
   }
+}
+
+/** 仅在用户选择存入时创建缺少的标签。展示用「智能推荐」等胶囊不写入库。 */
+export function saveCandidate(ds: DataStore, c: AiCandidateBookmark): Bookmark {
+  const bm = candidateToBookmark(ds, c)
+  for (const name of candidateTags(c.tags)) {
+    const key = name.toLowerCase()
+    const matches = ds.customAttributes.filter(a => a.name.trim().toLowerCase() === key)
+    const existing = matches.find(a => !a.deletedAt && a.id !== 'is-group')
+    if (existing) {
+      bm.attributes[existing.id] = true
+    } else if (!matches.length) {
+      const id = newId('attr')
+      ds.addAttribute({ id, name, type: 'boolean' })
+      bm.attributes[id] = true
+    }
+  }
+  ds.addBookmark(bm)
+  return bm
 }

@@ -18,7 +18,7 @@ import {
   normalizeUrlForDedup,
 } from './localClustering.js'
 import { CAT_UNCATEGORIZED, CAT_ALL, ATTR_IS_GROUP } from '../../config/constants.js'
-import { candidateToBookmark } from './candidateSave.js'
+import { saveCandidate } from './candidateSave.js'
 import { planInboxZero, inboxPlanMoveCount } from './inboxPlan.js'
 import { createNewCategoryResolver } from './inboxNewCategory.js'
 import { inlineCardHTML } from '../../composables/useInlineCard.js'
@@ -401,8 +401,7 @@ export async function createTopicWorkspace(
         savedBookmarks.push(existing)
       }
     } else {
-      const bm = candidateToBookmark(ds, { ...c, categoryId: finalCatId })
-      ds.addBookmark(bm)
+      const bm = saveCandidate(ds, { ...c, categoryId: finalCatId })
       createdBmIds.push(bm.id)
       if (!allBookmarkIds.includes(bm.id)) {
         allBookmarkIds.push(bm.id)
