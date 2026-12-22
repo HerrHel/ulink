@@ -16,7 +16,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const JOBS = [
-  // admin-console：线上只读管理后台的登录与取数核心（docs/ADMIN_CONSOLE.md）
+  // admin-console：线上管理后台的登录、取数与写操作核心（docs/ADMIN_CONSOLE.md）
   {
     from: 'cloudbase/_shared/admin-core.ts',
     to: 'cloudbase/functions/admin-console/admin-core.js',

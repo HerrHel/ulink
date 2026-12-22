@@ -1,19 +1,25 @@
 /**
- * admin-console — 线上只读管理后台（手机用），HTTP 云函数
+ * admin-console — 线上管理后台（手机用），HTTP 云函数
  *
- * 登录、会话、取数逻辑全部在 admin-core.js（真源 cloudbase/_shared/admin-core.ts，
+ * 登录、会话、取数与写操作逻辑全部在 admin-core.js（真源 cloudbase/_shared/admin-core.ts，
  * scripts/build-fn-assets.mjs 派生，勿手改）；本文件只做 HTTP 收发与端口接线。
- * 只有两种请求：GET → 页面；POST → JSON 接口（同一路径，动作在 body.action）。
+ * 只有 POST JSON 接口（动作在 body.action）；页面与同源转发在 admin-web/（Cloudflare Pages，ADMIN_ORIGIN），不开放跨域。
  * 部署与绑定步骤见 docs/ADMIN_CONSOLE.md。
  */
 const http = require('http')
 const { createAdminHandler, createGatewayAuth, readAdminConfig, verifyCbToken } = require('./admin-core.js')
-const { renderPage, SECURITY_HEADERS } = require('./page.js')
 const { SmtpSession, buildMime, withTimeout } = require('./smtp.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
-const BODY_LIMIT = 4096
+const BODY_LIMIT = 8192
+const HEADERS = {
+  'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Robots-Tag': 'noindex, nofollow',
+  'Cache-Control': 'no-store',
+}
 
 let _db = null
 function db() {
@@ -29,17 +35,15 @@ async function rpc(name, args) {
   return r.data
 }
 
-async function sendLoginMail(to, at) {
+async function sendNotice(to, subject, text) {
   const from = process.env.SMTP_USER || ''
   const pass = process.env.SMTP_PASS || ''
   if (!from || !pass) throw new Error('smtp_not_configured')
-  const when = at.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
-  const text = `你的与链后台在 ${when}（北京时间）有一次登录。\n\n如果不是你本人，请立即在电脑上重新生成密钥（docs/ADMIN_CONSOLE.md「紧急停用」）。`
   const session = new SmtpSession({ host: 'smtp.exmail.qq.com', port: 465, user: from, pass })
   try {
     await withTimeout((async () => {
       await session.connect()
-      await session.sendMail(from, to, buildMime('与链后台登录提醒', text, from, to, '', 'ulink.ren'))
+      await session.sendMail(from, to, buildMime(subject, text, from, to, '', 'ulink.ren'))
       await session.quit()
     })(), 8000, 'SMTP')
   } finally {
@@ -54,26 +58,25 @@ function createLiveHandler() {
     const r = await verifyCbToken(bearer, { envId: ENV_ID })
     return r.ok ? r.uid : null
   }
-  return createAdminHandler(config, { rpc, notifyLogin: (at) => sendLoginMail(config.email, at), ...createGatewayAuth({ envId: ENV_ID, verifyToken }) })
+  return createAdminHandler(config, { rpc, notify: (subject, text) => sendNotice(config.email, subject, text), ...createGatewayAuth({ envId: ENV_ID, verifyToken }) })
 }
 
 /** handler 为 null 表示未配置：一律 503 */
 function createServer(handler) {
   return http.createServer(async (req, res) => {
-    const send = (status, type, body, extra = {}) => {
+    const json = (status, obj, extra = {}) => {
+      const body = JSON.stringify(obj)
       res.writeHead(status, {
-        ...SECURITY_HEADERS,
-        'Content-Type': `${type}; charset=utf-8`,
+        ...HEADERS,
+        'Content-Type': 'application/json; charset=utf-8',
         'Content-Length': Buffer.byteLength(body),
         ...extra,
       })
       res.end(body)
     }
-    const json = (status, obj, extra) => send(status, 'application/json', JSON.stringify(obj), extra)
     try {
       if (!handler) return json(503, { error: '后台尚未配置' })
-      if (req.method === 'GET') return send(200, 'text/html', renderPage())
-      if (req.method !== 'POST') return json(405, { error: '不支持的请求' }, { Allow: 'GET, POST' })
+      if (req.method !== 'POST') return json(405, { error: '不支持的请求' }, { Allow: 'POST' })
       const chunks = []
       let size = 0
       for await (const c of req) {

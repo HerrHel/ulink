@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 /**
- * 线上只读后台的本地演示：跑真实的页面与登录逻辑，数据用 PGlite 假数据，不联网、不发邮件。
- *   node scripts/admin/online-demo.mjs   → http://127.0.0.1:4601/admin-console
+ * 线上后台的本地演示：跑真实的页面与登录逻辑，数据用 PGlite 假数据，不联网、不发邮件。
+ *   node scripts/admin/online-demo.mjs   → http://localhost:4601/（接口在 4602，经同一份转发函数）
  * 邮箱 admin@example.test，邮箱验证码 123456，动态码每 30 秒打印在终端。
  */
+import http from 'node:http'
 import { createRequire } from 'node:module'
+import { forward } from '../../admin-web/functions/admin-console.js'
+import { buildPage } from './build-web.mjs'
 import { openDemo } from './db.mjs'
 import { lit } from './queries.mjs'
 
@@ -13,6 +16,8 @@ const { createAdminHandler, totpAt } = require('../../cloudbase/functions/admin-
 const { createServer } = require('../../cloudbase/functions/admin-console/index.js')
 
 const PORT = 4601
+const ORIGIN = `http://localhost:${PORT}`
+const API_PORT = 4602
 const SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
 const db = await openDemo()
 
@@ -25,7 +30,7 @@ const rpc = (name, args) =>
   db.run(`SELECT public.${name}(${Object.entries(args).map(([k, v]) => `${k} => ${sqlValue(v)}`).join(', ')}) AS v`)
 
 const handler = createAdminHandler({
-  origin: `http://127.0.0.1:${PORT}`,
+  origin: ORIGIN,
   uid: '100001',
   email: 'admin@example.test',
   totpSecret: SECRET,
@@ -34,11 +39,24 @@ const handler = createAdminHandler({
   sendCode: async () => 'demo',
   verifyCode: async (_email, _id, code) => (code === '123456' ? '100001' : null),
   rpc,
-  notifyLogin: async () => console.log('（演示）此处会发登录提醒邮件'),
+  notify: async (subject, text) => console.log(`（演示）此处会发邮件：${subject}\n${text}`),
 })
 
-createServer(handler).listen(PORT, '127.0.0.1', () => {
-  console.log(`演示后台：http://127.0.0.1:${PORT}/admin-console  邮箱 admin@example.test  邮箱验证码 123456`)
+createServer(handler).listen(API_PORT, 'localhost')
+const page = buildPage()
+http.createServer(async (req, res) => {
+  if (req.url === '/admin-console') {
+    const chunks = []
+    for await (const c of req) chunks.push(c)
+    const body = chunks.length ? Buffer.concat(chunks) : undefined
+    const r = await forward(new Request(ORIGIN + req.url, { method: req.method, headers: req.headers, body }), `http://localhost:${API_PORT}/admin-console`)
+    res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type'), 'Set-Cookie': r.headers.getSetCookie() })
+    return res.end(await r.text())
+  }
+  res.writeHead(200, { ...page.headers, 'Content-Type': 'text/html; charset=utf-8' })
+  res.end(page.html)
+}).listen(PORT, 'localhost', () => {
+  console.log(`演示后台：${ORIGIN}/  邮箱 admin@example.test  邮箱验证码 123456`)
   const show = () => console.log(`动态码 ${totpAt(SECRET, Math.floor(Date.now() / 30000))}`)
   show()
   setInterval(show, 30000)

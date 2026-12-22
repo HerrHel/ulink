@@ -1,19 +1,21 @@
 /**
- * admin-core — 线上只读管理后台的登录与取数核心（真源；派生到 functions/admin-console/admin-core.js）
+ * admin-core — 线上管理后台的登录、取数与写操作核心（真源；派生到 functions/admin-console/admin-core.js）
  *
- * 登录两步，缺一不可：
+ * 页面在独立域名（ADMIN_ORIGIN，Cloudflare Pages），请求经同源转发（admin-web/functions）到本函数。
+ * 日常用通行密钥（指纹 / 面容）登录：设备持有 + 生物验证，一步即两个因素。
+ * 首次使用或指纹不可用时走两步，缺一不可：
  *   1) 邮箱验证码：只给 ADMIN_EMAIL 发，换回的 CloudBase 令牌经验签后 uid 必须等于 ADMIN_UID
  *      → 发「设备」凭证（30 天，HttpOnly Cookie，只发往 /admin-console）
  *   2) 验证器 6 位动态码（TOTP）→ 发「会话」凭证（2 小时，放在响应体里）
+ * 写操作在会话之外，每次还要再验一次指纹（质询绑定这一项操作的完整内容）或一个没用过的动态码；操作种类固定，上限在数据库函数 admin_write 里。
  * 凭证用 AES-256-GCM 加密；更换 ADMIN_SESSION_SECRET 即可让所有设备立即下线。
  *
- * 后台与主站同域（ulink.ren/admin-console），主站脚本发出的请求会自动带上 Cookie，Origin 也相同。
- * 因此会话凭证**绝不能放 Cookie / localStorage**：它只存在后台页面的内存里，主站页面拿不到，
- * 只带 Cookie 的请求一律 401。配合 COOP + frame-ancestors 'none'（page.js），主站也碰不到后台窗口。
+ * Cookie 只落在后台域名，主站没有；主站脚本直接请求本函数时 Origin 不同，一律 403。
+ * 会话凭证仍**不放 Cookie / localStorage**，只存在后台页面的内存里，只带 Cookie 的请求一律 401。
  * 所有接口都是 POST，且 Origin 必须等于 ADMIN_ORIGIN。
  * 限流 / 审计 / 验签任何一环出错都拒绝（fail-closed）。
  */
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, createHmac, createPublicKey, randomBytes, randomInt, timingSafeEqual, verify } from 'node:crypto'
 
 export interface AdminConfig {
   origin: string
@@ -32,8 +34,8 @@ export interface AdminPorts {
   verifyCode(email: string, verificationId: string, code: string): Promise<string | null>
   /** 调数据库 RPC；出错必须抛出 */
   rpc(name: string, args: Record<string, unknown>): Promise<unknown>
-  /** 登录成功后给管理员发提醒邮件；发不出去只记日志，不挡登录 */
-  notifyLogin(at: Date): Promise<void>
+  /** 登录或写操作后给管理员发提醒邮件；发不出去只记日志，不影响结果 */
+  notify(subject: string, text: string): Promise<void>
 }
 
 export interface AdminRequest {
@@ -48,16 +50,16 @@ export interface AdminResponse {
   cookies: string[]
 }
 
-type Kind = 'verify' | 'device' | 'session'
+type Kind = 'verify' | 'device' | 'session' | 'challenge'
 
-type CookieKind = Exclude<Kind, 'session'>
+type CookieKind = 'verify' | 'device'
 
 const COOKIE: Record<CookieKind, string> = {
   verify: '__Secure-ulink_admin_v',
   device: '__Secure-ulink_admin_d',
 }
-export const TTL_SEC: Record<Kind, number> = { verify: 600, device: 30 * 86400, session: 2 * 3600 }
-const VIEWS = new Set(['overview', 'users', 'user', 'orders', 'feedback', 'errors'])
+export const TTL_SEC: Record<Kind, number> = { verify: 600, device: 30 * 86400, session: 2 * 3600, challenge: 120 }
+const VIEWS = new Set(['overview', 'users', 'user', 'orders', 'codes', 'feedback', 'errors'])
 const PAGE = 50
 /** 验证码凭证补齐到固定长度：避免从密文长短看出邮箱是否正确 */
 const VERIFY_PAD = 2000
@@ -158,6 +160,91 @@ function readCookies(header: string | undefined): Record<string, string> {
 const setCookie = (kind: CookieKind, value: string) =>
   `${COOKIE[kind]}=${value}; Path=/admin-console; Max-Age=${value ? TTL_SEC[kind] : 0}; Secure; HttpOnly; SameSite=Strict`
 
+// ── 通行密钥（WebAuthn 断言校验）────────────────────────
+
+const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest()
+const B64 = /^[\w-]{1,2000}$/
+
+/** 只收 ES256 / RS256 公钥（SPKI），其他一律 null */
+export function readPasskey(spki: string) {
+  try {
+    const key = createPublicKey({ key: Buffer.from(spki, 'base64url'), format: 'der', type: 'spki' })
+    const d = key.asymmetricKeyDetails
+    const ok = (key.asymmetricKeyType === 'ec' && d?.namedCurve === 'prime256v1')
+      || (key.asymmetricKeyType === 'rsa' && (d?.modulusLength ?? 0) >= 2048)
+    return ok ? key : null
+  } catch {
+    return null
+  }
+}
+
+export interface Assertion { id: string; clientData: string; authData: string; signature: string }
+
+/** WebAuthn L2 §7.2：类型、质询、来源、域名哈希、本人在场 + 本人验证、签名，全部通过才算 */
+export function verifyAssertion(a: Assertion, spki: string, challenge: Buffer, origin: string): boolean {
+  const key = readPasskey(spki)
+  if (!key) return false
+  try {
+    const clientData = Buffer.from(a.clientData, 'base64url')
+    const authData = Buffer.from(a.authData, 'base64url')
+    const c = JSON.parse(clientData.toString('utf8')) as Record<string, unknown>
+    return c.type === 'webauthn.get' && c.challenge === challenge.toString('base64url') && c.origin === origin && c.crossOrigin !== true
+      && authData.length >= 37 && authData.subarray(0, 32).equals(sha256(new URL(origin).hostname))
+      && (authData[32] & 0x05) === 0x05
+      && verify('sha256', Buffer.concat([authData, sha256(clientData)]), key, Buffer.from(a.signature, 'base64url'))
+  } catch {
+    return false
+  }
+}
+
+// ── 写操作 ──────────────────────────────────────────────
+
+type Args = Record<string, unknown>
+export class InputError extends Error {}
+
+const text = (v: unknown, re: RegExp, name: string) => {
+  if (typeof v !== 'string' || !re.test(v)) throw new InputError(`${name}不对`)
+  return v
+}
+const int = (v: unknown, min: number, max: number, name: string) => {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw new InputError(`${name}必须是 ${min}～${max} 的整数`)
+  return v
+}
+const ID = /^[\w-]{1,80}$/
+/** 去掉易混的 I O 0 1，与 scripts/gen-redeem-codes.mjs 同格式 */
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+function newCodes(count: number): string[] {
+  const out = new Set<string>()
+  while (out.size < count) out.add(Array.from({ length: 8 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join(''))
+  return [...out]
+}
+
+/** 每种操作：校验参数并只挑出需要的字段；title 用于提醒邮件 */
+const OPS = new Map<string, { title: string; parse(a: Args): Args }>([
+  ['grant', { title: '延长会员', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID'), days: int(a.days, 1, 366, '天数') }) }],
+  ['ban', { title: '封禁用户', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID'), days: a.days === null ? null : int(a.days, 1, 3650, '天数') }) }],
+  ['unban', { title: '解除封禁', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID') }) }],
+  ['refund', { title: '登记退款', parse: (a) => ({ orderId: text(a.orderId, ID, '订单号'), cents: int(a.cents, 1, 100_000_000, '退款金额（分）') }) }],
+  ['codes', { title: '创建兑换码', parse: (a) => ({ plan: text(a.plan, ID, '套餐'), days: int(a.days, 1, 365, '有效期'), codes: newCodes(int(a.count, 1, 10, '数量')) }) }],
+  ['void', { title: '作废兑换码', parse: (a) => ({ orderId: text(a.orderId, ID, '兑换码编号') }) }],
+])
+
+/** admin_write 拒绝原因 → 中文 */
+const REASONS: Record<string, string> = {
+  daily_limit: '24 小时内的操作次数已达上限（30 次），急用请在电脑上操作',
+  codes_daily_limit: '24 小时内最多创建 30 个兑换码',
+  user_not_found: '找不到这个用户',
+  already_permanent: '该用户已是永久会员，无需延长',
+  self_ban: '不能封禁自己的账号',
+  not_banned: '该用户当前没有被封禁',
+  order_not_found: '找不到这笔微信 / 支付宝订单',
+  not_paid: '这笔订单不是已支付状态',
+  invalid_refund_amount: '退款金额不对',
+  refund_exceeds_order: '累计退款超过了订单金额',
+  plan_inactive: '这个套餐已停用',
+  code_not_pending: '这个兑换码已被使用、已作废或已过期',
+}
+
 // ── 请求处理 ────────────────────────────────────────────
 
 export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { now?: () => number; minSendMs?: number } = {}) {
@@ -172,6 +259,62 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
   const audit = (action: string) => ports.rpc('fn_audit_write', {
     p_action: action, p_uid: c.uid, p_object_type: 'admin', p_object_id: null, p_ip_hash: null, p_detail: {},
   })
+
+  // ── 通行密钥 ──
+  /** 换 ADMIN_SESSION_SECRET 后旧通行密钥一起失效 */
+  const epoch = createHmac('sha256', c.sessionSecret).update(`ulink-admin:passkey-epoch:${c.uid}`).digest('base64url')
+  const passkey = (op: string, args: Args = {}) => ports.rpc('admin_passkey', { p_op: op, p_epoch: epoch, p_args: args })
+  /** 质询绑定用途：登录的断言不能拿去执行操作，操作 A 的断言不能执行操作 B */
+  const writeBind = (b: Args) => sha256(JSON.stringify([b.op, b.opId, b.args])).toString('base64url')
+  const newChallenge = (bind: string) => {
+    const token = seal(c, 'challenge', bind, now())
+    return reply(200, { token, challenge: sha256(token).toString('base64url'), rpId: new URL(c.origin).hostname })
+  }
+
+  /** 通过返回 null；质询 2 分钟内有效且只能用一次 */
+  async function usePasskey(input: unknown, bind: string): Promise<AdminResponse | null> {
+    const bad = () => fail(400, '指纹验证没有通过，请重试或改用动态码')
+    if (!input || typeof input !== 'object') return bad()
+    const p = input as Record<keyof Assertion | 'token', unknown>
+    for (const v of [p.token, p.id, p.clientData, p.authData, p.signature]) if (typeof v !== 'string' || !B64.test(v)) return bad()
+    const token = p.token as string
+    if (unseal(c, 'challenge', token, now()) !== bind) return bad()
+    const key = await passkey('find', { id: p.id })
+    if (typeof key !== 'string') return fail(400, '这台设备的指纹没有绑定或已被移除，请改用动态码')
+    const challenge = sha256(token)
+    if (!verifyAssertion(p as Assertion, key, challenge, c.origin)) return bad()
+    if (!await allow(`pk-used:${challenge.toString('base64url')}`, 1, 300)) return bad()
+    await passkey('used', { id: p.id })
+    return null
+  }
+
+  async function addPasskey(b: Args): Promise<AdminResponse> {
+    if (typeof b.id !== 'string' || !B64.test(b.id) || typeof b.key !== 'string' || !B64.test(b.key) || !readPasskey(b.key)) {
+      return fail(400, '这台设备的通行密钥类型不支持')
+    }
+    const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 40) : '未命名设备'
+    if (typeof b.code !== 'string' || !/^\d{6}$/.test(b.code)) return fail(400, '请输入 6 位动态码')
+    // 绑定新设备必须用动态码：只偷到已登录的页面不能给自己留后门
+    const bad = await useTotp('op', 10, b.code)
+    if (bad) return bad
+    if (await passkey('add', { id: b.id, key: b.key, name, actor: c.uid }) !== true) return fail(409, '最多绑定 5 台设备，请先移除不用的')
+    await notify('与链后台绑定了新的指纹设备', `设备：${name}`)
+    return reply(200, {})
+  }
+
+  async function removePasskey(id: unknown): Promise<AdminResponse> {
+    if (typeof id !== 'string' || await passkey('remove', { id, actor: c.uid }) !== true) return fail(404, '找不到这台设备')
+    await notify('与链后台移除了指纹设备', '有一台设备的指纹登录被移除。')
+    return reply(200, {})
+  }
+
+  async function passkeyLogin(input: unknown): Promise<AdminResponse> {
+    const bad = await usePasskey(input, 'login')
+    if (bad) return bad
+    await audit('admin_login')
+    await notify('与链后台登录提醒', '你的与链后台有一次指纹 / 面容登录。')
+    return reply(200, { stage: 'ok', session: seal(c, 'session', '1', now()) }, [setCookie('device', seal(c, 'device', '1', now()))])
+  }
 
   async function sendCode(email: string): Promise<AdminResponse> {
     // 邮箱不对也给同样的回答，不直接告诉对方管理员邮箱是哪个
@@ -199,16 +342,73 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     return reply(200, { stage: 'totp' }, [setCookie('device', seal(c, 'device', '1', now())), setCookie('verify', '')])
   }
 
-  async function checkTotp(code: string): Promise<AdminResponse> {
-    if (!await allow('totp', 5, 900)) return fail(429, '尝试次数过多，请 15 分钟后再试')
-    if (!await allow('totp-day', 40, 86400)) return fail(429, '今天的尝试次数已用完，请明天再试')
+  /** 校验并用掉一个动态码；通过返回 null。登录与写操作分开计次，但同一个码在两处合计只能用一次 */
+  async function useTotp(bucket: string, perWindow: number, code: string): Promise<AdminResponse | null> {
+    if (!await allow(bucket, perWindow, 900)) return fail(429, '尝试次数过多，请 15 分钟后再试')
+    if (!await allow(`${bucket}-day`, 40, 86400)) return fail(429, '今天的尝试次数已用完，请明天再试')
     const step = matchTotp(c.totpSecret, code, now())
     if (step === null) return fail(400, '动态验证码不对')
-    // 同一个码只能用一次，防止被旁人看到后立刻复用
     if (!await allow(`totp-used:${step}`, 1, 300)) return fail(400, '这个验证码已经用过，请等下一个')
+    return null
+  }
+
+  async function notify(subject: string, what: string) {
+    const when = new Date(now()).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
+    const body = `${what}\n时间：${when}（北京时间）\n\n如果不是你本人，请立即在电脑上重新生成密钥（docs/ADMIN_CONSOLE.md「紧急停用」）。`
+    await ports.notify(subject, body).catch((e) => console.error('[admin-console] notify:', e instanceof Error ? e.message : 'error'))
+  }
+
+  async function checkTotp(code: string): Promise<AdminResponse> {
+    const bad = await useTotp('totp', 5, code)
+    if (bad) return bad
     await audit('admin_login')
-    await ports.notifyLogin(new Date(now())).catch((e) => console.error('[admin-console] notify:', e instanceof Error ? e.message : 'error'))
+    await notify('与链后台登录提醒', '你的与链后台有一次登录。')
     return reply(200, { stage: 'ok', session: seal(c, 'session', '1', now()) })
+  }
+
+  /** 写操作的第一步（指纹）：参数先过一遍校验，再发绑定这项操作的质询 */
+  async function write(b: Record<string, unknown>, challengeOnly = false): Promise<AdminResponse> {
+    const spec = typeof b.op === 'string' ? OPS.get(b.op) : undefined
+    if (!spec) return fail(404, '没有这个操作')
+    if (typeof b.opId !== 'string' || !/^[\w-]{16,64}$/.test(b.opId)) return fail(400, '操作编号不对')
+    if (!b.args || typeof b.args !== 'object') return fail(400, '参数不对')
+    let args: Args
+    try {
+      args = spec.parse(b.args as Args)
+      const note = (b.args as Args).note
+      args.note = typeof note === 'string' ? note.trim() : ''
+      if (!args.note) throw new InputError('请填写原因或用途')
+      if ((args.note as string).length > 200) throw new InputError('原因或用途最多 200 字')
+    } catch (e) {
+      if (e instanceof InputError) return fail(400, e.message)
+      throw e
+    }
+    if (challengeOnly) return newChallenge(writeBind(b))
+    // 上次已执行、只是没收到结果：直接返回结果，不必再确认一次
+    const done = await ports.rpc('admin_op_result', { p_op_id: b.opId })
+    if (done) return reply(200, { data: done })
+    if (!b.passkey && (typeof b.code !== 'string' || !/^\d{6}$/.test(b.code))) return fail(400, '请输入 6 位动态码')
+    const bad = b.passkey ? await usePasskey(b.passkey, writeBind(b)) : await useTotp('op', 10, b.code as string)
+    if (bad) return bad
+    const r = await ports.rpc('admin_write', { p_actor: c.uid, p_op_id: b.opId, p_op: b.op, p_args: args }) as Args | null
+    if (r?.ok !== true) {
+      const reason = REASONS[String(r?.reason)]
+      if (!reason) throw new Error(`admin_write: ${String(r?.reason)}`)
+      return fail(409, reason)
+    }
+    // 邮件里不写兑换码明文
+    const d = r.detail as Args
+    const facts = [
+      b.op !== 'codes' && b.op !== 'void' && `用户：${r.email || '（无邮箱账号）'}`,
+      d.count && `数量：${d.count} 个`,
+      d.days && `天数：${d.days} 天`,
+      b.op === 'ban' && `时长：${args.days === null ? '长期' : `${args.days} 天`}`,
+      d.cents && `金额：${(Number(d.cents) / 100).toFixed(2)} 元（只登记，未打款）`,
+      args.orderId && `编号：${args.orderId}`,
+      `原因 / 用途：${args.note}`,
+    ].filter(Boolean)
+    await notify(`与链后台操作：${spec.title}`, [`后台执行了「${spec.title}」。`, ...facts].join('\n'))
+    return reply(200, { data: r })
   }
 
   async function read(view: string, b: Record<string, unknown>): Promise<AdminResponse> {
@@ -219,7 +419,9 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
       || typeof q !== 'string' || q.length > 120 || !['all', 'pro', 'banned'].includes(String(filter))) {
       return fail(400, '参数不对')
     }
-    const data = await ports.rpc('admin_read', { p_view: view, p_q: q, p_filter: filter, p_offset: offset })
+    const data = view === 'codes'
+      ? await ports.rpc('admin_codes', { p_offset: offset })
+      : await ports.rpc('admin_read', { p_view: view, p_q: q, p_filter: filter, p_offset: offset })
     if (view === 'user' && !data) return fail(404, '找不到这个用户')
     if (data === null || typeof data !== 'object') throw new Error('admin_read: unexpected result')
     const more = Array.isArray(data) && data.length > PAGE
@@ -245,8 +447,18 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
         if (action === 'code') return await checkCode(cookies, code)
         return device ? await checkTotp(code) : reply(401, { error: '请先验证邮箱', stage })
       }
-      if (typeof action === 'string' && VIEWS.has(action)) {
-        return session ? await read(action, req.body) : reply(401, { error: '登录已过期', stage })
+      if (action === 'login-challenge') return newChallenge('login')
+      if (action === 'passkey-login') return await passkeyLogin(req.body.passkey)
+      const signedIn = new Map<unknown, () => Promise<AdminResponse>>([
+        ['write', () => write(req.body)],
+        ['write-challenge', () => write(req.body, true)],
+        ['passkeys', async () => reply(200, { data: await passkey('list'), rpId: new URL(c.origin).hostname })],
+        ['passkey-add', () => addPasskey(req.body)],
+        ['passkey-remove', () => removePasskey(req.body.id)],
+      ]).get(action)
+      if (signedIn || (typeof action === 'string' && VIEWS.has(action))) {
+        if (!session) return reply(401, { error: '登录已过期', stage })
+        return signedIn ? await signedIn() : await read(action as string, req.body)
       }
       return fail(404, '没有这个接口')
     } catch (e) {

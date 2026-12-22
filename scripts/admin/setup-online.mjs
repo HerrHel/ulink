@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 线上只读后台的绑定：生成密钥写入 .env.local（不进仓库），在终端显示二维码供验证器扫描。
+ * 线上后台的绑定：生成密钥写入 .env.local（不进仓库），在终端显示二维码供验证器扫描。
  *
  *   node scripts/admin/setup-online.mjs <管理员邮箱>
  *   node scripts/admin/setup-online.mjs <管理员邮箱> --reset   # 换手机 / 怀疑泄露：重新生成，旧设备与旧验证器失效

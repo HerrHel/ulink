@@ -21,15 +21,18 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // cloudbase/_shared/admin-core.ts
 var admin_core_exports = {};
 __export(admin_core_exports, {
+  InputError: () => InputError,
   TTL_SEC: () => TTL_SEC,
   base32Decode: () => base32Decode,
   createAdminHandler: () => createAdminHandler,
   createGatewayAuth: () => createGatewayAuth,
   matchTotp: () => matchTotp,
   readAdminConfig: () => readAdminConfig,
+  readPasskey: () => readPasskey,
   seal: () => seal,
   totpAt: () => totpAt,
   unseal: () => unseal,
+  verifyAssertion: () => verifyAssertion,
   verifyCbToken: () => verifyCbToken
 });
 module.exports = __toCommonJS(admin_core_exports);
@@ -233,8 +236,8 @@ var COOKIE = {
   verify: "__Secure-ulink_admin_v",
   device: "__Secure-ulink_admin_d"
 };
-var TTL_SEC = { verify: 600, device: 30 * 86400, session: 2 * 3600 };
-var VIEWS = /* @__PURE__ */ new Set(["overview", "users", "user", "orders", "feedback", "errors"]);
+var TTL_SEC = { verify: 600, device: 30 * 86400, session: 2 * 3600, challenge: 120 };
+var VIEWS = /* @__PURE__ */ new Set(["overview", "users", "user", "orders", "codes", "feedback", "errors"]);
 var PAGE = 50;
 var VERIFY_PAD = 2e3;
 function readAdminConfig(env) {
@@ -311,6 +314,69 @@ function readCookies(header) {
   return out;
 }
 var setCookie = (kind, value) => `${COOKIE[kind]}=${value}; Path=/admin-console; Max-Age=${value ? TTL_SEC[kind] : 0}; Secure; HttpOnly; SameSite=Strict`;
+var sha256 = (s) => (0, import_node_crypto2.createHash)("sha256").update(s).digest();
+var B64 = /^[\w-]{1,2000}$/;
+function readPasskey(spki) {
+  try {
+    const key = (0, import_node_crypto2.createPublicKey)({ key: Buffer.from(spki, "base64url"), format: "der", type: "spki" });
+    const d = key.asymmetricKeyDetails;
+    const ok = key.asymmetricKeyType === "ec" && d?.namedCurve === "prime256v1" || key.asymmetricKeyType === "rsa" && (d?.modulusLength ?? 0) >= 2048;
+    return ok ? key : null;
+  } catch {
+    return null;
+  }
+}
+function verifyAssertion(a, spki, challenge, origin) {
+  const key = readPasskey(spki);
+  if (!key) return false;
+  try {
+    const clientData = Buffer.from(a.clientData, "base64url");
+    const authData = Buffer.from(a.authData, "base64url");
+    const c = JSON.parse(clientData.toString("utf8"));
+    return c.type === "webauthn.get" && c.challenge === challenge.toString("base64url") && c.origin === origin && c.crossOrigin !== true && authData.length >= 37 && authData.subarray(0, 32).equals(sha256(new URL(origin).hostname)) && (authData[32] & 5) === 5 && (0, import_node_crypto2.verify)("sha256", Buffer.concat([authData, sha256(clientData)]), key, Buffer.from(a.signature, "base64url"));
+  } catch {
+    return false;
+  }
+}
+var InputError = class extends Error {
+};
+var text = (v, re, name) => {
+  if (typeof v !== "string" || !re.test(v)) throw new InputError(`${name}\u4E0D\u5BF9`);
+  return v;
+};
+var int = (v, min, max, name) => {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw new InputError(`${name}\u5FC5\u987B\u662F ${min}\uFF5E${max} \u7684\u6574\u6570`);
+  return v;
+};
+var ID = /^[\w-]{1,80}$/;
+var CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+function newCodes(count) {
+  const out = /* @__PURE__ */ new Set();
+  while (out.size < count) out.add(Array.from({ length: 8 }, () => CODE_CHARS[(0, import_node_crypto2.randomInt)(CODE_CHARS.length)]).join(""));
+  return [...out];
+}
+var OPS = /* @__PURE__ */ new Map([
+  ["grant", { title: "\u5EF6\u957F\u4F1A\u5458", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID"), days: int(a.days, 1, 366, "\u5929\u6570") }) }],
+  ["ban", { title: "\u5C01\u7981\u7528\u6237", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID"), days: a.days === null ? null : int(a.days, 1, 3650, "\u5929\u6570") }) }],
+  ["unban", { title: "\u89E3\u9664\u5C01\u7981", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID") }) }],
+  ["refund", { title: "\u767B\u8BB0\u9000\u6B3E", parse: (a) => ({ orderId: text(a.orderId, ID, "\u8BA2\u5355\u53F7"), cents: int(a.cents, 1, 1e8, "\u9000\u6B3E\u91D1\u989D\uFF08\u5206\uFF09") }) }],
+  ["codes", { title: "\u521B\u5EFA\u5151\u6362\u7801", parse: (a) => ({ plan: text(a.plan, ID, "\u5957\u9910"), days: int(a.days, 1, 365, "\u6709\u6548\u671F"), codes: newCodes(int(a.count, 1, 10, "\u6570\u91CF")) }) }],
+  ["void", { title: "\u4F5C\u5E9F\u5151\u6362\u7801", parse: (a) => ({ orderId: text(a.orderId, ID, "\u5151\u6362\u7801\u7F16\u53F7") }) }]
+]);
+var REASONS = {
+  daily_limit: "24 \u5C0F\u65F6\u5185\u7684\u64CD\u4F5C\u6B21\u6570\u5DF2\u8FBE\u4E0A\u9650\uFF0830 \u6B21\uFF09\uFF0C\u6025\u7528\u8BF7\u5728\u7535\u8111\u4E0A\u64CD\u4F5C",
+  codes_daily_limit: "24 \u5C0F\u65F6\u5185\u6700\u591A\u521B\u5EFA 30 \u4E2A\u5151\u6362\u7801",
+  user_not_found: "\u627E\u4E0D\u5230\u8FD9\u4E2A\u7528\u6237",
+  already_permanent: "\u8BE5\u7528\u6237\u5DF2\u662F\u6C38\u4E45\u4F1A\u5458\uFF0C\u65E0\u9700\u5EF6\u957F",
+  self_ban: "\u4E0D\u80FD\u5C01\u7981\u81EA\u5DF1\u7684\u8D26\u53F7",
+  not_banned: "\u8BE5\u7528\u6237\u5F53\u524D\u6CA1\u6709\u88AB\u5C01\u7981",
+  order_not_found: "\u627E\u4E0D\u5230\u8FD9\u7B14\u5FAE\u4FE1 / \u652F\u4ED8\u5B9D\u8BA2\u5355",
+  not_paid: "\u8FD9\u7B14\u8BA2\u5355\u4E0D\u662F\u5DF2\u652F\u4ED8\u72B6\u6001",
+  invalid_refund_amount: "\u9000\u6B3E\u91D1\u989D\u4E0D\u5BF9",
+  refund_exceeds_order: "\u7D2F\u8BA1\u9000\u6B3E\u8D85\u8FC7\u4E86\u8BA2\u5355\u91D1\u989D",
+  plan_inactive: "\u8FD9\u4E2A\u5957\u9910\u5DF2\u505C\u7528",
+  code_not_pending: "\u8FD9\u4E2A\u5151\u6362\u7801\u5DF2\u88AB\u4F7F\u7528\u3001\u5DF2\u4F5C\u5E9F\u6216\u5DF2\u8FC7\u671F"
+};
 function createAdminHandler(c, ports, opts = {}) {
   const now = opts.now ?? Date.now;
   const minSendMs = opts.minSendMs ?? 1500;
@@ -325,6 +391,52 @@ function createAdminHandler(c, ports, opts = {}) {
     p_ip_hash: null,
     p_detail: {}
   });
+  const epoch = (0, import_node_crypto2.createHmac)("sha256", c.sessionSecret).update(`ulink-admin:passkey-epoch:${c.uid}`).digest("base64url");
+  const passkey = (op, args = {}) => ports.rpc("admin_passkey", { p_op: op, p_epoch: epoch, p_args: args });
+  const writeBind = (b) => sha256(JSON.stringify([b.op, b.opId, b.args])).toString("base64url");
+  const newChallenge = (bind) => {
+    const token = seal(c, "challenge", bind, now());
+    return reply(200, { token, challenge: sha256(token).toString("base64url"), rpId: new URL(c.origin).hostname });
+  };
+  async function usePasskey(input, bind) {
+    const bad = () => fail(400, "\u6307\u7EB9\u9A8C\u8BC1\u6CA1\u6709\u901A\u8FC7\uFF0C\u8BF7\u91CD\u8BD5\u6216\u6539\u7528\u52A8\u6001\u7801");
+    if (!input || typeof input !== "object") return bad();
+    const p = input;
+    for (const v of [p.token, p.id, p.clientData, p.authData, p.signature]) if (typeof v !== "string" || !B64.test(v)) return bad();
+    const token = p.token;
+    if (unseal(c, "challenge", token, now()) !== bind) return bad();
+    const key = await passkey("find", { id: p.id });
+    if (typeof key !== "string") return fail(400, "\u8FD9\u53F0\u8BBE\u5907\u7684\u6307\u7EB9\u6CA1\u6709\u7ED1\u5B9A\u6216\u5DF2\u88AB\u79FB\u9664\uFF0C\u8BF7\u6539\u7528\u52A8\u6001\u7801");
+    const challenge = sha256(token);
+    if (!verifyAssertion(p, key, challenge, c.origin)) return bad();
+    if (!await allow(`pk-used:${challenge.toString("base64url")}`, 1, 300)) return bad();
+    await passkey("used", { id: p.id });
+    return null;
+  }
+  async function addPasskey(b) {
+    if (typeof b.id !== "string" || !B64.test(b.id) || typeof b.key !== "string" || !B64.test(b.key) || !readPasskey(b.key)) {
+      return fail(400, "\u8FD9\u53F0\u8BBE\u5907\u7684\u901A\u884C\u5BC6\u94A5\u7C7B\u578B\u4E0D\u652F\u6301");
+    }
+    const name = typeof b.name === "string" && b.name.trim() ? b.name.trim().slice(0, 40) : "\u672A\u547D\u540D\u8BBE\u5907";
+    if (typeof b.code !== "string" || !/^\d{6}$/.test(b.code)) return fail(400, "\u8BF7\u8F93\u5165 6 \u4F4D\u52A8\u6001\u7801");
+    const bad = await useTotp("op", 10, b.code);
+    if (bad) return bad;
+    if (await passkey("add", { id: b.id, key: b.key, name, actor: c.uid }) !== true) return fail(409, "\u6700\u591A\u7ED1\u5B9A 5 \u53F0\u8BBE\u5907\uFF0C\u8BF7\u5148\u79FB\u9664\u4E0D\u7528\u7684");
+    await notify("\u4E0E\u94FE\u540E\u53F0\u7ED1\u5B9A\u4E86\u65B0\u7684\u6307\u7EB9\u8BBE\u5907", `\u8BBE\u5907\uFF1A${name}`);
+    return reply(200, {});
+  }
+  async function removePasskey(id) {
+    if (typeof id !== "string" || await passkey("remove", { id, actor: c.uid }) !== true) return fail(404, "\u627E\u4E0D\u5230\u8FD9\u53F0\u8BBE\u5907");
+    await notify("\u4E0E\u94FE\u540E\u53F0\u79FB\u9664\u4E86\u6307\u7EB9\u8BBE\u5907", "\u6709\u4E00\u53F0\u8BBE\u5907\u7684\u6307\u7EB9\u767B\u5F55\u88AB\u79FB\u9664\u3002");
+    return reply(200, {});
+  }
+  async function passkeyLogin(input) {
+    const bad = await usePasskey(input, "login");
+    if (bad) return bad;
+    await audit("admin_login");
+    await notify("\u4E0E\u94FE\u540E\u53F0\u767B\u5F55\u63D0\u9192", "\u4F60\u7684\u4E0E\u94FE\u540E\u53F0\u6709\u4E00\u6B21\u6307\u7EB9 / \u9762\u5BB9\u767B\u5F55\u3002");
+    return reply(200, { stage: "ok", session: seal(c, "session", "1", now()) }, [setCookie("device", seal(c, "device", "1", now()))]);
+  }
   async function sendCode(email) {
     const pad = new Promise((r) => {
       setTimeout(r, minSendMs);
@@ -350,15 +462,69 @@ function createAdminHandler(c, ports, opts = {}) {
     await audit("admin_device");
     return reply(200, { stage: "totp" }, [setCookie("device", seal(c, "device", "1", now())), setCookie("verify", "")]);
   }
-  async function checkTotp(code) {
-    if (!await allow("totp", 5, 900)) return fail(429, "\u5C1D\u8BD5\u6B21\u6570\u8FC7\u591A\uFF0C\u8BF7 15 \u5206\u949F\u540E\u518D\u8BD5");
-    if (!await allow("totp-day", 40, 86400)) return fail(429, "\u4ECA\u5929\u7684\u5C1D\u8BD5\u6B21\u6570\u5DF2\u7528\u5B8C\uFF0C\u8BF7\u660E\u5929\u518D\u8BD5");
+  async function useTotp(bucket, perWindow, code) {
+    if (!await allow(bucket, perWindow, 900)) return fail(429, "\u5C1D\u8BD5\u6B21\u6570\u8FC7\u591A\uFF0C\u8BF7 15 \u5206\u949F\u540E\u518D\u8BD5");
+    if (!await allow(`${bucket}-day`, 40, 86400)) return fail(429, "\u4ECA\u5929\u7684\u5C1D\u8BD5\u6B21\u6570\u5DF2\u7528\u5B8C\uFF0C\u8BF7\u660E\u5929\u518D\u8BD5");
     const step = matchTotp(c.totpSecret, code, now());
     if (step === null) return fail(400, "\u52A8\u6001\u9A8C\u8BC1\u7801\u4E0D\u5BF9");
     if (!await allow(`totp-used:${step}`, 1, 300)) return fail(400, "\u8FD9\u4E2A\u9A8C\u8BC1\u7801\u5DF2\u7ECF\u7528\u8FC7\uFF0C\u8BF7\u7B49\u4E0B\u4E00\u4E2A");
+    return null;
+  }
+  async function notify(subject, what) {
+    const when = new Date(now()).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" });
+    const body = `${what}
+\u65F6\u95F4\uFF1A${when}\uFF08\u5317\u4EAC\u65F6\u95F4\uFF09
+
+\u5982\u679C\u4E0D\u662F\u4F60\u672C\u4EBA\uFF0C\u8BF7\u7ACB\u5373\u5728\u7535\u8111\u4E0A\u91CD\u65B0\u751F\u6210\u5BC6\u94A5\uFF08docs/ADMIN_CONSOLE.md\u300C\u7D27\u6025\u505C\u7528\u300D\uFF09\u3002`;
+    await ports.notify(subject, body).catch((e) => console.error("[admin-console] notify:", e instanceof Error ? e.message : "error"));
+  }
+  async function checkTotp(code) {
+    const bad = await useTotp("totp", 5, code);
+    if (bad) return bad;
     await audit("admin_login");
-    await ports.notifyLogin(new Date(now())).catch((e) => console.error("[admin-console] notify:", e instanceof Error ? e.message : "error"));
+    await notify("\u4E0E\u94FE\u540E\u53F0\u767B\u5F55\u63D0\u9192", "\u4F60\u7684\u4E0E\u94FE\u540E\u53F0\u6709\u4E00\u6B21\u767B\u5F55\u3002");
     return reply(200, { stage: "ok", session: seal(c, "session", "1", now()) });
+  }
+  async function write(b, challengeOnly = false) {
+    const spec = typeof b.op === "string" ? OPS.get(b.op) : void 0;
+    if (!spec) return fail(404, "\u6CA1\u6709\u8FD9\u4E2A\u64CD\u4F5C");
+    if (typeof b.opId !== "string" || !/^[\w-]{16,64}$/.test(b.opId)) return fail(400, "\u64CD\u4F5C\u7F16\u53F7\u4E0D\u5BF9");
+    if (!b.args || typeof b.args !== "object") return fail(400, "\u53C2\u6570\u4E0D\u5BF9");
+    let args;
+    try {
+      args = spec.parse(b.args);
+      const note = b.args.note;
+      args.note = typeof note === "string" ? note.trim() : "";
+      if (!args.note) throw new InputError("\u8BF7\u586B\u5199\u539F\u56E0\u6216\u7528\u9014");
+      if (args.note.length > 200) throw new InputError("\u539F\u56E0\u6216\u7528\u9014\u6700\u591A 200 \u5B57");
+    } catch (e) {
+      if (e instanceof InputError) return fail(400, e.message);
+      throw e;
+    }
+    if (challengeOnly) return newChallenge(writeBind(b));
+    const done = await ports.rpc("admin_op_result", { p_op_id: b.opId });
+    if (done) return reply(200, { data: done });
+    if (!b.passkey && (typeof b.code !== "string" || !/^\d{6}$/.test(b.code))) return fail(400, "\u8BF7\u8F93\u5165 6 \u4F4D\u52A8\u6001\u7801");
+    const bad = b.passkey ? await usePasskey(b.passkey, writeBind(b)) : await useTotp("op", 10, b.code);
+    if (bad) return bad;
+    const r = await ports.rpc("admin_write", { p_actor: c.uid, p_op_id: b.opId, p_op: b.op, p_args: args });
+    if (r?.ok !== true) {
+      const reason = REASONS[String(r?.reason)];
+      if (!reason) throw new Error(`admin_write: ${String(r?.reason)}`);
+      return fail(409, reason);
+    }
+    const d = r.detail;
+    const facts = [
+      b.op !== "codes" && b.op !== "void" && `\u7528\u6237\uFF1A${r.email || "\uFF08\u65E0\u90AE\u7BB1\u8D26\u53F7\uFF09"}`,
+      d.count && `\u6570\u91CF\uFF1A${d.count} \u4E2A`,
+      d.days && `\u5929\u6570\uFF1A${d.days} \u5929`,
+      b.op === "ban" && `\u65F6\u957F\uFF1A${args.days === null ? "\u957F\u671F" : `${args.days} \u5929`}`,
+      d.cents && `\u91D1\u989D\uFF1A${(Number(d.cents) / 100).toFixed(2)} \u5143\uFF08\u53EA\u767B\u8BB0\uFF0C\u672A\u6253\u6B3E\uFF09`,
+      args.orderId && `\u7F16\u53F7\uFF1A${args.orderId}`,
+      `\u539F\u56E0 / \u7528\u9014\uFF1A${args.note}`
+    ].filter(Boolean);
+    await notify(`\u4E0E\u94FE\u540E\u53F0\u64CD\u4F5C\uFF1A${spec.title}`, [`\u540E\u53F0\u6267\u884C\u4E86\u300C${spec.title}\u300D\u3002`, ...facts].join("\n"));
+    return reply(200, { data: r });
   }
   async function read(view, b) {
     const offset = b.offset === void 0 ? 0 : b.offset;
@@ -367,7 +533,7 @@ function createAdminHandler(c, ports, opts = {}) {
     if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > 1e6 || typeof q !== "string" || q.length > 120 || !["all", "pro", "banned"].includes(String(filter))) {
       return fail(400, "\u53C2\u6570\u4E0D\u5BF9");
     }
-    const data = await ports.rpc("admin_read", { p_view: view, p_q: q, p_filter: filter, p_offset: offset });
+    const data = view === "codes" ? await ports.rpc("admin_codes", { p_offset: offset }) : await ports.rpc("admin_read", { p_view: view, p_q: q, p_filter: filter, p_offset: offset });
     if (view === "user" && !data) return fail(404, "\u627E\u4E0D\u5230\u8FD9\u4E2A\u7528\u6237");
     if (data === null || typeof data !== "object") throw new Error("admin_read: unexpected result");
     const more = Array.isArray(data) && data.length > PAGE;
@@ -391,8 +557,18 @@ function createAdminHandler(c, ports, opts = {}) {
         if (action === "code") return await checkCode(cookies, code);
         return device ? await checkTotp(code) : reply(401, { error: "\u8BF7\u5148\u9A8C\u8BC1\u90AE\u7BB1", stage });
       }
-      if (typeof action === "string" && VIEWS.has(action)) {
-        return session ? await read(action, req.body) : reply(401, { error: "\u767B\u5F55\u5DF2\u8FC7\u671F", stage });
+      if (action === "login-challenge") return newChallenge("login");
+      if (action === "passkey-login") return await passkeyLogin(req.body.passkey);
+      const signedIn = (/* @__PURE__ */ new Map([
+        ["write", () => write(req.body)],
+        ["write-challenge", () => write(req.body, true)],
+        ["passkeys", async () => reply(200, { data: await passkey("list"), rpId: new URL(c.origin).hostname })],
+        ["passkey-add", () => addPasskey(req.body)],
+        ["passkey-remove", () => removePasskey(req.body.id)]
+      ])).get(action);
+      if (signedIn || typeof action === "string" && VIEWS.has(action)) {
+        if (!session) return reply(401, { error: "\u767B\u5F55\u5DF2\u8FC7\u671F", stage });
+        return signedIn ? await signedIn() : await read(action, req.body);
       }
       return fail(404, "\u6CA1\u6709\u8FD9\u4E2A\u63A5\u53E3");
     } catch (e) {
@@ -434,14 +610,17 @@ function createGatewayAuth(d) {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  InputError,
   TTL_SEC,
   base32Decode,
   createAdminHandler,
   createGatewayAuth,
   matchTotp,
   readAdminConfig,
+  readPasskey,
   seal,
   totpAt,
   unseal,
+  verifyAssertion,
   verifyCbToken
 });

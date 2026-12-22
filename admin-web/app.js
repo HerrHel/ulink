@@ -1,0 +1,528 @@
+/** 手机后台前端（原生 JS）。数据只经 textContent 落到页面，用户提交的内容不会被当成 HTML。 */
+const $ = (id) => document.getElementById(id)
+const REFRESH_MS = 30000
+
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag)
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    else if (v === true) el.setAttribute(k, '')
+    else if (v !== false && v != null) el.setAttribute(k, v)
+  }
+  el.append(...children.flat().filter((c) => c != null && c !== false && c !== '').map((c) => (c instanceof Node ? c : String(c))))
+  return el
+}
+
+/** 同源转发到云函数，见 functions/admin-console.js */
+const API = '/admin-console'
+
+/** 登录凭证只放在模块内的内存变量里，不写存储、不进 Cookie */
+let session = ''
+
+/** 不用 AbortSignal.timeout：手机上可能是旧内核 */
+async function api(action, args = {}) {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 20000)
+  let res
+  let json
+  try {
+    res = await fetch(API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, session, ...args }),
+      signal: ctl.signal,
+    })
+    json = await res.json()
+  } catch {
+    throw Object.assign(new Error('网络不通，请稍后重试'), { offline: true })
+  } finally {
+    clearTimeout(timer)
+  }
+  if (json.session) session = json.session
+  if (res.status === 401 && json.stage) showStage(json.stage)
+  // 5xx 可能是执行后才断的，与断网一样按「结果未知」处理
+  if (!res.ok) throw Object.assign(new Error(json.error || '请求失败'), { offline: res.status >= 500 })
+  return json
+}
+
+const time = (v) => (v ? new Date(v).toLocaleString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
+const yuan = (cents) => `¥${(cents / 100).toFixed(2)}`
+const num = (v) => Number(v || 0).toLocaleString('zh-CN')
+const map = (dict) => (k) => dict[k] || k || '—'
+const planName = map({ free: '免费', plus_monthly: 'PRO 月付', pro_quarterly: 'PRO 季付', plus_yearly: 'PRO 年付' })
+const channelName = map({ wechat: '微信', alipay: '支付宝', redeem: '兑换码', manual: '手工' })
+const statusName = map({ pending: '待支付', paid: '已支付', failed: '已关闭', refunded: '已退款' })
+const sourceName = map({ order: '购买', redeem: '兑换码', manual: '人工开通', trial: '试用' })
+const metricName = map({ 'ai.tokens.monthly': 'AI token', 'ai.requests.monthly': 'AI 请求', 'ai.requests': 'AI 请求（计数）', 'ai.chars': 'AI 字符' })
+const actionName = map({
+  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_refund: '登记退款', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
+  admin_login: '登录线上后台', admin_device: '线上后台新设备验证', order_create: '创建订单', order_status: '订单状态变化',
+  ban_set: '封禁生效', ban_lift: '封禁解除', share_on: '开启分享', share_off: '关闭分享', share_password_set: '修改分享密码',
+})
+const banText = (v) => (new Date(v) - Date.now() > 50 * 365 * 864e5 ? '长期封禁' : `封禁至 ${time(v)}`)
+const line = (left, right) => h('span', { class: 'line' }, left, right)
+const small = (...c) => h('span', { class: 'muted small' }, ...c)
+const errorBox = (e) => h('p', { class: 'error', role: 'alert' }, e.message)
+
+// ── 指纹 / 面容（通行密钥）──────────────────────────────
+const canPasskey = Boolean(window.PublicKeyCredential && navigator.credentials)
+/** 只是「这台设备绑过」的标记，决定默认显示哪种方式；不是凭证 */
+const passkeyOn = {
+  get: () => canPasskey && localStorage.getItem('passkey') === '1',
+  set: (on) => { if (on) localStorage.setItem('passkey', '1'); else localStorage.removeItem('passkey') },
+}
+const toB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+const fromB64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+
+/** 系统弹窗被取消、超时、没有可用密钥都是 NotAllowedError，浏览器不区分 */
+async function askDevice(run) {
+  try { return await run() } catch (e) {
+    throw new Error(e.name === 'NotAllowedError' ? '没有完成指纹验证。可以重试，或改用动态码。'
+      : e.name === 'InvalidStateError' ? '这台设备已经绑定过了' : '这台设备不支持指纹验证，请改用动态码。')
+  }
+}
+
+async function signWithPasskey({ token, challenge, rpId }) {
+  const c = await askDevice(() => navigator.credentials.get({
+    publicKey: { challenge: fromB64(challenge), rpId, userVerification: 'required', timeout: 60000 } }))
+  return { token, id: c.id, clientData: toB64(c.response.clientDataJSON), authData: toB64(c.response.authenticatorData), signature: toB64(c.response.signature) }
+}
+
+async function passkeyLogin() {
+  const passkey = await signWithPasskey(await api('login-challenge'))
+  const { stage: next } = await api('passkey-login', { passkey })
+  passkeyOn.set(true)
+  showStage(next)
+}
+
+// ── 登录 ────────────────────────────────────────────────
+let stage = ''
+/** 每次加载 / 切换登录状态递增，过期的回包直接丢弃 */
+let generation = 0
+
+function showStage(next) {
+  if (stage === next) return
+  stage = next
+  const ok = next === 'ok'
+  $('top').hidden = !ok
+  $('nav').hidden = !ok
+  if (ok) { load(); return }
+  session = ''
+  generation++
+  for (const box of [$('op'), $('detail')]) {
+    box.close()
+    box.replaceChildren()
+  }
+  loginForm(next)
+}
+
+const CODE_INPUT = { class: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, pattern: '[0-9]{6}' }
+const FORMS = {
+  email: { hint: '第一步：验证管理员邮箱', submit: '发送验证码', action: 'send', key: 'email', input: { type: 'email', autocomplete: 'email', placeholder: '邮箱' } },
+  code: { hint: '如果邮箱正确，验证码已发出，10 分钟内有效', submit: '下一步', action: 'code', key: 'code', input: CODE_INPUT },
+  totp: { hint: '第二步：输入验证器里的 6 位动态码', submit: '登录', action: 'totp', key: 'code', input: CODE_INPUT },
+}
+
+function loginForm(name) {
+  const f = FORMS[name]
+  const input = h('input', { ...f.input, required: true, 'aria-label': f.hint })
+  const button = h('button', { class: 'primary', type: 'submit' }, f.submit)
+  const failed = h('div')
+  const onsubmit = async (e) => {
+    e.preventDefault()
+    if (button.disabled) return
+    button.disabled = true
+    failed.replaceChildren()
+    try {
+      showStage((await api(f.action, { [f.key]: input.value.trim() })).stage)
+    } catch (err) {
+      failed.replaceChildren(errorBox(err))
+      if (f.key === 'code') input.value = ''
+      button.disabled = false
+    }
+  }
+  const finger = canPasskey && name !== 'code' && h('button', { type: 'button', class: passkeyOn.get() ? 'primary finger' : 'plain', onclick: async () => {
+    finger.disabled = true
+    failed.replaceChildren()
+    try { await passkeyLogin() } catch (err) { failed.replaceChildren(errorBox(err)) } finally { finger.disabled = false }
+  } }, '用指纹 / 面容登录')
+  const first = passkeyOn.get() && finger
+  $('main').replaceChildren(h('form', { class: 'login', onsubmit },
+    h('h1', {}, '与链后台'), first, first && h('p', { class: 'muted or' }, '或者'), h('p', { class: 'muted' }, f.hint), input, failed, button,
+    !first && finger,
+    name === 'code' && h('button', { type: 'button', class: 'plain', onclick: () => showStage('email') }, '重新获取验证码'),
+    name === 'totp' && h('button', { type: 'button', class: 'plain', onclick: logout }, '重新验证邮箱')))
+  if (!first) input.focus()
+}
+
+async function logout() {
+  try { await api('logout') } catch (e) { alert(`退出失败：${e.message}`); return }
+  state.items = null
+  showStage('email')
+}
+
+// ── 页面 ────────────────────────────────────────────────
+const state = { page: 'overview', items: null, more: false, q: '', filter: 'all' }
+
+const codeState = map({ unused: '未使用', used: '已使用', void: '已作废', expired: '已过期' })
+const canRefund = (o) => o.status === 'paid' && ['wechat', 'alipay'].includes(o.channel)
+
+function orderCard(o, showUser) {
+  const open = showUser && o.email
+  return h(open ? 'button' : 'div', { class: 'box', ...(open && { type: 'button', onclick: () => openUser(o.uid) }) },
+    line(h('span', { class: 'name' }, `${planName(o.plan_id)} ${yuan(o.amount_cents)}`),
+      h('span', { class: o.status === 'paid' ? 'good' : 'muted' }, statusName(o.status))),
+    showUser && h('div', {}, o.email || (o.uid === 'unassigned' ? '没有人使用的兑换码' : '已注销或未知用户')),
+    small(`${channelName(o.channel)}，${time(o.created_at)}`, o.refunded_cents ? `，已退 ${yuan(o.refunded_cents)}` : ''),
+    !showUser && canRefund(o) && h('div', { class: 'acts' }, h('button', { type: 'button', onclick: () => openOp('refund', o) }, '登记退款')))
+}
+
+const PAGES = {
+  overview: { name: '概览', render: (d) => {
+    const stat = (name, value, extra) => h('div', { class: 'box' }, name, h('b', {}, value), small(extra))
+    return h('div', {}, h('div', { class: 'stats' },
+      stat('注册用户', num(d.users), `7 天 +${num(d.new7)}，30 天 +${num(d.new30)}`),
+      stat('有效会员', num(d.pro), `${num(d.expiring)} 个 7 天内到期`),
+      stat('本月收入', yuan(d.income_month), `累计 ${yuan(d.income_total)}`),
+      stat('24 小时报错', num(d.errors1), ''),
+      stat('7 天反馈', num(d.feedback7), ''),
+      stat('用过云同步', num(d.sync_users), '个账号'),
+      stat('本月 AI token', num(d.ai_tokens_month), ''),
+      stat('封禁中', num(d.banned), '')),
+    h('button', { type: 'button', class: 'more', onclick: openPasskeys }, '指纹 / 面容设置'))
+  } },
+  users: { name: '用户', empty: '没有符合条件的用户', card: (u) => h('button', { class: 'box', type: 'button', onclick: () => openUser(u.uid) },
+    line(h('span', { class: 'name' }, u.email || '无邮箱账号'),
+      u.banned_until ? h('span', { class: 'bad' }, '封禁中') : h('span', { class: u.pro ? 'good' : 'muted' }, u.pro ? 'PRO' : '免费')),
+    small(`${num(u.bookmarks)} 个书签，${time(u.created_at)} 注册`)) },
+  orders: { name: '订单', empty: '还没有订单', card: (o) => orderCard(o, true) },
+  codes: { name: '兑换码', empty: '还没有兑换码',
+    top: () => h('button', { type: 'button', class: 'primary create', onclick: () => openOp('codes', {}) }, '创建兑换码'),
+    card: (c) => h('div', { class: 'box' },
+      line(h('span', { class: 'name' }, `尾号 ${c.tail}，${planName(c.plan_id)}`),
+        h('span', { class: c.state === 'unused' ? 'good' : 'muted' }, codeState(c.state))),
+      c.note && h('div', {}, c.note),
+      small(c.state === 'used' ? `${c.email || '已注销用户'} 于 ${time(c.paid_at)} 使用`
+        : `${time(c.created_at)} 创建，${c.expires_at ? `${time(c.expires_at)} 到期` : '永久有效'}`),
+      c.state === 'unused' && h('div', { class: 'acts' }, h('button', { type: 'button', onclick: () => openOp('void', c) }, '作废'))) },
+  feedback: { name: '反馈', empty: '还没有反馈', card: (f) => h('div', { class: 'box' },
+    h('div', { class: 'text' }, f.message),
+    small(time(f.created_at), f.contact ? `，联系方式：${f.contact}` : '', f.mail_sent ? '' : '，邮件未发出')) },
+  errors: { name: '报错', empty: '近 7 天没有报错', card: (e) => h('div', { class: 'box' },
+    line(h('span', { class: 'name' }, e.message), h('span', {}, `${num(e.times)} 次`)),
+    small(`${e.component || '未知位置'}，最近 ${time(e.last_at)}`)) },
+}
+
+/** quiet：自动刷新，失败时保留旧内容 */
+async function load({ quiet = false, append = false } = {}) {
+  const mine = ++generation
+  const { page } = state
+  const spec = PAGES[page]
+  $('title').textContent = spec.name
+  for (const b of $('nav').children) {
+    if (b.dataset.page === page) b.setAttribute('aria-current', 'page')
+    else b.removeAttribute('aria-current')
+  }
+  if (!quiet && !append) $('main').replaceChildren(h('p', { class: 'empty' }, '加载中…'))
+  try {
+    const args = page === 'users' ? { q: state.q, filter: state.filter } : {}
+    const r = await api(page, { ...args, offset: append ? state.items.length : 0 })
+    if (mine !== generation || stage !== 'ok') return
+    state.items = append ? [...state.items, ...r.data] : r.data
+    state.more = r.more
+    render(spec)
+    $('fresh').textContent = `${new Date().toLocaleTimeString('zh-CN')} 更新`
+  } catch (e) {
+    if (mine !== generation || stage !== 'ok') return
+    $('fresh').textContent = '更新失败，点击重试'
+    if (append) render(spec)
+    else if (!quiet) $('main').replaceChildren(errorBox(e))
+  }
+}
+
+function render(spec) {
+  if (spec.render) { $('main').replaceChildren(spec.render(state.items)); return }
+  const more = h('button', { type: 'button', class: 'more', onclick: () => { more.disabled = true; load({ append: true }) } }, '加载更多')
+  $('main').replaceChildren(...[
+    state.page === 'users' && searchBar(),
+    spec.top?.(),
+    state.items.length ? h('div', { class: 'list' }, state.items.map(spec.card)) : h('p', { class: 'empty' }, spec.empty),
+    state.more && more,
+  ].filter(Boolean))
+}
+
+function searchBar() {
+  const input = h('input', { type: 'search', placeholder: '搜邮箱或用户 ID', 'aria-label': '搜索用户', enterkeyhint: 'search', maxlength: 120, value: state.q })
+  const apply = () => { state.q = input.value.trim(); state.filter = filter.value; load() }
+  const filter = h('select', { 'aria-label': '筛选', onchange: apply },
+    [['all', '全部'], ['pro', '会员'], ['banned', '封禁']].map(([v, t]) => h('option', { value: v, selected: v === state.filter }, t)))
+  return h('form', { class: 'search', onsubmit: (e) => { e.preventDefault(); apply() } }, input, filter)
+}
+
+let currentUser = ''
+async function openUser(uid) {
+  const box = $('detail')
+  currentUser = uid
+  const head = (t) => h('div', { class: 'line' }, h('h1', {}, t), h('button', { type: 'button', onclick: () => box.close() }, '关闭'))
+  box.replaceChildren(head('用户'), h('p', { class: 'empty' }, '加载中…'))
+  if (!box.open) box.showModal()
+  let u
+  try { u = (await api('user', { q: uid })).data } catch (e) {
+    if (currentUser === uid && box.open) box.replaceChildren(head('用户'), errorBox(e))
+    return
+  }
+  if (currentUser !== uid || !box.open) return
+  const e = u.ent
+  const fact = (k, v) => [h('dt', {}, k), h('dd', {}, v)]
+  const act = (name, label) => h('button', { type: 'button', onclick: () => openOp(name, u) }, label)
+  const auditCard = (a) => h('div', { class: 'box' }, actionName(a.action), a.note ? `：${a.note}` : '', h('div', {}, small(time(a.created_at))))
+  box.replaceChildren(head(u.email || '无邮箱账号'),
+    h('dl', {},
+      fact('会员', !e ? '免费，从未开通' : e.pro ? `${e.plan_name || planName(e.plan_id)}（${sourceName(e.source)}）` : '已失效'),
+      e && fact('到期', e.expires_at ? time(e.expires_at) : '永久'),
+      u.banned_until && fact('封禁', h('span', { class: 'bad' }, banText(u.banned_until))),
+      fact('注册', time(u.created_at)), fact('用户 ID', u.uid),
+      fact('内容', `书签 ${num(u.bookmarks)}，分组 ${num(u.groups)}，公开分享 ${num(u.public_groups)}`),
+      fact('AI 试用', `已用 ${num(u.ai_trial)} 次`),
+      fact('本月用量', u.usage.length ? u.usage.map((x) => `${metricName(x.metric)} ${num(x.amount)}`).join('，') : '无')),
+    h('div', { class: 'acts' }, !(e?.pro && !e.expires_at) && act('grant', '延长会员'), act('ban', u.banned_until ? '修改封禁' : '封禁'), u.banned_until && act('unban', '解除封禁')),
+    h('h2', {}, '订单'),
+    u.orders.length ? h('div', { class: 'list' }, u.orders.map((o) => orderCard(o, false))) : h('p', { class: 'muted' }, '没有订单'),
+    h('h2', {}, '最近记录'),
+    u.audit.length ? h('div', { class: 'list' }, u.audit.map(auditCard)) : h('p', { class: 'muted' }, '没有记录'))
+  box.scrollTop = 0
+}
+
+// ── 操作：填写 → 核对并输动态码 → 结果 ───────────────────
+const dayChoices = (list) => list.map((d) => [d, `${d} 天`])
+const who = (u) => u.email || `用户 ${u.uid}`
+
+/** 一组单选按钮；custom 允许自己填天数 */
+function choice(label, options, { value = options[0][0], custom } = {}) {
+  let picked = value
+  const other = custom && h('input', { type: 'number', inputmode: 'numeric', min: 1, max: custom, placeholder: `自定义，最多 ${custom} 天`, 'aria-label': `${label}（自定义天数）`,
+    oninput: () => { picked = other.value === '' ? value : Number(other.value); paint() } })
+  const buttons = options.map(([v, t]) => h('button', { type: 'button', onclick: () => { picked = v; if (other) other.value = ''; paint() } }, t))
+  const paint = () => buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(options[i][0] === picked)))
+  paint()
+  return {
+    el: h('div', { class: 'field', role: 'group', 'aria-label': label }, h('span', { class: 'muted' }, label), h('div', { class: 'chips' }, buttons), other),
+    get: () => {
+      if (custom && picked !== null && !(Number.isInteger(picked) && picked >= 1 && picked <= custom)) throw new Error(`${label}必须是 1～${custom} 的整数`)
+      return picked
+    },
+  }
+}
+
+function field(label, props) {
+  const input = h('input', props)
+  return { el: h('label', { class: 'field' }, h('span', { class: 'muted' }, label), input), get: () => input.value.trim() }
+}
+
+const PLANS = ['plus_monthly', 'pro_quarterly', 'plus_yearly'].map((k) => [k, planName(k)])
+
+/** fields：要填的项；args：提交内容；say：核对页的一句话；done：成功后的说明 */
+const OPS = {
+  grant: { title: '延长会员', submit: '确认延长',
+    fields: () => ({ days: choice('延长多久', dayChoices([7, 30, 90, 365]), { value: 30, custom: 366 }) }),
+    args: (u, v) => ({ uid: u.uid, days: v.days }),
+    say: (u, v) => `给 ${who(u)} 延长 ${v.days} 天会员`,
+    done: (r) => `已延长，会员到期时间：${time(r.detail.expires_at)}` },
+  ban: { title: '封禁', submit: '确认封禁', danger: true,
+    hint: '封禁后不能购买、不能开启分享，但仍可登录和导出自己的数据；已公开的分享不会自动关闭。',
+    fields: () => ({ days: choice('封禁多久', [...dayChoices([7, 30, 365]), [null, '长期']]) }),
+    args: (u, v) => ({ uid: u.uid, days: v.days }),
+    say: (u, v) => (v.days === null ? `长期封禁 ${who(u)}` : `封禁 ${who(u)} ${v.days} 天`),
+    done: (r) => `已${banText(r.detail.banned_until)}` },
+  unban: { title: '解除封禁', submit: '确认解除', fields: () => ({}),
+    args: (u) => ({ uid: u.uid }), say: (u) => `解除对 ${who(u)} 的封禁`, done: () => '已解除封禁' },
+  refund: { title: '登记退款', submit: '确认登记', danger: true,
+    hint: '这里只记账，不会打款。请先在微信或支付宝商户后台完成退款。全额退款会立即终止该用户的会员。',
+    fields: (o) => ({ money: field('退款金额（元）', { inputmode: 'decimal', autocomplete: 'off', value: ((o.amount_cents - o.refunded_cents) / 100).toFixed(2) }) }),
+    args: (o, v) => {
+      const left = o.amount_cents - o.refunded_cents
+      const cents = /^\d{1,7}(\.\d{1,2})?$/.test(v.money) ? Math.round(Number(v.money) * 100) : 0
+      if (cents < 1 || cents > left) throw new Error(`退款金额必须在 0.01～${(left / 100).toFixed(2)} 元之间`)
+      return { orderId: o.id, cents }
+    },
+    say: (o, v, a) => `登记退款 ${yuan(a.cents)}（${planName(o.plan_id)}，${channelName(o.channel)}${a.cents === o.amount_cents - o.refunded_cents ? '，退完后会员立即终止' : ''}）`,
+    done: (r) => `已登记退款 ${yuan(r.detail.cents)}${r.detail.downgraded ? '，会员已终止' : ''}` },
+  codes: { title: '创建兑换码', submit: '确认创建', note: '用途',
+    fields: () => ({ plan: choice('套餐', PLANS), count: choice('数量', [1, 3, 5, 10].map((n) => [n, `${n} 个`])), days: choice('多久内有效', dayChoices([7, 30, 90, 365]), { value: 30 }) }),
+    args: (_, v) => v,
+    say: (_, v) => `创建 ${v.count} 个 ${planName(v.plan)} 兑换码，${v.days} 天内有效`,
+    done: (r) => `已创建 ${r.codes.length} 个，${time(r.detail.expires_at)} 到期。完整的码只在这里显示一次，请现在复制。` },
+  void: { title: '作废兑换码', submit: '确认作废', danger: true, fields: () => ({}),
+    args: (c) => ({ orderId: c.id }), say: (c) => `作废尾号 ${c.tail} 的 ${planName(c.plan_id)} 兑换码，作废后不能恢复`, done: () => '已作废' },
+}
+
+/** 绑定 / 移除指纹设备 */
+async function openPasskeys() {
+  const box = $('op')
+  box.oncancel = null
+  const show = (...c) => { box.replaceChildren(h('div', { class: 'line' }, h('h1', {}, '指纹 / 面容'), h('button', { type: 'button', onclick: () => box.close() }, '关闭')), ...c.filter(Boolean)); box.scrollTop = 0 }
+  show(h('p', { class: 'empty' }, '加载中…'))
+  if (!box.open) box.showModal()
+  let list
+  let rpId
+  try { ({ data: list, rpId } = await api('passkeys')) } catch (e) { if (box.open) show(errorBox(e)); return }
+  if (!box.open) return
+
+  const failed = h('div')
+  const remove = async (k) => {
+    if (!confirm(`移除「${k.name}」？移除后那台设备要用动态码登录。`)) return
+    try { await api('passkey-remove', { id: k.id }); if (list.length === 1) passkeyOn.set(false); openPasskeys() } catch (e) { failed.replaceChildren(errorBox(e)) }
+  }
+  const code = h('input', { ...CODE_INPUT, required: true, 'aria-label': '动态码' })
+  const name = field('给这台设备起个名字', { maxlength: 40, autocomplete: 'off', value: /iPhone|iPad/.exec(navigator.userAgent)?.[0] || (/Android/.test(navigator.userAgent) ? '安卓手机' : '电脑') })
+  const button = h('button', { class: 'primary', type: 'submit' }, '绑定这台设备')
+  // 动态码输错时保留已生成的密钥，重试不用再按一次指纹
+  let made = null
+  const onsubmit = async (e) => {
+    e.preventDefault()
+    if (button.disabled) return
+    button.disabled = true
+    failed.replaceChildren()
+    try {
+      made ||= await askDevice(async () => {
+        const c = await navigator.credentials.create({ publicKey: {
+          challenge: crypto.getRandomValues(new Uint8Array(32)),
+          rp: { id: rpId, name: '与链后台' },
+          user: { id: new TextEncoder().encode('ulink-admin'), name: 'admin', displayName: '与链管理员' },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+          authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required' },
+          excludeCredentials: list.map((k) => ({ type: 'public-key', id: fromB64(k.id) })),
+          timeout: 60000,
+        } })
+        return { id: c.id, key: toB64(c.response.getPublicKey()) }
+      })
+      await api('passkey-add', { ...made, name: name.get(), code: code.value.trim() })
+      passkeyOn.set(true)
+      show(h('p', { class: 'good say', role: 'status' }, '已绑定。以后登录和确认操作按一下指纹就行。'), h('button', { type: 'button', class: 'primary', onclick: () => box.close() }, '完成'))
+    } catch (err) {
+      failed.replaceChildren(errorBox(err))
+      code.value = ''
+      button.disabled = false
+    }
+  }
+  show(
+    list.length > 0 && h('div', { class: 'list' }, list.map((k) => h('div', { class: 'box' },
+      line(h('span', { class: 'name' }, k.name), h('button', { type: 'button', onclick: () => remove(k) }, '移除')),
+      small(`${time(k.created_at)} 绑定，${k.last_used_at ? `最近使用 ${time(k.last_used_at)}` : '还没用过'}`)))),
+    canPasskey ? h('form', { class: 'confirm', onsubmit },
+      h('p', { class: 'muted' }, '绑定后，登录和确认操作都可以按指纹或刷脸。指纹和面容只留在手机里，不会上传。'),
+      name.el, h('p', {}, '绑定需要一个没用过的动态码。'), code, failed, button)
+      : h('div', {}, h('p', { class: 'muted' }, '这个浏览器不支持指纹验证，请换系统浏览器或 Chrome 打开。'), failed))
+}
+
+const newOpId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')
+
+async function copyText(value, button) {
+  try { await navigator.clipboard.writeText(value); button.textContent = '已复制' } catch { button.textContent = '复制失败，请长按选择' }
+}
+
+function openOp(name, target) {
+  const spec = OPS[name]
+  const box = $('op')
+  let busy = false
+  const close = () => { if (!busy) box.close() }
+  // 提交途中按返回键 / Esc 不关闭，免得看不到结果
+  box.oncancel = (e) => { if (busy) e.preventDefault() }
+  const show = (...c) => { box.replaceChildren(h('div', { class: 'line' }, h('h1', {}, spec.title), h('button', { type: 'button', onclick: close }, '关闭')), ...c.filter(Boolean)); box.scrollTop = 0 }
+
+  const fields = spec.fields(target)
+  const note = field(spec.note || '原因', { maxlength: 200, autocomplete: 'off', placeholder: spec.note ? '例如：送给某某、活动赠送' : '例如：补偿、违规内容' })
+  const failed = h('div')
+  const next = (e) => {
+    e.preventDefault()
+    try {
+      const v = Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, f.get()]))
+      const args = { ...spec.args(target, v), note: note.get() }
+      if (!args.note) throw new Error(`请填写${spec.note || '原因'}`)
+      failed.replaceChildren()
+      confirm(args, spec.say(target, v, args))
+    } catch (err) { failed.replaceChildren(errorBox(err)) }
+  }
+  const form = h('form', { onsubmit: next, oninput: () => failed.replaceChildren(), novalidate: true }, spec.hint && h('p', { class: 'muted' }, spec.hint),
+    Object.values(fields).map((f) => f.el), note.el, failed, h('button', { class: 'primary', type: 'submit' }, '下一步'))
+
+  function confirm(args, sentence) {
+    const opId = newOpId()
+    let finger = passkeyOn.get()
+    // 上次提交没收到结果：先只查结果，查不到再重新确认
+    let unknown = false
+    const code = h('input', { ...CODE_INPUT, 'aria-label': '动态码' })
+    const error = h('div')
+    const submit = h('button', { type: 'submit', class: spec.danger ? 'primary danger' : 'primary' }, spec.submit)
+    const back = h('button', { type: 'button', class: 'plain wide', onclick: () => show(form) }, '返回修改')
+    const submitOnce = async () => {
+      const body = { op: name, opId, args }
+      if (unknown) {
+        try { return await api('write', body) } catch (e) { if (e.offline) throw e }
+        unknown = false
+      }
+      if (finger) return api('write', { ...body, passkey: await signWithPasskey(await api('write-challenge', body)) })
+      return api('write', { ...body, code: code.value.trim() })
+    }
+    const onsubmit = async (e) => {
+      e.preventDefault()
+      if (busy) return
+      busy = submit.disabled = back.disabled = true
+      error.replaceChildren()
+      try {
+        const { data } = await submitOnce()
+        busy = false
+        finish(data)
+      } catch (err) {
+        busy = submit.disabled = false
+        if (stage !== 'ok') return
+        // 结果未知时不允许改内容：同一编号重试不会重复执行，改了就是另一次操作
+        if (err.offline) unknown = true
+        if (err.offline) err.message = '没有收到结果，可能已经执行。请直接再点一次确认来核对，不会重复执行。'
+        else { back.disabled = false; code.value = '' }
+        error.replaceChildren(errorBox(err))
+      }
+    }
+    const byCode = h('div', { hidden: finger }, h('p', {}, '输入验证器里的动态码来确认。刚登录或刚操作过的话，请等下一个码。'), code)
+    const swap = h('button', { type: 'button', class: 'plain wide', hidden: !finger, onclick: () => { finger = false; byCode.hidden = false; swap.hidden = true; submit.textContent = spec.submit; code.focus() } }, '改用动态码')
+    if (finger) submit.textContent = `按指纹 / 刷脸，${spec.submit}`
+    show(h('form', { class: 'confirm', onsubmit }, h('p', { class: 'say' }, sentence),
+      h('p', { class: 'muted' }, `${spec.note || '原因'}：${args.note}`), byCode, error, submit, swap, back))
+    if (!finger) code.focus()
+  }
+
+  function finish(r) {
+    const all = r.codes && h('button', { type: 'button', class: 'primary', onclick: () => copyText(r.codes.join('\n'), all) }, r.codes.length > 1 ? '复制全部' : '复制')
+    show(h('p', { class: 'good say', role: 'status' }, spec.done(r)),
+      r.codes && h('div', { class: 'codes' }, r.codes.map((c) => h('code', {}, c))),
+      all, h('button', { type: 'button', class: all ? 'plain wide' : 'primary', onclick: close }, '完成'))
+    load({ quiet: true })
+    if ($('detail').open && currentUser) openUser(currentUser)
+  }
+
+  show(form)
+  if (!box.open) box.showModal()
+}
+
+// ── 启动 ────────────────────────────────────────────────
+for (const [key, { name }] of Object.entries(PAGES)) {
+  $('nav').append(h('button', { type: 'button', 'data-page': key, onclick: () => { state.page = key; scrollTo(0, 0); load() } }, name))
+}
+$('logout').addEventListener('click', logout)
+$('fresh').addEventListener('click', () => load({ quiet: true }))
+
+/** 自动刷新：页面在前台、没翻页、没在输入时才刷，避免打断操作 */
+function autoRefresh() {
+  const typing = document.activeElement?.matches('input, select')
+  const paged = Array.isArray(state.items) && state.items.length > 50
+  if (stage === 'ok' && !document.hidden && !typing && !paged && !$('detail').open && !$('op').open) load({ quiet: true })
+}
+setInterval(autoRefresh, REFRESH_MS)
+document.addEventListener('visibilitychange', autoRefresh)
+
+async function start() {
+  try { showStage((await api('status')).stage) } catch (e) {
+    $('main').replaceChildren(h('div', { class: 'login' }, errorBox(e), h('button', { type: 'button', class: 'primary', onclick: start }, '重试')))
+  }
+}
+start()

@@ -29,6 +29,8 @@ nav button[aria-current="page"] { color: var(--accent); font-weight: 600; box-sh
 .login { max-width: 340px; margin: 18vh auto 0; }
 .login h1 { margin-bottom: 4px; }
 .login input { width: 100%; margin: 16px 0 12px; }
+.login .finger { margin: 20px 0 0; }
+.login .or { margin: 16px 0; text-align: center; }
 .login .code { font-size: 24px; letter-spacing: 8px; text-align: center; }
 .login .plain { display: block; margin: 8px auto; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
@@ -50,6 +52,19 @@ nav button[aria-current="page"] { color: var(--accent); font-weight: 600; box-sh
 .error { margin: 0 0 12px; color: var(--red); }
 dialog { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: calc(8px + env(safe-area-inset-top)) 16px 32px; border: 0; background: var(--bg); color: var(--text); overflow-y: auto; }
 dialog > * { max-width: 720px; margin-inline: auto; }
+dialog > .list:nth-child(2) { margin-block: 16px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin-block: 12px; }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.create { margin-bottom: 12px; }
+.danger { background: var(--red); border-color: var(--red); }
+.wide { width: 100%; margin-top: 8px; }
+.field { display: block; margin: 16px 0; }
+.field input { width: 100%; margin-top: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.chips [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; box-shadow: inset 0 0 0 1px var(--accent); }
+.confirm .code { width: 100%; margin-bottom: 12px; font-size: 24px; letter-spacing: 8px; text-align: center; }
+.say { margin-block: 20px 8px; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.codes { display: grid; gap: 8px; margin-block: 16px; }
+.codes code { padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font: 600 20px/1.4 ui-monospace, monospace; letter-spacing: 2px; text-align: center; user-select: all; }

@@ -297,9 +297,9 @@ const FN_DAILY_BUDGET_KEYS = {
 }
 
 const FN_EXTRA_ENV = {
-  // 线上只读管理后台：密钥由 scripts/admin/setup-online.mjs 生成；缺任何一项都报错（函数自身也会 503）
+  // 线上管理后台：密钥由 scripts/admin/setup-online.mjs 生成；缺任何一项都报错（函数自身也会 503）
   'admin-console': () => {
-    const out = { ADMIN_ORIGIN: readEnvLocal('ADMIN_ORIGIN') || 'https://ulink.ren' }
+    const out = { ADMIN_ORIGIN: readEnvLocal('ADMIN_ORIGIN') || 'https://admin.ulink.ren' }
     for (const k of ['ADMIN_UID', 'ADMIN_EMAIL', 'ADMIN_TOTP_SECRET', 'ADMIN_SESSION_SECRET']) {
       const v = readEnvLocal(k)
       if (!v) throw new Error(`缺少 ${k}：请先运行 node scripts/admin/setup-online.mjs <管理员邮箱>`)

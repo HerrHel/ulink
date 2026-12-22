@@ -1,7 +1,7 @@
 {
   "name": "ulink-admin-console",
   "version": "1.0.0",
-  "description": "ulink 线上只读管理后台（CloudBase HTTP 云函数）",
+  "description": "ulink 线上管理后台接口（CloudBase HTTP 云函数）",
   "main": "index.js",
   "private": true,
   "scripts": {

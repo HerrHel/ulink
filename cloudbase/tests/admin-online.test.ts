@@ -1,6 +1,7 @@
 /**
- * 线上只读管理后台（admin-console 云函数）：admin_read 契约 + 登录边界 + HTTP 壳。
+ * 线上管理后台（admin-console 云函数）：admin_read 契约 + 登录边界 + 写操作 + HTTP 壳。
  */
+import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { PGlite } from '@electric-sql/pglite'
@@ -12,6 +13,10 @@ import {
 import { makeUser, openDb, su } from './harness'
 // @ts-expect-error 运维脚本为 .mjs，无类型声明
 import { reads } from '../../scripts/admin/queries.mjs'
+// @ts-expect-error 同上
+import { forward } from '../../admin-web/functions/admin-console.js'
+// @ts-expect-error 同上
+import { buildPage } from '../../scripts/admin/build-web.mjs'
 // @ts-expect-error 云函数为 CJS，无类型声明
 import { createServer } from '../functions/admin-console/index.js'
 
@@ -60,7 +65,7 @@ beforeEach(async () => {
     sendCode: vi.fn(async () => 'vid'),
     verifyCode: vi.fn(async (_e: string, _i: string, c: string) => (c === '111111' ? 'boss' : c === '222222' ? 'u1' : null)),
     rpc: vi.fn(rpc),
-    notifyLogin: vi.fn(async () => {}),
+    notify: vi.fn(async () => {}),
   } as typeof ports
   handle = createAdminHandler(cfg, ports, { now: () => clock, minSendMs: 0 })
 })
@@ -136,7 +141,7 @@ describe('登录边界', () => {
     await login()
     expect((await call({ action: 'overview' })).body.data).toMatchObject({ users: 4 })
     expect((await call({ action: 'user', q: 'nobody' })).status).toBe(404)
-    expect(ports.notifyLogin).toHaveBeenCalledOnce()
+    expect(ports.notify).toHaveBeenCalledOnce()
     const rows = await su<J>(db, `SELECT DISTINCT action FROM audit_log WHERE uid = 'boss' ORDER BY action`)
     expect(rows.map((x) => x.action)).toEqual(['admin_device', 'admin_login'])
   })
@@ -226,16 +231,280 @@ describe('登录边界', () => {
       clock += 30000
     }
     ports.rpc.mockImplementation(rpc)
-    ports.notifyLogin.mockRejectedValue(new Error('smtp'))
+    ports.notify.mockRejectedValue(new Error('smtp'))
     expect((await call({ action: 'totp', code: code() })).status).toBe(200)
     log.mockRestore()
   })
-  it('没有任何写操作，参数越界被拒', async () => {
+  it('写操作不能当接口名直接调，参数越界被拒', async () => {
     await login()
     for (const action of ['grant', 'ban', 'refund', 'ops', 'constructor', '__proto__']) expect((await call({ action })).status).toBe(404)
     for (const bad of [{ offset: -1 }, { offset: '0' }, { q: 'x'.repeat(121) }, { q: {} }, { filter: 'x' }]) {
       expect((await call({ action: 'users', ...bad })).status).toBe(400)
     }
+  })
+})
+
+describe('写操作', () => {
+  let n = 0
+  const opId = () => `op-000000000000000-${++n}`
+  /** 换到下一个动态码再提交，模拟真人等下一个码 */
+  const write = (op: string, args: J, over: J = {}) => {
+    clock += 30000
+    return call({ action: 'write', op, opId: opId(), code: code(), args: { note: '测试', ...args }, ...over })
+  }
+  const audits = async (action: string) => su<J>(db, `SELECT uid, object_id, detail FROM audit_log WHERE action = $1 ORDER BY id`, [action])
+  const daysLeft = async (uid: string) =>
+    Number((await su<J>(db, `SELECT extract(epoch FROM expires_at - now()) / 86400 AS d FROM entitlements WHERE user_id = $1`, [uid]))[0].d)
+  beforeEach(async () => {
+    await su(db, `DELETE FROM audit_log WHERE action LIKE 'admin\\_%'`)
+    await login()
+    ports.notify.mockClear()
+  })
+
+  it('没有会话、只有 Cookie、来源不对都不能执行', async () => {
+    clock += 30000
+    const req = { action: 'write', op: 'grant', opId: opId(), code: code(), args: { uid: 'u1', days: 7, note: 'x' } }
+    expect((await call({ ...req, session: '' })).status).toBe(401)
+    expect((await call(req, { origin: 'https://evil.test' })).status).toBe(403)
+    expect(ports.rpc.mock.calls.some(([x]) => x === 'admin_write')).toBe(false)
+  })
+  it('每次都要没用过的动态码：不带、错误、登录用过的都不行', async () => {
+    const base = { action: 'write', op: 'grant', args: { uid: 'u1', days: 7, note: 'x' } }
+    expect((await call({ ...base, opId: opId(), code: code() })).body.error).toContain('已经用过')
+    clock += 30000
+    for (const c of [undefined, '', '12345', wrong()]) expect((await call({ ...base, opId: opId(), code: c })).status).toBe(400)
+    expect(await audits('admin_grant')).toEqual([])
+    expect((await call({ ...base, opId: opId(), code: code() })).status).toBe(200)
+    expect((await call({ ...base, opId: opId(), code: code() })).status).toBe(400)
+    expect(await audits('admin_grant')).toHaveLength(1)
+  })
+  it('动态码连错 10 次锁定写操作', async () => {
+    for (let i = 0; i < 10; i++) expect((await write('unban', { uid: 'u3' }, { code: '00000x' })).status).toBe(400)
+    clock += 30000
+    for (let i = 0; i < 10; i++) expect((await call({ action: 'write', op: 'unban', opId: opId(), code: wrong(), args: { uid: 'u3', note: 'x' } })).status).toBe(400)
+    expect((await write('unban', { uid: 'u3' })).status).toBe(429)
+  })
+  it('没收到结果时用同一编号重试：不用新动态码，也不重复执行', async () => {
+    const id = opId()
+    const before = await daysLeft('u1')
+    const a = await write('grant', { uid: 'u1', days: 10 }, { opId: id })
+    const b = await call({ action: 'write', op: 'grant', opId: id, code: 'x', args: { uid: 'u1', days: 10, note: '测试' } })
+    expect(b).toEqual(a)
+    expect(await daysLeft('u1')).toBeCloseTo(before + 10, 1)
+    expect(await audits('admin_grant')).toHaveLength(1)
+    const again = await rpc('admin_write', { p_actor: 'boss', p_op_id: id, p_op: 'grant', p_args: { uid: 'u1', days: 10, note: 'x' } })
+    expect(again).toEqual(a.body.data)
+    expect(await daysLeft('u1')).toBeCloseTo(before + 10, 1)
+  })
+  it('延长会员：到期后从现在算，写审计并发邮件', async () => {
+    const r = await write('grant', { uid: 'u2', days: 30, note: ' 补偿 ' })
+    expect(r.body.data).toMatchObject({ ok: true, action: 'admin_grant', email: 'u2@example.test', detail: { days: 30, note: '补偿', via: 'online' } })
+    expect(await daysLeft('u2')).toBeCloseTo(30, 1)
+    expect((await audits('admin_grant'))[0].uid).toBe('u2')
+    expect(ports.notify).toHaveBeenCalledOnce()
+    expect(ports.notify.mock.calls[0].join()).toMatch(/延长会员[^]*u2@example\.test[^]*30 天[^]*补偿/)
+    await su(db, `UPDATE entitlements SET expires_at = NULL WHERE user_id = 'u2'`)
+    expect((await write('grant', { uid: 'u2', days: 1 })).body.error).toContain('永久会员')
+    expect((await write('grant', { uid: 'nobody', days: 1 })).status).toBe(409)
+  })
+  it('封禁与解封；不能封自己', async () => {
+    const banned = async (uid: string) => (await su<J>(db, `SELECT banned_until > now() AS b FROM user_security WHERE user_id = $1`, [uid]))[0]?.b ?? false
+    expect((await write('ban', { uid: 'u1', days: 7 })).status).toBe(200)
+    expect(await banned('u1')).toBe(true)
+    expect((await write('ban', { uid: 'u1', days: null })).body.data).toMatchObject({ detail: { permanent: true } })
+    expect((await write('unban', { uid: 'u1' })).status).toBe(200)
+    expect(await banned('u1')).toBeFalsy()
+    expect((await write('unban', { uid: 'u1' })).status).toBe(409)
+    expect((await write('ban', { uid: 'boss', days: 1 })).body.error).toContain('自己')
+    expect(await banned('boss')).toBe(false)
+  })
+  it('登记退款：累计不超过订单金额，全额终止会员，兑换码不能退', async () => {
+    await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, paid_at)
+      VALUES ('o9','u1','plus_monthly',1500,'alipay','paid','k9',now())`)
+    expect((await write('refund', { orderId: 'o9', cents: 500 })).body.data).toMatchObject({ detail: { full_refund: false, cents: 500 } })
+    expect((await write('refund', { orderId: 'o9', cents: 1500 })).body.error).toContain('超过')
+    expect((await write('refund', { orderId: 'c1', cents: 1 })).status).toBe(409)
+    expect((await write('refund', { orderId: 'o9', cents: 1000 })).body.data).toMatchObject({ detail: { full_refund: true, downgraded: true } })
+    expect(await daysLeft('u1')).toBeLessThanOrEqual(0)
+  })
+  it('兑换码：创建后能兑换，明文不进审计 / 邮件 / 列表', async () => {
+    const r = await write('codes', { plan: 'plus_monthly', count: 3, days: 30, note: '送朋友' })
+    const { codes } = r.body.data as { codes: string[] }
+    expect(new Set(codes).size).toBe(3)
+    for (const c of codes) expect(c).toMatch(/^[A-HJ-NP-Z2-9]{8}$/)
+    const list = (await call({ action: 'codes' })).body.data as J[]
+    const mine = list.filter((x) => x.note === '送朋友')
+    expect(mine.map((x) => x.tail).sort()).toEqual(codes.map((c) => c.slice(4)).sort())
+    expect(mine.every((x) => x.state === 'unused')).toBe(true)
+    const seen = JSON.stringify([await su(db, `SELECT * FROM audit_log`), ports.notify.mock.calls, list])
+    for (const c of codes) expect(seen).not.toContain(c)
+
+    expect(await rpc('redeem_code', { p_code: codes[0], p_uid: 'u3' })).toMatchObject({ ok: true })
+    const idOf = (c: string) => mine.find((x) => x.tail === c.slice(4))!.id
+    expect((await write('void', { orderId: idOf(codes[0]) })).status).toBe(409)
+    expect((await write('void', { orderId: idOf(codes[1]) })).status).toBe(200)
+    expect(await rpc('redeem_code', { p_code: codes[1], p_uid: 'u3' })).toMatchObject({ ok: false })
+    expect((await write('void', { orderId: 'o1' })).status).toBe(409)
+    const after = Object.fromEntries(((await call({ action: 'codes' })).body.data as J[]).map((x) => [x.tail, x.state]))
+    expect(codes.map((c) => after[c.slice(4)])).toEqual(['used', 'void', 'unused'])
+  })
+  it('上限在数据库里执行：兑换码每天 30 个，全部操作每天 30 次', async () => {
+    for (let i = 0; i < 3; i++) expect((await write('codes', { plan: 'plus_yearly', count: 10, days: 7 })).status).toBe(200)
+    expect((await write('codes', { plan: 'plus_yearly', count: 1, days: 7 })).body.error).toContain('30 个')
+    await su(db, `INSERT INTO audit_log (uid, action, detail) SELECT 'u1', 'admin_ban', '{"via":"online"}' FROM generate_series(1, 27)`)
+    expect((await write('unban', { uid: 'u1' })).body.error).toContain('30 次')
+    // 绕过云函数直接调也一样有上限
+    const direct = (p_op: string, args: J) => rpc('admin_write', { p_actor: 'boss', p_op_id: opId(), p_op, p_args: { note: 'x', ...args } })
+    await su(db, `DELETE FROM audit_log WHERE action LIKE 'admin\\_%'`)
+    for (const [op, args] of [
+      ['grant', { uid: 'u1', days: 367 }], ['grant', { uid: 'u1' }], ['ban', { uid: 'u1', days: 0 }],
+      ['codes', { plan: 'plus_monthly', days: 7, codes: Array(11).fill('ABCDEFGH') }],
+      ['codes', { plan: 'plus_monthly', codes: ['ABCDEFGH'] }], ['codes', { plan: 'plus_monthly', days: 7, codes: ['abc'] }],
+      ['grant', { uid: 'u1', days: 1, note: ' ' }],
+    ] as [string, J][]) expect(await direct(op, args), op).toMatchObject({ ok: false, reason: 'bad_args' })
+    expect(await direct('codes', { plan: 'free', days: 7, codes: ['ABCDEFGH'] })).toMatchObject({ reason: 'plan_inactive' })
+    await expect(direct('drop', {})).rejects.toThrow('admin_write_unknown_op')
+  })
+  it('参数不对时不消耗动态码，未知操作 404', async () => {
+    clock += 30000
+    const c = code()
+    const bad: [string, J][] = [
+      ['grant', { uid: 'u1', days: 0 }], ['grant', { uid: 'u1', days: 367 }], ['grant', { uid: 'u1', days: '7' }], ['grant', { uid: "u1'", days: 7 }],
+      ['ban', { uid: 'u1' }], ['refund', { orderId: 'o1', cents: 1.5 }], ['codes', { plan: 'plus_monthly', count: 11, days: 7 }],
+      ['codes', { plan: 'plus_monthly', count: 1, days: 0 }], ['void', {}], ['grant', { uid: 'u1', days: 7, note: ' ' }], ['grant', { uid: 'u1', days: 7, note: 'x'.repeat(201) }],
+    ]
+    for (const [op, args] of bad) {
+      expect((await call({ action: 'write', op, opId: opId(), code: c, args: { note: 'x', ...args } })).status, op + JSON.stringify(args)).toBe(400)
+    }
+    for (const op of ['constructor', '__proto__', 'delete', undefined]) expect((await call({ action: 'write', op, opId: opId(), code: c, args: {} })).status).toBe(404)
+    expect((await call({ action: 'write', op: 'grant', opId: 'short', code: c, args: { uid: 'u1', days: 1, note: 'x' } })).status).toBe(400)
+    expect((await call({ action: 'write', op: 'ban', opId: opId(), code: c, args: { uid: 'u2', days: 1, note: 'x' } })).status).toBe(200)
+  })
+  it('限流或数据库出错时不执行；邮件失败不影响结果', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const bad of ['consume_rate_limit', 'admin_write', 'admin_op_result']) {
+      ports.rpc.mockImplementation(async (x: string, a: J) => { if (x === bad) throw new Error('down'); return rpc(x, a) })
+      expect((await write('ban', { uid: 'u2', days: 1 })).status).toBe(503)
+    }
+    ports.rpc.mockImplementation(rpc)
+    expect(await audits('admin_ban')).toEqual([])
+    ports.notify.mockRejectedValue(new Error('smtp'))
+    expect((await write('ban', { uid: 'u2', days: 1 })).status).toBe(200)
+    log.mockRestore()
+  })
+  it('普通用户无权执行，查询函数只读', async () => {
+    for (const [sig, vol] of [['admin_write(text,text,text,jsonb)', 'v'], ['admin_op_result(text)', 's'], ['admin_codes(integer)', 's']]) {
+      const [r] = await su<J>(db, `SELECT provolatile, has_function_privilege('anon', 'public.${sig}', 'EXECUTE') AS a,
+        has_function_privilege('authenticated', 'public.${sig}', 'EXECUTE') AS b, has_function_privilege('service_role', 'public.${sig}', 'EXECUTE') AS c
+        FROM pg_proc WHERE oid = 'public.${sig}'::regprocedure`)
+      expect(r, sig).toEqual({ provolatile: vol, a: false, b: false, c: true })
+    }
+  })
+})
+
+describe('通行密钥（指纹 / 面容）', () => {
+  /** 软件模拟的验证器；over 用来伪造单个字段 */
+  function device(id: string) {
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+    const key = publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
+    const answer = (c: J, over: { origin?: string; type?: string; rpId?: string; flags?: number; challenge?: string; signer?: KeyObject; cross?: boolean } = {}) => {
+      const clientData = Buffer.from(JSON.stringify({ type: over.type ?? 'webauthn.get', challenge: over.challenge ?? c.challenge, origin: over.origin ?? ORIGIN, crossOrigin: over.cross ?? false }))
+      const authData = Buffer.concat([createHash('sha256').update(over.rpId ?? 'admin.example.test').digest(), Buffer.from([over.flags ?? 0x05, 0, 0, 0, 0])])
+      const signature = sign('sha256', Buffer.concat([authData, createHash('sha256').update(clientData).digest()]), over.signer ?? privateKey)
+      return { token: c.token, id, clientData: clientData.toString('base64url'), authData: authData.toString('base64url'), signature: signature.toString('base64url') }
+    }
+    return { id, key, answer }
+  }
+  type Device = ReturnType<typeof device>
+  const bind = (d: Device) => { clock += 30000; return call({ action: 'passkey-add', id: d.id, key: d.key, name: '我的手机', code: code() }) }
+  const challenge = async (input: J = { action: 'login-challenge' }) => (await call(input)).body as J
+  let n = 0
+  const grant = (over: J = {}) => ({ op: 'grant', opId: `op-passkey-0000000-${++n}`, args: { uid: 'u1', days: 1, note: 'x' }, ...over })
+  let phone: Device
+  beforeEach(async () => {
+    await su(db, 'DELETE FROM private.admin_passkeys')
+    await login()
+    phone = device('phone-1')
+    expect((await bind(phone)).status).toBe(200)
+  })
+
+  it('绑定后在全新浏览器里一步登录，同时写审计、发邮件', async () => {
+    jar = {}
+    session = ''
+    ports.notify.mockClear()
+    const r = await call({ action: 'passkey-login', passkey: phone.answer(await challenge()) })
+    expect(r.body.stage).toBe('ok')
+    expect((await call({ action: 'overview' })).status).toBe(200)
+    expect(ports.notify).toHaveBeenCalledOnce()
+    const list = (await call({ action: 'passkeys' })).body.data as J[]
+    expect(list).toMatchObject([{ id: 'phone-1', name: '我的手机' }])
+    expect(list[0].last_used_at).toBeTruthy()
+    expect(JSON.stringify(list)).not.toContain(phone.key)
+  })
+  it('伪造任何一项都登录不了', async () => {
+    const other = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey
+    for (const over of [
+      { origin: 'https://ulink.example.test' }, { type: 'webauthn.create' }, { rpId: 'example.test' }, { flags: 0x01 }, { flags: 0x04 },
+      { challenge: 'AAAA' }, { signer: other }, { cross: true },
+    ]) expect((await call({ action: 'passkey-login', passkey: phone.answer(await challenge(), over) })).status, JSON.stringify(over)).toBe(400)
+    const stranger = device('stranger')
+    expect((await call({ action: 'passkey-login', passkey: stranger.answer(await challenge()) })).status).toBe(400)
+    for (const bad of [undefined, null, 'x', {}, { ...phone.answer(await challenge()), token: 'x' }]) {
+      expect((await call({ action: 'passkey-login', passkey: bad })).status).toBe(400)
+    }
+  })
+  it('质询只能用一次，2 分钟后过期', async () => {
+    const a = phone.answer(await challenge())
+    expect((await call({ action: 'passkey-login', passkey: a })).status).toBe(200)
+    expect((await call({ action: 'passkey-login', passkey: a })).status).toBe(400)
+    const b = phone.answer(await challenge())
+    clock += TTL_SEC.challenge * 1000
+    expect((await call({ action: 'passkey-login', passkey: b })).status).toBe(400)
+  })
+  it('确认只对当前这一项操作有效', async () => {
+    const a = grant()
+    const ok = phone.answer(await challenge({ action: 'write-challenge', ...a }))
+    for (const other of [{ ...a, args: { ...a.args, days: 366 } }, { ...a, args: { ...a.args, uid: 'u2' } }, { ...a, opId: grant().opId }, { ...a, op: 'ban' }]) {
+      expect((await call({ action: 'write', ...other, passkey: ok })).status).toBe(400)
+    }
+    expect((await call({ action: 'passkey-login', passkey: ok })).status).toBe(400)
+    expect((await call({ action: 'write', ...a, passkey: phone.answer(await challenge()) })).status).toBe(400)
+    expect((await call({ action: 'write', ...a, passkey: ok })).status).toBe(200)
+    // 不用等下一个码，可以连续操作
+    const b = grant()
+    expect((await call({ action: 'write', ...b, passkey: phone.answer(await challenge({ action: 'write-challenge', ...b })) })).status).toBe(200)
+    expect((await call({ action: 'write-challenge', ...grant({ args: { uid: 'u1', days: 999, note: 'x' } }) })).status).toBe(400)
+  })
+  it('没登录拿不到操作质询，也不能绑定 / 查看 / 移除设备', async () => {
+    session = ''
+    for (const action of ['write-challenge', 'write', 'passkeys', 'passkey-add', 'passkey-remove']) expect((await call({ action, ...grant() })).status, action).toBe(401)
+  })
+  it('绑定必须有没用过的动态码，最多 5 台，只收标准公钥', async () => {
+    const d = device('d2')
+    for (const c of [undefined, wrong(), code()]) expect((await call({ action: 'passkey-add', id: d.id, key: d.key, code: c })).status).toBe(400)
+    const weak = generateKeyPairSync('rsa', { modulusLength: 1024 }).publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
+    for (const key of ['AAAA', weak]) expect((await call({ action: 'passkey-add', id: 'x', key, code: code() })).status).toBe(400)
+    for (let i = 2; i <= 5; i++) expect((await bind(device(`d${i}`))).status).toBe(200)
+    expect((await bind(device('d6'))).status).toBe(409)
+  })
+  it('移除后立即失效；更换密钥后全部失效', async () => {
+    const stale = phone.answer(await challenge())
+    expect((await call({ action: 'passkey-remove', id: phone.id })).status).toBe(200)
+    expect((await call({ action: 'passkey-remove', id: phone.id })).status).toBe(404)
+    expect((await call({ action: 'passkey-login', passkey: stale })).status).toBe(400)
+    expect((await bind(phone)).status).toBe(200)
+    handle = createAdminHandler({ ...cfg, sessionSecret: 'n'.repeat(40) }, ports, { now: () => clock })
+    expect((await call({ action: 'passkey-login', passkey: phone.answer(await challenge()) })).body.error).toContain('没有绑定')
+  })
+  it('数据库出错时拒绝；普通用户无权执行', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const a = phone.answer(await challenge())
+    ports.rpc.mockImplementation(async (x: string, y: J) => { if (x === 'consume_rate_limit') throw new Error('down'); return rpc(x, y) })
+    expect((await call({ action: 'passkey-login', passkey: a })).status).toBe(503)
+    log.mockRestore()
+    const sig = 'public.admin_passkey(text,text,jsonb)'
+    expect((await su<J>(db, `SELECT has_function_privilege('anon', '${sig}', 'EXECUTE') AS a, has_function_privilege('authenticated', '${sig}', 'EXECUTE') AS b,
+      has_table_privilege('authenticated', 'private.admin_passkeys', 'SELECT') AS c`))[0]).toEqual({ a: false, b: false, c: false })
   })
 })
 
@@ -283,18 +552,40 @@ describe('HTTP 壳', () => {
       await new Promise((ok) => { s.close(ok) })
     }
   }
-  it('页面带严格安全头且脚本不允许内联放行', async () => {
+  it('页面带严格安全头，只能连自己的域名', () => {
+    const { html, headers } = buildPage()
+    expect(html).toContain('与链后台')
+    const csp = headers['Content-Security-Policy']
+    expect(csp).toContain("default-src 'none'")
+    expect(csp).toContain("connect-src 'self';")
+    expect(csp).toContain("frame-ancestors 'none'")
+    expect(csp).not.toContain('unsafe')
+    expect(headers).toMatchObject({ 'Cross-Origin-Opener-Policy': 'same-origin', 'X-Frame-Options': 'DENY', 'Cache-Control': 'no-store' })
+  })
+  it('不开放跨域；接口地址不提供页面', async () => {
     await serve(handle, async (url) => {
-      const r = await fetch(url)
-      expect(await r.text()).toContain('与链后台')
-      const csp = r.headers.get('content-security-policy')!
-      expect(csp).toContain("default-src 'none'")
-      expect(csp).not.toContain('unsafe')
-      expect(csp).toContain("frame-ancestors 'none'")
-      expect(r.headers.get('cross-origin-opener-policy')).toBe('same-origin')
-      expect(r.headers.get('x-frame-options')).toBe('DENY')
-      expect(r.headers.get('cache-control')).toBe('no-store')
+      for (const o of [ORIGIN, 'https://example.test']) {
+        const r = await fetch(url, { method: 'POST', headers: { Origin: o }, body: '{"action":"status"}' })
+        expect([r.status, r.headers.get('access-control-allow-origin')]).toEqual([o === ORIGIN ? 200 : 403, null])
+      }
+      for (const method of ['GET', 'OPTIONS']) expect((await fetch(url, { method })).status).toBe(405)
     })
+  })
+  it('转发函数：原样带来源与 Cookie，回传状态与 Set-Cookie，只收 POST', async () => {
+    await serve(handle, async (url) => {
+      const send = (origin: string | null, body: J, cookie = '') => forward(new Request('https://admin.example.test/admin-console', {
+        method: 'POST', body: JSON.stringify(body), headers: { ...(origin && { Origin: origin }), ...(cookie && { Cookie: cookie }) } }), url) as Promise<Response>
+      const a = await send(ORIGIN, { action: 'send', email: cfg.email })
+      expect(a.status).toBe(200)
+      const [c] = a.headers.getSetCookie()
+      expect(c).toMatch(/HttpOnly; SameSite=Strict$/)
+      const b = await send(ORIGIN, { action: 'code', code: '111111' }, c.split(';')[0])
+      expect((await b.json() as J).stage).toBe('totp')
+      expect(b.headers.getSetCookie()).toHaveLength(2)
+      for (const o of [null, 'https://example.test']) expect((await send(o, { action: 'status' })).status).toBe(403)
+      expect((await forward(new Request('https://admin.example.test/'), url)).status).toBe(405)
+    })
+    expect((await forward(new Request('https://admin.example.test/', { method: 'POST', body: '{}' }), 'http://127.0.0.1:1/')).status).toBe(502)
   })
   it('拒绝其他方法、坏内容、过大内容；未配置时 503', async () => {
     await serve(handle, async (url) => {
@@ -302,7 +593,7 @@ describe('HTTP 壳', () => {
       expect((await fetch(url, { method: 'DELETE' })).status).toBe(405)
       expect(await post('{')).toBe(400)
       expect(await post('[]')).toBe(400)
-      expect(await post(JSON.stringify({ action: 'status', x: 'y'.repeat(5000) }))).toBe(413)
+      expect(await post(JSON.stringify({ action: 'status', x: 'y'.repeat(9000) }))).toBe(413)
       expect(await post(JSON.stringify({ action: 'status' }))).toBe(200)
     })
     await serve(null, async (url) => { expect((await fetch(url)).status).toBe(503) })

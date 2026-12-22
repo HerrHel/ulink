@@ -1,52 +1,76 @@
-# 线上只读管理后台（手机用）
+# 线上管理后台（手机用）
 
-> 状态：2026-12-22 已部署。电脑上能做写操作的本机管理页见 `BILLING_OPS.md` §6。
+> 状态：2026-12-22 已部署（写操作、指纹确认、独立域名）。电脑上的本机管理页见 `BILLING_OPS.md` §6。
 
-手机浏览器打开 `https://ulink.ren/admin-console`，看概览、用户、订单、反馈、报错，前台每 30 秒自动刷新。没有任何写操作。
+手机浏览器打开 `https://admin.ulink.ren`，看概览、用户、订单、兑换码、反馈、报错，前台每 30 秒自动刷新；并能执行下面几种操作。
+
+页面在 Cloudflare Pages（不含任何密钥）；请求经同项目的转发函数 `admin-web/functions/admin-console.js` 送到 CloudBase 接口 `https://ulink.ren/admin-console`，登录与权限全部由后者校验。
 
 | 部分 | 位置 |
 | --- | --- |
-| 登录、会话、取数逻辑（真源） | `cloudbase/_shared/admin-core.ts` |
-| 云函数与页面 | `cloudbase/functions/admin-console/` |
-| 数据库函数 | `cloudbase/migrations/20261222000001_admin_read.sql` |
+| 登录、会话、取数与写操作逻辑（真源） | `cloudbase/_shared/admin-core.ts` |
+| 接口（云函数） | `cloudbase/functions/admin-console/` |
+| 页面与转发 / 构建 | `admin-web/` / `scripts/admin/build-web.mjs` → `admin-web/dist` |
+| 数据库函数 | `cloudbase/migrations/20261222000001_admin_read.sql`（取数）、`20261222000002_admin_write.sql`（写操作、兑换码列表）、`20261222000003_admin_passkeys.sql`（指纹设备） |
 | 绑定脚本 / 本地演示 | `scripts/admin/setup-online.mjs` / `scripts/admin/online-demo.mjs` |
 | 测试 | `cloudbase/tests/admin-online.test.ts` |
 
+## 能做的操作
+
+| 操作 | 入口 | 限制 |
+| --- | --- | --- |
+| 创建兑换码 | 兑换码页 | 一次 10 个、24 小时 30 个，有效期 1～365 天（不能永久） |
+| 作废兑换码 | 兑换码页 | 只能作废未使用的 |
+| 延长会员 | 用户详情 | 一次最多 366 天 |
+| 封禁 / 解封 | 用户详情 | 不能封管理员自己 |
+| 登记退款 | 用户详情的订单里 | 只记账不打款；累计不超过订单金额，全额会终止会员 |
+
+- 每次都要填原因或用途，并按一次指纹 / 刷脸，或输入一个没用过的动态码（登录刚用过的码也不行）。
+- 全部操作合计 24 小时最多 30 次；动态码 15 分钟最多试 10 次、每天 40 次。上限写在 `admin_write` 里，要更多请用电脑。
+- 业务改动与 `audit_log` 同一事务提交，按操作编号去重：没收到结果时直接再点一次，不会重复执行。
+- 每次操作成功后发提醒邮件。完整的兑换码只在创建时显示一次，列表只有后四位，审计与邮件里都没有明文。
+
 ## 安全设计
 
-- **两步登录**：邮箱验证码（只发给 `ADMIN_EMAIL`，换回的账号 uid 必须等于 `ADMIN_UID`）→ 手机验证器动态码。
+- **指纹 / 面容（通行密钥，日常用）**：服务器只存公钥，指纹不离开手机。登录质询与操作质询分开；操作质询绑定这一项操作的完整内容，2 分钟内有效、只能用一次。绑定新设备必须输动态码并发邮件，最多 5 台。
+- **两步登录（首次与备用）**：邮箱验证码（只发给 `ADMIN_EMAIL`，换回的账号 uid 必须等于 `ADMIN_UID`）→ 手机验证器动态码。
 - **限次**：邮件每小时 5 封；邮箱验证码 15 分钟 10 次；动态码 15 分钟 5 次、每天 40 次，每个码只能用一次。
 - **留痕**：新设备验证与登录写 `audit_log`（`admin_device` / `admin_login`），每次登录发提醒邮件。
-- **只读**：函数只调用 `admin_read`、`consume_rate_limit`、`fn_audit_write`。`admin_read` 标为 STABLE，数据库会拒绝其中的写入；不返回书签 / 笔记正文、密码、兑换码。
+- **固定入口**：函数只调用 `admin_read`、`admin_codes`、`admin_write`、`admin_op_result`、`admin_passkey`、`consume_rate_limit`、`fn_audit_write`，不能执行任意 SQL。`admin_read` 标为 STABLE，数据库会拒绝其中的写入；不返回书签 / 笔记正文、密码、兑换码明文。
 
-### 与主站同域的隔离
+### 与主站的隔离
 
-云开发个人版只允许 1 个自定义域名（再绑会报 `QUOTA_EXCEEDED`），所以后台没有独立子域，与主站同源。主站脚本发出的请求会自动带 Cookie、`Origin` 也相同，**这两样都不能当作登录凭据**：
+云开发个人版只允许 1 个自定义域名（再绑会报 `QUOTA_EXCEEDED`），默认域名又会把网页强制变成下载，所以页面放在 Cloudflare Pages，用独立来源与主站隔开：
 
-- 会话凭证（2 小时）只存在后台页面的 JS 内存里，不进 Cookie / localStorage。刷新或重开页面要重新输动态码，这是有意的，不要为了省事把它持久化。
-- 设备凭证（30 天）是 HttpOnly Cookie，路径限定 `/admin-console`，单独拿它读不到数据。
-- `Cross-Origin-Opener-Policy: same-origin` 断开与主站窗口的引用；CSP `frame-ancestors 'none'` 禁止内嵌（网关会把 `X-Frame-Options` 改成 `SAMEORIGIN`，起作用的是 CSP，网关的 CSP 规则须保持「仅不存在时添加」）。
+- 接口只认 `Origin: https://admin.ulink.ren`，主站页面发来的请求一律 403，也不开放跨域。
+- 不让浏览器直连接口：`ulink.ren` 的网关会去掉跨域响应头，要放行就得改安全域名名单；同源转发不用放宽任何设置。
+- 会话凭证（2 小时）只存在后台页面的 JS 内存里，不进 Cookie / localStorage。刷新后要重新登录，这是有意的。
+- 设备凭证（30 天）是只落在 `admin.ulink.ren` 的 HttpOnly Cookie，主站没有；单独拿它也读不到数据。
+- 通行密钥绑定 `admin.ulink.ren`，主站和其他网站都用不了它。
+- 页面 CSP 只允许连自己的域名，`frame-ancestors 'none'` 禁止内嵌，COOP 断开与其他窗口的引用。
 
 ### 剩余风险
 
-- 主站若被植入脚本，仍可能伪造一个假的后台登录页骗取动态码。只从自己存的书签打开后台，不要从主站内的链接进入。
-- 函数里有 `CLOUDBASE_APIKEY`（与其他云函数相同），它本身能读写数据库；「只读」由本函数代码保证。函数里没有腾讯云主密钥。
-- 以后要加写操作，先换成独立域名，并且每次写操作重新验证动态码。
+- 后台数据会经过 Cloudflare 转发（不存储）。Cloudflare 账号能替换后台页面，等同后台入口，**必须开两步验证**；`ulink.ren` 的域名解析账号同理。
+- 动态码仍可能被假网站骗走；平时用指纹，只在 `admin.ulink.ren` 输动态码。每日上限和提醒邮件用来限制损失、尽早发现。
+- CloudBase 接口仍可被直接访问，不受 Cloudflare 保护；接口靠登录、确认与限次把关。
+- 函数里有 `CLOUDBASE_APIKEY`（与其他云函数相同），它本身能读写数据库；「只能做固定几种操作」由本函数代码保证。函数里没有腾讯云主密钥。
 
 ## 部署步骤
 
-1. 应用迁移 `20261222000001_admin_read.sql`。
-2. 生成密钥并扫码（二维码等同密码，在自己的终端里运行）：`node scripts/admin/setup-online.mjs <管理员邮箱>`
-3. 部署：`node scripts/deploy-cloudbase-fn.mjs admin-console`。若在更新环境变量时断网失败，加 `--env-only` 重跑；首次部署时后台在此期间会拒绝所有请求。
-4. 验收：完整登录一次，收到提醒邮件，五个页面都有数据。
+1. 应用迁移 `20261222000001`～`20261222000003`（先迁移，后部署函数）。
+2. 首次：生成密钥并扫码（二维码等同密码，在自己的终端里运行）：`node scripts/admin/setup-online.mjs <管理员邮箱>`
+3. 部署页面：`node scripts/admin/build-web.mjs`，再**进入 `admin-web/` 目录**执行 `npx wrangler pages deploy dist --project-name ulink-admin --branch main`（在仓库根目录执行会把根目录的 `functions/` 误传上去）。首次还要在该项目绑定自定义域名 `admin.ulink.ren`，并在域名解析处加 CNAME `admin → ulink-admin.pages.dev`。
+4. 部署接口：`node scripts/deploy-cloudbase-fn.mjs admin-console`。若在更新环境变量时断网失败，加 `--env-only` 重跑。
+5. 验收：用动态码登录一次，绑定指纹，刷新后用指纹登录；建一个兑换码再作废；确认提醒邮件都收到。
 
-换域名时在 `.env.local` 设 `ADMIN_ORIGIN`（默认 `https://ulink.ren`）后重新部署。
+换域名时在 `.env.local` 设 `ADMIN_ORIGIN`（默认 `https://admin.ulink.ren`）后重新部署接口；通行密钥要重新绑定。
 
 ## 紧急停用
 
-- 手机丢失或怀疑泄露：`node scripts/admin/setup-online.mjs <管理员邮箱> --reset`，再 `node scripts/deploy-cloudbase-fn.mjs admin-console --env-only`。部署完成后旧设备与旧验证器失效，需重新扫码。
+- 手机丢失或怀疑泄露：`node scripts/admin/setup-online.mjs <管理员邮箱> --reset`，再 `node scripts/deploy-cloudbase-fn.mjs admin-console --env-only`。部署完成后旧设备、旧验证器与所有指纹设备一起失效，需重新扫码、重新绑定。只想停用一台设备：在后台「概览 → 指纹 / 面容设置」里移除。
 - 彻底关闭：在控制台删除 `/admin-console` 路由。
 
 ## 本地演示
 
-`node scripts/admin/online-demo.mjs`，打开 http://127.0.0.1:4601/admin-console 。用假数据，不联网、不发邮件；登录信息打印在终端。
+`node scripts/admin/online-demo.mjs`，打开 http://localhost:4601/ （接口在 4602）。用假数据，不联网、不发邮件；登录信息打印在终端。

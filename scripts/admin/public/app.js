@@ -40,7 +40,7 @@ const channelName = map({ wechat: '微信', alipay: '支付宝', redeem: '兑换
 const statusName = map({ pending: '待支付', paid: '已支付', failed: '已关闭', refunded: '已退款' })
 const sourceName = map({ order: '购买', redeem: '兑换码', manual: '人工开通', trial: '试用' })
 const actionName = map({
-  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_refund: '登记退款',
+  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_refund: '登记退款', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
   admin_login: '登录线上后台', admin_device: '线上后台新设备验证',
   order_create: '创建订单', order_status: '订单状态变化', ban_set: '封禁生效', ban_lift: '封禁解除', share_on: '开启分享', share_off: '关闭分享', share_password_set: '修改分享密码',
 })
@@ -150,6 +150,7 @@ const pages = {
     const describe = ({ action, detail: d }) => [
       action === 'admin_grant' && `+${d.days} 天，到期 ${day(d.expires_at)}`,
       action === 'admin_ban' && banText(d.banned_until),
+      action === 'admin_codes' && `${planName(d.plan_id)} ${d.count} 个`,
       action === 'admin_refund' && `${yuan(d.cents)}${d.full_refund ? '，全额' : ''}${d.downgraded ? '，会员已终止' : ''}`,
     ].filter(Boolean).join('') || '—'
     return h('div', {}, table([
