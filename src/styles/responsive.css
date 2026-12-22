@@ -260,13 +260,20 @@
   .panel-header:has(.header-login-btn) .panel-breadcrumb + .panel-count{display:none}
 }
 
-/* ── 触屏窄屏：最常用的「+」与批量按钮加高到 40px 便于点按。
-   只认触屏（pointer:coarse）：扩展侧边栏 / 拉窄的电脑窗口用鼠标，保持紧凑高度。
-   浮层高度变量必须与行高（40 + 上下 3 + 底边 1）同步，否则首张卡片会被工具栏压住 ── */
+/* 触屏窄屏：小按钮外观不变，只把点击区域扩到约 40px。
+   .btn 等自带 overflow:hidden 会裁掉扩出去的部分，须一并放开；
+   相邻按钮间距小（「+」与批量仅 4px），左右只扩一点，免得互相抢点击 */
 @media(max-width:768px) and (pointer:coarse){
-  .filter-row:not(.focus-active){min-height:47px;padding-top:3px;padding-bottom:3px}
-  .filter-row #btnAdd,.filter-row #btnBatchHeader{height:40px;min-width:44px}
-  .panel-content-stage:has(> .filter-bar-wrap):not(:has(.focus-active)) > .panel-content{--filter-overlay-h:47px;scroll-padding-top:55px}
+  .filter-row #btnAdd,.filter-row #btnBatchHeader,.filter-row #btnAttrFilter,
+  .panel-header #btnSettings,.ws-guide-banner .ws-guide-close,.ws-guide-actions .btn,
+  .modal-head .modal-close{position:relative;overflow:visible}
+  .filter-row #btnAdd::after,.filter-row #btnBatchHeader::after,.filter-row #btnAttrFilter::after,
+  .panel-header #btnSettings::after,.ws-guide-banner .ws-guide-close::after,.ws-guide-actions .btn::after,
+  .modal-head .modal-close::after{content:'';position:absolute;inset:-8px -3px}
+  .filter-row #btnAttrFilter::after{inset:-7px -3px}
+  .panel-header #btnSettings::after{inset:-4px}
+  .ws-guide-banner .ws-guide-close::after{inset:-8px}
+  .modal-head .modal-close::after{inset:-6px}
 }
 
 /* ── Tablet: 769-900px ── */

@@ -60,7 +60,8 @@
 .boot-card b{width:40px;height:40px;border-radius:10px}
 .boot-card s{height:12px;width:60%;margin-top:14px}
 .boot-card s+s{width:40%}
-@media(max-width:768px){.boot-rail{display:none}.boot-head{height:85px;flex-wrap:wrap;padding:8px 10px}.boot-head em{width:100%}.boot-bar{height:47px;padding:0 10px}.boot-grid{grid-template-columns:1fr;gap:9px;padding:8px 10px 0}.boot-card{height:81px;padding:10px 12px}.boot-card s{margin:-34px 0 0 52px}.boot-card s+s{margin-top:10px}}
+@media(max-width:768px){.boot-rail{display:none}.boot-head{height:85px;flex-wrap:wrap;padding:8px 10px}.boot-head em{width:100%}.boot-bar{padding:0 10px}.boot-grid{grid-template-columns:1fr;gap:9px;padding:8px 10px 0}.boot-card{height:81px;padding:10px 12px}.boot-card s{margin:-34px 0 0 52px}.boot-card s+s{margin-top:10px}}
+@media(max-width:480px){.boot-bar{height:40px}}
 /* 骨架在场时应用先不可见：避免露出尚无数据的空列表 */
 body:has(> .boot) .lv-panel{visibility:hidden}
 </style>

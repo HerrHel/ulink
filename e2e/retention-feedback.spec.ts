@@ -132,15 +132,19 @@ test.describe('浅层反馈与工作区留存提示', () => {
       await expect(page.getByTestId('lv-guide-import')).toBeVisible()
     })
 
-    test('只引导导入、不推荐扩展；「+」够大且工具栏不压住内容', async ({ page }) => {
+    test('只引导导入、不推荐扩展；「+」好点且工具栏不压住内容', async ({ page }) => {
       await page.goto('/app', { waitUntil: 'domcontentloaded' })
       const banner = page.getByTestId('lv-retention-banner')
       await expect(banner).toHaveAttribute('data-kind', 'coldStartImport', { timeout: 15000 })
       await expect(page.getByTestId('lv-retention-import')).toBeVisible()
       await expect(page.getByTestId('lv-retention-edge')).toHaveCount(0)
 
-      const add = await page.getByTestId('lv-add').boundingBox()
-      expect(add!.height).toBeGreaterThanOrEqual(40)
+      // 外观保持小巧，点击区域比看到的大：按钮上下各 6px 处也应点中它
+      await expect.poll(() => page.getByTestId('lv-add').evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        const x = r.x + r.width / 2
+        return [r.top - 6, r.bottom + 6].every((y) => el.contains(document.elementFromPoint(x, y)))
+      })).toBe(true)
       const bar = await page.locator('.filter-row').boundingBox()
       const top = await banner.boundingBox()
       expect(top!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height)
