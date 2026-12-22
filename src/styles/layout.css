@@ -60,6 +60,8 @@
   --filter-overlay-h:0px;
   scroll-padding-top:0;
 }
+/* 工具栏是浮在滚动容器上方的浮层：滚动条轨道让出同样高度，否则滑块在顶部时被盖住一截 */
+.panel-content::-webkit-scrollbar-track{margin-top:var(--filter-overlay-h)}
 /* 首页备案号页脚（SiteBeian.vue）存在时由它提供底部留白，内容区自身不再留 80px，
    否则「书签不满一屏」也会被页脚 + 80px 撑出可滚动空间。:has 特异性高于
    responsive.css 各断点的 .panel-content padding，无需逐个断点覆盖。
