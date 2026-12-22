@@ -29,6 +29,8 @@ test.describe('浅层反馈与工作区留存提示', () => {
 
     await expect(page.locator('.sp-feedback-text')).toBeVisible({ timeout: 5000 })
     await expect(page.getByTestId('lv-settings-drawer')).not.toBeVisible()
+    // 陷阱字段必须在屏幕外：真人看得见就会误填，反馈会被服务端静默丢弃
+    await expect(page.locator('.sp-feedback-hp')).not.toBeInViewport()
   })
 
   test('访客本地保存过分享后常驻提示显示，可打开登录或关闭并持久化', async ({ page }) => {
@@ -65,7 +67,9 @@ test.describe('浅层反馈与工作区留存提示', () => {
     await page.goto('/app', { waitUntil: 'domcontentloaded' })
     const banner = page.getByTestId('lv-retention-banner')
     await expect(banner).toHaveAttribute('data-kind', 'coldStartImport', { timeout: 15000 })
-    await expect(page.getByTestId('lv-retention-edge')).toBeVisible()
+    // 测试浏览器是 Chromium 而非 Edge：不给扩展入口；上手指南不再重复给导入按钮
+    await expect(page.getByTestId('lv-retention-edge')).toHaveCount(0)
+    await expect(page.getByTestId('lv-guide-import')).toHaveCount(0)
 
     const links = Array.from({ length: 12 }, (_, i) => `<DT><A HREF="https://site${i}.example.com/">站点${i}</A>`).join('\n')
     await page.locator('#importFile').setInputFiles({
@@ -119,6 +123,14 @@ test.describe('浅层反馈与工作区留存提示', () => {
 
   test.describe('手机触屏', () => {
     test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true })
+
+    test('关掉横幅后上手指南的导入按钮恢复', async ({ page }) => {
+      await page.goto('/app', { waitUntil: 'domcontentloaded' })
+      await expect(page.getByTestId('lv-retention-banner')).toBeVisible({ timeout: 15000 })
+      await expect(page.getByTestId('lv-guide-import')).toHaveCount(0)
+      await page.getByTestId('lv-retention-dismiss').click()
+      await expect(page.getByTestId('lv-guide-import')).toBeVisible()
+    })
 
     test('只引导导入、不推荐扩展；「+」够大且工具栏不压住内容', async ({ page }) => {
       await page.goto('/app', { waitUntil: 'domcontentloaded' })

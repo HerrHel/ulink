@@ -151,7 +151,11 @@
 }
 .rail-feedback-btn{
   border:none;background:transparent;cursor:pointer;text-align:left;
+  /* 辅助入口，比上方分类轻一级；点击区高度不缩 */
+  font-size:var(--fs-xs);font-weight:400;
 }
+/* 图标缩小，两侧补边距让文字仍与分类对齐 */
+.rail-feedback-btn svg{width:15px;height:15px;margin:0 1.5px}
 
 .rail-action-row{
   display:flex;align-items:center;gap:4px;

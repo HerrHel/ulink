@@ -180,6 +180,7 @@ export const zh = {
     toggleTheme: '切换主题',
     toggleThemeLabel: '切换深浅色主题',
     storage: '存储',
+    feedback: '反馈',
     loginTitle: '登录账号',
     loginSubtitle: '开启多端云同步',
     restoringTitle: '正在恢复登录…',
@@ -645,7 +646,7 @@ export const zh = {
     captchaRefresh: '看不清？换一张',
     captchaWrong: '验证失败，请重新输入',
     feedbackCount: '{n} / 2000',
-    feedbackOrEmail: '如需直接联系，请发送邮件至',
+    feedbackOrEmail: '也可发邮件至',
     danger: '危险操作',
     // Tab 导言与导航描述
 

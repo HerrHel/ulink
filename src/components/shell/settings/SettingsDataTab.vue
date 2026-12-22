@@ -152,6 +152,7 @@ import { exportData, exportHTML, exportCSV, getExportKeepSensitive, setExportKee
 import { pushNavState } from '../../../composables/interaction/useKeyboardOps.js'
 import { I } from '../../../config/icons.js'
 import { EDGE_ADDON_URL } from '../../../config/urls.js'
+import { isDesktopEdge } from '../../../lib/browserEnv.js'
 import { toast } from '../../../lib/toast.js'
 import { t } from '../../../i18n/index.js'
 
@@ -160,7 +161,7 @@ const uiStore = useUIStore()
 const extStore = useExtPanelStore()
 
 // 扩展只上架了 Edge 电脑版：Edge 直达商店，其他电脑浏览器看说明，手机不显示（手机版 Edge 的标识是 EdgA / EdgiOS）
-const isEdge = /\bEdg\//.test(navigator.userAgent)
+const isEdge = isDesktopEdge()
 const isMobileBrowser = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)
 const showExtInstall = computed(() => !extStore.active && !isMobileBrowser && !uiStore.touchUi)
 

@@ -2,6 +2,7 @@
   <aside
     v-if="prompt"
     class="ws-guide-banner"
+    :class="{ 'is-touch': touch }"
     :data-kind="prompt.kind"
     data-testid="lv-retention-banner"
     role="status"
@@ -30,8 +31,8 @@
       </template>
       <template v-else>
         <a
-          v-if="!touch"
-          class="btn btn-primary btn-xs"
+          v-if="showEdge"
+          class="ws-guide-link"
           data-testid="lv-retention-edge"
           :href="edgeUrl"
           target="_blank"
@@ -39,23 +40,22 @@
         >{{ t('retention.coldStartEdge') }}</a>
         <button
           type="button"
-          class="btn btn-xs"
-          :class="touch ? 'btn-primary' : 'btn-ghost'"
+          class="btn btn-primary btn-xs"
           data-testid="lv-retention-import"
           @click="$emit('import')"
         >{{ t('retention.coldStartImport') }}</button>
       </template>
-      <button
-        type="button"
-        class="ws-guide-close"
-        data-testid="lv-retention-dismiss"
-        :title="t('retention.dismiss')"
-        :aria-label="t('retention.dismiss')"
-        @click="$emit('dismiss')"
-      >
-        <span aria-hidden="true" v-html="I.close"></span>
-      </button>
     </div>
+    <button
+      type="button"
+      class="ws-guide-close"
+      data-testid="lv-retention-dismiss"
+      :title="t('retention.dismiss')"
+      :aria-label="t('retention.dismiss')"
+      @click="$emit('dismiss')"
+    >
+      <span aria-hidden="true" v-html="I.close"></span>
+    </button>
   </aside>
 </template>
 
@@ -63,6 +63,7 @@
 import { computed } from 'vue'
 import { I } from '../../config/icons.js'
 import { useI18n } from '../../i18n/index.js'
+import { isDesktopEdge } from '../../lib/browserEnv.js'
 import type { WorkspacePrompt } from '../../lib/retentionPrompts.js'
 
 const props = defineProps<{
@@ -82,6 +83,9 @@ defineEmits<{
 }>()
 
 const { t, tN } = useI18n()
+
+/** 扩展只上架了 Edge 商店，其他浏览器装不了，不给入口 */
+const showEdge = computed(() => !props.touch && isDesktopEdge())
 
 const iconSvg = computed(() => {
   if (props.prompt.kind === 'guestShareSync') return I.cloud
@@ -155,8 +159,16 @@ const descText = computed(() => {
   gap: 6px;
   flex-shrink: 0;
 }
-.ws-guide-actions a.btn {
-  text-decoration: none;
+.ws-guide-link {
+  padding: 4px 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.ws-guide-link:hover {
+  color: var(--accent);
 }
 .ws-guide-close {
   display: inline-flex;
@@ -181,14 +193,23 @@ const descText = computed(() => {
   height: 14px;
   display: block;
 }
+/* 窄屏固定两行：标题 + 关闭 / 说明 + 按钮 */
 @media (max-width: 640px) {
   .ws-guide-banner {
-    flex-wrap: wrap;
-    align-items: flex-start;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'icon title title close'
+      'desc desc actions actions';
+    gap: 6px 10px;
   }
-  .ws-guide-actions {
-    width: 100%;
-    justify-content: flex-end;
-  }
+  .ws-guide-icon { grid-area: icon; }
+  .ws-guide-copy { display: contents; }
+  .ws-guide-title { grid-area: title; }
+  .ws-guide-desc { grid-area: desc; }
+  .ws-guide-actions { grid-area: actions; justify-content: flex-end; }
+  .ws-guide-close { grid-area: close; }
+  /* 冷启动说明在窄窗口省掉；手机上保留，否则不知道书签文件从哪来 */
+  .ws-guide-banner[data-kind='coldStartImport']:not(.is-touch) .ws-guide-desc { display: none; }
 }
 </style>

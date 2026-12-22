@@ -70,7 +70,7 @@
         :aria-label="t('settings.feedback')"
       >
         <span aria-hidden="true" v-html="I.feedback"></span>
-        {{ t('settings.feedback') }}
+        {{ t('nav.feedback') }}
       </button>
 
       <!-- 专属账户底座 -->

@@ -1,11 +1,16 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import WorkspaceGuideBanner from '../../components/shell/WorkspaceGuideBanner.vue'
 import { setLocale } from '../../i18n/index.js'
 import { EDGE_ADDON_URL } from '../../config/urls.js'
 
+const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36'
+const mockUA = (ua: string) => vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(ua)
+
 describe('WorkspaceGuideBanner', () => {
+  afterEach(() => { vi.restoreAllMocks() })
+
   beforeEach(() => {
     setActivePinia(createPinia())
     localStorage.clear()
@@ -38,11 +43,14 @@ describe('WorkspaceGuideBanner', () => {
     w.unmount()
   })
 
-  it('coldStartImport：提供 Edge 扩展外链，触发 import / dismiss 事件', async () => {
+  it('coldStartImport：导入是主按钮，电脑版 Edge 另给扩展文字链接', async () => {
+    mockUA(`${CHROME} Edg/149.0.0.0`)
     const w = mount(WorkspaceGuideBanner, { props: { prompt: { kind: 'coldStartImport' }, edgeUrl: EDGE_ADDON_URL } })
     const edgeLink = w.find('[data-testid="lv-retention-edge"]')
     expect(edgeLink.attributes('href')).toBe(EDGE_ADDON_URL)
     expect(edgeLink.attributes('target')).toBe('_blank')
+    expect(edgeLink.classes()).not.toContain('btn-primary')
+    expect(w.find('[data-testid="lv-retention-import"]').classes()).toContain('btn-primary')
 
     await w.find('[data-testid="lv-retention-import"]').trigger('click')
     expect(w.emitted('import')).toHaveLength(1)
@@ -52,7 +60,16 @@ describe('WorkspaceGuideBanner', () => {
     w.unmount()
   })
 
+  it('非 Edge 浏览器不给扩展入口', () => {
+    mockUA(CHROME)
+    const w = mount(WorkspaceGuideBanner, { props: { prompt: { kind: 'coldStartImport' }, edgeUrl: EDGE_ADDON_URL } })
+    expect(w.find('[data-testid="lv-retention-edge"]').exists()).toBe(false)
+    expect(w.text()).not.toContain('扩展')
+    w.unmount()
+  })
+
   it('触屏设备只给导入、不推荐装扩展', () => {
+    mockUA(`${CHROME} Edg/149.0.0.0`)
     const w = mount(WorkspaceGuideBanner, { props: { prompt: { kind: 'coldStartImport' }, edgeUrl: EDGE_ADDON_URL, touch: true } })
     expect(w.find('[data-testid="lv-retention-edge"]').exists()).toBe(false)
     expect(w.find('[data-testid="lv-retention-import"]').classes()).toContain('btn-primary')

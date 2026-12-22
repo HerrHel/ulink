@@ -145,6 +145,7 @@ import { useAuthStore } from './stores/auth.js'
 import { useSyncStore } from './stores/sync.js'
 import { useShareStore } from './stores/share.js'
 import {
+  coldImportBannerVisible,
   coldImportDismissedState,
   clearGuestShareSaved,
   clearRecentImportPrompt,
@@ -279,6 +280,7 @@ const retentionPrompt = computed(() => pickWorkspacePrompt({
   recentImportCount: recentImportCountState.value,
   coldImportDismissed: coldImportDismissedState.value,
 }))
+watch(() => retentionPrompt.value?.kind === 'coldStartImport', (v) => { coldImportBannerVisible.value = v }, { immediate: true })
 
 // 访客点「AI 整理」：AI 试用次数记在账号上，先登录，登录弹窗关闭后接着整理；中途取消则作罢、提示保留
 let aiOrganizeAfterLogin = false

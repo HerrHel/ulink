@@ -7,6 +7,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import GroupCard from '../../components/cards/GroupCard.vue'
 import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
+import { coldImportBannerVisible } from '../../lib/retentionPrompts.js'
 import type { SiblingGroup } from '../../types.js'
 
 if (!('ResizeObserver' in globalThis)) {
@@ -54,6 +55,17 @@ describe('上手指南卡片「导入书签」', () => {
   it('其他笔记不显示', async () => {
     const wrapper = await mountCard('sg_other')
     expect(wrapper.find('[data-testid="lv-guide-import"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('导入横幅显示时收起，横幅关掉后恢复', async () => {
+    coldImportBannerVisible.value = true
+    const wrapper = await mountCard('sg_welcome')
+    const has = () => wrapper.find('[data-testid="lv-guide-import"]').exists()
+    expect(has()).toBe(false)
+    coldImportBannerVisible.value = false
+    await wrapper.vm.$nextTick()
+    expect(has()).toBe(true)
     wrapper.unmount()
   })
 

@@ -120,8 +120,8 @@
       <div class="card-tags" v-if="tagNames.length && ui.layoutMode === 'list' && !detailMode">
         <span class="card-tag tag-custom" v-for="(tag, i) in tagNames" :key="tag + '-' + i" @click.stop="filterByTagName(tag)">{{ tag }}</span>
       </div>
-      <!-- 上手指南：新手的导入入口（原欢迎弹窗的「从其他工具导入」移到这里） -->
-      <button v-if="isGuide && !ui.batchMode && !isShareReadonly" type="button" class="guide-import-btn" data-testid="lv-guide-import" @click.stop="openImport" :title="t('cards.importBookmarks')">{{ t('cards.guideImport') }}</button>
+      <!-- 上手指南：新手的导入入口（原欢迎弹窗的「从其他工具导入」移到这里）；导入横幅在显示时收起 -->
+      <button v-if="isGuide && !coldImportBannerVisible && !ui.batchMode && !isShareReadonly" type="button" class="guide-import-btn" data-testid="lv-guide-import" @click.stop="openImport" :title="t('cards.importBookmarks')">{{ t('cards.guideImport') }}</button>
       <div class="group-head-actions" v-if="!ui.batchMode && !isShareReadonly">
         <button class="btn-undo-group" :class="{ disabled: !hasUndo }" @click.stop="undo" :title="t('common.undo')" :aria-label="t('common.undo')" v-html="I.undo"></button>
         <button class="btn-redo-group" :class="{ disabled: !hasRedo }" @click.stop="redo" :title="t('common.redo')" :aria-label="t('common.redo')" v-html="I.redo"></button>
@@ -184,6 +184,7 @@ import { performUndo, performRedo } from '../../composables/domain/useUndo.js'
 import { useEditorFormat, type FormatKey } from '../../composables/ui/useEditorFormat.js'
 import { uploadAndInsertImages, isImageFile } from '../../composables/domain/useImageUpload.js'
 import { toast } from '../../lib/toast.js'
+import { coldImportBannerVisible } from '../../lib/retentionPrompts.js'
 import { handleListCardKeydown } from '../../composables/interaction/listCardKeyboard.js'
 import { useListNav } from '../../composables/useListNav.js'
 import { t, tN } from '../../i18n/index.js'

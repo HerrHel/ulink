@@ -4,9 +4,14 @@
     <Transition name="modal">
       <div v-if="uiStore.overlays.feedback" class="modal-mask open" role="dialog" aria-modal="true" :aria-label="t('settings.feedback')" @mousedown="onFeedbackMaskMouseDown" @click="onFeedbackMaskClick">
         <div class="modal modal-sm">
+          <div class="modal-head">
+            <h2>{{ t('settings.feedback') }}</h2>
+            <button type="button" class="modal-close" :title="t('common.close')" :aria-label="t('common.close')" @click="uiStore.overlays.feedback = false" v-html="I.close"></button>
+          </div>
           <div class="modal-body">
-            <div class="confirm-msg">{{ t('settings.feedbackFormHint') }}</div>
+            <p class="sp-feedback-hint">{{ t('settings.feedbackFormHint') }}</p>
             <textarea
+              ref="feedbackTextEl"
               class="form-textarea sp-feedback-text"
               rows="5"
               maxlength="2000"
@@ -14,7 +19,11 @@
               :aria-label="t('settings.feedback')"
               v-model="feedbackText"
             ></textarea>
-            <label class="sp-feedback-label" for="lv-feedback-contact">{{ t('settings.feedbackContact') }}</label>
+            <!-- 按钮被禁用时必须给出原因：只显示计数的话，用户不知道还差几个字 -->
+            <div class="sp-feedback-meta" :class="{ 'sp-feedback-short': feedbackTooShort }">
+              {{ feedbackTooShort ? t('settings.feedbackTooShort') : t('settings.feedbackCount', { n: feedbackText.length }) }}
+            </div>
+            <label class="form-label" for="lv-feedback-contact">{{ t('settings.feedbackContact') }}</label>
             <input
               id="lv-feedback-contact"
               class="form-input sp-feedback-contact"
@@ -23,7 +32,8 @@
               :placeholder="t('settings.feedbackContactPlaceholder')"
               v-model="feedbackContact"
             />
-            <!-- honeypot：真人看不到也填不到，机器人填了就在服务端被静默丢弃 -->
+            <!-- honeypot：真人看不到也填不到，机器人填了就在服务端被静默丢弃。
+                 隐藏样式在本文件 scoped 里，丢了会让真人误填、反馈被吞（E2E 有断言） -->
             <input class="sp-feedback-hp" type="text" tabindex="-1" autocomplete="off" aria-hidden="true" v-model="feedbackHoneypot" />
             <!-- 图形人机验证（CloudBase auth captcha，按需挑战：服务端回 captcha_required 才出现） -->
             <div v-if="captcha.visible" class="sp-feedback-captcha">
@@ -51,18 +61,13 @@
                 {{ t('settings.captchaRefresh') }}
               </button>
             </div>
-            <div class="sp-feedback-meta">
-              <!-- 按钮被禁用时必须给出原因：只显示计数的话，用户不知道还差几个字 -->
-              <span :class="{ 'sp-feedback-short': feedbackTooShort }">
-                {{ feedbackTooShort ? t('settings.feedbackTooShort') : t('settings.feedbackCount', { n: feedbackText.length }) }}
-              </span>
-              <span>{{ t('settings.feedbackOrEmail') }}
-                <button class="sp-feedback-link" @click="openFeedbackMail">{{ FEEDBACK_EMAIL }}</button>
-              </span>
-            </div>
           </div>
-          <div class="modal-foot confirm-foot">
-            <button class="btn btn-secondary" @click="copyFeedbackEmail">{{ t('settings.copyEmail') }}</button>
+          <div class="modal-foot sp-feedback-foot">
+            <div class="sp-feedback-mail">
+              <span>{{ t('settings.feedbackOrEmail') }}</span>
+              <button type="button" class="sp-feedback-link" @click="openFeedbackMail">{{ FEEDBACK_EMAIL }}</button>
+              <button type="button" class="sp-feedback-copy" :title="t('settings.copyEmail')" :aria-label="t('settings.copyEmail')" @click="copyFeedbackEmail"><span aria-hidden="true" v-html="I.copy"></span></button>
+            </div>
             <button class="btn btn-primary" :disabled="!canSendFeedback" @click="captcha.visible ? submitCaptchaAndRetry() : submitFeedback()">
               {{ feedbackSending ? t('settings.feedbackSending') : t('settings.feedbackSend') }}
             </button>
@@ -86,6 +91,7 @@ import { invokeCbFunction, getCbFnBase, getCbAuth, ensureCbReady } from '../../.
 import { solvePow } from '../../../lib/pow.js'
 import { toast } from '../../../lib/toast.js'
 import { APP_VERSION } from '../../../version.js'
+import { I } from '../../../config/icons.js'
 import { t, useI18n } from '../../../i18n/index.js'
 
 const uiStore = useUIStore()
@@ -107,6 +113,8 @@ const FEEDBACK_ERROR_KEYS: Record<string, string> = {
 }
 
 const feedbackText = ref('')
+
+const feedbackTextEl = ref<HTMLTextAreaElement | null>(null)
 
 const feedbackContact = ref('')
 
@@ -213,7 +221,12 @@ function resetFeedbackForm() {
   void primePow()
 }
 
-watch(() => uiStore.overlays.feedback, (open) => { if (open) resetFeedbackForm() }, { immediate: true })
+watch(() => uiStore.overlays.feedback, (open) => {
+  if (!open) return
+  resetFeedbackForm()
+  // 触屏不自动聚焦，避免键盘一弹出就盖住弹窗
+  if (!uiStore.touchUi) void nextTick(() => feedbackTextEl.value?.focus())
+}, { immediate: true })
 
 // ── 图形人机验证（CloudBase auth captcha）──
 type CbAuthCaptcha = {
@@ -295,12 +308,10 @@ async function copyFeedbackEmail() {
     // clipboard API 不可用（旧浏览器/非安全上下文）：提示手动选中复制
     toast(t('settings.copyEmailFailed'), false)
   }
-  uiStore.overlays.feedback = false
 }
 
 function openFeedbackMail() {
   window.open('mailto:' + FEEDBACK_EMAIL + '?subject=' + encodeURIComponent(t('settings.feedbackSubject')), '_blank')
-  uiStore.overlays.feedback = false
 }
 
 async function submitFeedback() {
@@ -356,3 +367,92 @@ async function submitFeedback() {
   }
 }
 </script>
+
+<style scoped>
+.modal-close :deep(svg) { width: 16px; height: 16px; }
+.sp-feedback-hint {
+  margin: 0 0 12px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.sp-feedback-text {
+  display: block;
+  min-height: 120px;
+  line-height: 1.6;
+}
+.sp-feedback-meta {
+  margin: 4px 2px 10px;
+  text-align: right;
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sp-feedback-short { color: var(--danger); }
+/* 机器人陷阱：移出可视区，不用 display:none（部分机器人会跳过） */
+.sp-feedback-hp {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.sp-feedback-captcha { margin-top: 14px; }
+.sp-feedback-captcha-label {
+  margin-bottom: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+.sp-feedback-captcha-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.sp-feedback-captcha-img {
+  height: 38px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.sp-feedback-captcha-input { flex: 1; min-width: 0; }
+.sp-feedback-foot {
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.sp-feedback-foot .btn-primary { margin-left: auto; }
+.sp-feedback-mail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+.sp-feedback-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-xs);
+  color: var(--accent);
+  cursor: pointer;
+}
+.sp-feedback-link:hover { text-decoration: underline; }
+.sp-feedback-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.sp-feedback-copy:hover { color: var(--text); background: var(--surface-hover); }
+.sp-feedback-copy :deep(svg) { display: block; width: 14px; height: 14px; }
+</style>

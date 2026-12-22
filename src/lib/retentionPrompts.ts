@@ -46,6 +46,8 @@ export interface WorkspacePromptContext {
 export const guestShareSavedState = ref(safeGetItem(GUEST_SHARE_SAVED_KEY) === '1')
 export const coldImportDismissedState = ref(safeGetItem(COLD_IMPORT_DISMISSED_KEY) === '1')
 export const recentImportCountState = ref(0)
+/** 冷启动导入横幅正在显示（App.vue 写入）：上手指南卡片据此收起自己的导入按钮，避免两个入口挨在一起 */
+export const coldImportBannerVisible = ref(false)
 
 export function syncRetentionFromStorage(): void {
   guestShareSavedState.value = safeGetItem(GUEST_SHARE_SAVED_KEY) === '1'
@@ -112,5 +114,6 @@ export function pickWorkspacePrompt(ctx: WorkspacePromptContext): WorkspacePromp
 /** 测试辅助：重置本模块内存状态 */
 export function __resetRetentionPromptsForTest(): void {
   recentImportCountState.value = 0
+  coldImportBannerVisible.value = false
   syncRetentionFromStorage()
 }

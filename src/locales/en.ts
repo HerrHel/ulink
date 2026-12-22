@@ -179,6 +179,7 @@ export const en = {
     toggleTheme: 'Toggle theme',
     toggleThemeLabel: 'Toggle light/dark theme',
     storage: 'Storage',
+    feedback: 'Feedback',
     loginTitle: 'Sign in',
     loginSubtitle: 'Sync across devices',
     restoringTitle: 'Restoring sign-in…',
@@ -656,7 +657,7 @@ export const en = {
     captchaRefresh: 'Refresh',
     captchaWrong: 'Verification failed — please try again',
     feedbackCount: '{n} / 2000',
-    feedbackOrEmail: 'To contact us directly, email',
+    feedbackOrEmail: 'Or email',
     danger: 'Danger zone',
     // Tab descriptions & mobile nav descriptions
 
