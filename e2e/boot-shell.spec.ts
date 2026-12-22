@@ -34,21 +34,29 @@ test.describe('静态首屏（生产构建）', () => {
 
   test.describe('命令面板还没下载完', () => {
     // SW 预缓存会替页面取分包，拦截不到
-    test.use({ serviceWorkers: 'block' })
+    // 固定中文：英文文案是动态分包，会被下面一起卡住，应用起不来
+    test.use({ serviceWorkers: 'block', locale: 'zh-CN' })
 
     test('这时按的 Ctrl+K 不丢：下载完自动打开并可直接输入', async ({ page }) => {
       let release = () => {}
       const gate = new Promise<void>((r) => { release = r })
-      await page.route('**/assets/CommandPalette-*.js', async (route) => { await gate; await route.continue() })
-      await page.goto('/app')
+      // 模拟弱网：只有首屏 HTML 点名的脚本到了，其余懒加载分包都还在路上
+      const html = await (await page.request.get('/app')).text()
+      await page.route('**/assets/*.js', async (route) => {
+        const name = new URL(route.request().url()).pathname.split('/').pop()!
+        if (!html.includes(name)) await gate
+        await route.continue()
+      })
+      // 不等 load：第三方站点图标很慢，被卡住的分包也可能挡住 load
+      await page.goto('/app', { waitUntil: 'commit' })
       await expect(page.getByTestId('lv-card-grid').locator('[data-id]').first()).toBeVisible({ timeout: 15000 })
       await page.keyboard.press('Control+k')
       await expect(page.getByTestId('lv-cmd-input')).toHaveCount(0)
-      await expect(page.getByText(/命令面板加载中|Loading the command palette/)).toBeVisible()
+      await expect(page.getByText('命令面板加载中')).toBeVisible()
 
       release()
       const input = page.getByTestId('lv-cmd-input')
-      await expect(input).toBeVisible({ timeout: 5000 })
+      await expect(input).toBeVisible({ timeout: 10000 })
       await expect(input).toBeFocused()
       // 挂载后由面板自己接管：再按一次即关闭，不会被两处监听各处理一遍
       await page.keyboard.press('Control+k')

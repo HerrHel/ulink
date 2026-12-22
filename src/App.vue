@@ -131,6 +131,8 @@ import { toggleDetailPanel, toggleRail, closeRail } from './composables/ui/useUI
 import { useApp } from './composables/useApp.js'
 // 文件拖放分流需在首屏即挂监听（否则拖入文件会被浏览器直接打开），故同步引入；分享页也挂（拒收文件）
 import FileDropOverlay from './components/overlays/FileDropOverlay.vue'
+// 提示与「撤销」有时效，组件晚到就等于没提示过，故不懒加载（弱网下懒加载分包要 20 秒左右才到）
+import ToastContainer from './components/overlays/ToastContainer.vue'
 import { useAppHandlers } from './composables/useAppHandlers.js'
 import { useAppLifecycle, onShareRoute, whenDataReady } from './composables/useAppLifecycle.js'
 import { useE2E } from './composables/domain/useE2E.js'
@@ -206,7 +208,6 @@ const AiWorkspace = defineAsyncComponent({
 })
 const AddPopover = defineAsyncComponent(() => import('./components/overlays/AddPopover.vue'))
 const DeadLinksPopover = defineAsyncComponent(() => import('./components/overlays/DeadLinksPopover.vue'))
-const ToastContainer = defineAsyncComponent(() => import('./components/overlays/ToastContainer.vue'))
 const ContextMenu = defineAsyncComponent(() => import('./components/overlays/ContextMenu.vue'))
 const ActionSheet = defineAsyncComponent(() => import('./components/overlays/ActionSheet.vue'))
 const BatchPopover = defineAsyncComponent(() => import('./components/overlays/BatchPopover.vue'))
