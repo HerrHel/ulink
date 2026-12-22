@@ -6,11 +6,14 @@ import App from './App.vue'
 import { vueErrorHandler, unhandledRejectionHandler } from './lib/errorReporter.js'
 import { installCspTelemetry } from './lib/cspTelemetry.js'
 import { t, tN, ensureLocaleReady } from './i18n/index.js'
+import { dismissBootShellWhenReady, removeBootShell } from './lib/bootShell.js'
+import { loadWebFonts } from './lib/webFonts.js'
 import { installChunkLoadRecovery } from './lib/chunkLoadRecovery.js'
 
 // #50：旧缓存 HTML 指向已清理的 hashed asset 时，脚本 404 会白屏。
 // 在最早时机挂上自愈监听：清 Workspace 缓存 + 整页刷新一次（60s 内只救一次）。
 installChunkLoadRecovery()
+loadWebFonts()
 
 const pinia = createPinia()
 const app = createApp(App)
@@ -21,6 +24,7 @@ app.config.globalProperties.$tN = tN
 // Debug: catch rendering errors & prevent total white-screen
 app.config.errorHandler = (err, instance, info) => {
   vueErrorHandler(err, instance, info)
+  removeBootShell() // 出错也要撤骨架，别把错误提示盖在下面
   // 尝试渲染到根节点，避免完全白屏
   const root = document.getElementById('app')
   if (root && !root.querySelector('.lv-panel, .error-boundary-fallback')) {
@@ -52,7 +56,10 @@ if (typeof window !== 'undefined') {
 }
 
 // Mount Vue app：先等当前语言字典就绪（英文包按需加载；中文用户立即 resolve），加载失败也照常挂载（按中文回退）
-void ensureLocaleReady().finally(() => app.mount('#app'))
+void ensureLocaleReady().finally(() => {
+  app.mount('#app')
+  dismissBootShellWhenReady()
+})
 
 // D3-001：PWA autoUpdate 仅 SW skipWaiting 不够——客户端必须 register 并在新 SW 激活后整页刷新，
 // 否则旧标签懒加载异步 chunk 会 404（hash 已变）。

@@ -155,7 +155,7 @@ import {
   recentImportCountState,
   syncRetentionFromStorage,
 } from './lib/retentionPrompts.js'
-import { isSyncAllowedFor } from './lib/dataOwner.js'
+import { getDataOwner, GUEST_OWNER, isSyncAllowedFor } from './lib/dataOwner.js'
 import { toast } from './lib/toast.js'
 import { EDGE_ADDON_URL } from './config/urls.js'
 import { useI18n } from './i18n/index.js'
@@ -259,6 +259,10 @@ watch(
   { immediate: true },
 )
 
+// 从未登录过的访客没有登录态可恢复，数据一到即可判定：提示与卡片同帧出现，不会把列表往下顶
+const authSettled = computed(() => !authStore.loading
+  || (dataStore.bookmarks.length > 0 && getDataOwner() === GUEST_OWNER))
+
 const retentionPrompt = computed(() => pickWorkspacePrompt({
   shareMode: !!uiStore.shareMode,
   extPanelActive: extPanelActive.value,
@@ -267,7 +271,7 @@ const retentionPrompt = computed(() => pickWorkspacePrompt({
   focusedGroupId: uiStore.focusedGroupId,
   isFiltered: !!(uiStore.searchQuery?.trim() || uiStore.activeAttrs.length > 0),
   isLoggedIn: authStore.isLoggedIn,
-  startupSettled: !authStore.loading && (!authStore.isLoggedIn
+  startupSettled: authSettled.value && (!authStore.isLoggedIn
     || syncStore.lastSyncAt > 0 || syncStore.syncStatus === 'success' || syncStore.syncStatus === 'error'),
   aiEnabled: uiStore.aiEnabled,
   hasCustomBookmarks: hasCustomBookmarks(dataStore.bookmarks),

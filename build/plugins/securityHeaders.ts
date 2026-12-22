@@ -1,4 +1,6 @@
 import type { Plugin } from 'vite';
+import { readFileSync } from 'node:fs';
+import { inlineScriptHashes, withScriptSources } from './bootShell';
 import { CSP_CONNECT_DIRECTIVE, CSP_CONNECT_DIRECTIVE_DEV } from '../../src/config/cspSources';
 
 /* ── 安全 & 缓存 HTTP 响应头 ── */
@@ -66,15 +68,16 @@ export function securityMetaPlugin(): Plugin {
   return {
     name: 'security-meta',
     apply: 'build',
-    transformIndexHtml(html) {
+    // post：要在其它插件改完 HTML 之后，按最终的内联脚本（app.html 的主题引导）计算哈希
+    transformIndexHtml: { order: 'post', handler(html) {
       return {
         html,
         tags: [
-          { tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: csp }, injectTo: 'head-prepend' },
+          { tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: withScriptSources(csp, inlineScriptHashes(html)) }, injectTo: 'head-prepend' },
           { tag: 'meta', attrs: { name: 'referrer', content: securityHeaders['Referrer-Policy'] }, injectTo: 'head-prepend' },
         ],
       }
-    },
+    } },
   }
 }
 
@@ -109,8 +112,14 @@ export function headersPlugin(): Plugin {
       });
     },
     configurePreviewServer(server) {
+      // 与生产 meta 同口径：放行 app.html 主题引导脚本的哈希
+      const previewCsp = withScriptSources(
+        securityHeaders['Content-Security-Policy'],
+        inlineScriptHashes(readFileSync(new URL('../../app.html', import.meta.url), 'utf8')),
+      )
       server.middlewares.use((req, res, next) => {
         Object.entries(securityHeaders).forEach(([k, v]) => res.setHeader(k, v));
+        res.setHeader('Content-Security-Policy', previewCsp);
         const url = (req.url || '').split('?')[0];
         // #51：SW 与 PWA 注册脚本必须 no-cache，不能套下面「一年 immutable」的静态资源规则。
         // sw.js 文件名固定、靠字节比对更新；注册脚本由 `virtual:pwa-register` 生成，构建期

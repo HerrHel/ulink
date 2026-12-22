@@ -37,28 +37,58 @@
 
 <link rel="icon" type="image/svg+xml" href="/logo.svg?v=4">
 
-<link href="/fonts/fonts.css" rel="stylesheet">
-<!-- JetBrains Mono（代码字体）与 Noto Sans SC（思源黑体，unicode-range 切片按需加载）：
+<!-- 字体样式表由 src/lib/webFonts.ts 在应用启动时挂载，不放这里（会挡住首次绘制）。
+     JetBrains Mono（代码字体）与 Noto Sans SC（思源黑体，unicode-range 切片按需加载）：
      自托管于同域 /fonts/gf/（scripts/selfhost-google-fonts.mjs 生成），不再阻塞于 Google Fonts -->
-<link href="/fonts/gf.css" rel="stylesheet">
+<!-- 首次绘制前定下主题，深色用户不闪浅色。键名与取值同 src/lib/theme.ts；CSP 按内容哈希放行（build/plugins/bootShell.ts） -->
+<script>(function(){try{var s=localStorage,d=document.documentElement,t=s.getItem('lv_themeMode')==='auto'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):s.getItem('lv_theme');if(t==='dark'||t==='light'){d.setAttribute('data-theme',t);d.style.colorScheme=t}}catch(e){}})()</script>
+<style>
+.boot{--b0:#F5EFEA;--b1:#FDFBF9;--b2:#F8F3ED;--b3:#EBE3D9;--bb:#122E8A;--bg2:#10B981;position:fixed;inset:0;display:flex;background:var(--b0);overflow:hidden}
+[data-theme="dark"] .boot{--b0:#1A1A1D;--b1:#25252B;--b2:#16161B;--b3:#35353D;--bb:#4A90F7;--bg2:#E2E7BF}
+.boot *{box-sizing:border-box}
+.boot u,.boot b,.boot s{display:block;background:var(--b3);border-radius:6px;text-decoration:none}
+.boot-rail{width:clamp(58px,14vw,220px);flex-shrink:0;padding:18px 14px;background:var(--b2);border-right:1px solid var(--b3)}
+.boot-rail u{height:14px;margin-top:20px;width:70%}
+.boot-main{flex:1;min-width:0;display:flex;flex-direction:column;padding-bottom:44px}
+.boot-head{height:52px;display:flex;align-items:center;padding:0 20px;background:var(--b1);border-bottom:1px solid var(--b3)}
+.boot-head u{width:72px;height:18px}
+.boot-head em{width:min(440px,45%);height:34px;margin:0 auto;border:1px solid var(--b3);border-radius:10px}
+.boot-bar{height:44px;display:flex;align-items:center;padding:0 20px;background:var(--b1);border-bottom:1px solid var(--b3)}
+.boot-bar u{width:54px;height:26px;border-radius:14px}
+.boot-grid{flex:1;min-height:0;overflow:hidden;grid-auto-rows:max-content;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;padding:16px 28px 0 20px}
+.boot-card{display:block;height:232px;padding:16px;background:var(--b1);border-radius:14px}
+.boot-card b{width:40px;height:40px;border-radius:10px}
+.boot-card s{height:12px;width:60%;margin-top:14px}
+.boot-card s+s{width:40%}
+@media(max-width:768px){.boot-rail{display:none}.boot-head{height:85px;flex-wrap:wrap;padding:8px 10px}.boot-head em{width:100%}.boot-bar{height:47px;padding:0 10px}.boot-grid{grid-template-columns:1fr;gap:9px;padding:8px 10px 0}.boot-card{height:81px;padding:10px 12px}.boot-card s{margin:-34px 0 0 52px}.boot-card s+s{margin-top:10px}}
+/* 骨架在场时应用先不可见：避免露出尚无数据的空列表 */
+body:has(> .boot) .lv-panel{visibility:hidden}
+</style>
 </head>
 <body>
 <!-- 微信/QQ 爬虫首图兜底 -->
 <div style="display:none;font-size:0;line-height:0;" aria-hidden="true">
   <img src="https://ulink.ren/logo.png" alt="与链 ulink" width="300" height="300">
 </div>
+<!-- 首屏骨架（build/plugins/bootShell.ts）：HTML 一到就能画，书签读完后由 src/lib/bootShell.ts 撤掉。只画结构、不写文案（避免双语闪变）；
+     尺寸与颜色对应 nav / header / filter / cards / tokens.css，那边大改时同步这里 -->
+<div class="boot" aria-hidden="true">
+  <div class="boot-rail"><svg viewBox="0 0 240 240" width="22" height="22"><path fill="var(--bb)" d="M 24 83 A 13 13 0 0 0 11 96 A 13 13 0 0 0 24 109 L 120 109 C 147.38 109 163.49 111.81 170.02 115.97 C 173.28 118.04 174.89 120 176.44 124.16 C 176.54 124.43 176.64 124.71 176.74 125 L 203.51 125 C 202.87 121.56 201.99 118.26 200.81 115.09 C 197.61 106.5 191.72 98.96 183.98 94.03 C 168.51 84.19 148.62 83 120 83 L 24 83 z M 176.74 163 C 176.64 163.29 176.54 163.57 176.44 163.84 C 174.89 168 173.28 169.96 170.02 172.03 C 163.49 176.19 147.38 179 120 179 L 48 179 A 13 13 0 0 0 35 192 A 13 13 0 0 0 48 205 L 120 205 C 148.62 205 168.51 203.81 183.98 193.97 C 191.72 189.04 197.61 181.5 200.81 172.91 C 201.99 169.74 202.87 166.44 203.51 163 L 176.74 163 z"/><path fill="var(--bg2)" d="M 120 35 C 91.38 35 71.49 36.19 56.02 46.03 C 48.28 50.96 42.39 58.5 39.19 67.09 C 38.01 70.26 37.13 73.56 36.49 77 L 63.26 77 C 63.36 76.71 63.46 76.43 63.56 76.16 C 65.11 72 66.72 70.04 69.98 67.97 C 76.51 63.81 92.62 61 120 61 L 192 61 A 13 13 0 0 0 205 48 A 13 13 0 0 0 192 35 L 120 35 z M 36.49 115 C 37.13 118.44 38.01 121.74 39.19 124.91 C 42.39 133.5 48.28 141.04 56.02 145.97 C 71.49 155.81 91.38 157 120 157 L 216 157 A 13 13 0 0 0 229 144 A 13 13 0 0 0 216 131 L 120 131 C 92.62 131 76.51 128.19 69.98 124.03 C 66.72 121.96 65.11 120 63.56 115.84 C 63.46 115.57 63.36 115.29 63.26 115 L 36.49 115 z"/></svg><u></u><u></u><u></u><u></u><u></u><u></u></div>
+  <div class="boot-main"><div class="boot-head"><u></u><em></em></div><div class="boot-bar"><u></u></div><div class="boot-grid"><i class="boot-card"><b></b><s></s><s></s></i><i class="boot-card"><b></b><s></s><s></s></i><i class="boot-card"><b></b><s></s><s></s></i><i class="boot-card"><b></b><s></s><s></s></i><i class="boot-card"><b></b><s></s><s></s></i><i class="boot-card"><b></b><s></s><s></s></i><i class="boot-card"><b></b><s></s><s></s></i><i class="boot-card"><b></b><s></s><s></s></i><i class="boot-card"><b></b><s></s><s></s></i></div></div>
+</div>
 <div id="app">
   <!-- 首页底部备案号（合规：《非经营性互联网信息服务备案管理办法》第十三条要求在网站首页标明）。
        必须**静态**写在 HTML 里：核查工具/爬虫不一定执行 JS。Vue 挂载后整块被替换，
        运行时由书签列表末尾居中的 SiteBeian 组件接替展示。号与 src/config/site.ts 保持一致；
        公安联网备案号下发后同样在此静态补上。 -->
-  <footer style="position:fixed;left:0;right:0;bottom:8px;text-align:center;font-size:12px;color:#8a8580">
+  <footer style="position:fixed;z-index:1;left:0;right:0;bottom:8px;text-align:center;font-size:12px;color:#8a8580">
     <!-- 静态「关于」链接：首页正文是 SPA，爬虫/无 JS 访客只能从这里发现宣传页 /about；挂载后同样被替换，用户看不到 -->
     <a href="/about" style="color:inherit">关于与链</a> ·
     <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" style="color:inherit">鄂ICP备2026061718号-1</a> ·
     <a href="https://beian.mps.gov.cn/#/query/webSearch?code=42011302001208" target="_blank" rel="noopener noreferrer" style="color:inherit">鄂公网安备42011302001208号</a>
   </footer>
 </div>
+<!--boot:css-->
 <!-- src 必须根绝对路径：本页会被 /s/* SSR-接管与 dev 中间件在任意路径下服务，
      相对路径会基于当前页面 URL 解析而出错 -->
 <script type="module" src="/src/main.ts"></script>

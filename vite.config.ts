@@ -4,6 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { fileURLToPath } from 'node:url';
 import pkg from './package.json';
 import { buildInfoPlugin, createBuildMeta } from './build/plugins/buildInfo';
+import { bootShellPlugin } from './build/plugins/bootShell';
 import { headersPlugin, securityMetaPlugin } from './build/plugins/securityHeaders';
 import { purgeCssPlugin } from './build/plugins/purgeCss';
 import { mpaAliasPlugin, rootAppCopyPlugin } from './build/plugins/mpa';
@@ -19,6 +20,7 @@ import { manualChunks } from './build/manualChunks';
  * 插件顺序有语义，勿随意调整：
  * - purgeCssPlugin（generateBundle）必须在 VitePWA 之后注册、bundleBudgetPlugin（writeBundle）在其后统计
  *   ——预算看的是净化后的最终 CSS；
+ * - bootShellPlugin 与 securityMetaPlugin 都在 transformIndexHtml 的 post 阶段：先挪样式表，再按最终内联脚本算 CSP 哈希；
  * - rootAppCopyPlugin（writeBundle）读取的是 securityMetaPlugin 注入 CSP 后落盘的 app.html。
  *
  * 构建门禁：环境变量 ULINK_BUILD_STRICT=1（CI build job 设置）时，包体超预算或 PurgeCSS 疑似误杀
@@ -51,6 +53,7 @@ export default defineConfig({
     mpaAliasPlugin(),
     rootAppCopyPlugin({ fallbackOutDir: here('./dist') }),
     headersPlugin(),
+    bootShellPlugin(),
     securityMetaPlugin(),
     buildInfoPlugin(meta),
     bundleBudgetPlugin({ budgetFile: here('./build/bundle-budget.json'), strict: STRICT }),
