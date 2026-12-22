@@ -3,7 +3,7 @@
  * 60s 内不重复自愈（防刷新死循环）；非本站 /assets/ 资源不触发。
  */
 import { describe, it, expect, vi } from 'vitest'
-import { installChunkLoadRecovery } from '../../lib/chunkLoadRecovery.js'
+import { installChunkLoadRecovery, loadOptionalChunk } from '../../lib/chunkLoadRecovery.js'
 
 /** 最小事件宿主：手动派发，不依赖 jsdom 的 window 生命周期 */
 function makeHost() {
@@ -159,5 +159,31 @@ describe('installChunkLoadRecovery', () => {
     emit('error', assetError('SCRIPT', 'https://ulink.ren/assets/app-y.js'))
     await Promise.resolve()
     expect(reload).not.toHaveBeenCalled()
+  })
+})
+
+describe('loadOptionalChunk（后台加载、失败不刷新页面）', () => {
+  it('加载期间的失败事件不触发自愈，结束后恢复正常自愈', async () => {
+    const { host, emit } = makeHost()
+    const reload = vi.fn()
+    installChunkLoadRecovery({ sameOrigin: SAME_ORIGIN, window: host, clearCaches: async () => {}, reload, storage: makeStorage(), warn: () => {} })
+    const preventDefault = vi.fn()
+
+    await expect(loadOptionalChunk(async () => {
+      emit('vite:preloadError', { preventDefault })
+      throw new Error('load failed')
+    })).rejects.toThrow('load failed')
+    // <link modulepreload> 的失败事件会晚于 import() 落定才到
+    emit('error', assetError('LINK', 'https://ulink.ren/assets/cloudbaseSdk-abc.js'))
+    await Promise.resolve()
+    expect(reload).not.toHaveBeenCalled()
+    expect(preventDefault).not.toHaveBeenCalled()
+
+    emit('error', assetError('SCRIPT', 'https://ulink.ren/assets/app-abc.js'))
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+  })
+
+  it('import() 被以 undefined 兑现时按失败处理', async () => {
+    await expect(loadOptionalChunk(async () => undefined)).rejects.toThrow()
   })
 })

@@ -1,11 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   installCbAuthGuard,
-  isCredentialsFresh,
-  parseExpiresAtMs,
   type CbAppLike,
   type CbCredentialsLike,
 } from '../../lib/cbAuthGuard.js'
+import { isCredentialsFresh, parseExpiresAtMs } from '../../lib/cbCredentials.js'
 
 vi.mock('../../lib/withLock.js', () => ({
   withLock: vi.fn(async (_name: string, fn: () => Promise<unknown>) => await fn()),

@@ -81,7 +81,7 @@ export async function uploadDeepMediaFile(file: File, userId: string): Promise<D
   if (!userId) throw new Error('请先登录后再上传')
   if (!isCloudBaseConfigured) throw new Error('上传存储未配置')
   const kind = validateUploadFile(file)
-  const st = getCbStorage(DEEP_MEDIA_BUCKET) as
+  const st = (await getCbStorage(DEEP_MEDIA_BUCKET)) as
     | { upload?: (path: string, body: File, opts?: Record<string, unknown>) => Promise<{ error?: unknown }>; getPublicUrl?: (path: string) => unknown }
     | null
   if (!st || typeof st.upload !== 'function') throw new Error('上传存储不可用')
@@ -103,7 +103,7 @@ export async function uploadDeepMediaFile(file: File, userId: string): Promise<D
 export async function deleteDeepMediaFile(path: string): Promise<void> {
   if (!path) return
   try {
-    const st = getCbStorage(DEEP_MEDIA_BUCKET) as { remove?: (paths: string[]) => Promise<{ error?: unknown }> } | null
+    const st = (await getCbStorage(DEEP_MEDIA_BUCKET)) as { remove?: (paths: string[]) => Promise<{ error?: unknown }> } | null
     if (st && typeof st.remove === 'function') await st.remove([path])
   } catch (_) {
     // 删除失败留给 bucket 生命周期兜底，不打扰用户

@@ -1,8 +1,8 @@
 {
-  "_note": "包体硬预算（gzip 字节），由 build/plugins/bundleBudget.ts 在 vite build 末尾判定；CI（ULINK_BUILD_STRICT=1）超预算即构建失败，用到 97% 起告警。2026-12-01 按实测 +5% 定基线（首屏 JS 464.1KB / CSS 33.7KB / 29 个请求，JS 总量 1029.8KB）。2026-12-17 扩展 2.3.0（阅读弹窗 / 可见字幕摘要 / 密码代填及双语词条）合法增加异步分包约 6KB，JS 总量上限调至 1088.0KB；首屏保持 30 请求。2026-12-22 首屏瘦身（zod/mini、文案拆包、知识表与低频功能懒加载）：首屏 JS 482.6KB → 约 381KB，预算 488 → 392KB、app 104 → 81KB、data 取消单独放宽；AI 文案随之并入 AI 工作台分包，useRotatingPlaceholder 66 → 72KB。调高任何一项都要在 PR 里写明原因；功能做了瘦身后请顺手把预算往下调。",
+  "_note": "包体硬预算（gzip 字节），由 build/plugins/bundleBudget.ts 在 vite build 末尾判定；CI（ULINK_BUILD_STRICT=1）超预算即构建失败，用到 97% 起告警。2026-12-01 按实测 +5% 定基线（首屏 JS 464.1KB / CSS 33.7KB / 29 个请求，JS 总量 1029.8KB）。2026-12-17 扩展 2.3.0（阅读弹窗 / 可见字幕摘要 / 密码代填及双语词条）合法增加异步分包约 6KB，JS 总量上限调至 1088.0KB；首屏保持 30 请求。2026-12-22 首屏瘦身（zod/mini、文案拆包、知识表与低频功能懒加载）：首屏 JS 482.6KB → 约 381KB，预算 488 → 392KB、app 104 → 81KB、data 取消单独放宽；AI 文案随之并入 AI 工作台分包，useRotatingPlaceholder 66 → 72KB。同日云开发 SDK 改懒加载：首屏 JS 381 → 256KB，预算 392 → 269KB。调高任何一项都要在 PR 里写明原因；功能做了瘦身后请顺手把预算往下调。",
   "entries": {
     "app": {
-      "jsGzip": 401408,
+      "jsGzip": 275456,
       "cssGzip": 36864,
       "requests": 29
     }
@@ -10,7 +10,7 @@
   "chunkGzipMax": 61440,
   "chunkGzipOverrides": {
     "pinyin-pro": 151552,
-    "cloudbase": 135168,
+    "cloudbaseSdk": 135168,
     "app": 82944,
     "prosemirror": 69632,
     "useRotatingPlaceholder": 73728

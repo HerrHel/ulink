@@ -263,6 +263,8 @@ export interface AuthRecoverListenerDeps {
   auth: {
     readonly isLoggedIn: boolean
     readonly authModalOpen: boolean
+    /** 登录组件没下载到：登录态未知，需要定时重试 */
+    readonly sdkUnavailable?: boolean
     ensureFreshSession?: () => Promise<boolean>
   }
   ui: {
@@ -272,6 +274,9 @@ export interface AuthRecoverListenerDeps {
   subscribeRealtime: () => void
 }
 
+/** 登录组件加载失败后的重试间隔 */
+export const SDK_RETRY_MS = 20_000
+
 /**
  * 监听联网恢复（online）与切回前台（visibilitychange），驱动认证静默续期；
  * 若原本因启动断网处于未登录且本次成功接回会话，补跑登录后置引导与实时同步订阅。
@@ -279,6 +284,12 @@ export interface AuthRecoverListenerDeps {
 export function registerAuthRecoverListeners(deps: AuthRecoverListenerDeps): () => void {
   const { auth, ui, bootstrapSignedInSession, subscribeRealtime } = deps
   let recoverBootstrapping = false
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
+  // 弱网下登录组件没下载到时不会有 online 事件，定时补一次，免得已登录用户一直停在未登录
+  const scheduleRetry = () => {
+    if (retryTimer) clearTimeout(retryTimer)
+    retryTimer = auth.sdkUnavailable ? setTimeout(onAuthRecoverTrigger, SDK_RETRY_MS) : null
+  }
   const onAuthRecoverTrigger = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return
@@ -303,11 +314,13 @@ export function registerAuthRecoverListeners(deps: AuthRecoverListenerDeps): () 
             recoverBootstrapping = false
           })
       }
-    }).catch(() => {})
+    }).catch(() => {}).finally(scheduleRetry)
   }
+  scheduleRetry()
   window.addEventListener('online', onAuthRecoverTrigger)
   document.addEventListener('visibilitychange', onAuthRecoverTrigger)
   return () => {
+    if (retryTimer) clearTimeout(retryTimer)
     window.removeEventListener('online', onAuthRecoverTrigger)
     document.removeEventListener('visibilitychange', onAuthRecoverTrigger)
   }

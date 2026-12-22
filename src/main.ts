@@ -8,7 +8,7 @@ import { installCspTelemetry } from './lib/cspTelemetry.js'
 import { t, tN, ensureLocaleReady } from './i18n/index.js'
 import { dismissBootShellWhenReady, removeBootShell } from './lib/bootShell.js'
 import { loadWebFonts } from './lib/webFonts.js'
-import { installChunkLoadRecovery } from './lib/chunkLoadRecovery.js'
+import { installChunkLoadRecovery, isOptionalChunkLoading } from './lib/chunkLoadRecovery.js'
 
 // #50：旧缓存 HTML 指向已清理的 hashed asset 时，脚本 404 会白屏。
 // 在最早时机挂上自愈监听：清 Workspace 缓存 + 整页刷新一次（60s 内只救一次）。
@@ -66,6 +66,7 @@ void ensureLocaleReady().finally(() => {
 // Vite 专门提供 vite:preloadError 监听器应对动态 import 报错
 if (typeof window !== 'undefined') {
   window.addEventListener('vite:preloadError', (event) => {
+    if (isOptionalChunkLoading()) return // 后台加载的可选分包：由调用方重试，不刷新页面
     // preventDefault 阻止 Vite 默认抛错；同时用一次性的会话级守卫防「chunk 持续 404 →
     // reload → 再 404」的白屏刷新死循环。
     event.preventDefault()

@@ -50,10 +50,8 @@ export function manualChunks(id: string): string | undefined {
       return 'vue-vendor'
     }
 
-    // CloudBase SDK（首屏必需，独立 chunk 便于长期缓存）
-    if (id.includes('node_modules/@cloudbase/')) {
-      return 'cloudbase'
-    }
+    // CloudBase SDK 不单独分组（2026-12-22 起懒加载）：跟着唯一引用者 src/lib/cloudbaseSdk.ts 打成一个
+    // 分包，弱网重试换地址时才能整包重新下载（见 lib/cloudbase.ts 的 importSdkOnce）。
 
     // 其他第三方库不再兜底合并成单个 'vendor'：
     // 兜底会把只被懒加载模块使用的依赖（lamejs 音频编码、qrcode 收银台等）
@@ -72,6 +70,8 @@ export function manualChunks(id: string): string | undefined {
     norm.endsWith('/src/crypto.ts') ||
     // 主页和私密同步共用同一个小型 Web Locks 封装。
     norm.endsWith('/src/lib/withLock.ts') ||
+    // 首屏登录状态与懒加载 SDK 共用；单独成包会多一个首屏请求
+    norm.endsWith('/src/lib/cbCredentials.ts') ||
     norm.endsWith('/src/lib/ai/knowledge/domainSets.ts') ||
     norm.endsWith('/src/lib/ai/secretFilter.ts') ||
     norm.endsWith('/src/lib/searchCore/text.ts') ||

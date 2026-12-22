@@ -2,8 +2,9 @@
  * cloudbase — CloudBase（腾讯云开发）客户端边界
  *
  * 设计要点：
- * 1. **惰性单例**：不在模块顶层 init。jsdom 测试环境无 window/document 依赖时不会炸，
- *    也避免未配置环境时白白初始化。
+ * 1. **SDK 懒加载**（2026-12-22）：SDK 约占首屏脚本三分之一，只在 `cloudbaseSdk.ts` 里引入，
+ *    由本文件首次用到时动态加载。**首屏模块不要静态引用 `cloudbaseSdk.ts` 或 @cloudbase/***。
+ *    `getCbDb()` 仍是同步的：SDK 未就绪时先记下链式调用，await 时再加载并原样执行。
  * 2. **未配置降级**：未提供 envId / publishable key 时返回 null client，形状与真实
  *    客户端一致（builder 可无限链式调用、await 得 `{data:null,error}`），调用方无需
  *    null 判断。
@@ -16,15 +17,8 @@
  *   `.where()→.match()`、`.orderBy()→.order()`、`.offset()→.range()`
  * - 计数走 `select('*', { count: 'exact' })`，不是 `.count()`
  */
-// 按需分模块引入（官方支持）：只注册实际用到的 auth / storage / rdb(mysql 模块)。
-// 全量包 '@cloudbase/js-sdk' 会把 database(bson) / ai(web-streams polyfill) / realtime /
-// functions / model 等一并打进首屏（~670KB raw），本项目一个都不用。
-// 新增能力时在 ensureComponents() 里补注册，否则对应 app.xxx 为 undefined。
-import cloudbase from '@cloudbase/js-sdk/app'
-import { registerAuth } from '@cloudbase/js-sdk/auth'
-import { registerStorage } from '@cloudbase/js-sdk/storage'
-import { registerMySQL } from '@cloudbase/js-sdk/mysql'
-import { installCbAuthGuard } from './cbAuthGuard.js'
+import { CB_SDK_LOAD_FAILED } from './cbCredentials.js'
+import { loadOptionalChunk } from './chunkLoadRecovery.js'
 
 const envId = import.meta.env.VITE_CLOUDBASE_ENV_ID as string | undefined
 const publishableKey = import.meta.env.VITE_PUBLISHABLE_KEY as string | undefined
@@ -113,64 +107,149 @@ const nullDb: RdbClient = {
   rpc: () => createNullBuilder(),
 }
 
-let _app: ReturnType<typeof cloudbase.init> | null = null
+interface CbApp {
+  rdb?: () => RdbClient
+  auth?: unknown
+  storage?: { from?: (bucket: string) => unknown }
+}
+
+/** 单次加载内的重试间隔；断网时不重试，直接交给联网恢复后的下一次调用 */
+const LOAD_RETRY_DELAYS_MS = [800, 2500]
+
+let _app: CbApp | null = null
 let _db: RdbClient | null = null
+let _loading: Promise<CbApp> | null = null
+let _readyCallbacks: Array<() => void> = []
 
-let _componentsRegistered = false
-/** 惰性注册组件：与 init 同步发生，保持「模块顶层不碰 SDK」的约定 */
-function ensureComponents(): void {
-  if (_componentsRegistered) return
-  _componentsRegistered = true
-  // 子模块被 import 时已经通过 window.cloudbase 自动注册过一次（SDK 行为）；这里再显式注册
-  // 作为兜底（不依赖全局变量与模块求值顺序）。SDK 对重复注册会 throw，register* 包装层
-  // 再 console.warn——用一个吞掉重复错误的薄代理，避免控制台刷 "Duplicate component"。
-  const target = {
-    registerComponent: (c: unknown) => {
-      try { (cloudbase as unknown as { registerComponent: (c: unknown) => void }).registerComponent(c) } catch { /* 已注册 */ }
-    },
+type SdkModule = typeof import('./cloudbaseSdk.js')
+
+let _importFailed = false
+
+/**
+ * 浏览器会记住加载失败的模块，同一地址再 import() 直接失败、不发请求，
+ * 所以失败过之后要换一个带参数的地址。地址取自 Vite 预加载时插入的 <link>；
+ * SDK 必须是单个分包（见 build/manualChunks.ts），否则它的静态依赖仍会命中失败记录。
+ */
+async function importSdkOnce(): Promise<SdkModule> {
+  const href = _importFailed && typeof document !== 'undefined'
+    ? document.querySelector<HTMLLinkElement>('link[href*="/assets/cloudbaseSdk-"]')?.href
+    : ''
+  try {
+    return await loadOptionalChunk<SdkModule>(() => href
+      ? import(/* @vite-ignore */ `${href.split('?')[0]}?retry=${Date.now()}`)
+      : import('./cloudbaseSdk.js'))
+  } catch (e) {
+    _importFailed = true
+    throw e
   }
-  registerAuth(target as unknown as Parameters<typeof registerAuth>[0])
-  registerStorage(target as unknown as Parameters<typeof registerStorage>[0])
-  registerMySQL(target as unknown as Parameters<typeof registerMySQL>[0])
 }
 
-function initApp(): ReturnType<typeof cloudbase.init> | null {
-  if (!isCloudBaseConfigured) return null
-  if (!_app) {
-    ensureComponents()
-    _app = cloudbase.init({
-      env: envId as string,
-      accessKey: publishableKey as string,
-      persistence: 'local',
-      auth: { detectSessionInUrl: true },
-    })
-    installCbAuthGuard(_app)
+async function importSdk(): Promise<SdkModule> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await importSdkOnce()
+    } catch (e) {
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+      if (offline || attempt >= LOAD_RETRY_DELAYS_MS.length) {
+        console.warn('[cloudbase] SDK 加载失败', e)
+        throw new Error('网络异常，云服务组件加载失败，请稍后重试')
+      }
+      await new Promise((r) => setTimeout(r, LOAD_RETRY_DELAYS_MS[attempt]))
+    }
   }
-  return _app
 }
 
-/** 取 PG 数据客户端；未配置时返回 null client（永不抛错） */
-export function getCbDb(): RdbClient {
-  if (!isCloudBaseConfigured) return nullDb
-  if (!_db) {
-    const app = initApp()
-    // SDK 的 rdb() 不在早期版本上存在（v3 才有）；缺失时降级为 null client 而非崩溃
-    const rdb = (app as unknown as { rdb?: () => unknown } | null)?.rdb
-    _db = typeof rdb === 'function' ? ((app as unknown as { rdb: () => RdbClient }).rdb()) : nullDb
+/** 加载 SDK 并初始化（并发单飞）；失败时 reject 且不缓存，下次调用重新加载 */
+function loadApp(): Promise<CbApp> {
+  if (_app) return Promise.resolve(_app)
+  if (!_loading) {
+    _loading = importSdk()
+      .then((sdk) => {
+        _app = sdk.createCbApp(envId as string, publishableKey as string) as CbApp
+        const callbacks = _readyCallbacks
+        _readyCallbacks = []
+        for (const cb of callbacks) {
+          try { cb() } catch (e) { console.warn('[cloudbase] 就绪回调出错', e) }
+        }
+        return _app
+      })
+      .finally(() => { _loading = null })
   }
+  return _loading
+}
+
+/** SDK 就绪后执行：已就绪则立即同步执行；加载失败的话保留到之后某次加载成功 */
+export function onCbReady(cb: () => void): void {
+  if (!isCloudBaseConfigured) return
+  if (_app) cb()
+  else _readyCallbacks.push(cb)
+}
+
+function realDb(app: CbApp): RdbClient {
+  // SDK 的 rdb() 不在早期版本上存在（v3 才有）；缺失时降级为 null client 而非崩溃
+  if (!_db) _db = typeof app.rdb === 'function' ? app.rdb() : nullDb
   return _db
 }
 
-/** 取 Auth（下一阶段接登录时使用）；未配置返回 null */
-export function getCbAuth(): unknown {
-  const app = initApp()
-  return app ? (app as unknown as { auth?: unknown }).auth : null
+/** SDK 未就绪时的查询构造器：记下链式调用，await 时加载 SDK 再按原顺序执行 */
+function createDeferredBuilder<T>(start: (db: RdbClient) => RdbBuilder<T>): RdbBuilder<T> {
+  const calls: Array<[string, unknown[]]> = []
+  const run = async (): Promise<RdbResult<T>> => {
+    let app: CbApp
+    try {
+      app = await loadApp()
+    } catch {
+      // 文案含 network error：同步熔断按「网络问题」归类，不会当成登录失效或服务端拒绝
+      return { data: null, error: { message: 'network error: 云服务组件加载失败', code: CB_SDK_LOAD_FAILED }, count: null }
+    }
+    let q = start(realDb(app)) as unknown as Record<string, (...a: unknown[]) => unknown>
+    for (const [name, args] of calls) q = q[name](...args) as typeof q
+    return await (q as unknown as RdbBuilder<T>)
+  }
+  const builder: unknown = new Proxy({}, {
+    get(_target, prop) {
+      if (typeof prop === 'symbol') return undefined
+      if (prop === 'then') {
+        return (ok?: (v: RdbResult<T>) => unknown, fail?: (e: unknown) => unknown) => run().then(ok, fail)
+      }
+      return (...args: unknown[]) => {
+        calls.push([prop, args])
+        return builder
+      }
+    },
+  })
+  return builder as RdbBuilder<T>
 }
 
-/** 取 Storage bucket 句柄（下一阶段接图片上传时使用）；未配置返回 null */
-export function getCbStorage(bucket: string): unknown {
-  const app = initApp()
-  const storage = (app as unknown as { storage?: { from?: (b: string) => unknown } } | null)?.storage
+const lazyDb: RdbClient = {
+  from: <T>(table: string) =>
+    _app ? realDb(_app).from<T>(table) : createDeferredBuilder<T>((db) => db.from<T>(table)),
+  rpc: <T>(name: string, args?: Record<string, unknown>) =>
+    _app ? realDb(_app).rpc<T>(name, args) : createDeferredBuilder<T>((db) => db.rpc<T>(name, args)),
+}
+
+/** 取 PG 数据客户端（可长期持有）；未配置时返回 null client（永不抛错） */
+export function getCbDb(): RdbClient {
+  return isCloudBaseConfigured ? lazyDb : nullDb
+}
+
+/** 取已就绪的 Auth；未配置或 SDK 尚未加载时返回 null（先 `await ensureCbReady()`） */
+export function getCbAuth(): unknown {
+  return _app?.auth ?? null
+}
+
+/**
+ * 等 SDK 就绪；未配置直接返回，加载失败 reject。
+ * 故意不返回 auth：SDK 的 auth 是会拦截任意属性的代理，作为 Promise 结果会被探测 `then` 而报警告。
+ */
+export async function ensureCbReady(): Promise<void> {
+  if (isCloudBaseConfigured) await loadApp()
+}
+
+/** 加载 SDK 并取 Storage bucket 句柄；未配置返回 null，加载失败 reject */
+export async function getCbStorage(bucket: string): Promise<unknown> {
+  if (!isCloudBaseConfigured) return null
+  const storage = (await loadApp()).storage
   return typeof storage?.from === 'function' ? storage.from(bucket) : null
 }
 
@@ -238,4 +317,6 @@ export async function invokeCbFunction(
 export function __resetCloudBaseForTest(): void {
   _app = null
   _db = null
+  _loading = null
+  _readyCallbacks = []
 }

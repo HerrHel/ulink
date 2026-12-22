@@ -1,7 +1,7 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import { getAuthDriver, type AuthDriver } from '../lib/authDriver.js'
-import { isCredentialsFresh, parseExpiresAtMs } from '../lib/cbAuthGuard.js'
+import { CB_SDK_LOAD_FAILED, isCredentialsFresh, parseExpiresAtMs } from '../lib/cbCredentials.js'
 import { dbRpc } from '../lib/dbApi.js'
 import { t } from '../i18n/index.js'
 import { useE2EStore } from './e2e.js'
@@ -131,6 +131,8 @@ export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
   const session = ref<AuthSession | null>(null)
   const loading = ref(true)
+  /** 登录组件没下载到（弱网 / 断网）：登录态未知，由 registerAuthRecoverListeners 定时重试 */
+  const sdkUnavailable = ref(false)
   const authError = ref<string | null>(null)
   const authModalOpen = ref(false)
 
@@ -388,7 +390,8 @@ export const useAuthStore = defineStore('auth', () => {
 
       try {
         const { session: current, error: currentErr } = await driver.getSession()
-        if (_manualSignOut) return false
+        sdkUnavailable.value = currentErr?.code === CB_SDK_LOAD_FAILED
+        if (_manualSignOut || sdkUnavailable.value) return false
         if (current?.user) {
           applySession(current)
           return true
@@ -419,7 +422,9 @@ export const useAuthStore = defineStore('auth', () => {
     )
     // 同上：access token 过期时 getSession 返回 error 而 refresh_token 仍有效。
     // 此前这里丢弃 error 直接当未登录（表现为「自己退出登录」），先抢救一次再判定。
-    if ((!initial && sessionError) || initialExpiring) {
+    // 没下载到登录组件时刷新也必然失败，且会白白占用抢救节流窗口，跳过。
+    sdkUnavailable.value = sessionError?.code === CB_SDK_LOAD_FAILED
+    if ((!initial && sessionError && !sdkUnavailable.value) || initialExpiring) {
       // 与 recoverSession 复用同一节流/单飞入口：init 的抢救也登记时间戳，
       // 防 SDK 紧接发无会话事件时二次刷新同一 refresh_token。
       const { session: refreshed } = await _recoverRefresh(driver)
@@ -753,7 +758,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   return {
-    user, session, loading, authError, authModalOpen,
+    user, session, loading, sdkUnavailable, authError, authModalOpen,
     isLoggedIn, userEmail,
     customNickname, customAvatar, displayName, avatar, updateProfile,
     init, ensureFreshSession, sendOtp, signInWithOAuth, verifyOtp, signOut, resetVerifyState,

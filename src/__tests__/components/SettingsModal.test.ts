@@ -14,6 +14,9 @@ import * as useCloudSyncMod from '../../composables/domain/useCloudSync.js'
 import * as useDataShareModule from '../../composables/domain/useDataShare.js'
 import { useEntitlement } from '../../composables/domain/useEntitlement.js'
 
+// 购买弹窗是懒加载的：不隔离的话，用例结束时它可能还在加载，拆环境后报未处理错误
+vi.mock('../../components/modals/PurchaseModal.vue', () => ({ __esModule: true, default: { render: () => null } }))
+
 describe('SettingsPanel.vue — 双栏大弹窗与分类选项卡', () => {
   let pinia: ReturnType<typeof createPinia>
   let ui: ReturnType<typeof useUIStore>

@@ -82,7 +82,7 @@
 import { computed, nextTick, ref, reactive, watch } from 'vue'
 import { useMaskClose } from '../../../composables/ui/useMaskClose.js'
 import { useUIStore } from '../../../stores/ui.js'
-import { invokeCbFunction, getCbFnBase, getCbAuth } from '../../../lib/cloudbase.js'
+import { invokeCbFunction, getCbFnBase, getCbAuth, ensureCbReady } from '../../../lib/cloudbase.js'
 import { solvePow } from '../../../lib/pow.js'
 import { toast } from '../../../lib/toast.js'
 import { APP_VERSION } from '../../../version.js'
@@ -224,6 +224,7 @@ type CbAuthCaptcha = {
 /** 拉起图形验证码（服务端 captcha_required 或主动挑战） */
 async function startCaptcha(): Promise<void> {
   try {
+    await ensureCbReady()
     const auth = getCbAuth() as CbAuthCaptcha | null
     if (!auth?.createCaptchaData) throw new Error('captcha unavailable')
     const r = await auth.createCaptchaData({ state: 'feedback' })
@@ -243,6 +244,7 @@ async function refreshCaptcha(): Promise<void> {
   if (captcha.busy) return
   captcha.busy = true
   try {
+    await ensureCbReady()
     const auth = getCbAuth() as CbAuthCaptcha | null
     if (!auth?.createCaptchaData) throw new Error('captcha unavailable')
     const r = await auth.createCaptchaData({ state: 'feedback' })
@@ -265,6 +267,7 @@ async function submitCaptchaAndRetry(): Promise<void> {
   captcha.busy = true
   feedbackSending.value = true
   try {
+    await ensureCbReady()
     const auth = getCbAuth() as CbAuthCaptcha | null
     if (!auth?.verifyCaptchaData) throw new Error('captcha unavailable')
     const res = await auth.verifyCaptchaData({ token: captchaChallengeToken, key })

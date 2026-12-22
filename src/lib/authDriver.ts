@@ -11,8 +11,8 @@
  * 与 getApiToken 末尾的 supabase.auth 兜底；Session / User 改为本文件自有的 AuthSession / AuthUser，
  * 不再依赖 @supabase/supabase-js 的类型。
  */
-import { getCbAuth, getCbDb } from './cloudbase.js'
-import { isCredentialsFresh, parseExpiresAtMs } from './cbAuthGuard.js'
+import { getCbAuth, getCbDb, ensureCbReady, onCbReady } from './cloudbase.js'
+import { CB_SDK_LOAD_FAILED, isCredentialsFresh, parseExpiresAtMs } from './cbCredentials.js'
 
 /**
  * 登录用户。字段沿用历史 supabase-js 形状（上层 displayName / avatar 读 user_metadata），
@@ -202,10 +202,24 @@ export function createCloudBaseAuthDriver(
     }
   }
 
+  let _loadFailed = false
+  /** SDK 未就绪时等它加载；写成 `auth() ?? (await loadAuth(), auth())`，已就绪时保持同步调用 */
+  const loadAuth = async (): Promise<void> => {
+    try {
+      await ensureCbReady()
+      _loadFailed = false
+    } catch {
+      _loadFailed = true
+    }
+  }
+  /** 拿不到 auth 时的错误：区分「没下载到 SDK」与「未配置」，前者不能当成未登录 */
+  const unavailable = (message = 'CloudBase 未配置'): AuthErrorLike =>
+    _loadFailed ? { message: '网络异常，登录组件加载失败，请稍后重试', code: CB_SDK_LOAD_FAILED } : { message }
+
   return {
     async getSession() {
-      const a = auth()
-      if (!a?.getSession) return { session: null, error: { message: 'CloudBase 未配置' } }
+      const a = auth() ?? (await loadAuth(), auth())
+      if (!a?.getSession) return { session: null, error: unavailable() }
       try {
         const { data, error } = await a.getSession()
         if (error) return { session: null, error }
@@ -226,11 +240,11 @@ export function createCloudBaseAuthDriver(
 
     async refreshSession() {
       if (_refreshInFlight) return _refreshInFlight
-      const a = auth()
-      if (!a?.refreshSession) return { session: null, error: { message: 'CloudBase 未配置' } }
       _refreshInFlight = (async () => {
+        const a = auth() ?? (await loadAuth(), auth())
+        if (!a?.refreshSession) return { session: null, error: unavailable() }
         try {
-          const { data, error } = await a.refreshSession!()
+          const { data, error } = await a.refreshSession()
           if (error) return { session: null, error }
           if (!data) return { session: null, error: null }
           // 与 getSession 同形状：session 优先，缺 user 时用 data.user 补
@@ -246,15 +260,13 @@ export function createCloudBaseAuthDriver(
           return { session: mapSession(raw), error: null }
         } catch (err: unknown) {
           return { session: null, error: { message: (err as Error)?.message || '刷新会话失败' } }
-        } finally {
-          _refreshInFlight = null
         }
-      })()
+      })().finally(() => { _refreshInFlight = null })
       return _refreshInFlight
     },
 
     onAuthStateChange(cb) {
-      auth()?.onAuthStateChange?.((event, session) => {
+      const subscribe = () => auth()?.onAuthStateChange?.((event, session) => {
         const mapped = mapSession(session)
         const nextUserId = (mapped?.user?.id as string | undefined) ?? ''
         // 仅在登出 / 切号时作废旧代次；TOKEN_REFRESHED 只是 token 轮换，
@@ -283,11 +295,16 @@ export function createCloudBaseAuthDriver(
           })
           .catch(() => { /* 补全失败保持首帧结果 */ })
       })
+      // SDK 还没下载到时，等它就绪再订阅（例如启动时断网、之后联网才加载成功）
+      if (auth()) subscribe()
+      else {
+        try { onCbReady(subscribe) } catch { /* 测试替身未提供 */ }
+      }
     },
 
     async updateUserMeta(data) {
-      const a = auth()
-      if (!a?.updateUser) return { user: null, error: { message: 'CloudBase 未配置' } }
+      const a = auth() ?? (await loadAuth(), auth())
+      if (!a?.updateUser) return { user: null, error: unavailable() }
       // CloudBase 的用户资料字段是 nickname / avatar_url（Supabase 时期叫 display_name / avatar），
       // 且 updateUser 收的是**扁平对象**而非 `{ data }` 包装（见 SDK 的 UpdateUserReq = UserAttributes）。
       // 照 Supabase 的键名透传会被平台忽略：资料根本写不进云端，退出重登或换设备后
@@ -317,8 +334,8 @@ export function createCloudBaseAuthDriver(
     },
 
     async sendOtp(email, captchaToken) {
-      const a = auth()
-      if (!a?.signInWithOtp) return { error: { message: 'CloudBase 未配置' } }
+      const a = auth() ?? (await loadAuth(), auth())
+      if (!a?.signInWithOtp) return { error: unavailable() }
       const arg: Record<string, unknown> = { email }
       if (captchaToken) arg.options = { captchaToken }
       try {
@@ -351,8 +368,8 @@ export function createCloudBaseAuthDriver(
 
     async signOut() {
       _authGen++
-      const a = auth()
-      if (!a?.signOut) return { error: null }
+      const a = auth() ?? (await loadAuth(), auth())
+      if (!a?.signOut) return { error: _loadFailed ? unavailable() : null }
       pending.clear()
       resetPending.clear()
       try {
@@ -364,8 +381,8 @@ export function createCloudBaseAuthDriver(
     },
 
     async signInWithPassword(email, password) {
-      const a = auth()
-      if (!a?.signInWithPassword) return { error: { message: 'CloudBase 未配置' } }
+      const a = auth() ?? (await loadAuth(), auth())
+      if (!a?.signInWithPassword) return { error: unavailable() }
       try {
         const { error } = await a.signInWithPassword({ email, password })
         return { error: error ?? null }
@@ -375,8 +392,8 @@ export function createCloudBaseAuthDriver(
     },
 
     async sendPasswordReset(email) {
-      const a = auth()
-      if (!a?.resetPasswordForEmail) return { error: { message: 'CloudBase 未配置' } }
+      const a = auth() ?? (await loadAuth(), auth())
+      if (!a?.resetPasswordForEmail) return { error: unavailable() }
       try {
         const { data, error } = await a.resetPasswordForEmail(email)
         // CloudBase 把「改密」做成了返回 data 上的闭包（与 signInWithOtp/verifyOtp 同款），
@@ -408,8 +425,8 @@ export function createCloudBaseAuthDriver(
     },
 
     async signInWithOAuth(provider, redirectTo) {
-      const a = auth()
-      if (!a?.signInWithOAuth) return { error: { message: 'CloudBase 暂不支持该第三方登录' } }
+      const a = auth() ?? (await loadAuth(), auth())
+      if (!a?.signInWithOAuth) return { error: unavailable('CloudBase 暂不支持该第三方登录') }
       try {
         const { data, error } = await a.signInWithOAuth({ provider, options: { redirectTo } })
         return { error: error ?? null, url: data?.url ?? undefined }
@@ -500,7 +517,7 @@ export async function getApiToken(): Promise<string> {
     )
     // 仅在「有凭证但 getSession 读不到（返回 error / 过期）」或令牌即将过期时才抢救刷新；
     // 纯未登录（无 session 且无 error）不发任何刷新请求。
-    if (((!session && error) || hasExpiringToken) && typeof driver.refreshSession === 'function') {
+    if (((!session && error && error.code !== CB_SDK_LOAD_FAILED) || hasExpiringToken) && typeof driver.refreshSession === 'function') {
       const refreshed = await _refreshForApiToken(driver)
       if (refreshed) session = refreshed
     }

@@ -14,7 +14,7 @@
  * isGroupImageUrl 放行的 <img> 解析成图片节点，删掉识别会让「从未同步过的纯本地旧笔记」
  * 在下次编辑时静默丢图。云端审计（notes / data_history）为 0 行，但本地数据无法审计。
  */
-import { getCbStorage, getCbAuth, isCloudBaseConfigured } from './cloudbase.js'
+import { getCbStorage, getCbAuth, ensureCbReady, isCloudBaseConfigured } from './cloudbase.js'
 import { newId } from './newId.js'
 
 export const GROUP_IMAGES_BUCKET = 'group-images'
@@ -72,13 +72,19 @@ interface ImageBucket {
   getPublicUrl(path: string): StorageResult<{ publicUrl?: string }> | Promise<StorageResult<{ publicUrl?: string }>>
 }
 
-function storageFrom(): ImageBucket | null {
-  return isCloudBaseConfigured ? (getCbStorage(GROUP_IMAGES_BUCKET) as unknown as ImageBucket) : null
+/** 存储句柄；未配置或 SDK 加载失败时为 null */
+async function storageFrom(): Promise<ImageBucket | null> {
+  if (!isCloudBaseConfigured) return null
+  try {
+    return (await getCbStorage(GROUP_IMAGES_BUCKET)) as ImageBucket | null
+  } catch {
+    return null
+  }
 }
 
 /** 由对象路径生成 public URL（仅在上传成功、有真实句柄时调用） */
 export async function publicImageUrl(path: string): Promise<string> {
-  const st = storageFrom()
+  const st = await storageFrom()
   if (!st) return ''
   const res = await Promise.resolve(st.getPublicUrl(path))
   return res?.data?.publicUrl || ''
@@ -91,7 +97,7 @@ export async function uploadGroupImage(
   blob: Blob,
   filename: string,
 ): Promise<string | null> {
-  const st = storageFrom()
+  const st = await storageFrom()
   if (!st) return null
   const path = groupImagePath(userId, groupId, uniqueImageFilename(filename))
   const { error } = await st.upload(path, blob, {
@@ -119,7 +125,7 @@ export function extractGroupImagePaths(notesHtml: string): string[] {
 
 /** 删除一批对象（去重 + 过滤空） */
 export async function deleteImagePaths(paths: string[]): Promise<void> {
-  const st = storageFrom()
+  const st = await storageFrom()
   if (!st) return
   const unique = [...new Set(paths.filter(Boolean))]
   if (!unique.length) return
@@ -129,7 +135,7 @@ export async function deleteImagePaths(paths: string[]): Promise<void> {
 
 /** 删除某个组目录下的全部对象（按前缀 list + remove） */
 export async function deleteGroupImagePrefix(userId: string, groupId: string): Promise<void> {
-  const st = storageFrom()
+  const st = await storageFrom()
   if (!st) return
   const prefix = `${userId}/${groupId}/`
   const res = await st.list(prefix, { limit: 200 }).catch(() => null)
@@ -144,9 +150,10 @@ export async function deleteGroupImagePrefix(userId: string, groupId: string): P
 
 /** 当前登录用户 id；未登录返回 null */
 async function getUserId(): Promise<string | null> {
-  const st = storageFrom()
+  const st = await storageFrom()
   if (!st) return null
   try {
+    await ensureCbReady()
     const auth = getCbAuth() as { getSession?: () => Promise<{ data?: { session?: { user?: { id?: string } } } }> } | null
     const res = await auth?.getSession?.()
     return res?.data?.session?.user?.id ?? null

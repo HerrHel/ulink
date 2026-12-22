@@ -17,6 +17,33 @@ const GUARD_MS = 60_000
 /** 只认本站构建产物：/assets/<name>-<hash>.js|css */
 const ASSET_RE = /\/assets\/[^/]+\.(?:js|css)(?:$|\?)/
 
+/** 可选分包的产物名：<link modulepreload> 的失败事件可能晚于 import() 落定，只靠计数拦不住 */
+const OPTIONAL_ASSET_RE = /\/assets\/cloudbaseSdk-[^/]+\.js(?:$|\?)/
+
+let _optionalLoads = 0
+
+/** 是否正在加载「失败也不该整页刷新」的分包 */
+export function isOptionalChunkLoading(): boolean {
+  return _optionalLoads > 0
+}
+
+/**
+ * 加载可选分包：失败时只 reject 给调用方，不触发整页刷新自愈。
+ * 用于启动后在后台加载的云开发 SDK——弱网下载失败时用户可能正在编辑，
+ * 刷新会丢内容，而书签本身不依赖它（调用方自行重试）。
+ */
+export async function loadOptionalChunk<T>(load: () => Promise<T>): Promise<T> {
+  _optionalLoads++
+  try {
+    const mod = await load()
+    // vite:preloadError 被 preventDefault 时，import() 会以 undefined 兑现而不是抛错
+    if (!mod) throw new Error('Failed to fetch dynamically imported module')
+    return mod
+  } finally {
+    _optionalLoads--
+  }
+}
+
 export interface ChunkRecoveryDeps {
   /** 事件挂载目标（默认全局 window；测试可注入假对象，null 表示无宿主） */
   window?: Pick<Window, 'addEventListener' | 'removeEventListener'> | null
@@ -103,6 +130,7 @@ export function installChunkLoadRecovery(deps: ChunkRecoveryDeps = {}): () => vo
     const tag = target?.tagName
     if (tag !== 'SCRIPT' && tag !== 'LINK') return
     const url = String(target?.src || target?.href || '')
+    if (OPTIONAL_ASSET_RE.test(url)) return
     // 必须先判同源：第三方 CDN 的 `.../assets/x.js` 加载失败不该清空本站离线缓存
     if (!ASSET_RE.test(url) || !sameOrigin(url)) return
     recover(`${tag} ${url}`)
@@ -110,6 +138,7 @@ export function installChunkLoadRecovery(deps: ChunkRecoveryDeps = {}): () => vo
 
   // Vite 动态 import 预加载失败专用事件：occurrence 时 chunk 已经拿不到
   const onPreloadError = (event: Event): void => {
+    if (isOptionalChunkLoading()) return
     event.preventDefault?.()
     recover('vite:preloadError')
   }
