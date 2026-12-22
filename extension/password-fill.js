@@ -7,38 +7,73 @@ export function passwordFillInTab(request, credential) {
   if (window !== window.top || location.protocol !== 'https:' || location.hostname === 'ulink.ren' ||
       here !== request.url || Date.now() >= request.expiresAt || document.visibilityState !== 'visible') return false
 
-  const input = credential ? saved?.input : document.activeElement
-  if (!(input instanceof HTMLInputElement) || input.type !== 'password' || !usable(input) || input.value ||
-      !['', 'on', 'off', 'current-password'].includes(input.autocomplete)) return false
-  const form = input.form
-  if (!form || !form.isConnected || form.method !== 'post' || !['', '_self'].includes(form.target) ||
-      (document.querySelector('base[target]') && !form.hasAttribute('target'))) return false
-  const action = new URL(form.action, here)
-  if (action.origin !== location.origin || action.username || action.password) return false
-  const controls = Array.from(form.elements)
-  if (controls.filter(el => el instanceof HTMLInputElement && el.type === 'password').length !== 1 ||
-      controls.some(el => el.hasAttribute('formaction') || el.hasAttribute('formtarget') || el.hasAttribute('formmethod'))) return false
-  const textInputs = controls.filter(el => el instanceof HTMLInputElement && ['text', 'email', 'tel'].includes(el.type) && usable(el))
-  const named = textInputs.filter(el => el.autocomplete.split(' ').includes('username'))
-  const username = named.length === 1 ? named[0] : textInputs.length === 1 ? textInputs[0] : null
-  if (!username && textInputs.length) return false
+  const target = inspect(credential ? saved?.input : document.activeElement)
+  if (!target || target.input.value) return false
 
   if (!credential) {
-    const entry = { id: request.id, input, form, username, action: action.href }
+    const entry = { id: request.id, ...target }
     globalThis[slot] = entry
     setTimeout(() => { if (globalThis[slot] === entry) delete globalThis[slot] }, request.expiresAt - Date.now())
     return true
   }
-  if (saved?.id !== request.id || saved.form !== form || saved.username !== username || saved.action !== action.href ||
+  const { input, username } = target
+  if (saved.id !== request.id || !sameTarget(target) ||
       (input.maxLength >= 0 && credential.password.length > input.maxLength) ||
       (username && ((username.value && username.value !== credential.username) ||
         (username.maxLength >= 0 && credential.username.length > username.maxLength)))) return false
 
-  // 调原生 setter，避免触发网页监听器。提交由用户在原页面完成。
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-  if (username && !username.value) setValue.call(username, credential.username)
-  setValue.call(input, credential.password)
-  return true
+  if (username && !username.value && credential.username) {
+    setValue(username, credential.username)
+    // 网页的监听器会同步执行，可能改动表单。写入密码前重新核对目标。
+    const current = inspect(input)
+    if (location.href !== here || !current || input.value || !sameTarget(current)) return false
+  }
+  setValue(input, credential.password)
+  return input.value === credential.password
+
+  function sameTarget(current) {
+    return saved.form === current.form && saved.username === current.username && saved.action === current.action
+  }
+
+  // 用原生 setter 写值，再派发输入事件，React / Vue 等页面才会收到新值。不派发按键、点击和提交。
+  function setValue(field, value) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value)
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText' }))
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+
+  /** 核对密码框与所属表单，返回可以代填的目标；不符合条件返回 null */
+  function inspect(input) {
+    if (!(input instanceof HTMLInputElement) || input.type !== 'password' || !usable(input) ||
+        !['', 'on', 'off', 'current-password'].includes(hints(input).filter(hint => hint !== 'webauthn').join(' '))) return null
+    const form = input.form
+    let action = ''
+    if (form) {
+      // 读属性而非 form.action：表单里名为 action / method 的输入框会盖住同名属性。
+      const method = (form.getAttribute('method') || '').trim().toLowerCase()
+      // 没写提交方式或写 dialog 的表单由脚本提交，放行；明确写 GET 的会把密码带进网址，拒绝。
+      if (!['', 'post', 'dialog'].includes(method)) return null
+      if (!['', '_self'].includes(form.getAttribute('target') || '') ||
+          (document.querySelector('base[target]') && !form.hasAttribute('target'))) return null
+      let url
+      try { url = new URL(form.getAttribute('action') || here, document.baseURI) } catch (_) { return null }
+      if (url.origin !== location.origin || url.username || url.password) return null
+      action = `${method} ${url.href}`
+    }
+    const controls = Array.from(form ? form.elements : document.querySelectorAll('input, button'))
+    if (controls.filter(el => el instanceof HTMLInputElement && el.type === 'password' && usable(el)).length !== 1 ||
+        controls.some(el => el.hasAttribute('formaction') || el.hasAttribute('formtarget') || el.hasAttribute('formmethod'))) return null
+    // 账号框优先看 autocomplete，否则取密码框前面最近的一个；验证码一般在密码框后面。
+    const before = controls.slice(0, controls.indexOf(input)).filter(el =>
+      el instanceof HTMLInputElement && ['text', 'email', 'tel'].includes(el.type) && usable(el) &&
+      !hints(el).includes('one-time-code'))
+    const named = before.filter(el => hints(el).includes('username'))
+    return { input, form, username: named.at(-1) || before.at(-1) || null, action }
+  }
+
+  function hints(field) {
+    return field.autocomplete.split(/\s+/).filter(Boolean)
+  }
 
   function usable(field) {
     return field.isConnected && !field.matches(':disabled') && !field.readOnly &&

@@ -28,17 +28,73 @@ describe('扩展代填', () => {
     vi.useRealTimers()
   })
 
-  it('先绑定元素，随后只填写一次，保留密码空格且不触发事件或提交', () => {
-    const events = vi.fn()
-    for (const event of ['input', 'change', 'submit']) password.form!.addEventListener(event, events)
+  it('先绑定元素，随后只填写一次，保留密码空格并通知网页，但不按键、不点击、不提交', () => {
+    const seen: string[] = []
+    const forbidden = vi.fn()
+    const form = password.form!
+    form.addEventListener('input', e => seen.push(`input:${(e.target as HTMLInputElement).type}`))
+    form.addEventListener('change', e => seen.push(`change:${(e.target as HTMLInputElement).type}`))
+    for (const event of ['submit', 'click', 'keydown', 'keypress', 'keyup']) form.addEventListener(event, forbidden)
     expect(passwordFillInTab(request, null)).toBe(true)
     expect(password.value).toBe('')
+    expect(seen).toEqual([])
     expect(passwordFillInTab(request, credential)).toBe(true)
     expect(password.value).toBe(credential.password)
     expect(username.value).toBe(credential.username)
-    expect(events).not.toHaveBeenCalled()
+    expect(seen).toEqual(['input:text', 'change:text', 'input:password', 'change:password'])
+    expect(forbidden).not.toHaveBeenCalled()
     password.value = ''
     expect(passwordFillInTab(request, credential)).toBe(false)
+  })
+
+  it('网页在账号事件里改动提交目标或换掉密码框时，不写入密码', () => {
+    expect(passwordFillInTab(request, null)).toBe(true)
+    username.addEventListener('input', () => password.form!.setAttribute('action', 'https://elsewhere.example/'), { once: true })
+    expect(passwordFillInTab(request, credential)).toBe(false)
+    expect(password.value).toBe('')
+
+    password.form!.setAttribute('action', '/session')
+    username.value = ''
+    expect(passwordFillInTab(request, null)).toBe(true)
+    username.addEventListener('input', () => password.remove(), { once: true })
+    expect(passwordFillInTab(request, credential)).toBe(false)
+    expect(password.value).toBe('')
+  })
+
+  it.each([
+    ['没写提交方式', (form: HTMLFormElement) => form.removeAttribute('method')],
+    ['dialog', (form: HTMLFormElement) => form.setAttribute('method', 'dialog')],
+    ['没有表单', (form: HTMLFormElement) => form.replaceWith(...form.childNodes)],
+  ])('接受由脚本提交的登录框：%s', (_name, change) => {
+    change(password.form!)
+    password.focus()
+    expect(passwordFillInTab(request, null)).toBe(true)
+    expect(passwordFillInTab(request, credential)).toBe(true)
+    expect(username.value).toBe(credential.username)
+    expect(password.value).toBe(credential.password)
+  })
+
+  it('没有 autocomplete 时取密码框前最近的输入框，不碰验证码', () => {
+    username.removeAttribute('autocomplete')
+    const search = document.createElement('input')
+    const captcha = document.createElement('input')
+    for (const el of [search, captcha]) Object.defineProperty(el, 'checkVisibility', { value: () => true })
+    username.before(search)
+    password.after(captcha)
+    expect(passwordFillInTab(request, null)).toBe(true)
+    expect(passwordFillInTab(request, credential)).toBe(true)
+    expect([search.value, username.value, captcha.value]).toEqual(['', credential.username, ''])
+  })
+
+  it('名为 action / method 的输入框不能遮住跨来源提交目标和 GET', () => {
+    const form = password.form!
+    form.insertAdjacentHTML('beforeend', '<input type="hidden" name="action"><input type="hidden" name="method">')
+    expect(passwordFillInTab(request, null)).toBe(true)
+    form.setAttribute('action', 'https://elsewhere.example/submit')
+    expect(passwordFillInTab(request, null)).toBe(false)
+    form.setAttribute('action', '/session')
+    form.setAttribute('method', 'get')
+    expect(passwordFillInTab(request, null)).toBe(false)
   })
 
   it('拒绝过期、被替换的表单、已填其他账号和修改提交目标', () => {
@@ -64,6 +120,7 @@ describe('扩展代填', () => {
     expect(passwordFillInTab(request, null)).toBe(false)
     password.autocomplete = 'current-password'
     const second = password.cloneNode()
+    Object.defineProperty(second, 'checkVisibility', { value: () => true })
     password.after(second)
     expect(passwordFillInTab(request, null)).toBe(false)
     ;(second as HTMLElement).remove()

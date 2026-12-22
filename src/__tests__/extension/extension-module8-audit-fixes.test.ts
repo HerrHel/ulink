@@ -207,7 +207,8 @@ describe('扩展结构护栏', () => {
     const pf = read('password-fill.js')
     expect(pf).toContain("location.protocol !== 'https:' || location.hostname === 'ulink.ren'")
     expect(pf).toContain('window !== window.top')
-    expect(pf).not.toMatch(/dispatchEvent|\.submit\(/)
+    // 可以派发 input / change 让网页收到新值，但不得代替用户提交、点击或按键
+    expect(pf).not.toMatch(/\.submit\(|requestSubmit|\.click\(|KeyboardEvent|MouseEvent|SubmitEvent/)
   })
 
   it('21. 可见字幕摘要（2.3.0）：只在激活顶层可见文档按预期 URL 读取字幕，不碰播放地址', () => {

@@ -18,9 +18,9 @@
 | 子域、`www`、相似域名、不同端口、HTTP | 逐来源精确匹配，仅允许 HTTPS。 |
 | iframe、隐身窗口、与链本站 | 默认拒绝。 |
 | 同 URL 重载、切换标签、重复确认与过期请求 | 绑定单个文档和挑战，切换或导航时失效。 |
-| 表单被替换、修改提交地址或提交方式 | 核对原节点与提交目标。要求同来源 POST，拒绝按钮覆盖方法、地址或窗口的表单。 |
+| 表单被替换、修改提交地址或提交方式 | 核对原节点与提交目标。提交目标须同来源；接受 POST、`dialog` 和没写提交方式的表单，明确写 GET 的拒绝（会把密码带进网址）。没有 `<form>` 的登录页按整页核对，可见密码框须恰好一个。拒绝按钮覆盖方法、地址或窗口的表单。写入账号后重新核对一遍，通过才写密码。 |
 | 注册或改密、多密码框、隐藏或只读输入框、已有密码、已有不同账号 | 拒绝写入。 |
-| 自动提交 | 仅调用原生输入值 setter。扩展不派发输入、点击、回车和提交事件。依赖这些事件的登录页可能需要手动填写。 |
+| 自动提交 | 用原生 setter 写值后派发 `input` 和 `change`，让 React / Vue 等登录页收到新值。不派发点击、按键和提交事件，由用户自行提交。若网页自己监听输入并自动提交，扩展无法阻止，效果与手动输入相同。 |
 
 网站的脚本可读取本网站表单中的值，行为与用户手动输入一致。精确来源校验防止扩展向不同来源代填，同一来源自身被控制时仍可能读出表单中的秘密。代填使用当前书签记录中的来源，现有数据格式没有在密码密文内绑定来源。过去手动保存、移动或改过网址的凭据，应以确认框中的来源和账号为准。扩展账号与存储安全依赖现有主站及浏览器信任边界。
 
@@ -30,3 +30,12 @@
 - Chrome 商店草稿分配 ID 后，将该 ID 同步写入网关 `frame-ancestors`、`EXT_FRAME_ORIGINS` 与主站代填名单，再测试该商店构建。Firefox 的 `moz-extension://` UUID 按安装生成，AMO ID 无法直接放入精确来源名单。Firefox 发行需要单独确定可信侧栏的握手与兼容路径。
 
 浏览器接口依据 [activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab)、[sidePanel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel) 和 [scripting](https://developer.chrome.com/docs/extensions/reference/api/scripting)。Firefox 来源差异见 [Mozilla 扩展兼容说明](https://extensionworkshop.com/documentation/develop/browser-compatibility/)。
+
+## 兼容性实测（2026-12-22）
+
+用 Edge 打开真实登录页，在隔离世界运行代填函数并填入假账号，没有提交。顶层页面能找到密码框的 28 个站点里，首版规则接受 14 个，放宽后接受 25 个。
+
+- **新接受**：B 站、知乎、淘宝、OSChina、牛客、小米、语雀、微博、Figma、LinkedIn、Netlify。填入后密码均保留，账号也已填入（B 站只核对了密码）；小米、语雀的登录按钮随之变为可用。
+- **仍不支持**：58 同城和 ProcessOn 把登录密码框标成 `new-password`，按注册或改密拒绝。阿里云和 163 邮箱的登录框在 iframe 里。
+- **未复测**：Render 使用 `method="dialog"`，规则已放行并有单测，复测时网站连接超时。
+- **未覆盖**：Edge 商店版从右键到填写的完整流程。
