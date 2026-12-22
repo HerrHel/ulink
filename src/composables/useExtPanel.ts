@@ -20,7 +20,7 @@ import {
 import { getParentOrigin, postToExtension as post, setParentOrigin } from './extPanelChannel.js'
 import { findDuplicateBookmarks, openBmModal, bmForm, autoFetchFromUrl } from './domain/useBookmark.js'
 import { whenDataReady } from '../lib/dataReady.js'
-import { cleanWebTitle } from '../lib/ai/smartIntake.js'
+import { cleanWebTitle } from '../lib/webTitle.js'
 
 let _installed = false
 let _cleanup: (() => void) | null = null

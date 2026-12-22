@@ -12,11 +12,7 @@ import { collectDescendantIds } from '../../lib/collectSubIds.js'
 import { newBookmarkId } from '../../lib/newId.js'
 import { pushNavState } from '../interaction/useKeyboardOps.js'
 import { previewIconUrl as previewIconUrlBase, clearIcon as clearIconBase } from '../ui/useIconPreview.js'
-import { suggestCategory, suggestAttributes } from '../../lib/ai-classify.js'
-import { getSmartPrefill } from '../../lib/ai/smartPrefill.js'
 import { rememberAiSuggestion } from '../../lib/ai/styleSamples.js'
-import { buildIntakeHabits, recordAiOutcome, correctedCategoryFor } from '../../lib/ai/habitProfile.js'
-import { fetchUrlMetadataAsync } from '../../lib/ai/smartIntake.js'
 import { isPrivateUrl } from '../../lib/ai/urlGuard.js'
 import { isAiEnabled } from '../../lib/ai/aiEnabled.js'
 import { useEntitlement, refreshAiAccessSoon } from './useEntitlement.js'
@@ -27,6 +23,14 @@ import type { Bookmark, EncryptedPassword } from '../../types.js'
 import { isDataHydrated } from '../../lib/dataReady.js'
 import { isUrlSuffixVariant, isExactDuplicate, findBestParentBookmark } from '../../lib/bookmarkDedup.js'
 export { isUrlSuffixVariant, isExactDuplicate, findBestParentBookmark }
+
+/** 智能预填能力（规则分类 / 站点知识表 / 习惯学习 / 元数据提取）：弹窗打开时加载，不进首屏 */
+type BookmarkAssist = typeof import('../../lib/ai/bookmarkAssist.js')
+let _assist: BookmarkAssist | null = null
+export async function loadBookmarkAssist(): Promise<BookmarkAssist> {
+  _assist ??= await import('../../lib/ai/bookmarkAssist.js')
+  return _assist
+}
 
 /**
  * 查找与指定URL重复或后缀变体的书签
@@ -284,6 +288,7 @@ export async function openBmModal(editId?: string) {
     pushNavState()
     ui.modals.bookmark = true
     bmForm.isOpen = true
+    loadBookmarkAssist().catch(() => { /* 用到时会再试；分包失效由 chunkLoadRecovery 处理 */ })
   } finally { _opening = false }
 }
 
@@ -448,7 +453,8 @@ export async function saveBm() {
     if (bmForm.id) saveAppData()
     // 学习用户对 AI 结果的修正（标题 / 备注 / 分类）：只对比 AI 实际填入过的字段
     if (bmForm._aiOrigin) {
-      recordAiOutcome({
+      // _aiOrigin 只会在 AI 结果填入后存在，此时预填能力必已加载
+      _assist?.recordAiOutcome({
         url,
         ai: bmForm._aiOrigin,
         saved: { title: data.title, notes: data.notes, category: data.categoryId },
@@ -545,119 +551,127 @@ export function autoFetchFromUrl() {
   }
 
   bmForm._fetchTimer = setTimeout(() => {
-    const url = fixUrl(raw)
-    const dm = domain(url)
-    const ds = useDataStore()
-    const ui = useUIStore()
-
-    // 智能预填（仅当智能提取与填充开关开启时，精选站点知识库、路径语义化提取、同域名偏好继承、中英文地道匹配）
-    const prefill = ui.smartFillEnabled
-      ? getSmartPrefill(url, ds.bookmarks, ds.categories, ds.customAttributes)
-      : { title: '', notes: '', categoryId: null, suggestedAttrIds: [], suggestedUsername: '', candidateUsernames: [], confidence: 'fallback' as const }
-
-    const candidateTitle = prefill.title || (dm.replace(/^www\./, '').split('.')[0]
-      .charAt(0).toUpperCase() + dm.replace(/^www\./, '').split('.')[0].slice(1))
-
-    // 标题：如果当前标题为空，或者当前标题是由上一次自动预填生成且用户未手动修改过，则顺畅替换为新网址标题
-    const canUpdateTitle = !bmForm.title.trim() || (!bmForm._userEditedTitle && bmForm.title === bmForm._autoTitle)
-    if (canUpdateTitle) {
-      bmForm.title = candidateTitle
-      bmForm._autoTitle = candidateTitle
-    }
-
-    // 简介与备注：如果当前备注为空，或者是由上一次自动预填生成且用户未手动修改过，则顺畅替换为新网址备注
-    const canUpdateNotes = !bmForm.notes.trim() || (!bmForm._userEditedNotes && bmForm.notes === bmForm._autoNotes)
-    if (canUpdateNotes) {
-      bmForm.notes = prefill.notes || ''
-      bmForm._autoNotes = prefill.notes || ''
-    }
-    if (prefill.confidence === 'high' && prefill.title && prefill.notes) {
-      bmForm.aiFetchedSuccess = true
-    }
-
-    // 常用账号继承：仅在新建且账号为空时自动填入同域名历史账号
-    bmForm.candidateUsernames = prefill.candidateUsernames || []
-    if (!bmForm.isEdit && !bmForm.username.trim() && prefill.suggestedUsername) {
-      bmForm.username = prefill.suggestedUsername
-    }
-
-    // 图标：如果未手动指定自定义图标，或与上一自动图标一致，则更新为新图标
-    if (!bmForm.icon || bmForm.icon === bmForm._autoIcon) {
-      bmForm.icon = favicon(url)
-      bmForm._autoIcon = bmForm.icon
-      bmForm.iconPreviewVisible = true
-      bmForm.iconPreviewUrl = bmForm.icon
-      bmForm.clearIconVisible = true
-    }
-
-    // Logo 预览
-    previewLogo()
-
-    // 智能识别父级书签（新建模式且用户未手动指派父级）
-    if (!bmForm.isEdit && !bmForm._userEditedParent) {
-      const bestParent = findBestParentBookmark(url, ds.bookmarks, bmForm.id)
-      if (bestParent) {
-        bmForm.parentId = bestParent.id
-        bmForm._autoParentId = bestParent.id
-
-        // 子书签自动继承父书签的分类（用户未手动指派分类时）
-        if (!bmForm._userEditedCategory && (!bmForm.categoryId || bmForm.categoryId === CAT_UNCATEGORIZED || bmForm.categoryId === bmForm._autoCategoryId)) {
-          if (bestParent.categoryId && bestParent.categoryId !== CAT_UNCATEGORIZED) {
-            bmForm.categoryId = bestParent.categoryId
-            bmForm._autoCategoryId = bestParent.categoryId
-          }
-        }
-      } else if (bmForm.parentId === bmForm._autoParentId) {
-        bmForm.parentId = null
-        bmForm._autoParentId = null
-        bmForm._aiOrigin = null
-      }
-    }
-
-    // AI 分类 + 属性建议与真智能预填（仅新建模式）
-    if (!bmForm.isEdit && !bmForm.aiApplied) {
-      const ruleCatId = suggestCategory(url, bmForm.title, ds.categories)
-      const catId = prefill.categoryId || ruleCatId
-      if (catId) {
-        // 智能选择分类：若当前未手动指派分类，且处于未分类或先前由AI预选的分类
-        const canAutoSelectCat = !bmForm._userEditedCategory && (
-          !bmForm.categoryId ||
-          bmForm.categoryId === CAT_UNCATEGORIZED ||
-          bmForm.categoryId === bmForm._autoCategoryId
-        )
-        if (canAutoSelectCat) {
-          bmForm.categoryId = catId
-          bmForm._autoCategoryId = catId
-          bmForm.aiSuggestCatId = catId
-        }
-      }
-      const attrIds = suggestAttributes(url, bmForm.title, ds.customAttributes)
-      const mergedAttrs = [...new Set([...attrIds, ...prefill.suggestedAttrIds])]
-      if (mergedAttrs.length) {
-        bmForm.aiSuggestAttrIds = mergedAttrs.filter(id => !bmForm.attributes[id])
-      }
-
-      // 属性标签真智能预填：用户未手动更改属性时，直接自动勾选匹配到的属性
-      if (!bmForm._userEditedAttrs) {
-        if (bmForm._autoAttrIds && bmForm._autoAttrIds.length > 0) {
-          for (const aid of bmForm._autoAttrIds) {
-            delete bmForm.attributes[aid]
-          }
-        }
-        const newAutoAttrs: string[] = []
-        for (const aid of mergedAttrs) {
-          bmForm.attributes[aid] = true
-          newAutoAttrs.push(aid)
-        }
-        bmForm._autoAttrIds = newAutoAttrs
-      }
-    }
-
-    // 自动异步发起 Layer 2 真实网页内容与元数据提取（无需用户手动点击）
-    if (ui.smartFillEnabled && !bmForm.isEdit) {
-      triggerAiFetch(url, false)
-    }
+    if (_assist) { _applyPrefill(raw, _assist); return }
+    void loadBookmarkAssist().then((assist) => {
+      // 加载期间弹窗已关或网址又改了：放弃，由新一轮防抖处理
+      if (bmForm.isOpen && bmForm.url.trim() === raw) _applyPrefill(raw, assist)
+    }).catch(() => { /* 预填是锦上添花，失败不影响手动填写 */ })
   }, 500)
+}
+
+function _applyPrefill(raw: string, assist: BookmarkAssist): void {
+  const url = fixUrl(raw)
+  const dm = domain(url)
+  const ds = useDataStore()
+  const ui = useUIStore()
+
+  // 智能预填（仅当智能提取与填充开关开启时，精选站点知识库、路径语义化提取、同域名偏好继承、中英文地道匹配）
+  const prefill = ui.smartFillEnabled
+    ? assist.getSmartPrefill(url, ds.bookmarks, ds.categories, ds.customAttributes)
+    : { title: '', notes: '', categoryId: null, suggestedAttrIds: [], suggestedUsername: '', candidateUsernames: [], confidence: 'fallback' as const }
+
+  const candidateTitle = prefill.title || (dm.replace(/^www\./, '').split('.')[0]
+    .charAt(0).toUpperCase() + dm.replace(/^www\./, '').split('.')[0].slice(1))
+
+  // 标题：如果当前标题为空，或者当前标题是由上一次自动预填生成且用户未手动修改过，则顺畅替换为新网址标题
+  const canUpdateTitle = !bmForm.title.trim() || (!bmForm._userEditedTitle && bmForm.title === bmForm._autoTitle)
+  if (canUpdateTitle) {
+    bmForm.title = candidateTitle
+    bmForm._autoTitle = candidateTitle
+  }
+
+  // 简介与备注：如果当前备注为空，或者是由上一次自动预填生成且用户未手动修改过，则顺畅替换为新网址备注
+  const canUpdateNotes = !bmForm.notes.trim() || (!bmForm._userEditedNotes && bmForm.notes === bmForm._autoNotes)
+  if (canUpdateNotes) {
+    bmForm.notes = prefill.notes || ''
+    bmForm._autoNotes = prefill.notes || ''
+  }
+  if (prefill.confidence === 'high' && prefill.title && prefill.notes) {
+    bmForm.aiFetchedSuccess = true
+  }
+
+  // 常用账号继承：仅在新建且账号为空时自动填入同域名历史账号
+  bmForm.candidateUsernames = prefill.candidateUsernames || []
+  if (!bmForm.isEdit && !bmForm.username.trim() && prefill.suggestedUsername) {
+    bmForm.username = prefill.suggestedUsername
+  }
+
+  // 图标：如果未手动指定自定义图标，或与上一自动图标一致，则更新为新图标
+  if (!bmForm.icon || bmForm.icon === bmForm._autoIcon) {
+    bmForm.icon = favicon(url)
+    bmForm._autoIcon = bmForm.icon
+    bmForm.iconPreviewVisible = true
+    bmForm.iconPreviewUrl = bmForm.icon
+    bmForm.clearIconVisible = true
+  }
+
+  // Logo 预览
+  previewLogo()
+
+  // 智能识别父级书签（新建模式且用户未手动指派父级）
+  if (!bmForm.isEdit && !bmForm._userEditedParent) {
+    const bestParent = findBestParentBookmark(url, ds.bookmarks, bmForm.id)
+    if (bestParent) {
+      bmForm.parentId = bestParent.id
+      bmForm._autoParentId = bestParent.id
+
+      // 子书签自动继承父书签的分类（用户未手动指派分类时）
+      if (!bmForm._userEditedCategory && (!bmForm.categoryId || bmForm.categoryId === CAT_UNCATEGORIZED || bmForm.categoryId === bmForm._autoCategoryId)) {
+        if (bestParent.categoryId && bestParent.categoryId !== CAT_UNCATEGORIZED) {
+          bmForm.categoryId = bestParent.categoryId
+          bmForm._autoCategoryId = bestParent.categoryId
+        }
+      }
+    } else if (bmForm.parentId === bmForm._autoParentId) {
+      bmForm.parentId = null
+      bmForm._autoParentId = null
+      bmForm._aiOrigin = null
+    }
+  }
+
+  // AI 分类 + 属性建议与真智能预填（仅新建模式）
+  if (!bmForm.isEdit && !bmForm.aiApplied) {
+    const ruleCatId = assist.suggestCategory(url, bmForm.title, ds.categories)
+    const catId = prefill.categoryId || ruleCatId
+    if (catId) {
+      // 智能选择分类：若当前未手动指派分类，且处于未分类或先前由AI预选的分类
+      const canAutoSelectCat = !bmForm._userEditedCategory && (
+        !bmForm.categoryId ||
+        bmForm.categoryId === CAT_UNCATEGORIZED ||
+        bmForm.categoryId === bmForm._autoCategoryId
+      )
+      if (canAutoSelectCat) {
+        bmForm.categoryId = catId
+        bmForm._autoCategoryId = catId
+        bmForm.aiSuggestCatId = catId
+      }
+    }
+    const attrIds = assist.suggestAttributes(url, bmForm.title, ds.customAttributes)
+    const mergedAttrs = [...new Set([...attrIds, ...prefill.suggestedAttrIds])]
+    if (mergedAttrs.length) {
+      bmForm.aiSuggestAttrIds = mergedAttrs.filter(id => !bmForm.attributes[id])
+    }
+
+    // 属性标签真智能预填：用户未手动更改属性时，直接自动勾选匹配到的属性
+    if (!bmForm._userEditedAttrs) {
+      if (bmForm._autoAttrIds && bmForm._autoAttrIds.length > 0) {
+        for (const aid of bmForm._autoAttrIds) {
+          delete bmForm.attributes[aid]
+        }
+      }
+      const newAutoAttrs: string[] = []
+      for (const aid of mergedAttrs) {
+        bmForm.attributes[aid] = true
+        newAutoAttrs.push(aid)
+      }
+      bmForm._autoAttrIds = newAutoAttrs
+    }
+  }
+
+  // 自动异步发起 Layer 2 真实网页内容与元数据提取（无需用户手动点击）
+  if (ui.smartFillEnabled && !bmForm.isEdit) {
+    triggerAiFetch(url, false)
+  }
 }
 
 let _aiFetchSeq = 0
@@ -736,6 +750,7 @@ export async function triggerAiFetch(targetUrl?: string, isManual = false) {
   bmForm.aiRefined = false
 
   try {
+    const assist = _assist ?? await loadBookmarkAssist()
     const cached = _aiResultCache.get(url)
     let res: SmartIntakeResult
     if (cached) {
@@ -743,9 +758,9 @@ export async function triggerAiFetch(targetUrl?: string, isManual = false) {
     } else {
       // 风格样本：用户自己写过的备注（排除正在编辑的这条，它的备注正要被重填）
       const habits = useAi
-        ? buildIntakeHabits(ds.bookmarks.filter((b) => b.id !== bmForm.id), ds.categories)
+        ? assist.buildIntakeHabits(ds.bookmarks.filter((b) => b.id !== bmForm.id), ds.categories)
         : {}
-      res = await fetchUrlMetadataAsync(url, ds.categories, ds.customAttributes, { ...habits, noAi: !useAi })
+      res = await assist.fetchUrlMetadataAsync(url, ds.categories, ds.customAttributes, { ...habits, noAi: !useAi })
       if (res.success && res.ai === 'used') {
         _cacheAiResult(url, res)
         // 扣了 1 次：本地镜像先减，再以服务端为准刷新（AI 助手额度标签、设置面板随之更新）
@@ -784,7 +799,7 @@ export async function triggerAiFetch(targetUrl?: string, isManual = false) {
       // 分类在下方填入后也写进同一对象（保存时读取，无需响应式）
       bmForm._aiOrigin = aiOrigin
       // 用户上次把同一网站改到的分类优先于 AI 建议（学到的习惯，本地直用）
-      const learnedCat = correctedCategoryFor(url, ds.categories)
+      const learnedCat = assist.correctedCategoryFor(url, ds.categories)
       const suggestedCat = learnedCat || res.categoryId
       if (!bmForm.isEdit && !bmForm.aiApplied) {
         if (suggestedCat) {

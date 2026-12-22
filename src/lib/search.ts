@@ -6,7 +6,7 @@
  */
 import type { Bookmark, SiblingGroup, CustomAttribute } from '../types.js'
 import { isThreePartCipher } from '../crypto.js'
-import { searchSemanticBookmarks } from './ai/semanticSearch.js'
+import type { searchSemanticBookmarks as SemanticFn } from './ai/semanticSearch.js'
 import { t } from '../i18n/index.js'
 import { largeScaleSearch } from './searchClient.js'
 import type { SearchHit } from './searchCore/types.js'
@@ -60,11 +60,20 @@ let FuseClass: FuseCtor | null = null
 let pinyinFn: PinyinFn | null = null
 let matchFn: MatchFn | null = null
 let _libsLoading: Promise<void> | null = null
+/** 语义检索（含概念词表）同样按需加载；未就绪时不追加语义命中，与 Fuse 未就绪的降级口径一致 */
+let _semanticFn: typeof SemanticFn | null = null
+const searchSemanticBookmarks: typeof SemanticFn = (...args) => _semanticFn?.(...args) ?? []
 
 function ensureSearchLibs(): boolean {
   if (FuseClass && pinyinFn && matchFn) return true
   if (!_libsLoading) {
-    _libsLoading = Promise.all([import('fuse.js'), import('pinyin-pro')]).then(([fuseMod, pyMod]) => {
+    _libsLoading = Promise.all([
+      import('fuse.js'),
+      import('pinyin-pro'),
+      // 语义检索加载失败不能连累主搜索
+      import('./ai/semanticSearch.js').catch(() => null),
+    ]).then(([fuseMod, pyMod, semMod]) => {
+      _semanticFn = semMod?.searchSemanticBookmarks ?? null
       FuseClass = fuseMod.default as unknown as FuseCtor
       pinyinFn = pyMod.pinyin as PinyinFn
       matchFn = pyMod.match as MatchFn

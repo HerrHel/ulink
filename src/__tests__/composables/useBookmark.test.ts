@@ -196,7 +196,8 @@ const mockE2E = {
 }
 
 
-import { bmForm, openBmModal, closeBmModal, saveBm, addSub, deleteBookmarkWithUndo, previewLogo, applyAiCategory, applyAiAttributes, dismissAiSuggestions, autoFetchFromUrl, openBookmark, visit, saveFromExtension, triggerAiFetch, _resetAiResultCacheForTest } from '../../composables/domain/useBookmark.js'
+import {
+  loadBookmarkAssist, bmForm, openBmModal, closeBmModal, saveBm, addSub, deleteBookmarkWithUndo, previewLogo, applyAiCategory, applyAiAttributes, dismissAiSuggestions, autoFetchFromUrl, openBookmark, visit, saveFromExtension, triggerAiFetch, _resetAiResultCacheForTest } from '../../composables/domain/useBookmark.js'
 import { useEntitlement } from '../../composables/domain/useEntitlement.js'
 // d1-93：openBmModal 的 A2-011 opening push 编排需直断 pushNavState 被调。
 // pushNavState 已被上方 vi.mock('../interaction/useKeyboardOps.js') 桩成 vi.fn()，
@@ -563,6 +564,7 @@ describe('useBookmark', () => {
       const { listCorrections } = await import('../../lib/ai/habitProfile.js')
       bmForm.id = ''
       bmForm.url = 'https://github.com/'
+      await loadBookmarkAssist() // 真实流程里 AI 填入结果之前必已加载
       bmForm.title = 'GitHub'
       bmForm.notes = '代码托管平台'
       bmForm._aiOrigin = { title: 'GitHub 全球最大代码托管平台', notes: '代码托管平台' }

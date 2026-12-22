@@ -9,7 +9,6 @@ import { useAttrDropdownStore } from '../stores/attrDropdown.js'
 import { exitGroupFocus, editGroup, searchInFocusedGroup, isUnnamedGroupName } from './domain/useGroup.js'
 import { openBmModal } from './domain/useBookmark.js'
 import { showBatchMovePopover, batchDelete } from './domain/useBatch.js'
-import { importData } from './domain/useDataIO.js'
 import { performUndo, performRedo } from './domain/useUndo.js'
 import { t } from '../i18n/index.js'
 
@@ -54,7 +53,7 @@ export function useAppHandlers() {
     onAddBookmark() { openBmModal() },
     onBatchMove() { showBatchMovePopover() },
     onBatchDelete() { batchDelete() },
-    onImportFile(e: Event) { const file = (e.target as HTMLInputElement).files?.[0]; if (!file) return; importData(file); (e.target as HTMLInputElement).value = '' },
+    onImportFile(e: Event) { const file = (e.target as HTMLInputElement).files?.[0]; if (!file) return; void import('./domain/useDataIO.js').then((m) => m.importData(file)); (e.target as HTMLInputElement).value = '' },
   }
 
   return { handlers }

@@ -130,7 +130,7 @@ import { useUIStore } from '../../stores/ui.js'
 import { useE2EStore } from '../../stores/e2e.js'
 import { debouncedSaveAppData } from '../../stores/app.js'
 import { useInlineEdit } from '../../composables/ui/useInlineEdit.js'
-import { useDeadLinkChecker } from '../../composables/domain/useDeadLinkChecker.js'
+import { deadLinkResults } from '../../lib/deadLinkResults.js'
 import { bookmarkPreview } from '../../lib/preview.js'
 import { useTileLayout, tileHue } from './tileLayout.js'
 import { handleListCardKeydown } from '../../composables/interaction/listCardKeyboard.js'
@@ -195,7 +195,6 @@ let userTimer: ReturnType<typeof setTimeout> | null = null
 let pwTimer: ReturnType<typeof setTimeout> | null = null
 const { isVisible, toggle: togglePw } = usePasswordVisibility()
 const e2eStore = useE2EStore()
-const deadLinkChecker = useDeadLinkChecker()
 
 // 密码展示用：按需解密以降低明文在内存中的暴露面并提升海量列表挂载性能。
 async function decodePassword() {
@@ -295,7 +294,7 @@ const previewText = computed(() => bookmarkPreview(props.bookmark))
 const isExpanded = computed(() => uiStore.layoutMode === 'list' && uiStore.expandedIds.includes(props.bookmark.id) && !uiStore.batchMode)
 const isSelected = computed(() => (uiStore.batchSelected ?? []).includes(props.bookmark.id))
 const linkStatus = computed<'dead' | 'gfw' | 'normal'>(() => {
-  const r = deadLinkChecker.getResult(props.bookmark.id)
+  const r = deadLinkResults[props.bookmark.id]
   if (r) {
     if (r.verdict === 'dead') return 'dead'
     if (r.verdict === 'gfw') return 'gfw'

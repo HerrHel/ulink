@@ -19,8 +19,6 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { useUIStore } from '../../stores/ui.js'
 import { toast, showConfirm } from '../../lib/toast.js'
 import { t } from '../../i18n/index.js'
-import { attachFilesToAi } from '../../lib/ai/attachFiles.js'
-import { importData } from '../domain/useDataIO.js'
 import { isLinkDrag, readDroppedLink } from '../../lib/linkDrop.js'
 import { openSaveForPage } from '../useExtPanel.js'
 
@@ -69,6 +67,7 @@ export async function importDroppedFiles(files: File[]): Promise<boolean> {
     : t('msg.dropImportConfirm', { name: file.name })
   const ok = await showConfirm(msg)
   if (!ok) return false
+  const { importData } = await import('../domain/useDataIO.js')
   importData(file)
   return true
 }
@@ -160,7 +159,7 @@ export function useFileDropImport() {
     e.preventDefault()
     const files = Array.from(e.dataTransfer?.files || [])
     if (!files.length || mode === 'reject') return
-    if (mode === 'ai') { void attachFilesToAi(files); return }
+    if (mode === 'ai') { void import('../../lib/ai/attachFiles.js').then((m) => m.attachFilesToAi(files)); return }
     if (mode === 'editor' && !files.some((f) => isImportableFile(f.name))) return
     void importDroppedFiles(files)
   }

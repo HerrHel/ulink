@@ -20,13 +20,14 @@ import { ACTIONS, CAT_ALL, CAT_UNCATEGORIZED, ATTR_IS_GROUP } from '../config/co
 import { visit, openBmModal, deleteBookmarkWithUndo, addSub } from '../composables/domain/useBookmark.js'
 import { openDetail, deleteCategory, deleteAttribute, openCatModal } from '../composables/ui/useUI.js'
 import { editGroup, deleteGroup, removeBmFromGroup, createNoteAndFocus, toggleGroupFocus } from '../composables/domain/useGroup.js'
-import { exportCategory } from '../composables/domain/useDataIO.js'
-import { useSpaceMove } from '../composables/domain/useSpaceMove.js'
 import { toggleBatchMode } from '../composables/domain/useBatch.js'
 import { pushNavState } from '../composables/interaction/useKeyboardOps.js'
 import { debouncedSaveAppData } from '../stores/app.js'
 import { showConfirm } from './toast.js'
 import { t } from '../i18n/index.js'
+
+// 低频操作，点到才加载，不进首屏
+const loadSpaceMove = () => import('../composables/domain/useSpaceMove.js').then((m) => m.useSpaceMove())
 
 export interface MenuEntry {
   action: string
@@ -237,7 +238,7 @@ export function dispatchMenuAction(type: string, action: string, id: string) {
     }
     if (action === ACTIONS.PIN) { dataStore.togglePin('bookmark', id); debouncedSaveAppData() }
     if (action === ACTIONS.MOVE_TO_CAT) useActionSheetStore().showBmCategoryPicker(id)
-    if (action === ACTIONS.MOVE_TO_SPACE) void useSpaceMove().moveBookmarksToVault([id])
+    if (action === ACTIONS.MOVE_TO_SPACE) void loadSpaceMove().then((m) => m.moveBookmarksToVault([id]))
     if (action === ACTIONS.MULTI_SELECT) {
       if (!ui.batchMode) toggleBatchMode()
       if (id && !ui.batchSelected.includes(id)) ui.batchSelected.push(id)
@@ -260,14 +261,14 @@ export function dispatchMenuAction(type: string, action: string, id: string) {
       return
     }
     if (action === ACTIONS.EXPORT_CATEGORY) {
-      if (id !== CAT_ALL && id !== CAT_UNCATEGORIZED) exportCategory(id)
+      if (id !== CAT_ALL && id !== CAT_UNCATEGORIZED) void import('../composables/domain/useDataIO.js').then((m) => m.exportCategory(id))
       return
     }
     if (action === ACTIONS.MOVE_TO_SPACE) {
       const cat = dataStore.categoryMap[id]
       if (cat) {
         void showConfirm(t('ctx.confirmMoveCategory', { name: cat.name })).then((ok) => {
-          if (ok) void useSpaceMove().moveCategoryToVault(id)
+          if (ok) void loadSpaceMove().then((m) => m.moveCategoryToVault(id))
         })
       }
     }
@@ -306,7 +307,7 @@ export function dispatchMenuAction(type: string, action: string, id: string) {
     if (action === ACTIONS.DELETE) deleteGroup(id)
     if (action === ACTIONS.PIN) { dataStore.togglePin('group', id); debouncedSaveAppData() }
     if (action === ACTIONS.MOVE_TO_CAT) useActionSheetStore().showGroupCategoryPicker(id)
-    if (action === ACTIONS.MOVE_TO_SPACE) void useSpaceMove().moveGroupsToVault([id])
+    if (action === ACTIONS.MOVE_TO_SPACE) void loadSpaceMove().then((m) => m.moveGroupsToVault([id]))
     if (action === ACTIONS.SHARE_GROUP) ui.openShareModal('group', id)
     if (action === ACTIONS.FOCUS) toggleGroupFocus(id)
     if (action === ACTIONS.HISTORY) {

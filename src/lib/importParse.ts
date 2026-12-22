@@ -275,7 +275,9 @@ export function validateImportData(data: unknown): string | null {
   const result = AppDataSchema.safeParse(data)
   if (!result.success) {
     const first = result.error.issues[0]
-    return first ? `数据格式错误 (${first.path.join('.')}: ${first.message})` : '数据格式错误'
+    if (!first) return '数据格式错误'
+    const detail = first.code === 'invalid_type' ? `应为 ${first.expected}` : first.message
+    return `数据格式错误 (${first.path.join('.')}: ${detail})`
   }
   return null
 }

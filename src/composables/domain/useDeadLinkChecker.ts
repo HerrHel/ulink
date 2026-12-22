@@ -1,4 +1,4 @@
-import { ref, reactive, computed } from 'vue'
+import { ref, computed } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { debouncedSaveAppData } from '../../stores/app.js'
 import { invokeCbFunction } from '../../lib/cloudbase.js'
@@ -6,6 +6,7 @@ import { getApiToken } from '../../lib/authDriver.js'
 import { safeGetItem, safeSetItem, safeRemoveItem, safeJsonParse } from '../../lib/storageSafe.js'
 import { fetchMyEntitlement, type MyEntitlement } from './useRedeem.js'
 import type { Bookmark } from '../../types.js'
+import { deadLinkResults as results } from '../../lib/deadLinkResults.js'
 
 
 import {
@@ -26,7 +27,6 @@ import {
 export { classifyHttpStatus, makeCheckResult, decide }
 export type { LinkVerdict, DeadLinkReason, EdgeEvidence, DetectionPerspective }
 
-const results = reactive<Record<string, CheckResult>>({})
 const checking = ref(false)
 const progress = ref({ done: 0, total: 0, truncated: 0 })
 const lastFullCheckAt = ref(0)

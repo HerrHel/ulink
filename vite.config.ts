@@ -4,6 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { fileURLToPath } from 'node:url';
 import pkg from './package.json';
 import { buildInfoPlugin, createBuildMeta } from './build/plugins/buildInfo';
+import { localeSplitPlugin } from './build/plugins/localeSplit';
 import { bootShellPlugin } from './build/plugins/bootShell';
 import { headersPlugin, securityMetaPlugin } from './build/plugins/securityHeaders';
 import { purgeCssPlugin } from './build/plugins/purgeCss';
@@ -53,6 +54,7 @@ export default defineConfig({
     mpaAliasPlugin(),
     rootAppCopyPlugin({ fallbackOutDir: here('./dist') }),
     headersPlugin(),
+    localeSplitPlugin(),
     bootShellPlugin(),
     securityMetaPlugin(),
     buildInfoPlugin(meta),

@@ -7,7 +7,7 @@
  * - 复数：tN('count.bookmarks', n) — en 下按 n 选择 key_one / key_other / key_zero，zh 恒用基础键
  * - 缺失键：运行时回退到中文；键对齐由单测 src/__tests__/i18n.test.ts 保障
  * - 持久化：localStorage 'lv_locale'；默认跟随浏览器语言（zh* → zh-CN，其余 en-US）
- * - 按需加载：中文包（键全集 + 回退源）静态打包；英文包经动态 import 按需拉取，不进中文用户首屏。
+ * - 按需加载：中文包（键全集 + 回退源）静态引入，生产构建时由 localeSplit 插件把设置 / AI 等文案拆到各自的懒加载分包；英文包经动态 import 按需拉取，不进中文用户首屏。
  *   启动时 main.ts 先 await ensureLocaleReady() 再挂载，英文用户不会先闪中文；
  *   运行中切到英文时，加载完成前 t() 暂按中文回退，加载完成后经 _dictVersion 触发重渲染。
  */
@@ -68,6 +68,11 @@ const locale = ref<Locale>(detect())
 
 const dicts: Partial<Record<Locale, Record<string, string>>> & { 'zh-CN': Record<string, string> } = {
   'zh-CN': flatten(zh),
+}
+
+/** 并入一段中文文案（生产构建按需拆包用，由 build/plugins/localeSplit.ts 注入调用） */
+export function registerZhMessages(part: Record<string, unknown>): void {
+  Object.assign(dicts['zh-CN'], flatten(part))
 }
 
 /** 字典加载版本号：t() 读取它，英文包异步到位后自增，驱动已渲染的模板重新取词 */

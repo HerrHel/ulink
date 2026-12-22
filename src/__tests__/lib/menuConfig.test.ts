@@ -212,9 +212,9 @@ describe('menuConfig — dispatchMenuAction 转发', () => {
     expect(ui.batchSelected).toContain('b1')
   })
 
-  it('card MOVE_TO_SPACE → moveBookmarksToVault([id])', () => {
+  it('card MOVE_TO_SPACE → moveBookmarksToVault([id])', async () => {
     dispatchMenuAction('card', ACTIONS.MOVE_TO_SPACE, 'b1')
-    expect(mocks.moveBookmarksToVault).toHaveBeenCalledWith(['b1'])
+    await vi.waitFor(() => expect(mocks.moveBookmarksToVault).toHaveBeenCalledWith(['b1']))
   })
 
   it('card ADD_SUB：顶层书签 → addSub(id)；子书签被守卫', () => {
@@ -251,21 +251,22 @@ describe('menuConfig — dispatchMenuAction 转发', () => {
     expect(mocks.openDetail).toHaveBeenCalledWith('b1')
   })
 
-  it('cat SHARE_CATEGORY → openShareModal(category, id)；EXPORT_CATEGORY → exportCategory(id)', () => {
+  it('cat SHARE_CATEGORY → openShareModal(category, id)；EXPORT_CATEGORY → exportCategory(id)', async () => {
     dispatchMenuAction('cat', ACTIONS.SHARE_CATEGORY, 'c-tools')
     expect(ui.modals.share).toBe(true)
     expect(ui.shareModalTarget).toEqual({ type: 'category', id: 'c-tools' })
     dispatchMenuAction('cat', ACTIONS.EXPORT_CATEGORY, 'c-tools')
-    expect(mocks.exportCategory).toHaveBeenCalledWith('c-tools')
+    await vi.waitFor(() => expect(mocks.exportCategory).toHaveBeenCalledWith('c-tools'))
   })
 
-  it('cat SHARE_CATEGORY：虚拟分类（全部/未分类）被守卫，不触发', () => {
+  it('cat SHARE_CATEGORY：虚拟分类（全部/未分类）被守卫，不触发', async () => {
     ui.modals.share = false
     ui.shareModalTarget = null
     dispatchMenuAction('cat', ACTIONS.SHARE_CATEGORY, 'all')
     dispatchMenuAction('cat', ACTIONS.SHARE_CATEGORY, CAT_UNCATEGORIZED)
     expect(ui.modals.share).toBe(false)
     dispatchMenuAction('cat', ACTIONS.EXPORT_CATEGORY, 'all')
+    await new Promise((r) => setTimeout(r, 20))
     expect(mocks.exportCategory).not.toHaveBeenCalled()
   })
 
@@ -320,13 +321,13 @@ describe('menuConfig — buildLongPressItems', () => {
     expect(items.some(i => i.label === '设为私密')).toBe(false)
   })
 
-  it('main 空间：MOVE_TO_SPACE 保留且 action 走 dispatch', () => {
+  it('main 空间：MOVE_TO_SPACE 保留且 action 走 dispatch', async () => {
     ui.curSpace = 'main'
     const items = buildLongPressItems('card', 'b1')
     const st = items.find(i => i.label === '设为私密')
     expect(st).toBeTruthy()
     st?.action()
-    expect(mocks.moveBookmarksToVault).toHaveBeenCalledWith(['b1'])
+    await vi.waitFor(() => expect(mocks.moveBookmarksToVault).toHaveBeenCalledWith(['b1']))
   })
 
   it('组长按：含 聚焦编辑/分享笔记/删除笔记，EXPAND 依笔记条件', () => {
@@ -348,7 +349,7 @@ describe('menuConfig — buildLongPressItems', () => {
     expect(items.map(i => i.label)).not.toContain('展开')
   })
 
-  it('cat 长按：含 分享分类/导出分类/删除分类，私密空间过滤分享', () => {
+  it('cat 长按：含 分享分类/导出分类/删除分类，私密空间过滤分享', async () => {
     ui.curSpace = 'main'
     const items = buildLongPressItems('cat', 'c-tools')
     const labels = items.map(i => i.label)
@@ -362,7 +363,7 @@ describe('menuConfig — buildLongPressItems', () => {
     expect(ui.modals.share).toBe(true)
     expect(ui.shareModalTarget).toEqual({ type: 'category', id: 'c-tools' })
     items.find(i => i.label === '导出分类')?.action()
-    expect(mocks.exportCategory).toHaveBeenCalledWith('c-tools')
+    await vi.waitFor(() => expect(mocks.exportCategory).toHaveBeenCalledWith('c-tools'))
   })
 
   it('cat 长按：私密空间过滤分享分类（分享=公开）', () => {

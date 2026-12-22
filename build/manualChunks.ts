@@ -65,15 +65,14 @@ export function manualChunks(id: string): string | undefined {
   // search.ts（data 分包）→ semanticSearch → evolvingGraph / knowledge，slim → crypto，
   // 这些模块同时被懒加载的 localRAG / searchCore 引擎分包引用，任其自动拆分会在首屏多出
   // crypto / knowledge / text 三个共享分包（首屏请求 29 → 31，顶到预算线）。合并后与改造前持平。
-  // knowledge 数据已按消费方拆到 lib/ai/knowledge/（同日）：目录整体仍归 core-shared，
-  // 否则各数据表会被打进 app 分包（实测 app 102KB → 107KB 超预算）。
+  // 知识表只留 domainSets（registrableDomain 首屏要用）；其余数据表的使用方自 2026-12-22 起
+  // 全部懒加载，归进来反而会把它们拖回首屏。
   const norm = id.replace(/\\/g, '/')
   if (
     norm.endsWith('/src/crypto.ts') ||
     // 主页和私密同步共用同一个小型 Web Locks 封装。
     norm.endsWith('/src/lib/withLock.ts') ||
-    norm.endsWith('/src/lib/ai/knowledge.ts') ||
-    norm.includes('/src/lib/ai/knowledge/') ||
+    norm.endsWith('/src/lib/ai/knowledge/domainSets.ts') ||
     norm.endsWith('/src/lib/ai/secretFilter.ts') ||
     norm.endsWith('/src/lib/searchCore/text.ts') ||
     // 扩展纯协议层：首屏（useExtPanel）与多个懒加载扩展子分包共用，归入 core-shared 避免拆出微小 chunk。
