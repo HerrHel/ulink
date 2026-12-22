@@ -50,6 +50,7 @@ npm run test        # 运行所有单元测试（vitest run）
 npm run test:watch  # 监听模式运行单元测试
 npm run test:db     # 数据库契约 / RLS 断言集（PGlite 本地回放 cloudbase/migrations 全部迁移，无需 Docker；见 cloudbase/tests/README.md）
 npm run test:pg-stress  # 真实 PG 17.11 并发 / 锁等待 / 零点翻转压测（embedded-postgres 临时实例；见 docs/HTTP_ENTRY_AUDIT_20261208.md）
+npm run admin        # 本机管理页：查用户 / 订单 / 反馈 / 报错，延长会员、封禁、登记退款（连线上库；-- --demo 用假数据，见 docs/BILLING_OPS.md §6）
 npm run test:ai-eval # AI 真模型 golden 回归评测（手动触发，需 AI_EVAL_TOKEN 或 AI_EVAL_EMAIL/PASSWORD，不进默认 CI）
 npm run test:e2e    # Playwright E2E 测试（e2e/，自动起 dev server，端口 5173）
 npm run test:e2e:prod # E2E 测试（生产构建模式：build+preview 起 5174，覆盖 PurgeCSS/minify 等仅生产构建生效的回归）

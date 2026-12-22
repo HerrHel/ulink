@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>与链管理页</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <strong>与链管理页</strong>
+    <span id="env" class="env"></span>
+    <nav id="nav" aria-label="页面"></nav>
+    <button id="refresh" type="button">刷新</button>
+  </header>
+  <main id="main" aria-live="polite"></main>
+  <dialog id="detail" class="drawer" aria-label="用户详情"></dialog>
+  <dialog id="confirm" class="modal" aria-label="确认操作"></dialog>
+  <div id="toast" role="status"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

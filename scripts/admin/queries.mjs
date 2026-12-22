@@ -1,0 +1,242 @@
+/**
+ * 本地管理页的全部 SQL（纯函数：参数 → SQL 文本，便于在 PGlite 里直接断言）。
+ *
+ * - 线上 ExecutePGSql 不支持绑定参数，所有外部输入必须经 lit() / 白名单校验再拼入。
+ * - 读：统一包成单行单列 JSON 文本，线上与 PGlite 结果形态一致。
+ * - 写：一条 DO 语句 = 一个事务，业务改动与 audit_log 同时提交；以 opId 去重，
+ *   断网后用同一 opId 重试不会重复生效。
+ * - 隐私：不查询书签 / 笔记 / 对话正文、密码、ip_hash、兑换码明文。
+ */
+import { randomBytes } from 'node:crypto'
+
+export class InputError extends Error {}
+
+const PAGE = 50
+const DAY_MAX = 3660
+/** 真实收款渠道（兑换码 / 手工单不算收入，也不能登记退款） */
+const CASH = `('wechat','alipay')`
+
+/** SQL 字符串字面量（依赖 standard_conforming_strings=on，线上已核对） */
+export function lit(v) {
+  const s = String(v)
+  if (s.includes('\0')) throw new InputError('输入包含非法字符')
+  return `'${s.replace(/'/g, "''")}'`
+}
+
+function id(v, name) {
+  if (typeof v !== 'string' || !/^[\w-]{1,80}$/.test(v)) throw new InputError(`${name}格式不对`)
+  return lit(v)
+}
+
+function int(v, min, max, name) {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) {
+    throw new InputError(`${name}必须是 ${min}～${max} 的整数`)
+  }
+  return v
+}
+
+function note(v) {
+  const s = typeof v === 'string' ? v.trim() : ''
+  if (!s) throw new InputError('请填写原因')
+  if (s.length > 200) throw new InputError('原因最多 200 字')
+  return lit(s)
+}
+
+function offset(v) {
+  const n = Number(v || 0)
+  return int(n, 0, 1_000_000, '页码')
+}
+
+const list = (sql) => `SELECT coalesce(json_agg(t), '[]'::json)::text AS j FROM (${sql}) t`
+const one = (sql) => `SELECT row_to_json(t)::text AS j FROM (${sql}) t`
+
+/** 有效付费会员 */
+const PRO = (e) =>
+  `(${e}.plan_id <> 'free' AND ${e}.status IN ('active','grace') AND (${e}.expires_at IS NULL OR ${e}.expires_at > now()))`
+/** 北京时间本月起点 */
+const MONTH = `(date_trunc('month', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai')`
+
+export const reads = {
+  overview: () => one(`
+    SELECT
+      (SELECT count(*) FROM auth.users) AS users,
+      (SELECT count(*) FROM auth.users WHERE created_at > now() - interval '7 days') AS new7,
+      (SELECT count(*) FROM auth.users WHERE created_at > now() - interval '30 days') AS new30,
+      (SELECT count(DISTINCT user_id) FROM public.bookmarks) AS sync_users,
+      (SELECT count(*) FROM public.entitlements e WHERE ${PRO('e')}) AS pro,
+      (SELECT count(*) FROM public.entitlements e WHERE ${PRO('e')} AND e.expires_at < now() + interval '7 days') AS expiring,
+      (SELECT count(*) FROM public.user_security WHERE banned_until > now()) AS banned,
+      (SELECT coalesce(sum(amount_cents - coalesce(refunded_cents, 0)), 0) FROM public.orders
+        WHERE channel IN ${CASH} AND status IN ('paid','refunded')) AS income_total,
+      (SELECT coalesce(sum(amount_cents - coalesce(refunded_cents, 0)), 0) FROM public.orders
+        WHERE channel IN ${CASH} AND status IN ('paid','refunded') AND paid_at >= ${MONTH}) AS income_month,
+      (SELECT coalesce(sum(amount), 0) FROM public.usage_ledger
+        WHERE metric = 'ai.tokens.monthly' AND created_at >= ${MONTH}) AS ai_tokens_month,
+      (SELECT count(*) FROM public.feedback_messages WHERE created_at > now() - interval '7 days') AS feedback7,
+      (SELECT count(*) FROM public.error_logs WHERE created_at > now() - interval '1 day') AS errors1`),
+
+  users: ({ q = '', filter = 'all', offset: off } = {}) => {
+    const where = []
+    const s = String(q).trim().slice(0, 120)
+    if (s) {
+      const like = lit(`%${s.replace(/[\\%_]/g, '\\$&')}%`)
+      where.push(`(u.email ILIKE ${like} OR u.sub = ${lit(s)})`)
+    }
+    if (filter === 'pro') where.push(PRO('e'))
+    else if (filter === 'banned') where.push('s.banned_until > now()')
+    else if (filter !== 'all') throw new InputError('筛选条件不对')
+    return list(`
+      SELECT u.sub AS uid, u.email, u.created_at, e.plan_id, e.expires_at,
+             coalesce(${PRO('e')}, false) AS pro,
+             CASE WHEN s.banned_until > now() THEN s.banned_until END AS banned_until,
+             (SELECT count(*) FROM public.bookmarks b WHERE b.user_id = u.sub AND b.deleted_at IS NULL) AS bookmarks,
+             (SELECT max(b.updated_at) FROM public.bookmarks b WHERE b.user_id = u.sub) AS last_sync
+        FROM auth.users u
+        LEFT JOIN public.entitlements e ON e.user_id = u.sub
+        LEFT JOIN public.user_security s ON s.user_id = u.sub
+       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+       ORDER BY u.created_at DESC NULLS LAST, u.sub
+       LIMIT ${PAGE + 1} OFFSET ${offset(off)}`)
+  },
+
+  user: ({ uid }) => {
+    const u = id(uid, '用户 ID')
+    return one(`
+      SELECT u.sub AS uid, u.email, u.created_at,
+        (SELECT row_to_json(x) FROM (SELECT e.plan_id, p.name AS plan_name, e.status, e.source, e.started_at, e.expires_at,
+            ${PRO('e')} AS pro FROM public.entitlements e LEFT JOIN public.plans p ON p.id = e.plan_id WHERE e.user_id = ${u}) x) AS ent,
+        (SELECT banned_until FROM public.user_security WHERE user_id = ${u} AND banned_until > now()) AS banned_until,
+        (SELECT count(*) FROM public.bookmarks WHERE user_id = ${u} AND deleted_at IS NULL) AS bookmarks,
+        (SELECT count(*) FROM public.sibling_groups WHERE user_id = ${u} AND deleted_at IS NULL) AS groups,
+        (SELECT count(*) FROM public.sibling_groups WHERE user_id = ${u} AND deleted_at IS NULL AND is_public) AS public_groups,
+        (SELECT coalesce(max(used), 0) FROM public.ai_trial_usage WHERE user_id = ${u}) AS ai_trial,
+        (SELECT coalesce(json_agg(x), '[]'::json) FROM (SELECT metric, sum(amount) AS amount FROM public.usage_ledger
+            WHERE user_id = ${u} AND created_at >= ${MONTH} GROUP BY metric ORDER BY metric) x) AS usage,
+        (SELECT coalesce(json_agg(x), '[]'::json) FROM (SELECT id, plan_id, amount_cents, coalesce(refunded_cents, 0) AS refunded_cents,
+            channel, status, created_at, paid_at FROM public.orders WHERE user_id = ${u} ORDER BY created_at DESC LIMIT 20) x) AS orders,
+        (SELECT coalesce(json_agg(x), '[]'::json) FROM (SELECT created_at, action, detail->>'note' AS note FROM public.audit_log
+            WHERE uid = ${u} ORDER BY id DESC LIMIT 20) x) AS audit
+      FROM auth.users u WHERE u.sub = ${u}`)
+  },
+
+  // 未兑换的兑换码也存在 orders 里，列表排除它们
+  orders: ({ offset: off } = {}) => list(`
+    SELECT o.id, o.user_id AS uid, u.email, o.plan_id, o.amount_cents, coalesce(o.refunded_cents, 0) AS refunded_cents,
+           o.channel, o.status, o.created_at, o.paid_at
+      FROM public.orders o LEFT JOIN auth.users u ON u.sub = o.user_id
+     WHERE NOT (o.channel = 'redeem' AND o.status = 'pending')
+     ORDER BY o.created_at DESC, o.id LIMIT ${PAGE + 1} OFFSET ${offset(off)}`),
+
+  feedback: ({ offset: off } = {}) => list(`
+    SELECT id, created_at, message, contact, app_version, mail_sent FROM public.feedback_messages
+     ORDER BY created_at DESC, id LIMIT ${PAGE + 1} OFFSET ${offset(off)}`),
+
+  errors: () => list(`
+    SELECT message, component, count(*) AS times, count(DISTINCT user_id) AS users, max(created_at) AS last_at
+      FROM public.error_logs WHERE created_at > now() - interval '7 days'
+     GROUP BY message, component ORDER BY count(*) DESC, max(created_at) DESC LIMIT ${PAGE}`),
+
+  ops: ({ offset: off } = {}) => list(`
+    SELECT a.id, a.created_at, a.action, a.uid, u.email, a.object_id, a.detail
+      FROM public.audit_log a LEFT JOIN auth.users u ON u.sub = a.uid
+     WHERE a.action LIKE 'admin\\_%' ORDER BY a.id DESC LIMIT ${PAGE + 1} OFFSET ${offset(off)}`),
+}
+
+/** 组装写操作：去重 → 业务语句 → 审计，同一事务 */
+function write(opId, action, vars, body) {
+  const op = id(opId, '操作编号')
+  if (opId.length < 16) throw new InputError('操作编号格式不对')
+  const tag = `$adm_${randomBytes(8).toString('hex')}$`
+  return `DO ${tag}
+DECLARE
+  v_uid text; v_object text; v_type text := 'account'; v_detail jsonb := '{}'::jsonb;
+  ${vars}
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('admin-op:' || ${op}));
+  IF EXISTS (SELECT 1 FROM public.audit_log WHERE action LIKE 'admin\\_%' AND detail->>'op_id' = ${op}) THEN RETURN; END IF;
+  ${body}
+  PERFORM public.fn_audit_write('${action}', v_uid, v_type, v_object, NULL, v_detail || jsonb_build_object('op_id', ${op}));
+END ${tag}`
+}
+
+const requireUser = (u) => `v_uid := ${u}; v_object := v_uid;
+  IF NOT EXISTS (SELECT 1 FROM auth.users WHERE sub = v_uid) THEN RAISE EXCEPTION 'admin_user_not_found'; END IF;`
+
+export const writes = {
+  /** 延长会员：未到期从到期日往后加，已到期 / 从未开通从现在算 */
+  grant: ({ uid, days, note: n }, opId) => {
+    const u = id(uid, '用户 ID')
+    const d = int(days, 1, DAY_MAX, '天数')
+    const reason = note(n)
+    return write(opId, 'admin_grant', 'v_e public.entitlements%ROWTYPE; v_until timestamptz;', `${requireUser(u)}
+  SELECT * INTO v_e FROM public.entitlements WHERE user_id = v_uid FOR UPDATE;
+  IF FOUND AND ${PRO('v_e')} THEN
+    IF v_e.expires_at IS NULL THEN RAISE EXCEPTION 'admin_already_permanent'; END IF;
+    v_until := v_e.expires_at + interval '${d} days';
+    UPDATE public.entitlements SET expires_at = v_until, updated_at = now() WHERE user_id = v_uid;
+  ELSE
+    v_until := now() + interval '${d} days';
+    INSERT INTO public.entitlements (user_id, plan_id, status, source, started_at, expires_at, updated_at)
+    VALUES (v_uid, 'plus_monthly', 'active', 'manual', now(), v_until, now())
+    ON CONFLICT (user_id) DO UPDATE SET plan_id = EXCLUDED.plan_id, status = 'active', source = 'manual',
+      started_at = now(), expires_at = EXCLUDED.expires_at, updated_at = now();
+  END IF;
+  v_detail := jsonb_build_object('days', ${d}, 'expires_at', v_until, 'note', ${reason});`)
+  },
+
+  /** 封禁：days 为 null 表示长期 */
+  ban: ({ uid, days, note: n }, opId) => {
+    const u = id(uid, '用户 ID')
+    const span = days === null ? `interval '100 years'` : `interval '${int(days, 1, DAY_MAX, '天数')} days'`
+    const reason = note(n)
+    return write(opId, 'admin_ban', 'v_until timestamptz;', `${requireUser(u)}
+  v_until := now() + ${span};
+  INSERT INTO public.user_security (user_id, banned_until) VALUES (v_uid, v_until)
+  ON CONFLICT (user_id) DO UPDATE SET banned_until = EXCLUDED.banned_until;
+  v_detail := jsonb_build_object('banned_until', v_until, 'permanent', ${days === null}, 'note', ${reason});`)
+  },
+
+  unban: ({ uid, note: n }, opId) => {
+    const u = id(uid, '用户 ID')
+    const reason = note(n)
+    return write(opId, 'admin_unban', '', `${requireUser(u)}
+  UPDATE public.user_security SET banned_until = NULL WHERE user_id = v_uid AND banned_until > now();
+  IF NOT FOUND THEN RAISE EXCEPTION 'admin_not_banned'; END IF;
+  v_detail := jsonb_build_object('note', ${reason});`)
+  },
+
+  /** 登记退款：不发起渠道退款，只留痕；全额时由 mark_order_refunded 终止会员 */
+  refund: ({ orderId, cents, note: n }, opId) => {
+    const o = id(orderId, '订单号')
+    const c = int(cents, 1, 100_000_000, '退款金额（分）')
+    const reason = note(n)
+    return write(opId, 'admin_refund', 'v_r jsonb;', `v_type := 'order'; v_object := ${o};
+  SELECT user_id INTO v_uid FROM public.orders WHERE id = v_object AND channel IN ${CASH};
+  IF NOT FOUND THEN RAISE EXCEPTION 'admin_order_not_found'; END IF;
+  v_r := public.mark_order_refunded(v_object, ${c}, jsonb_build_object('operator', 'admin', 'note', ${reason}));
+  IF (v_r->>'ok')::boolean IS NOT TRUE THEN RAISE EXCEPTION 'admin_refund_%', v_r->>'reason'; END IF;
+  v_detail := v_r || jsonb_build_object('cents', ${c}, 'note', ${reason});`)
+  },
+}
+
+/** 写完按编号读回结果：读到才算成功 */
+export const opResult = (opId) =>
+  one(`SELECT action, uid, detail FROM public.audit_log WHERE action LIKE 'admin\\_%' AND detail->>'op_id' = ${id(opId, '操作编号')} LIMIT 1`)
+
+const REASONS = {
+  admin_user_not_found: '找不到这个用户',
+  admin_already_permanent: '该用户已是永久会员，无需延长',
+  admin_not_banned: '该用户当前没有被封禁',
+  admin_order_not_found: '找不到这笔微信 / 支付宝订单',
+  admin_refund_not_paid: '这笔订单不是已支付状态',
+  admin_refund_invalid_refund_amount: '退款金额不对',
+  admin_refund_refund_exceeds_order: '累计退款超过了订单金额',
+}
+
+/** 数据库报错 → 中文说明；不认识的返回 null */
+export function explain(message) {
+  const m = /admin_[a-z_]+/.exec(String(message))
+  return (m && REASONS[m[0]]) || null
+}
+
+export const PAGE_SIZE = PAGE

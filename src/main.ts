@@ -1,3 +1,4 @@
+import './lib/polyfills.js' // 必须最先导入：给旧浏览器补方法
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import './styles/main.css'
