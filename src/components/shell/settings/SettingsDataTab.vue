@@ -56,6 +56,25 @@
           </button>
         </div>
       </div>
+      <!-- 没装扩展的电脑用户：安静地放一个入口，不弹提示 -->
+      <div v-if="showExtInstall" class="sp-card-row" data-testid="lv-ext-install-row">
+        <div class="sp-row-meta">
+          <span class="sp-row-title">{{ t('settings.extInstall') }}</span>
+          <span class="sp-row-desc">
+            {{ t(isEdge ? 'settings.extInstallDesc' : 'settings.extInstallDescOther') }}
+            <a v-if="isEdge" class="sp-ext-guide" href="/extension-guide.html" target="_blank" rel="noopener noreferrer">{{ t('settings.extGuide') }}</a>
+          </span>
+        </div>
+        <div class="sp-row-ctrl">
+          <a
+            class="btn btn-secondary btn-sm"
+            data-testid="lv-ext-install"
+            :href="isEdge ? EDGE_ADDON_URL : '/extension-guide.html'"
+            target="_blank"
+            rel="noopener noreferrer"
+          >{{ t(isEdge ? 'settings.extInstallButton' : 'settings.extGuide') }}</a>
+        </div>
+      </div>
       <!-- 扩展 2.1.1：侧边栏里一键读取浏览器书签导入 -->
       <div v-if="extStore.active && extStore.caps.browserBookmarks" class="sp-card-row" data-testid="lv-ext-bm-import-row">
         <div class="sp-row-meta">
@@ -132,12 +151,18 @@ import { requestBrowserBookmarks } from '../../../composables/useExtBrowserTools
 import { exportData, exportHTML, exportCSV, getExportKeepSensitive, setExportKeepSensitive } from '../../../composables/domain/useDataIO.js'
 import { pushNavState } from '../../../composables/interaction/useKeyboardOps.js'
 import { I } from '../../../config/icons.js'
+import { EDGE_ADDON_URL } from '../../../config/urls.js'
 import { toast } from '../../../lib/toast.js'
 import { t } from '../../../i18n/index.js'
 
 const VaultSyncSettings = defineAsyncComponent(() => import('./VaultSyncSettings.vue'))
 const uiStore = useUIStore()
 const extStore = useExtPanelStore()
+
+// 扩展只上架了 Edge 电脑版：Edge 直达商店，其他电脑浏览器看说明，手机不显示（手机版 Edge 的标识是 EdgA / EdgiOS）
+const isEdge = /\bEdg\//.test(navigator.userAgent)
+const isMobileBrowser = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)
+const showExtInstall = computed(() => !extStore.active && !isMobileBrowser && !uiStore.touchUi)
 
 const dataStore = useDataStore()
 
@@ -193,3 +218,8 @@ onMounted(() => document.addEventListener('click', _closeExportMenu))
 
 onBeforeUnmount(() => document.removeEventListener('click', _closeExportMenu))
 </script>
+
+<style scoped>
+.sp-ext-guide { margin-left: 4px; color: var(--primary); }
+.sp-row-ctrl a.btn { text-decoration: none; }
+</style>

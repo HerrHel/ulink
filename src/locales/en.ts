@@ -712,6 +712,11 @@ export const en = {
     storageOccupiedDesc: 'Used {used} ({percent}% of available quota)',
     historyMaxDesc: 'Historical version depth kept per bookmark (current: {n})',
     importDesc: 'Import from Chrome/Edge HTML bookmarks or ulink JSON backup',
+    extInstall: 'Browser extension',
+    extInstallDesc: 'Import your browser bookmarks in one click and save any page with a shortcut.',
+    extInstallDescOther: 'Import your browser bookmarks in one click. Currently available for Edge on desktop.',
+    extInstallButton: 'Install',
+    extGuide: 'Learn more',
 
     // Dead link whitelist
     deadLinkWhitelist: 'Dead Link Whitelist',

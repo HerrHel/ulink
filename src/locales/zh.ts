@@ -701,6 +701,11 @@ export const zh = {
     storageOccupiedDesc: '已使用 {used}（约占可用配额 {percent}%）',
     historyMaxDesc: '每个书签保留的历史版本深度（当前: {n} 条）',
     importDesc: '从 Chrome、Edge 导出的 HTML 书签或 JSON 备份导入',
+    extInstall: '浏览器扩展',
+    extInstallDesc: '装上后可一键导入浏览器书签，在任意网页按快捷键保存。',
+    extInstallDescOther: '装上后可一键导入浏览器书签。目前支持 Edge 电脑版。',
+    extInstallButton: '安装',
+    extGuide: '查看说明',
 
     // 死链白名单
     deadLinkWhitelist: '死链检测白名单',

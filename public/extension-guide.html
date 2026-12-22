@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
-    <title>与链 · 浏览器扩展与视频解析说明</title>
+    <title>与链浏览器扩展 · 安装与使用</title>
     <!-- 2026-11-14 审计 #51：与 vite.config.ts securityHeaders 同源的 CSP 降级副本。 -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; frame-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https:; connect-src 'self'; font-src 'self' https://fonts.gstatic.com; form-action 'self'; base-uri 'self'" />
     <style>
@@ -14,32 +14,62 @@
       main { max-width:760px; margin:0 auto; padding:40px 20px 60px; }
       h1 { font-size:26px; margin:0 0 8px; }
       h2 { font-size:18px; margin:28px 0 8px; }
-      .muted { color:var(--muted); }
+      .muted { color:var(--muted); } .card h2 { margin-top:0; }
       .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px 22px; margin-top:18px; }
       a { color:var(--accent); }
       ol { padding-left:20px; }
+      ul { padding-left:20px; }
+      .hero { display:flex; flex-wrap:wrap; align-items:center; gap:12px 18px; margin-top:20px; }
+      .btn { display:inline-block; background:var(--accent); color:#fff; font-weight:600; text-decoration:none; border-radius:10px; padding:11px 22px; }
+      .btn:hover { filter:brightness(1.08); }
+      .btn:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
       code { background:#f0e7de; border-radius:4px; padding:1px 5px; font-size:13px; }
     </style>
   </head>
   <body>
     <main>
-      <h1>与链浏览器扩展与视频解析说明</h1>
-      <p class="muted">
-        在侧边栏中管理书签、笔记和搜索结果。按 <code>Ctrl+Shift+S</code> 或右键保存当前网页；可以<a href="#save-passwords">开启网站密码保存</a>、<a href="#import-browser">导入浏览器书签</a>或<a href="#select-save">开启划词保存与已收藏提示</a>。更新到 2.3 后即可使用<a href="#fill-passwords">密码代填</a>与<a href="#reading">阅读和字幕摘要</a>。
-      </p>
+      <h1>把浏览器书签一键搬进与链</h1>
+      <p class="muted">装上扩展，浏览器侧边栏里就是完整的与链：导入原来的书签，随手保存正在看的网页。</p>
+      <div class="hero">
+        <a class="btn" href="https://microsoftedge.microsoft.com/addons/detail/%E4%B8%8E%E9%93%BE/epjlkfndeonlpjocdafoiaomdigopeeh" target="_blank" rel="noopener noreferrer">安装到 Edge</a>
+        <span class="muted">免费，支持 Edge 电脑版。Chrome 版还没有上架。</span>
+      </div>
 
-      <div class="card">
-        <h2>聊天媒体解析（新方式）</h2>
+      <div class="card" id="install">
+        <h2>三步搬完</h2>
         <ol>
-          <li>打开 <a href="https://ulink.ren/app">与链</a> 并登录；</li>
-          <li>在 AI 输入框点「+」上传图片/视频/音频；</li>
-          <li>正常提问（如“总结这个视频”“截图里有哪些网址”）；</li>
-          <li>AI 会根据你的问题自动选择直接看图，或做口播转写/画面 OCR，处理完即删除文件。</li>
+          <li>点上面的「安装到 Edge」，在商店页点「获取」；</li>
+          <li>点浏览器工具栏里的与链图标，打开侧边栏（没看到图标时，先点工具栏的扩展按钮）；</li>
+          <li>在侧边栏打开「设置 → 数据与维护」，点「从浏览器书签导入」旁的「导入」，按提示确认。</li>
         </ol>
-        <p class="muted">
-          不需要浏览器扩展、不需要代理、不抓取第三方平台；支持音频 ASR、视频 ASR+OCR、图片 OCR。
-          实验性功能，每日体验额度有限。
-        </p>
+        <p class="muted">不登录也能用，数据保存在本机。想在多台设备上同步，再<a href="https://ulink.ren/app?login=1">登录与链</a>；侧边栏和网页版共用同一份数据。</p>
+        <p class="muted">用其他浏览器？可以先从浏览器导出书签文件，再到<a href="https://ulink.ren/app">与链网页版</a>的「设置 → 数据与维护」里导入。</p>
+      </div>
+
+      <div class="card" id="import-browser">
+        <h2>从浏览器书签导入：细节</h2>
+        <p>不用先导出书签文件：在侧边栏打开「设置 → 数据与维护」，点「从浏览器书签导入」旁的「导入」。</p>
+        <ol>
+          <li>浏览器会询问是否允许扩展「读取你的书签」，点允许（只在第一次问）；</li>
+          <li>与链会告诉你找到了多少条、其中多少条与链里已有；</li>
+          <li>选「按文件夹分类」：浏览器里的第一层文件夹会变成与链分类（同名分类直接合用）；或选「都放进未分类」。网址相同的书签会跳过，不会重复。</li>
+        </ol>
+        <p class="muted">扩展只在你点「导入」的那一刻读一次书签，不会在后台读取，也不会修改或删除浏览器里的书签。</p>
+      </div>
+
+      <div class="card" id="save-page">
+        <h2>保存正在看的网页</h2>
+        <p>按 <code>Ctrl+Shift+S</code>，或在网页、链接、选中文字上点右键，侧边栏会打开保存窗口。已经收藏过的网页，图标上会显示 ✓（需打开侧边栏）。</p>
+      </div>
+
+      <div class="card" id="select-save">
+        <h2>划词保存与已收藏提示（扩展 2.1.1 起，可选）</h2>
+        <p>在侧边栏打开「设置 → 账号与会员」，在「划词保存与已收藏提示」处点「开启」，浏览器授权框里点允许（与「在网页上保存密码」共用同一项权限）。开启后：</p>
+        <ul>
+          <li><b>划词保存</b>：在网页上选中一段文字，旁边会出现「存到与链」按钮，点一下就把这一页连同选中的文字存进与链（侧边栏打开保存窗口，你确认后才保存）。在输入框里选中不会出现；按钮上的「×」表示在这个网站不再显示，可在设置里「全部恢复」。</li>
+          <li><b>已收藏提示</b>：打开你存过的网站时，工具栏上的与链图标会显示一个小圆点；当前这一页本身已收藏时显示「✓」（需打开侧边栏）。</li>
+        </ul>
+        <p class="muted">隐私：选中的文字只在你点按钮后才读取；已收藏的网站只以无法还原的摘要存在扩展本地，不含网址、不上传，私密空间的书签不参与。详见<a href="https://ulink.ren/legal/privacy-policy.html">《隐私政策》第 1.5 节</a>。</p>
       </div>
 
       <div class="card" id="save-passwords">
@@ -62,27 +92,6 @@
         </p>
       </div>
 
-      <div class="card" id="import-browser">
-        <h2>从浏览器书签导入（扩展 2.1.1 起）</h2>
-        <p>不用先导出书签文件：在侧边栏打开「设置 → 数据」，点「从浏览器书签导入」旁的「导入」。</p>
-        <ol>
-          <li>浏览器会询问是否允许扩展「读取你的书签」，点允许（只在第一次问）；</li>
-          <li>与链会告诉你找到了多少条、其中多少条与链里已有；</li>
-          <li>选「按文件夹分类」：浏览器里的第一层文件夹会变成与链分类（同名分类直接合用）；或选「都放进未分类」。网址相同的书签会跳过，不会重复。</li>
-        </ol>
-        <p class="muted">扩展只在你点「导入」的那一刻读一次书签，不会在后台读取，也不会修改或删除浏览器里的书签。</p>
-      </div>
-
-      <div class="card" id="select-save">
-        <h2>划词保存与已收藏提示（扩展 2.1.1 起，可选）</h2>
-        <p>在侧边栏打开「设置 → 账号与会员」，在「划词保存与已收藏提示」处点「开启」，浏览器授权框里点允许（与「在网页上保存密码」共用同一项权限）。开启后：</p>
-        <ul>
-          <li><b>划词保存</b>：在网页上选中一段文字，旁边会出现「存到与链」按钮，点一下就把这一页连同选中的文字存进与链（侧边栏打开保存窗口，你确认后才保存）。在输入框里选中不会出现；按钮上的「×」表示在这个网站不再显示，可在设置里「全部恢复」。</li>
-          <li><b>已收藏提示</b>：打开你存过的网站时，工具栏上的与链图标会显示一个小圆点；当前这一页本身已收藏时显示「✓」（需打开侧边栏）。</li>
-        </ul>
-        <p class="muted">隐私：选中的文字只在你点按钮后才读取；已收藏的网站只以无法还原的摘要存在扩展本地，不含网址、不上传，私密空间的书签不参与。详见<a href="https://ulink.ren/legal/privacy-policy.html">《隐私政策》第 1.5 节</a>。</p>
-      </div>
-
       <div class="card">
         <h2 id="fill-passwords">代填网站密码（Edge 扩展 2.3 起）</h2>
         <ol>
@@ -95,20 +104,28 @@
       </div>
 
       <div class="card">
-        <h2 id="reading">阅读视图与字幕摘要</h2>
+        <h2 id="reading">阅读视图与字幕摘要（扩展 2.3 起）</h2>
         <p>在侧栏主页点击书签即可看本地笔记。点击「通过 Jina 获取正文」查看网页正文和简介，或选择「在新标签打开」。</p>
         <p>打开视频网页的字幕后，在侧栏点击「摘要可见字幕」，确认将当前可见内容发送给与链 AI。生成的备注可在书签弹窗里修改和保存。</p>
       </div>
 
       <div class="card">
-        <h2>扩展安装/更新</h2>
+        <h2>在 AI 对话里解析图片、视频和音频（不需要扩展）</h2>
         <ol>
-          <li>Edge 用户：在 Edge 加载项商店搜索「与链」并更新到最新版本；</li>
-          <li>Chrome 用户：Chrome 应用商店版本正在准备中，目前可先按下一条加载开发版；</li>
-          <li>开发版：下载 <code>extension</code> 目录 → <code>edge://extensions</code> / <code>chrome://extensions</code> → 开发人员模式 → 加载解压缩的扩展；</li>
-          <li>安装后在 <a href="https://ulink.ren/app?login=1">与链</a> 登录一次即可，侧边栏与网页版共用同一个登录状态和数据；</li>
-          <li>点工具栏的与链图标打开侧边栏；已收藏的页面图标上会显示 ✓。</li>
+          <li>打开 <a href="https://ulink.ren/app">与链</a> 并登录；</li>
+          <li>在 AI 输入框点「+」上传图片/视频/音频；</li>
+          <li>正常提问（如“总结这个视频”“截图里有哪些网址”）；</li>
+          <li>AI 会根据你的问题自动选择直接看图，或做口播转写/画面 OCR，处理完即删除文件。</li>
         </ol>
+        <p class="muted">
+          不需要浏览器扩展、不需要代理、不抓取第三方平台；支持音频 ASR、视频 ASR+OCR、图片 OCR。
+          实验性功能，每日体验额度有限。
+        </p>
+      </div>
+
+      <div class="card" id="update">
+        <h2>更新扩展</h2>
+        <p>Edge 会自动更新。想马上更新时，打开 <code>edge://extensions</code>，开启「开发人员模式」后点「更新」。</p>
       </div>
 
       <p><a href="https://ulink.ren/app">← 返回与链</a></p>
