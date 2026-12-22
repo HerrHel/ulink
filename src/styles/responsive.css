@@ -108,14 +108,16 @@
   }
   .scrolled-header .panel-breadcrumb{
     position:absolute;left:50%;transform:translateX(-50%);
-    /* 两侧预留：汉堡 32 + 左内边距 14，右侧按钮组 104~118 + 右内边距 14，再留余量。
-       390px 屏下可用宽度约 102px，短标题（如「全部」）不受影响，长名省略。 */
-    max-width:calc(100% - 260px);
-    overflow:hidden;text-overflow:ellipsis;
+    /* 两侧对称预留：右侧按钮组（搜索 32 + 间距 4 + 设置 32 + 同步点 14 = 82）+ 右边距 14 + 空隙。
+       100% 是头部内容宽（视口减去左右内边距），360px 屏下标题约可用 150px，更长的名称省略。
+       按钮组增减按钮时须同步这里。 */
+    max-width:calc(100% - 188px);
     font-size:var(--fs-sm);font-weight:600;
     color:var(--text);
     white-space:nowrap;pointer-events:none;
   }
+  /* 分享只读态右侧是更宽的「保存」按钮，沿用较大的预留 */
+  .scrolled-header .header-share-title{max-width:calc(100% - 260px)}
   .scrolled-header .panel-count{display:none}
   .scrolled-header .header-search{display:none}
   .scrolled-header .search-toggle-btn{display:inline-flex}
@@ -251,6 +253,11 @@
   .panel-content-stage:has(> .filter-bar-wrap) > .panel-content{--filter-overlay-h:40px;scroll-padding-top:48px}
   .panel-content-stage:has(> .filter-bar-wrap):has(.focus-active) > .panel-content{--filter-overlay-h:0px;scroll-padding-top:0}
   .filter-row{height:auto;min-height:auto;max-height:none;padding:4px 10px;gap:4px}
+}
+
+/* 极窄屏未登录时顶栏多出登录按钮：条目数让位，优先把分类名显示完整 */
+@media(max-width:360px){
+  .panel-header:has(.header-login-btn) .panel-breadcrumb + .panel-count{display:none}
 }
 
 /* ── 触屏窄屏：最常用的「+」与批量按钮加高到 40px 便于点按。

@@ -96,4 +96,30 @@ test.describe('移动端 Stage 2 头部', () => {
     const overflow = await title.evaluate((el) => el.scrollWidth > el.clientWidth)
     expect(overflow).toBe(true)
   })
+
+  test('窄屏（320 / 360px）：四到六字分类名完整显示，不被截断', async ({ page }) => {
+    await enterStage2(page)
+    const title = page.locator('.panel-breadcrumb')
+    for (const width of [320, 360]) {
+      await page.setViewportSize({ width, height: 700 })
+      for (const name of ['真免费吗', '设计素材网站']) {
+        await title.evaluate((el, text) => { el.textContent = text }, name)
+        const fits = await title.evaluate((el) => el.scrollWidth <= el.clientWidth)
+        expect(fits, `${width}px 下「${name}」应完整显示`).toBe(true)
+        const tb = await title.boundingBox()
+        const sb = await page.locator('#searchToggleBtn').boundingBox()
+        expect(intersects(tb, sb)).toBe(false)
+      }
+    }
+  })
+
+  test('长分类名以省略号收尾，而不是硬切半个字', async ({ page }) => {
+    await enterStage2(page)
+    // flex 容器里的裸文字不响应 text-overflow，标题必须是块级
+    const style = await page.locator('.panel-breadcrumb').evaluate((el) => {
+      const cs = getComputedStyle(el)
+      return { display: cs.display, textOverflow: cs.textOverflow }
+    })
+    expect(style).toEqual({ display: 'block', textOverflow: 'ellipsis' })
+  })
 })
