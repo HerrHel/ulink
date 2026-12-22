@@ -39,7 +39,7 @@ import { toggleGroupFocus, createNoteAndFocus } from '../../composables/domain/u
 import { useCloudSync } from '../../composables/domain/useCloudSync.js'
 import { useAuth } from '../../composables/domain/useAuth.js'
 import { toast } from '../../lib/toast.js'
-import { pushNavState } from '../../composables/interaction/useKeyboardOps.js'
+import { pushNavState, claimPaletteHotkey, releasePaletteHotkey } from '../../composables/interaction/useKeyboardOps.js'
 import { extractHostname } from './extractHostname.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 import { displayText } from '../../utils.js'
@@ -279,8 +279,15 @@ function onGlobalKeydown(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => document.addEventListener('keydown', onGlobalKeydown))
-onUnmounted(() => document.removeEventListener('keydown', onGlobalKeydown))
+onMounted(() => {
+  document.addEventListener('keydown', onGlobalKeydown)
+  // 本组件下载完之前按过 Ctrl+K：现在补开
+  if (claimPaletteHotkey()) open()
+})
+onUnmounted(() => {
+  document.removeEventListener('keydown', onGlobalKeydown)
+  releasePaletteHotkey()
+})
 
 defineExpose({ open, close, visible })
 </script>

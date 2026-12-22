@@ -148,8 +148,42 @@ function isInEditableField(ae: Element | null, allowNonTextInput = true): boolea
   return ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae as HTMLElement).isContentEditable
 }
 
+// ── 命令面板是首屏之后才下载的分包，挂载前按的 Ctrl+K 由这里记下，挂载时补开 ──
+/** 超过这个时间才下载好就不再补开，免得面板突然弹出打断用户 */
+export const PALETTE_PENDING_MS = 10_000
+let _paletteMounted = false
+let _palettePendingAt = 0
+const _cancelPalettePending = () => {
+  _palettePendingAt = 0
+  document.removeEventListener('pointerdown', _cancelPalettePending, true)
+}
+
+/** 命令面板挂载时调用：之后按键由面板自己处理；返回是否有待补开的 Ctrl+K */
+export function claimPaletteHotkey(): boolean {
+  const pending = _palettePendingAt > 0 && Date.now() - _palettePendingAt <= PALETTE_PENDING_MS
+  _paletteMounted = true
+  _cancelPalettePending()
+  return pending
+}
+export function releasePaletteHotkey(): void { _paletteMounted = false }
+
+function _queuePaletteHotkey(e: KeyboardEvent): boolean {
+  if (_paletteMounted) return false
+  if (e.key === 'Escape') _cancelPalettePending()
+  if (!(e.metaKey || e.ctrlKey) || e.key !== 'k') return false
+  // 不拦下的话浏览器会把焦点抢到地址栏
+  e.preventDefault()
+  if (e.repeat) return true
+  if (_palettePendingAt) { _cancelPalettePending(); return true } // 再按一次 = 关闭
+  _palettePendingAt = Date.now()
+  document.addEventListener('pointerdown', _cancelPalettePending, true)
+  return true
+}
+
 export function _onGlobalKeydown(e: KeyboardEvent) {
   const ui = useUIStore()
+  // 分享只读态不渲染命令面板，不接管
+  if (!ui.shareMode && _queuePaletteHotkey(e)) return
   // 分享只读态：拦截写类快捷键（新建/撤销/格式等），保留 Esc 关闭与只读导航。
   // 数据层已有 mutation 守卫兜底，这里只做「写操作被拦截」的一次性提示（体验需求）。
   if (ui.shareMode) {

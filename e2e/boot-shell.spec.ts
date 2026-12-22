@@ -31,4 +31,27 @@ test.describe('静态首屏（生产构建）', () => {
     expect(cspErrors).toEqual([])
     expect(await page.evaluate(() => (window as unknown as { __cls: number }).__cls)).toBeLessThan(0.1)
   })
+
+  test.describe('命令面板还没下载完', () => {
+    // SW 预缓存会替页面取分包，拦截不到
+    test.use({ serviceWorkers: 'block' })
+
+    test('这时按的 Ctrl+K 不丢：下载完自动打开并可直接输入', async ({ page }) => {
+      let release = () => {}
+      const gate = new Promise<void>((r) => { release = r })
+      await page.route('**/assets/CommandPalette-*.js', async (route) => { await gate; await route.continue() })
+      await page.goto('/app')
+      await expect(page.getByTestId('lv-card-grid').locator('[data-id]').first()).toBeVisible({ timeout: 15000 })
+      await page.keyboard.press('Control+k')
+      await expect(page.getByTestId('lv-cmd-input')).toHaveCount(0)
+
+      release()
+      const input = page.getByTestId('lv-cmd-input')
+      await expect(input).toBeVisible({ timeout: 5000 })
+      await expect(input).toBeFocused()
+      // 挂载后由面板自己接管：再按一次即关闭，不会被两处监听各处理一遍
+      await page.keyboard.press('Control+k')
+      await expect(page.locator('.cmd-mask')).not.toHaveClass(/\bopen\b/)
+    })
+  })
 })
