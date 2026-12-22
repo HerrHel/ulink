@@ -181,6 +181,8 @@ export const en = {
     storage: 'Storage',
     loginTitle: 'Sign in',
     loginSubtitle: 'Sync across devices',
+    restoringTitle: 'Restoring sign-in…',
+    restoringSubtitle: 'Bookmarks still work',
     loggedIn: 'Signed in',
     notLoggedIn: 'Not signed in',
   },

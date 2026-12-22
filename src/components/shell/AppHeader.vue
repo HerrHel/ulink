@@ -87,12 +87,14 @@
         v-if="!auth.isLoggedIn && !ui.focusedGroupId && ui.isMobile"
         class="btn btn-ghost btn-sm header-login-btn"
         data-testid="header-login-btn"
+        :disabled="auth.isRestoring"
+        :aria-busy="auth.isRestoring"
         @click="auth.authModalOpen = true"
-        :title="t('settings.loginRegister')"
-        :aria-label="t('settings.loginRegister')"
+        :title="loginLabel"
+        :aria-label="loginLabel"
       >
         <span aria-hidden="true" v-html="I.user" class="icon-sm"></span>
-        <span class="header-login-text">{{ t('settings.loginRegister') }}</span>
+        <span class="header-login-text">{{ loginLabel }}</span>
       </button>
       <span v-show="!ui.focusedGroupId" class="settings-wrap" @click.stop>
         <button class="lt-btn" id="btnSettings" data-testid="lv-btn-settings" @click="toggleSettings" :title="t('shell.settings')" :aria-label="t('shell.settings')">
@@ -149,6 +151,7 @@ const syncPopover = useSyncStatusStore()
 // 分享只读态：标题 + 只读 chip + 「保存至我的库」
 const share = useShareStore()
 const shareMode = computed(() => ui.shareMode)
+const loginLabel = computed(() => t(auth.isRestoring ? 'nav.restoringTitle' : 'settings.loginRegister'))
 const isCategoryShare = computed(() => share.isCategory)
 const forkLabel = computed(() => {
   if (share.forking) return t('share.saving')

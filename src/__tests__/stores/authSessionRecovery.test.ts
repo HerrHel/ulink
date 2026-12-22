@@ -14,7 +14,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { __setAuthDriverForTest, type AuthDriver, type AuthErrorLike, type AuthSession } from '../../lib/authDriver.js'
-import { useAuthStore } from '../../stores/auth.js'
+import { K_SESSION_HINT, useAuthStore } from '../../stores/auth.js'
+import { CB_SDK_LOAD_FAILED } from '../../lib/cbCredentials.js'
 
 function fakeSession(id = 'u1'): AuthSession {
   return { accessToken: 'tok-new', user: { id, email: 'u@example.com' } } as unknown as AuthSession
@@ -110,6 +111,59 @@ describe('init 时的令牌过期抢救', () => {
     await store.init()
     expect(store.isLoggedIn).toBe(true)
     expect(calls).not.toContain('refreshSession')
+  })
+})
+
+describe('「正在恢复登录」提示（isRestoring）', () => {
+  beforeEach(() => localStorage.removeItem(K_SESSION_HINT))
+
+  it('从未登录过的访客：加载中也不显示恢复中', () => {
+    expect(useAuthStore().loading).toBe(true)
+    expect(useAuthStore().isRestoring).toBe(false)
+  })
+
+  it('登录过：查清前显示恢复中，恢复后消失', async () => {
+    localStorage.setItem(K_SESSION_HINT, '1')
+    const { driver } = makeDriver({ onGetSession: async () => ({ session: fakeSession(), error: null }) })
+    __setAuthDriverForTest(driver)
+    const store = useAuthStore()
+    expect(store.isRestoring).toBe(true)
+    await store.init()
+    expect(store.isLoggedIn).toBe(true)
+    expect(store.isRestoring).toBe(false)
+  })
+
+  it('登录组件下载失败：持续显示恢复中，标记保留', async () => {
+    localStorage.setItem(K_SESSION_HINT, '1')
+    const { driver } = makeDriver({
+      onGetSession: async () => ({ session: null, error: { message: 'x', code: CB_SDK_LOAD_FAILED } }),
+    })
+    __setAuthDriverForTest(driver)
+    const store = useAuthStore()
+    await store.init()
+    expect(store.isRestoring).toBe(true)
+    expect(localStorage.getItem(K_SESSION_HINT)).toBe('1')
+  })
+
+  it('明确没有会话：清掉标记，下次打开直接显示登录入口', async () => {
+    localStorage.setItem(K_SESSION_HINT, '1')
+    __setAuthDriverForTest(makeDriver().driver)
+    const store = useAuthStore()
+    await store.init()
+    expect(store.isRestoring).toBe(false)
+    expect(localStorage.getItem(K_SESSION_HINT)).toBeNull()
+  })
+
+  it('登录写入标记，主动退出清除', async () => {
+    const { driver, emit } = makeDriver()
+    __setAuthDriverForTest(driver)
+    const store = useAuthStore()
+    await store.init()
+    emit(fakeSession())
+    expect(localStorage.getItem(K_SESSION_HINT)).toBe('1')
+    await store.signOut()
+    expect(localStorage.getItem(K_SESSION_HINT)).toBeNull()
+    expect(store.isRestoring).toBe(false)
   })
 })
 

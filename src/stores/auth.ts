@@ -13,6 +13,8 @@ import { useExtPanelStore } from './extPanel.js'
 
 export const K_CUSTOM_NICKNAME = 'lv_user_nickname'
 export const K_CUSTOM_AVATAR = 'lv_user_avatar'
+/** 本机上次处于登录态的标记：登录组件下载完之前，靠它区分「正在恢复登录」与「访客」（只影响显示） */
+export const K_SESSION_HINT = 'lv_session_hint'
 
 // 跨账号隔离不在这里做：本地数据的归属账号与按账号分仓见 lib/dataOwner.ts
 // （旧版一次性的 lv_account_switched 标记已由其迁移逻辑接管并清除）。
@@ -143,6 +145,17 @@ export const useAuthStore = defineStore('auth', () => {
   let _ticker: ReturnType<typeof setInterval> | null = null
 
   const isLoggedIn = computed(() => !!user.value)
+
+  const hadSession = ref(safeGetItem(K_SESSION_HINT) === '1')
+  function _setSessionHint(on: boolean) {
+    if (hadSession.value === on) return
+    hadSession.value = on
+    if (on) safeSetItem(K_SESSION_HINT, '1')
+    else safeRemoveItem(K_SESSION_HINT)
+  }
+  /** 本机登录过、登录态还没查清：入口显示「正在恢复登录…」而不是「登录账号」 */
+  const isRestoring = computed(() =>
+    !user.value && hadSession.value && (loading.value || sdkUnavailable.value))
   const userEmail = computed(() => user.value?.email || '')
 
   // 用户个性化资料（昵称与头像 Emoji/图标）
@@ -290,6 +303,7 @@ export const useAuthStore = defineStore('auth', () => {
       try { useE2EStore().lock() } catch { /* ignore */ }
       try { useVaultStore().lock() } catch { /* ignore */ }
     }
+    if (user.value) _setSessionHint(true)
     _syncFromMetadata(user.value)
     _scheduleProactiveRefresh(s)
   }
@@ -432,6 +446,9 @@ export const useAuthStore = defineStore('auth', () => {
     }
     session.value = initial
     user.value = initial?.user ?? null
+    // 只有明确查到「没有会话」才清标记；出错时登录态未知，留着
+    if (user.value) _setSessionHint(true)
+    else if (!sessionError) _setSessionHint(false)
     _syncFromMetadata(user.value)
     _scheduleProactiveRefresh(initial)
     loading.value = false
@@ -677,6 +694,7 @@ export const useAuthStore = defineStore('auth', () => {
     // 再按远端结果决定返回值与提示。
     const { error } = await getAuthDriver().signOut()
     if (error) authError.value = error.message
+    _setSessionHint(false)
     customNickname.value = ''
     customAvatar.value = ''
     safeRemoveItem(K_CUSTOM_NICKNAME)
@@ -758,7 +776,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   return {
-    user, session, loading, sdkUnavailable, authError, authModalOpen,
+    user, session, loading, sdkUnavailable, isRestoring, authError, authModalOpen,
     isLoggedIn, userEmail,
     customNickname, customAvatar, displayName, avatar, updateProfile,
     init, ensureFreshSession, sendOtp, signInWithOAuth, verifyOtp, signOut, resetVerifyState,

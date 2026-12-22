@@ -182,6 +182,8 @@ export const zh = {
     storage: '存储',
     loginTitle: '登录账号',
     loginSubtitle: '开启多端云同步',
+    restoringTitle: '正在恢复登录…',
+    restoringSubtitle: '书签可照常使用',
     loggedIn: '已登录',
     notLoggedIn: '未登录',
   },

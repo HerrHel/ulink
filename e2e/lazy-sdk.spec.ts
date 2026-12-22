@@ -24,6 +24,8 @@ test('首屏 HTML 不引用 SDK，且书签先于 SDK 出现', async ({ page }) 
   await expect(grid(page).locator('[data-id]').first()).toBeVisible({ timeout: 15000 })
   await expect(page.locator('.boot')).toHaveCount(0)
   await expect.poll(() => requested).toBe(true)
+  // 访客不该看到「正在恢复」
+  await expect(page.getByTestId('rail-user-card')).toContainText(/登录账号|Sign in/)
 })
 
 test('已登录用户 SDK 下载失败：书签可用、不刷新页面，恢复后接回登录并同步', async ({ browser }) => {
@@ -38,6 +40,9 @@ test('已登录用户 SDK 下载失败：书签可用、不刷新页面，恢复
   await expect(grid(page).locator('[data-id]').first()).toBeVisible({ timeout: 15000 })
   // 等内部重试（约 3.3 秒）全部用完
   await page.waitForTimeout(5000)
+  const userCard = page.getByTestId('rail-user-card')
+  await expect(userCard).toContainText('正在恢复登录…')
+  if (process.env.LV_SHOT) await page.screenshot({ path: process.env.LV_SHOT })
   await createBookmark(page, 'SDK 缺席时新增', 'https://lazy-sdk.example.com')
   await expect(card(page, 'SDK 缺席时新增')).toBeVisible()
   expect(await alive()).toBe(true)
@@ -47,6 +52,7 @@ test('已登录用户 SDK 下载失败：书签可用、不刷新页面，恢复
   await page.unroute(SDK_CHUNK)
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
   await expect.poll(synced, { timeout: 30000 }).toBe(true)
+  await expect(userCard).not.toContainText('正在恢复登录…')
   expect(await alive()).toBe(true)
   await context.close()
 })

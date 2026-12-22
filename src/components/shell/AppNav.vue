@@ -80,8 +80,10 @@
         :class="{ logged: auth.isLoggedIn, unlogged: !auth.isLoggedIn }"
         data-testid="rail-user-card"
         @click="onUserClick"
-        :title="auth.isLoggedIn ? (auth.userEmail || t('nav.loggedIn')) : t('nav.loginTitle')"
-        :aria-label="auth.isLoggedIn ? (auth.userEmail || t('nav.loggedIn')) : t('nav.loginTitle')"
+        :title="auth.isLoggedIn ? (auth.userEmail || t('nav.loggedIn')) : guestTitle"
+        :aria-label="auth.isLoggedIn ? (auth.userEmail || t('nav.loggedIn')) : guestTitle"
+        :aria-busy="auth.isRestoring"
+        :aria-disabled="auth.isRestoring"
         role="button"
         tabindex="0"
         @keydown.enter="onUserClick"
@@ -98,8 +100,8 @@
           </template>
         </div>
         <div class="rail-user-meta">
-          <span class="rail-user-title">{{ auth.isLoggedIn ? (auth.displayName || userDisplay) : t('nav.loginTitle') }}</span>
-          <span class="rail-user-sub">{{ auth.isLoggedIn ? syncState.label : t('nav.loginSubtitle') }}</span>
+          <span class="rail-user-title">{{ auth.isLoggedIn ? (auth.displayName || userDisplay) : guestTitle }}</span>
+          <span class="rail-user-sub">{{ auth.isLoggedIn ? syncState.label : t(auth.isRestoring ? 'nav.restoringSubtitle' : 'nav.loginSubtitle') }}</span>
         </div>
       </div>
     </div>
@@ -225,6 +227,8 @@ const userInitial = computed(() => {
   return name.charAt(0).toUpperCase()
 })
 
+const guestTitle = computed(() => t(auth.isRestoring ? 'nav.restoringTitle' : 'nav.loginTitle'))
+
 const userDisplay = computed(() => {
   if (!auth.userEmail) return ''
   return auth.userEmail.split('@')[0]
@@ -250,6 +254,8 @@ async function onBackToMain() {
 }
 
 function onUserClick() {
+  // 恢复中不弹登录框：弹着会挡住会话恢复后的自动同步
+  if (auth.isRestoring) return
   if (!auth.isLoggedIn) {
     auth.authModalOpen = true
     if (uiStore.isMobile) {

@@ -278,6 +278,7 @@
 .rail-user.unlogged .rail-user-title{
   color:var(--accent);
 }
+.rail-user[aria-disabled="true"]{cursor:default}
 
 
 

@@ -10,6 +10,34 @@ vi.mock('../../composables/interaction/useKeyboardOps.js', () => ({
 
 import AppNav from '../../components/shell/AppNav.vue'
 import { useUIStore } from '../../stores/ui.js'
+import { K_SESSION_HINT, useAuthStore } from '../../stores/auth.js'
+
+describe('AppNav 账户卡：登录状态查清之前', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    localStorage.clear()
+  })
+
+  it('访客显示「登录账号」，点击打开登录框', async () => {
+    const w = mount(AppNav, { attachTo: document.body })
+    const user = w.find('[data-testid="rail-user-card"]')
+    expect(user.text()).toContain('登录账号')
+    await user.trigger('click')
+    expect(useAuthStore().authModalOpen).toBe(true)
+    w.unmount()
+  })
+
+  it('登录过的用户显示「正在恢复登录…」，点击不弹登录框', async () => {
+    localStorage.setItem(K_SESSION_HINT, '1')
+    const w = mount(AppNav, { attachTo: document.body })
+    const user = w.find('[data-testid="rail-user-card"]')
+    expect(user.text()).toContain('正在恢复登录…')
+    expect(user.text()).not.toContain('登录账号')
+    await user.trigger('click')
+    expect(useAuthStore().authModalOpen).toBe(false)
+    w.unmount()
+  })
+})
 
 describe('AppNav 浅层反馈入口', () => {
   beforeEach(() => {
