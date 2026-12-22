@@ -1,0 +1,125 @@
+/**
+ * 管理页的两种数据库连接，接口一致：run(sql) → 首行首列文本（无行返回 null）。
+ * - cloud：直连腾讯云 API ExecutePGSql。不走 tcb CLI：CLI 登录失效时会反复弹授权页。
+ * - demo：PGlite 内存库回放全部迁移 + 假数据，不联网。
+ */
+import https from 'node:https'
+import { createHash, createHmac } from 'node:crypto'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { resolve } from 'node:path'
+
+const HOST = 'tcb.tencentcloudapi.com'
+const ROOT = resolve(import.meta.dirname, '../..')
+
+function loadCredential() {
+  const { TENCENTCLOUD_SECRETID: envId, TENCENTCLOUD_SECRETKEY: envKey } = process.env
+  if (envId && envKey) return { secretId: envId, secretKey: envKey }
+  const file = resolve(homedir(), '.config/.cloudbase/auth.json')
+  const c = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).credential : null
+  if (!c?.secretId || !c?.secretKey) {
+    throw new Error(`没有找到腾讯云密钥：请检查 ${file}，或设置环境变量 TENCENTCLOUD_SECRETID / TENCENTCLOUD_SECRETKEY`)
+  }
+  return c
+}
+
+function loadEnvId() {
+  const file = resolve(ROOT, '.env.local')
+  const m = existsSync(file) && /^VITE_CLOUDBASE_ENV_ID\s*=\s*["']?([\w-]+)/m.exec(readFileSync(file, 'utf8'))
+  const v = process.env.VITE_CLOUDBASE_ENV_ID || (m && m[1])
+  if (!v) throw new Error('缺少环境 ID：请在 .env.local 配置 VITE_CLOUDBASE_ENV_ID')
+  return v
+}
+
+const sha = (s) => createHash('sha256').update(s).digest('hex')
+const hmac = (k, s) => createHmac('sha256', k).update(s).digest()
+
+export function openCloud() {
+  const { secretId, secretKey } = loadCredential()
+  const envId = loadEnvId()
+  // 本机到腾讯云 API 的 TLS 握手常断，连上后复用长连接就很稳
+  const agent = new https.Agent({ keepAlive: true, maxSockets: 2 })
+
+  const request = (sql) => new Promise((ok, fail) => {
+    const body = JSON.stringify({ EnvId: envId, Sql: sql })
+    const ts = Math.floor(Date.now() / 1000)
+    const date = new Date(ts * 1000).toISOString().slice(0, 10)
+    const scope = `${date}/tcb/tc3_request`
+    const type = 'application/json'
+    const canonical = `POST\n/\n\ncontent-type:${type}\nhost:${HOST}\n\ncontent-type;host\n${sha(body)}`
+    const key = hmac(hmac(hmac('TC3' + secretKey, date), 'tcb'), 'tc3_request')
+    const signature = createHmac('sha256', key)
+      .update(`TC3-HMAC-SHA256\n${ts}\n${scope}\n${sha(canonical)}`).digest('hex')
+    const req = https.request({
+      host: HOST, method: 'POST', agent, timeout: 8000,
+      headers: {
+        'Content-Type': type, 'Content-Length': Buffer.byteLength(body),
+        'X-TC-Action': 'ExecutePGSql', 'X-TC-Version': '2018-06-08',
+        'X-TC-Timestamp': String(ts), 'X-TC-Region': 'ap-shanghai',
+        Authorization: `TC3-HMAC-SHA256 Credential=${secretId}/${scope}, SignedHeaders=content-type;host, Signature=${signature}`,
+      },
+    }, (res) => {
+      const chunks = []
+      res.on('data', (c) => chunks.push(c))
+      res.on('error', fail)
+      res.on('end', () => {
+        try { ok(JSON.parse(Buffer.concat(chunks).toString('utf8')).Response) } catch (e) { fail(e) }
+      })
+    })
+    req.on('timeout', () => req.destroy(new Error('连接超时')))
+    req.on('error', fail)
+    req.end(body)
+  })
+
+  return {
+    mode: 'cloud',
+    label: envId,
+    /** 网络错误自动重试：读操作无副作用，写操作按 opId 去重，重发都安全 */
+    async run(sql) {
+      let last
+      for (let i = 0; i < 8; i++) {
+        let r
+        try { r = await request(sql) } catch (e) { last = e; continue }
+        if (r.Error) throw Object.assign(new Error(r.Error.Message), { code: r.Error.Code })
+        const row = r.Rows?.[0]
+        return row === undefined ? null : JSON.parse(row)[0]
+      }
+      throw Object.assign(new Error(`连不上腾讯云：${last?.message}`), { code: 'NETWORK' })
+    },
+    close: () => agent.destroy(),
+  }
+}
+
+export async function openDemo() {
+  const { PGlite } = await import('@electric-sql/pglite')
+  const db = new PGlite()
+  const dir = resolve(ROOT, 'cloudbase/migrations')
+  await db.exec(readFileSync(resolve(ROOT, 'cloudbase/tests/cloudbase-stub.sql'), 'utf8'))
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.sql')).sort()) {
+    await db.exec(readFileSync(resolve(dir, f), 'utf8'))
+  }
+  await db.exec(`
+    INSERT INTO auth.users (sub, email, created_at)
+      SELECT '10000' || i, 'user' || i || '@example.test', now() - make_interval(days => i * 2) FROM generate_series(1, 60) i;
+    INSERT INTO entitlements (user_id, plan_id, source, expires_at) VALUES
+      ('100001','plus_yearly','order', now() + interval '200 days'), ('100002','plus_monthly','order', now() + interval '3 days'),
+      ('100003','plus_monthly','redeem', now() - interval '9 days');
+    INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, paid_at) VALUES
+      ('demo-order-1','100001','plus_yearly',10800,'wechat','paid','k1', now()),
+      ('demo-order-2','100002','plus_monthly',1500,'alipay','paid','k2', now()),
+      ('demo-order-3','100004','plus_monthly',1500,'wechat','pending','k3', NULL),
+      ('demo-code-1','unassigned','plus_monthly',0,'redeem','pending','SECRETCODE', NULL);
+    INSERT INTO usage_ledger (user_id, metric, amount, period, kind) VALUES ('100001','ai.tokens.monthly',52340,'demo','settle');
+    INSERT INTO feedback_messages (message, contact, app_version) VALUES ('<img src=x onerror=alert(1)> 希望支持批量改标签', 'user2@example.test', '1.1.3');
+    INSERT INTO error_logs (message, component) VALUES ('TypeError: x is undefined','editor'), ('TypeError: x is undefined','editor');`)
+  return {
+    mode: 'demo',
+    label: '演示数据',
+    async run(sql) {
+      const r = await db.query(sql)
+      const row = r.rows[0]
+      return row ? Object.values(row)[0] : null
+    },
+    close: () => db.close(),
+  }
+}

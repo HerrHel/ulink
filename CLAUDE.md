@@ -21,6 +21,7 @@ npm run typecheck    # TypeScript 类型检查
 npm run test         # 单元测试（vitest run）；test:watch 监听、coverage 覆盖率
 npm run test:db      # 数据库契约 / RLS 断言集（PGlite 本地回放全部迁移，无需 Docker，见 cloudbase/tests/README.md）
 npm run test:pg-stress  # 真实 PG 17.11 并发 / 锁等待 / 零点翻转压测（embedded-postgres 临时实例，见 docs/HTTP_ENTRY_AUDIT_20261208.md）
+npm run admin        # 本机管理页：查用户 / 订单 / 反馈 / 报错，延长会员、封禁、登记退款（连线上库；-- --demo 用假数据，见 docs/BILLING_OPS.md §6）
 npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
 ```
 

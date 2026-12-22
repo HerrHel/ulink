@@ -1,0 +1,325 @@
+/** 管理页前端（原生 JS）。所有数据只经 textContent 落到页面，用户提交的内容不会被当成 HTML 执行。 */
+const $ = (id) => document.getElementById(id)
+
+if (location.hash.length > 1) {
+  sessionStorage.setItem('admin_token', location.hash.slice(1))
+  history.replaceState(null, '', '/')
+}
+const token = sessionStorage.getItem('admin_token') || ''
+
+/** 建元素：h('button', { class, onclick }, 子节点…) */
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag)
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    else if (v === true) el.setAttribute(k, '')
+    else if (v !== false && v != null) el.setAttribute(k, v)
+  }
+  el.append(...children.flat().filter((c) => c != null && c !== false).map((c) => (c instanceof Node ? c : String(c))))
+  return el
+}
+
+async function api(name, { params, body } = {}) {
+  const res = await fetch(`/api/${name}${params ? `?${new URLSearchParams(params)}` : ''}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'X-Admin-Token': token, ...(body && { 'Content-Type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  })
+  const json = await res.json()
+  if (!res.ok) throw Object.assign(new Error(json.error || `请求失败 ${res.status}`), { status: res.status })
+  return json
+}
+
+const time = (v) => (v ? new Date(v).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' }) : '—')
+const day = (v) => (v ? new Date(v).toLocaleDateString('zh-CN') : '—')
+const yuan = (cents) => `¥${(cents / 100).toFixed(2)}`
+const num = (v) => Number(v || 0).toLocaleString('zh-CN')
+const map = (dict) => (k) => dict[k] || k || '—'
+const planName = map({ free: '免费', plus_monthly: 'PRO 月付', pro_quarterly: 'PRO 季付', plus_yearly: 'PRO 年付' })
+const channelName = map({ wechat: '微信', alipay: '支付宝', redeem: '兑换码', manual: '手工' })
+const statusName = map({ pending: '待支付', paid: '已支付', failed: '已关闭', refunded: '已退款' })
+const sourceName = map({ order: '购买', redeem: '兑换码', manual: '人工开通', trial: '试用' })
+const actionName = map({
+  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_refund: '登记退款',
+  order_create: '创建订单', order_status: '订单状态变化', ban_set: '封禁生效', ban_lift: '封禁解除', share_on: '开启分享', share_off: '关闭分享', share_password_set: '修改分享密码',
+})
+const metricName = map({ 'ai.tokens.monthly': 'AI token', 'ai.requests.monthly': 'AI 请求', 'ai.requests': 'AI 请求（计数）', 'ai.chars': 'AI 字符' })
+
+/** 封禁超过 50 年即视为长期 */
+const banText = (v) => (new Date(v) - Date.now() > 50 * 365 * 864e5 ? '长期封禁' : `封禁至 ${time(v)}`)
+
+function toast(text) {
+  $('toast').textContent = text
+  clearTimeout(toast.timer)
+  toast.timer = setTimeout(() => { $('toast').textContent = '' }, 4000)
+}
+const errorBox = (e) => h('p', { class: 'error', role: 'alert' }, e.message)
+
+/** cols：[表头, 行 → 内容, 单元格类名] */
+function table(cols, rows, empty) {
+  if (!rows.length) return h('div', { class: 'table empty' }, empty)
+  return h('div', { class: 'table' }, h('table', {},
+    h('thead', {}, h('tr', {}, cols.map(([name, , cls]) => h('th', { class: cls }, name)))),
+    h('tbody', {}, rows.map((r) => h('tr', {}, cols.map(([, get, cls]) => h('td', { class: cls }, get(r))))))))
+}
+
+const userLink = (r) => (r.email || r.uid
+  ? h('button', { class: 'link', type: 'button', onclick: () => openUser(r.uid) }, r.email || `无邮箱（${r.uid}）`)
+  : '—')
+const amount = (o) => yuan(o.amount_cents) + (o.refunded_cents ? `（已退 ${yuan(o.refunded_cents)}）` : '')
+const refundButton = (o, after) => o.status === 'paid' && ['wechat', 'alipay'].includes(o.channel)
+  ? h('button', { class: 'danger', type: 'button', onclick: () => askRefund(o, after) }, '登记退款')
+  : ''
+
+// ── 各页面 ──────────────────────────────────────────────
+const state = { page: 'overview', offset: 0, q: '', filter: 'all' }
+
+function pager(more) {
+  const go = (d) => { state.offset += d; load() }
+  if (!more && !state.offset) return null
+  return h('div', { class: 'pager' },
+    h('button', { type: 'button', disabled: !state.offset, onclick: () => go(-50) }, '上一页'),
+    h('button', { type: 'button', disabled: !more, onclick: () => go(50) }, '下一页'))
+}
+
+const pages = {
+  overview: ['概览', async () => {
+    const { data: d } = await api('overview')
+    const stat = (name, value, extra) => h('div', { class: 'stat' }, name, h('b', {}, value), h('span', { class: 'muted small' }, extra))
+    return h('div', { class: 'stats' },
+      stat('注册用户', num(d.users), `近 7 天 +${num(d.new7)}，近 30 天 +${num(d.new30)}`),
+      stat('用过云同步', num(d.sync_users), '云端有书签记录的账号'),
+      stat('有效会员', num(d.pro), `${num(d.expiring)} 个在 7 天内到期`),
+      stat('本月收入', yuan(d.income_month), `累计 ${yuan(d.income_total)}，已扣退款`),
+      stat('本月 AI token', num(d.ai_tokens_month), '北京时间自然月'),
+      stat('近 7 天反馈', num(d.feedback7), ''),
+      stat('近 24 小时报错', num(d.errors1), ''),
+      stat('封禁中', num(d.banned), ''))
+  }],
+
+  users: ['用户', async () => {
+    const { data, more } = await api('users', { params: { q: state.q, filter: state.filter, offset: state.offset } })
+    const search = h('input', { type: 'search', placeholder: '按邮箱或用户 ID 搜索，回车查询', 'aria-label': '搜索用户', value: state.q })
+    const filter = h('select', { 'aria-label': '筛选' },
+      [['all', '全部用户'], ['pro', '有效会员'], ['banned', '封禁中']].map(([v, t]) => h('option', { value: v, selected: v === state.filter }, t)))
+    const apply = () => { Object.assign(state, { q: search.value.trim(), filter: filter.value, offset: 0 }); load() }
+    search.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) apply() })
+    filter.addEventListener('change', apply)
+    return h('div', {},
+      h('div', { class: 'bar' }, search, filter, h('button', { type: 'button', onclick: apply }, '查询')),
+      table([
+        ['用户', userLink],
+        ['状态', (r) => r.banned_until ? h('span', { class: 'tag bad' }, banText(r.banned_until))
+          : r.pro ? h('span', { class: 'tag good' }, planName(r.plan_id)) : h('span', { class: 'tag muted' }, r.expires_at ? '会员已到期' : '免费')],
+        ['会员到期', (r) => (r.pro && !r.expires_at ? '永久' : day(r.expires_at))],
+        ['书签数', (r) => num(r.bookmarks), 'num'],
+        ['最近同步', (r) => time(r.last_sync)],
+        ['注册时间', (r) => time(r.created_at)],
+      ], data, '没有符合条件的用户'),
+      pager(more))
+  }],
+
+  orders: ['订单', async () => {
+    const { data, more } = await api('orders', { params: { offset: state.offset } })
+    return h('div', {}, table([
+      ['下单时间', (r) => time(r.created_at)], ['用户', userLink], ['套餐', (r) => planName(r.plan_id)],
+      ['金额', amount, 'num'], ['渠道', (r) => channelName(r.channel)], ['状态', (r) => statusName(r.status)],
+      ['', (r) => refundButton(r, load)],
+    ], data, '还没有订单'), pager(more))
+  }],
+
+  feedback: ['反馈', async () => {
+    const { data, more } = await api('feedback', { params: { offset: state.offset } })
+    return h('div', {}, table([
+      ['时间', (r) => time(r.created_at)], ['内容', (r) => r.message, 'wrap'], ['联系方式', (r) => r.contact || '—'],
+      ['版本', (r) => r.app_version || '—'], ['邮件', (r) => (r.mail_sent ? '已发送' : h('span', { class: 'tag bad' }, '未发出'))],
+    ], data, '还没有反馈'), pager(more))
+  }],
+
+  errors: ['报错', async () => {
+    const { data } = await api('errors')
+    return h('div', {}, h('p', { class: 'muted' }, '近 7 天，相同报错合并，按次数排序'), table([
+      ['报错', (r) => r.message, 'wrap'], ['位置', (r) => r.component || '—'], ['次数', (r) => num(r.times), 'num'],
+      ['登录用户数', (r) => num(r.users), 'num'], ['最近一次', (r) => time(r.last_at)],
+    ], data, '近 7 天没有报错'))
+  }],
+
+  ops: ['操作记录', async () => {
+    const { data, more } = await api('ops', { params: { offset: state.offset } })
+    const describe = ({ action, detail: d }) => [
+      action === 'admin_grant' && `+${d.days} 天，到期 ${day(d.expires_at)}`,
+      action === 'admin_ban' && banText(d.banned_until),
+      action === 'admin_refund' && `${yuan(d.cents)}${d.full_refund ? '，全额' : ''}${d.downgraded ? '，会员已终止' : ''}`,
+    ].filter(Boolean).join('') || '—'
+    return h('div', {}, table([
+      ['时间', (r) => time(r.created_at)], ['操作', (r) => actionName(r.action)], ['用户', userLink],
+      ['结果', describe], ['原因', (r) => r.detail?.note || '—', 'wrap'],
+    ], data, '还没有在管理页做过操作'), pager(more))
+  }],
+}
+
+let seq = 0
+async function load() {
+  const mine = ++seq
+  for (const b of $('nav').children) {
+    if (b.dataset.page === state.page) b.setAttribute('aria-current', 'page')
+    else b.removeAttribute('aria-current')
+  }
+  $('refresh').disabled = true
+  if (!$('main').hasChildNodes()) $('main').replaceChildren(h('p', { class: 'muted' }, '加载中…'))
+  let view
+  try { view = await pages[state.page][1]() } catch (e) { view = errorBox(e) }
+  if (mine !== seq) return
+  $('main').replaceChildren(view)
+  $('refresh').disabled = false
+}
+
+// ── 用户详情 ────────────────────────────────────────────
+let currentUser = null
+async function openUser(uid) {
+  const box = $('detail')
+  const fresh = !box.open
+  currentUser = uid
+  if (fresh) {
+    box.replaceChildren(h('p', { class: 'muted' }, '加载中…'))
+    box.showModal()
+  }
+  const close = h('button', { type: 'button', onclick: () => box.close() }, '关闭')
+  let u
+  try { u = (await api('user', { params: { uid } })).data } catch (e) {
+    if (currentUser === uid) box.replaceChildren(close, errorBox(e))
+    return
+  }
+  if (currentUser !== uid) return
+  const after = () => { openUser(uid); load() }
+  const e = u.ent
+  const member = !e ? '免费，从未开通'
+    : e.pro ? `${e.plan_name || planName(e.plan_id)}，${e.expires_at ? `${time(e.expires_at)} 到期` : '永久'}（${sourceName(e.source)}）`
+      : `已失效，${time(e.expires_at)} 到期`
+  const fact = (k, v) => [h('dt', {}, k), h('dd', {}, v)]
+  box.replaceChildren(
+    h('div', { class: 'head' }, h('h2', {}, u.email || '无邮箱账号'), close),
+    h('dl', {},
+      fact('用户 ID', u.uid), fact('注册时间', time(u.created_at)), fact('会员', member),
+      u.banned_until && fact('封禁', h('span', { class: 'tag bad' }, banText(u.banned_until))),
+      fact('内容数量', `书签 ${num(u.bookmarks)}，分组 ${num(u.groups)}，公开分享 ${num(u.public_groups)}`),
+      fact('AI 免费试用', `已用 ${num(u.ai_trial)} 次`),
+      fact('本月用量', u.usage.length ? u.usage.map((x) => `${metricName(x.metric)} ${num(x.amount)}`).join('，') : '无')),
+    h('div', { class: 'row' },
+      !(e?.pro && !e.expires_at) && h('button', { type: 'button', onclick: () => askGrant(u, after) }, '延长会员'),
+      u.banned_until
+        ? h('button', { type: 'button', onclick: () => askUnban(u, after) }, '解除封禁')
+        : h('button', { class: 'danger', type: 'button', onclick: () => askBan(u, after) }, '封禁')),
+    h('h3', {}, '订单'),
+    table([['下单时间', (r) => time(r.created_at)], ['套餐', (r) => planName(r.plan_id)], ['金额', amount, 'num'],
+      ['渠道', (r) => channelName(r.channel)], ['状态', (r) => statusName(r.status)], ['', (r) => refundButton({ ...r, email: u.email }, after)]],
+    u.orders, '没有订单'),
+    h('h3', {}, '最近记录'),
+    table([['时间', (r) => time(r.created_at)], ['事件', (r) => actionName(r.action)], ['原因', (r) => r.note || '—', 'wrap']], u.audit, '没有记录'))
+}
+
+// ── 写操作：先填写并确认，再提交 ─────────────────────────
+function ask({ title, fields, effect, submit, danger, name, build, after }) {
+  const box = $('confirm')
+  // 同一个弹窗始终用同一编号：失败后再点「确认」不会重复生效
+  const opId = crypto.randomUUID()
+  const note = h('input', { required: true, maxlength: 200, placeholder: '会写入操作记录' })
+  const result = h('p', { class: 'effect' })
+  const update = () => { result.textContent = effect() }
+  const ok = h('button', { class: `primary ${danger ? 'danger' : ''}`, type: 'submit' }, submit)
+  const cancel = h('button', { type: 'button', onclick: () => box.close() }, '取消')
+  const failed = h('div')
+  let busy = false
+  box.oncancel = (e) => { if (busy) e.preventDefault() }
+  const form = h('form', {
+    oninput: update,
+    onsubmit: async (e) => {
+      e.preventDefault()
+      if (busy) return
+      busy = true
+      const inputs = [...form.querySelectorAll('input, select, button')]
+      let body
+      try { body = { ...build(), note: note.value, opId } } catch (err) { busy = false; failed.replaceChildren(errorBox(err)); return }
+      inputs.forEach((x) => { x.disabled = true })
+      ok.textContent = '提交中…'
+      failed.replaceChildren()
+      try {
+        await api(name, { body })
+        box.close()
+        toast(`${title}成功`)
+        after()
+      } catch (err) {
+        failed.replaceChildren(errorBox(err))
+        cancel.disabled = false
+        ok.disabled = false
+        ok.textContent = '重试'
+        // 服务端明确拒绝（没有生效）才允许改内容；结果不明时只能原样重试
+        if ([400, 409].includes(err.status)) inputs.forEach((x) => { x.disabled = false })
+      }
+      busy = false
+    },
+  }, h('h2', {}, title), fields, h('label', {}, '原因', note), result, failed, h('div', { class: 'row end' }, cancel, ok))
+  update()
+  box.replaceChildren(form)
+  box.showModal()
+}
+
+const who = (u) => u.email || u.uid
+
+function askGrant(u, after) {
+  const days = h('input', { type: 'number', min: 1, max: 3660, step: 1, value: 30, required: true })
+  const base = u.ent?.pro ? new Date(u.ent.expires_at) : new Date()
+  ask({
+    title: '延长会员', submit: '确认延长', name: 'grant', after,
+    fields: h('label', {}, '增加天数', days),
+    effect: () => days.validity.valid ? `${who(u)} 的会员将延长到 ${day(new Date(base.getTime() + days.valueAsNumber * 864e5))}。` : '请输入 1～3660 天。',
+    build: () => ({ uid: u.uid, days: days.valueAsNumber }),
+  })
+}
+
+function askBan(u, after) {
+  const span = h('select', {}, [['7', '7 天'], ['30', '30 天'], ['365', '1 年'], ['', '长期']].map(([v, t]) => h('option', { value: v }, t)))
+  ask({
+    title: '封禁', submit: '确认封禁', danger: true, name: 'ban', after,
+    fields: h('label', {}, '时长', span),
+    effect: () => `${who(u)} 将不能新开公开分享、购买或兑换会员，AI 对话也不再同步到云端。仍可登录和使用自己的书签，已公开的分享不会自动关闭。`,
+    build: () => ({ uid: u.uid, days: span.value ? Number(span.value) : null }),
+  })
+}
+
+function askUnban(u, after) {
+  ask({
+    title: '解除封禁', submit: '确认解除', name: 'unban', after,
+    effect: () => `${who(u)} 将立即恢复正常。`,
+    build: () => ({ uid: u.uid }),
+  })
+}
+
+function askRefund(o, after) {
+  const left = o.amount_cents - o.refunded_cents
+  const money = h('input', { type: 'number', min: 0.01, max: left / 100, step: 0.01, value: (left / 100).toFixed(2), required: true })
+  const cents = () => Math.round(money.valueAsNumber * 100)
+  ask({
+    title: '登记退款', submit: '确认登记', danger: true, name: 'refund', after,
+    fields: [h('p', {}, `这里只做登记，不会把钱退给用户。请先在${channelName(o.channel)}商户后台完成退款。`), h('label', {}, '本次已退金额（元）', money)],
+    effect: () => !money.validity.valid ? `请输入 0.01～${(left / 100).toFixed(2)} 元。`
+      : cents() >= left ? `${o.email || ''} 的这笔订单将记为全额退款，当前会员会立即终止（包括其他订单或人工延长的时长）。`
+        : `将登记部分退款 ${yuan(cents())}，会员不受影响。`,
+    build: () => ({ orderId: o.id, cents: cents() }),
+  })
+}
+
+// ── 启动 ────────────────────────────────────────────────
+for (const [key, [name]] of Object.entries(pages)) {
+  $('nav').append(h('button', { type: 'button', 'data-page': key, onclick: () => {
+    Object.assign(state, { page: key, offset: 0 })
+    $('main').replaceChildren()
+    load()
+  } }, name))
+}
+$('refresh').addEventListener('click', load)
+api('meta').then(({ mode, label }) => {
+  $('env').textContent = mode === 'demo' ? '演示数据' : `线上 ${label}`
+  $('env').classList.toggle('demo', mode === 'demo')
+}, () => {})
+load()

@@ -31,7 +31,7 @@
 | `docs/EXTENSION_ROADMAP.md` | **浏览器扩展路线图**：扩展定位、权限边界及 2.0～2.3.0 演进计划（2026-12-17 只发 Edge 2.3.0） | 2026-12-17 |
 | `docs/EXTENSION_PASSWORD_FILL.md` | **扩展 2.3 密码代填安全协议**：使用路径、信任边界、拒绝条件与 Edge/Chrome/Firefox 发布顺序 | 2026-12-15 |
 | `docs/PRICING.md` | 定价与额度口径（唯一真源是 `plans` 表，PRO 月付 ¥15 / 季付 ¥36 / 年付 ¥108；早期 ¥12/¥32 论证仅作历史记录） | 2026-12-06 |
-| `docs/BILLING_OPS.md` | 计费运维（套餐/订单/退款/迁移操作；`mimo-chat` 线上已实测 `enforce` 两段式计费） | 2026-11-10 |
+| `docs/BILLING_OPS.md` | 计费运维（本机管理页 `npm run admin` / 套餐/订单/退款/迁移操作；`mimo-chat` 线上已实测 `enforce` 两段式计费） | 2026-11-10 |
 | `docs/SHARE_PASSWORD.md` | 分享访问密码实施与运维：最短 6 位、`share-admin` CORS fail-closed、票据 HMAC 绑定、三层 PoW 防爆破 | 2026-12-06 |
 | `docs/TECH_DEBT.md` | **技术债唯一账本**：含已修/未修/决策、最新模块行数、`any` 盘点与依赖审计 | 2026-12-06 |
 | `docs/BRAND.md` | **品牌视觉纪律**：四主题四色相是品牌签名，改配色/动效前必读 | 2026-10-31 |

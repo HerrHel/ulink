@@ -165,6 +165,19 @@ UPDATE public.plans SET features = features || '{"linkcheck.daily": 30}'::jsonb 
 
 ## 6. 日常运维
 
+### 本机管理页（2026-12-22，首选）
+
+```bash
+npm run admin             # 连线上数据库，自动打开浏览器；Ctrl+C 关闭
+npm run admin -- --demo   # 本地临时库 + 假数据，练手用，不联网
+```
+
+- 只监听 `127.0.0.1`、不部署；代码在 `scripts/admin/`，契约测试 `cloudbase/tests/admin-console.test.ts`。
+- 直连腾讯云 API，密钥取 `~/.config/.cloudbase/auth.json` 或环境变量 `TENCENTCLOUD_SECRETID` / `TENCENTCLOUD_SECRETKEY`；不依赖 `tcb` 登录状态。
+- 延长会员 / 封禁 / 解封 / 登记退款都要填原因，与 `audit_log`（`admin_*`）同一事务提交，按操作编号去重，断网重试不会重复生效。
+- 登记退款不会打款，仍需先在商户后台退款（见 §6.5）。封禁不拦登录，也不会关闭已公开的分享。
+- 下面的 SQL 供管理页不可用时手工执行。
+
 ### 每日
 
 ```sql
@@ -195,12 +208,15 @@ GROUP BY user_id HAVING sum(amount) > 500000 ORDER BY chars DESC;
 ### 手工补删（客服场景）
 
 ```sql
--- 人工开通一个月（补偿场景）
+-- 人工开通 / 续期一个月（补偿场景；未到期的从到期日往后加，保留原套餐）
 INSERT INTO public.entitlements (user_id, plan_id, status, source, expires_at)
 VALUES ('<uid>', 'plus_monthly', 'active', 'manual', now() + interval '30 days')
 ON CONFLICT (user_id) DO UPDATE
-  SET plan_id = EXCLUDED.plan_id, expires_at = EXCLUDED.expires_at,
-      status = 'active', source = 'manual', updated_at = now();
+  SET plan_id = CASE WHEN entitlements.status IN ('active','grace') AND entitlements.expires_at > now()
+                     THEN entitlements.plan_id ELSE EXCLUDED.plan_id END,
+      expires_at = greatest(entitlements.expires_at, now()) + interval '30 days',
+      status = 'active', source = 'manual', updated_at = now()
+  WHERE entitlements.expires_at IS NOT NULL;  -- 永久会员不动
 
 -- 人工清数据（用户邮件要求但应用内注销失败时）
 -- 走 account 云函数或：SELECT public.purge_user_data('<uid>');
