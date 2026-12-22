@@ -344,6 +344,7 @@ export const en = {
   },
   cmd: {
     placeholder: 'Search bookmarks, notes or type a command…',
+    loading: 'Loading the command palette. It will open when ready',
     noMatch: 'No matching results',
     importData: 'Import data',
     exportData: 'Export data',

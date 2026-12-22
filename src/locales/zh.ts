@@ -339,6 +339,7 @@ export const zh = {
   },
   cmd: {
     placeholder: '搜索书签、笔记或输入命令…',
+    loading: '命令面板加载中，好了会自动打开',
     noMatch: '没有匹配结果',
     importData: '导入数据',
     exportData: '导出数据',

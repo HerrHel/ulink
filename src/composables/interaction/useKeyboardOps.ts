@@ -149,12 +149,17 @@ function isInEditableField(ae: Element | null, allowNonTextInput = true): boolea
 }
 
 // ── 命令面板是首屏之后才下载的分包，挂载前按的 Ctrl+K 由这里记下，挂载时补开 ──
-/** 超过这个时间才下载好就不再补开，免得面板突然弹出打断用户 */
-export const PALETTE_PENDING_MS = 10_000
+// 是否作废主要看用户有没有转去做别的（点击 / Esc / 开始在别处输入）；时间上限只兜底，
+// 不能设短：弱网下这个分包实测要 20 秒左右才到。
+export const PALETTE_PENDING_MS = 60_000
+/** 超过这么久还没好才提示「加载中」，网速正常时不闪提示 */
+export const PALETTE_HINT_MS = 400
+let _paletteHintTimer: ReturnType<typeof setTimeout> | null = null
 let _paletteMounted = false
 let _palettePendingAt = 0
 const _cancelPalettePending = () => {
   _palettePendingAt = 0
+  if (_paletteHintTimer) { clearTimeout(_paletteHintTimer); _paletteHintTimer = null }
   document.removeEventListener('pointerdown', _cancelPalettePending, true)
 }
 
@@ -169,13 +174,15 @@ export function releasePaletteHotkey(): void { _paletteMounted = false }
 
 function _queuePaletteHotkey(e: KeyboardEvent): boolean {
   if (_paletteMounted) return false
-  if (e.key === 'Escape') _cancelPalettePending()
-  if (!(e.metaKey || e.ctrlKey) || e.key !== 'k') return false
+  const mod = e.metaKey || e.ctrlKey
+  if (_palettePendingAt && (e.key === 'Escape' || (!mod && isInEditableField(document.activeElement)))) _cancelPalettePending()
+  if (!mod || e.key !== 'k') return false
   // 不拦下的话浏览器会把焦点抢到地址栏
   e.preventDefault()
   if (e.repeat) return true
   if (_palettePendingAt) { _cancelPalettePending(); return true } // 再按一次 = 关闭
   _palettePendingAt = Date.now()
+  _paletteHintTimer = setTimeout(() => toast(t('cmd.loading')), PALETTE_HINT_MS)
   document.addEventListener('pointerdown', _cancelPalettePending, true)
   return true
 }

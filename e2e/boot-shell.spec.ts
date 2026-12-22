@@ -44,6 +44,7 @@ test.describe('静态首屏（生产构建）', () => {
       await expect(page.getByTestId('lv-card-grid').locator('[data-id]').first()).toBeVisible({ timeout: 15000 })
       await page.keyboard.press('Control+k')
       await expect(page.getByTestId('lv-cmd-input')).toHaveCount(0)
+      await expect(page.getByText(/命令面板加载中|Loading the command palette/)).toBeVisible()
 
       release()
       const input = page.getByTestId('lv-cmd-input')

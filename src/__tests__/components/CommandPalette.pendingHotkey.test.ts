@@ -6,8 +6,9 @@ import { setActivePinia, createPinia } from 'pinia'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import CommandPalette from '../../components/overlays/CommandPalette.vue'
-import { _onGlobalKeydown, PALETTE_PENDING_MS } from '../../composables/interaction/useKeyboardOps.js'
+import { _onGlobalKeydown, PALETTE_HINT_MS, PALETTE_PENDING_MS } from '../../composables/interaction/useKeyboardOps.js'
 import { useUIStore } from '../../stores/ui.js'
+import { useToastStore } from '../../stores/toast.js'
 
 let w: VueWrapper | null = null
 
@@ -26,10 +27,11 @@ async function opened() {
 describe('命令面板挂载前的 Ctrl+K', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     document.addEventListener('keydown', _onGlobalKeydown)
   })
   afterEach(() => {
+    press('Escape') // 清掉没用完的待补开状态，避免带进下一条
     w?.unmount()
     w = null
     document.removeEventListener('keydown', _onGlobalKeydown)
@@ -48,6 +50,36 @@ describe('命令面板挂载前的 Ctrl+K', () => {
     ctrlK()
     await nextTick()
     expect(w!.find('.cmd-mask').classes('open')).toBe(false)
+  })
+
+  it('弱网下面板 30 秒才下载好：期间没做别的，仍会打开', async () => {
+    ctrlK()
+    vi.advanceTimersByTime(30_000)
+    expect(await opened()).toBe(true)
+  })
+
+  it('下载慢才提示「加载中」，很快就好时不闪提示', async () => {
+    const show = vi.spyOn(useToastStore(), 'show')
+    ctrlK()
+    await opened()
+    vi.advanceTimersByTime(PALETTE_HINT_MS * 2)
+    expect(show).not.toHaveBeenCalled()
+    w!.unmount()
+    w = null
+
+    ctrlK()
+    vi.advanceTimersByTime(PALETTE_HINT_MS + 1)
+    expect(show).toHaveBeenCalledTimes(1)
+  })
+
+  it('开始在输入框里打字：作废，挂载后不抢焦点', async () => {
+    const input = document.body.appendChild(document.createElement('input'))
+    ctrlK()
+    input.focus()
+    press('a')
+    expect(await opened()).toBe(false)
+    expect(document.activeElement).toBe(input)
+    input.remove()
   })
 
   it.each([
