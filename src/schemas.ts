@@ -1,5 +1,9 @@
 import { z } from 'zod'
 
+// 生产 CSP 禁止 eval：关掉 Zod 的动态编译，免得它每次启动都试探 new Function 并产生一条违规误报。
+// 必须早于下面所有 z.object()。
+z.config({ jitless: true })
+
 export const EncryptedPasswordSchema = z.object({
   encrypted: z.literal(true),
   data: z.string(),
