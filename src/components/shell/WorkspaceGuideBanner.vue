@@ -1,0 +1,194 @@
+<template>
+  <aside
+    v-if="prompt"
+    class="ws-guide-banner"
+    :data-kind="prompt.kind"
+    data-testid="lv-retention-banner"
+    role="status"
+  >
+    <span class="ws-guide-icon" aria-hidden="true" v-html="iconSvg"></span>
+    <div class="ws-guide-copy">
+      <strong class="ws-guide-title">{{ titleText }}</strong>
+      <span class="ws-guide-desc">{{ descText }}</span>
+    </div>
+    <div class="ws-guide-actions">
+      <template v-if="prompt.kind === 'guestShareSync'">
+        <button
+          type="button"
+          class="btn btn-primary btn-xs"
+          data-testid="lv-retention-login"
+          @click="$emit('login')"
+        >{{ t('retention.guestShareCta') }}</button>
+      </template>
+      <template v-else-if="prompt.kind === 'aiOrganizeImport'">
+        <button
+          type="button"
+          class="btn btn-primary btn-xs"
+          data-testid="lv-retention-ai"
+          @click="$emit('ai-organize')"
+        >{{ t('retention.aiOrganizeCta') }}</button>
+      </template>
+      <template v-else>
+        <a
+          v-if="!touch"
+          class="btn btn-primary btn-xs"
+          data-testid="lv-retention-edge"
+          :href="edgeUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+        >{{ t('retention.coldStartEdge') }}</a>
+        <button
+          type="button"
+          class="btn btn-xs"
+          :class="touch ? 'btn-primary' : 'btn-ghost'"
+          data-testid="lv-retention-import"
+          @click="$emit('import')"
+        >{{ t('retention.coldStartImport') }}</button>
+      </template>
+      <button
+        type="button"
+        class="ws-guide-close"
+        data-testid="lv-retention-dismiss"
+        :title="t('retention.dismiss')"
+        :aria-label="t('retention.dismiss')"
+        @click="$emit('dismiss')"
+      >
+        <span aria-hidden="true" v-html="I.close"></span>
+      </button>
+    </div>
+  </aside>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { I } from '../../config/icons.js'
+import { useI18n } from '../../i18n/index.js'
+import type { WorkspacePrompt } from '../../lib/retentionPrompts.js'
+
+const props = defineProps<{
+  prompt: WorkspacePrompt
+  edgeUrl: string
+  /** 触屏设备：手机装不了 Edge 扩展，只给导入 */
+  touch?: boolean
+  /** 未登录：AI 整理前会先要求登录，文案提前说明 */
+  guest?: boolean
+}>()
+
+defineEmits<{
+  login: []
+  'ai-organize': []
+  import: []
+  dismiss: []
+}>()
+
+const { t, tN } = useI18n()
+
+const iconSvg = computed(() => {
+  if (props.prompt.kind === 'guestShareSync') return I.cloud
+  if (props.prompt.kind === 'aiOrganizeImport') return I.sparkles
+  return I.import
+})
+
+const titleText = computed(() => {
+  if (props.prompt.kind === 'guestShareSync') return t('retention.guestShareTitle')
+  if (props.prompt.kind === 'aiOrganizeImport') {
+    return tN('retention.aiOrganizeTitle', props.prompt.importCount ?? 0)
+  }
+  return t('retention.coldStartTitle')
+})
+
+const descText = computed(() => {
+  if (props.prompt.kind === 'guestShareSync') return t('retention.guestShareDesc')
+  if (props.prompt.kind === 'aiOrganizeImport') return t(props.guest ? 'retention.aiOrganizeDescGuest' : 'retention.aiOrganizeDesc')
+  return t(props.touch ? 'retention.coldStartDescTouch' : 'retention.coldStartDesc')
+})
+</script>
+
+<style scoped>
+.ws-guide-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  box-shadow: var(--shadow-card);
+}
+.ws-guide-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  background: var(--accent-light);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.ws-guide-icon :deep(svg) {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+.ws-guide-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  flex: 1;
+}
+.ws-guide-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+.ws-guide-desc {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+.ws-guide-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.ws-guide-actions a.btn {
+  text-decoration: none;
+}
+.ws-guide-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.ws-guide-close:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+.ws-guide-close :deep(svg) {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+@media (max-width: 640px) {
+  .ws-guide-banner {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .ws-guide-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+</style>

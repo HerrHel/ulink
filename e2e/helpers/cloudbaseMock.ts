@@ -509,6 +509,11 @@ export async function loginViaUi(page: Page, email = CB_USER.email) {
   if (!(await drawer.isVisible())) await page.getByTestId('lv-btn-settings').click()
   await drawer.waitFor({ state: 'visible', timeout: 10000 })
   await page.getByRole('button', { name: '登录 / 注册' }).click()
+  await submitPasswordLogin(page, email)
+}
+
+/** 登录弹窗已打开时（不论从哪个入口）：走密码登录并等弹窗关闭 */
+export async function submitPasswordLogin(page: Page, email = CB_USER.email) {
   const modal = page.locator('.modal-mask.open')
   await modal.getByText('密码登录').click()
   await modal.locator('input[type=email]:visible').fill(email)

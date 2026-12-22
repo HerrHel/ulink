@@ -131,6 +131,22 @@ export const shareAppZh = {
     assistDeclined: '浏览器没有授予权限，功能未开启',
     assistUnhidden: '已在所有网站恢复「存到与链」按钮',
   },
+  retention: {
+    guestShareTitle: '已存到这台浏览器',
+    guestShareDesc: '绑定邮箱即可多端同步，换设备不丢失',
+    guestShareCta: '登录同步',
+    aiOrganizeTitle: '已导入 {n} 个书签',
+    aiOrganizeDesc: '试试让 AI 帮你分类归档、补全说明',
+    aiOrganizeDescGuest: '登录后可免费试用，让 AI 帮你分类归档、补全说明',
+    aiOrganizeCta: 'AI 整理',
+    aiOrganizePrompt: '请帮我查看刚导入的 {n} 个书签，给出合理的分类建议并优先整理未分类书签',
+    coldStartTitle: '还没有导入自己的收藏？',
+    coldStartDesc: '装上扩展一键搬家，或直接导入书签文件',
+    coldStartDescTouch: '在电脑浏览器导出书签文件，传到手机即可导入',
+    coldStartEdge: '装 Edge 扩展',
+    coldStartImport: '导入书签',
+    dismiss: '关闭提示',
+  },
 } as const
 
 /** English fragment：与 zh 键完全同构；复数用 key_one/key_other 平级追加。 */

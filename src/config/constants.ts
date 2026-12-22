@@ -76,7 +76,7 @@ export const DEFAULTS: AppData = {
     { id: 'b1', title: 'GitHub', url: 'https://github.com', username: '', password: '', notes: '代码托管平台', icon: '', categoryId: 'tools', parentId: null, order: 2, useCount: 15, attributes: { 'requires-login': true }, isExpanded: false, createdAt: Date.now() - 86400000, updatedAt: Date.now() - 86400000 },
     // D2-007：示例数据不放任何伪密码（原 base64「123」易被误用/误导）
     { id: 'b2', title: 'QQ邮箱', url: 'https://mail.qq.com', username: '@qq.com', password: '', notes: '', icon: '', categoryId: 'email', parentId: null, order: 6, useCount: 8, attributes: { 'requires-login': true }, isExpanded: false, createdAt: Date.now() - 172800000, updatedAt: Date.now() - 172800000 },
-    { id: 'b3', title: 'DeepSeek', url: 'https://www.deepseek.com/', username: '', password: '', notes: 'API key:', icon: '', categoryId: 'ai', parentId: null, order: 4, useCount: 5, attributes: { 'ai': true }, isExpanded: false, createdAt: Date.now() - 40000000, updatedAt: Date.now() - 40000000 },
+    { id: 'b3', title: 'DeepSeek', url: 'https://www.deepseek.com/', username: '', password: '', notes: 'AI 对话与开放平台', icon: '', categoryId: 'ai', parentId: null, order: 4, useCount: 5, attributes: { 'ai': true }, isExpanded: false, createdAt: Date.now() - 40000000, updatedAt: Date.now() - 40000000 },
     { id: 'sb1', title: '开始对话', url: 'https://chat.deepseek.com/', username: '', password: '', notes: '', icon: '', categoryId: 'ai', parentId: 'b3', order: 0, useCount: 3, attributes: { 'ai': true }, isExpanded: false, createdAt: Date.now() - 30000000, updatedAt: Date.now() - 30000000 },
     { id: 'sb2', title: 'API开发平台', url: 'https://platform.deepseek.com/usage', username: '', password: '', notes: '', icon: '', categoryId: 'ai', parentId: 'b3', order: 1, useCount: 2, attributes: { 'ai': true }, isExpanded: false, createdAt: Date.now() - 20000000, updatedAt: Date.now() - 20000000 },
     { id: 'b4', title: '抖音', url: 'https://www.douyin.com', username: '', password: '', notes: '短视频平台', icon: '', categoryId: 'social', parentId: null, order: 5, useCount: 0, attributes: {}, isExpanded: false, createdAt: Date.now() - 345600000, updatedAt: Date.now() - 345600000 },
@@ -125,7 +125,7 @@ export function buildSeedDefaults(locale?: Locale): AppData {
   const seedNotes: Record<string, string> = isEn
     ? {
         b1: 'Code hosting platform',
-        b3: 'API key:',
+        b3: 'AI chat and developer platform',
         b5: 'Gaming platform',
         b8: 'Google Mail',
         b14: 'Video platform',
@@ -133,7 +133,7 @@ export function buildSeedDefaults(locale?: Locale): AppData {
       }
     : {
         b1: '代码托管平台',
-        b3: 'API key:',
+        b3: 'AI 对话与开放平台',
         b4: '短视频平台',
         b5: '游戏平台',
         b6: '在线PDF工具',

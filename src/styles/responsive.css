@@ -253,6 +253,15 @@
   .filter-row{height:auto;min-height:auto;max-height:none;padding:4px 10px;gap:4px}
 }
 
+/* ── 触屏窄屏：最常用的「+」与批量按钮加高到 40px 便于点按。
+   只认触屏（pointer:coarse）：扩展侧边栏 / 拉窄的电脑窗口用鼠标，保持紧凑高度。
+   浮层高度变量必须与行高（40 + 上下 3 + 底边 1）同步，否则首张卡片会被工具栏压住 ── */
+@media(max-width:768px) and (pointer:coarse){
+  .filter-row:not(.focus-active){min-height:47px;padding-top:3px;padding-bottom:3px}
+  .filter-row #btnAdd,.filter-row #btnBatchHeader{height:40px;min-width:44px}
+  .panel-content-stage:has(> .filter-bar-wrap):not(:has(.focus-active)) > .panel-content{--filter-overlay-h:47px;scroll-padding-top:55px}
+}
+
 /* ── Tablet: 769-900px ── */
 @media(min-width:769px) and (max-width:900px){
   /* Narrower icon rail (icon strip) — width handled by clamp in nav.css */

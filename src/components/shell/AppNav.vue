@@ -61,6 +61,18 @@
       </button>
 
 
+      <button
+        type="button"
+        class="rail-item rail-feedback-btn"
+        data-testid="rail-feedback-btn"
+        @click="onFeedbackClick"
+        :title="t('settings.feedback')"
+        :aria-label="t('settings.feedback')"
+      >
+        <span aria-hidden="true" v-html="I.feedback"></span>
+        {{ t('settings.feedback') }}
+      </button>
+
       <!-- 专属账户底座 -->
       <div
         ref="railUserRef"
@@ -106,6 +118,7 @@ import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { useAuth } from '../../composables/domain/useAuth.js'
 import { useSyncState } from '../../composables/ui/useSyncStatus.js'
 import { t } from '../../i18n/index.js'
+import { pushNavState } from '../../composables/interaction/useKeyboardOps.js'
 import { displayText } from '../../utils.js'
 import { isThreePartCipher } from '../../crypto.js'
 
@@ -251,6 +264,14 @@ function onUserClick() {
 
 
 function openCatModalNav() { openCatModal() }
+
+function onFeedbackClick() {
+  if (!uiStore.overlays.feedback) pushNavState()
+  uiStore.overlays.feedback = true
+  if (uiStore.isMobile) {
+    uiStore.panels.rail = false
+  }
+}
 
 // 视图切换、分类切换、分类增删排序、窄屏抽屉开合、数据空间切换后都要重新对位。
 // curSpace（审计 #29）：切私密空间会换一组入口，条目高/位置都变，此前漏在依赖外，

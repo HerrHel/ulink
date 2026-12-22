@@ -39,6 +39,7 @@ import { CAT_ALL } from '../config/constants.js'
 import { dbRpc } from '../lib/dbApi.js'
 import { t, tN } from '../i18n/index.js'
 import { extractGroupTitle, stripTags } from '../utils.js'
+import { markGuestShareSaved } from '../lib/retentionPrompts.js'
 import type { Bookmark, Category, SiblingGroup } from '../types.js'
 
 type ForkPayload =
@@ -453,6 +454,7 @@ export const useShareStore = defineStore('share', () => {
       }
       if (shareRef) _recordFork(shareRef.kind, shareRef.id)
       if (guest) {
+        markGuestShareSaved()
         // 只提醒、不拦截：按钮直接打开登录，登录后游客数据自动并入账号并同步
         toastWithAction(t('shareView.savedLocallyToast'), t('shareView.loginToSync'), () => {
           useAuth().authModalOpen = true

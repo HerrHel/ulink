@@ -213,7 +213,7 @@ function resetFeedbackForm() {
   void primePow()
 }
 
-watch(() => uiStore.overlays.feedback, (open) => { if (open) resetFeedbackForm() })
+watch(() => uiStore.overlays.feedback, (open) => { if (open) resetFeedbackForm() }, { immediate: true })
 
 // ── 图形人机验证（CloudBase auth captcha）──
 type CbAuthCaptcha = {

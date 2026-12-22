@@ -30,6 +30,17 @@
             </div>
             <ErrorBoundary name="CardGrid" v-else>
               <ExtPanelCurrentPage v-if="extPanelActive && !uiStore.shareMode" />
+              <WorkspaceGuideBanner
+                v-if="retentionPrompt"
+                :prompt="retentionPrompt"
+                :edge-url="EDGE_ADDON_URL"
+                :touch="uiStore.touchUi"
+                :guest="!authStore.isLoggedIn"
+                @login="authStore.authModalOpen = true"
+                @ai-organize="onRetentionAiOrganize"
+                @import="onRetentionImport"
+                @dismiss="onRetentionDismiss"
+              />
               <CardGrid />
               <SiteBeian v-if="!uiStore.shareMode && !extPanelActive" />
               <footer v-if="uiStore.shareMode" class="share-footer">
@@ -131,8 +142,22 @@ import { useVaultStore } from './stores/vault.js'
 import { useUIStore } from './stores/ui.js'
 import { useDataStore } from './stores/data.js'
 import { useAuthStore } from './stores/auth.js'
+import { useSyncStore } from './stores/sync.js'
 import { useShareStore } from './stores/share.js'
+import {
+  coldImportDismissedState,
+  clearGuestShareSaved,
+  clearRecentImportPrompt,
+  dismissColdImportPrompt,
+  guestShareSavedState,
+  hasCustomBookmarks,
+  pickWorkspacePrompt,
+  recentImportCountState,
+  syncRetentionFromStorage,
+} from './lib/retentionPrompts.js'
+import { isSyncAllowedFor } from './lib/dataOwner.js'
 import { toast } from './lib/toast.js'
+import { EDGE_ADDON_URL } from './config/urls.js'
 import { useI18n } from './i18n/index.js'
 import BrandLogo from './components/ui/BrandLogo.vue'
 import AppHeader from './components/shell/AppHeader.vue'
@@ -169,6 +194,7 @@ const currentYear = new Date().getUTCFullYear()
 const extPanelStore = useExtPanelStore()
 const extPanelActive = useExtPanel()
 const ExtPanelCurrentPage = defineAsyncComponent(() => import('./components/shell/ExtPanelCurrentPage.vue'))
+import WorkspaceGuideBanner from './components/shell/WorkspaceGuideBanner.vue'
 const ExtReaderDialog = defineAsyncComponent(() => import('./components/shell/ExtReaderDialog.vue'))
 
 // 点「AI 助手」后书签列表即隐藏，分包未到时用骨架屏占住主区域，避免整块空白
@@ -222,6 +248,68 @@ const vault = useVault()
 const vaultStore = useVaultStore()
 const uiStore = useUIStore()
 const dataStore = useDataStore()
+const authStore = useAuthStore()
+const syncStore = useSyncStore()
+
+watch(
+  () => authStore.isLoggedIn,
+  (logged) => {
+    if (logged) clearGuestShareSaved()
+  },
+  { immediate: true },
+)
+
+const retentionPrompt = computed(() => pickWorkspacePrompt({
+  shareMode: !!uiStore.shareMode,
+  extPanelActive: extPanelActive.value,
+  curSpace: uiStore.curSpace,
+  activeView: uiStore.activeView,
+  focusedGroupId: uiStore.focusedGroupId,
+  isFiltered: !!(uiStore.searchQuery?.trim() || uiStore.activeAttrs.length > 0),
+  isLoggedIn: authStore.isLoggedIn,
+  startupSettled: !authStore.loading && (!authStore.isLoggedIn
+    || syncStore.lastSyncAt > 0 || syncStore.syncStatus === 'success' || syncStore.syncStatus === 'error'),
+  aiEnabled: uiStore.aiEnabled,
+  hasCustomBookmarks: hasCustomBookmarks(dataStore.bookmarks),
+  guestShareSaved: guestShareSavedState.value,
+  recentImportCount: recentImportCountState.value,
+  coldImportDismissed: coldImportDismissedState.value,
+}))
+
+// 访客点「AI 整理」：AI 试用次数记在账号上，先登录，登录弹窗关闭后接着整理；中途取消则作罢、提示保留
+let aiOrganizeAfterLogin = false
+watch(() => authStore.authModalOpen, (open) => {
+  if (open || !aiOrganizeAfterLogin) return
+  aiOrganizeAfterLogin = false
+  // 本地数据属于另一个账号时登录会换仓重载，不能把旧账号的书签发给新账号的 AI
+  if (isSyncAllowedFor(authStore.user?.id)) onRetentionAiOrganize()
+})
+
+function onRetentionAiOrganize() {
+  if (!authStore.isLoggedIn) {
+    aiOrganizeAfterLogin = true
+    authStore.authModalOpen = true
+    return
+  }
+  const n = retentionPrompt.value?.importCount ?? 0
+  clearRecentImportPrompt()
+  uiStore.openAiAssistant(t('retention.aiOrganizePrompt', { n }))
+}
+
+function onRetentionImport() {
+  const el = document.getElementById('importFile') as HTMLInputElement | null
+  if (el) {
+    el.accept = '.json,.html,.htm,.csv'
+    el.click()
+  }
+}
+
+function onRetentionDismiss() {
+  const kind = retentionPrompt.value?.kind
+  if (kind === 'guestShareSync') clearGuestShareSaved()
+  else if (kind === 'aiOrganizeImport') clearRecentImportPrompt()
+  else if (kind === 'coldStartImport') dismissColdImportPrompt()
+}
 
 /**
  * 按需解锁：当 e2eStore.pendingUnlock 数组非空时，弹出解锁弹窗。
@@ -279,6 +367,7 @@ onShareRoute((gid: string) => {
 })
 
 onMounted(async () => {
+  syncRetentionFromStorage()
   // P1: E2E 改为按需引导 — 不再是「设过主密码就每次启动必解锁」。
   // 仅在保存敏感字段（密码）或编辑已加密书签时弹解锁提示。
   await e2e.checkE2EStatus()

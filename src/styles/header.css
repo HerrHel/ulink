@@ -381,6 +381,11 @@ html:not([data-theme="dark"]) .share-theme-btn svg{
 }
 .btn-xs:active{transform:scale(0.92);transition-duration:0.05s}
 .btn-xs svg{width:14px;height:14px}
+/* 小号主按钮：.btn-xs 的灰字与悬停底色写在后面，会盖掉 .btn-primary 的白字与蓝底，这里还原 */
+.btn-xs.btn-primary{color:var(--text-on-accent)}
+@media (hover: hover) and (pointer: fine) {
+.btn-xs.btn-primary:hover{color:var(--text-on-accent);background:var(--accent-grad)}
+}
 .btn-danger{color:var(--accent)}
 @media (hover: hover) and (pointer: fine) {
 .btn-danger:hover{background:var(--accent-light)}
