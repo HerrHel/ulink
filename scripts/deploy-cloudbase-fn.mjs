@@ -297,6 +297,20 @@ const FN_DAILY_BUDGET_KEYS = {
 }
 
 const FN_EXTRA_ENV = {
+  // 线上只读管理后台：密钥由 scripts/admin/setup-online.mjs 生成；缺任何一项都报错（函数自身也会 503）
+  'admin-console': () => {
+    const out = { ADMIN_ORIGIN: readEnvLocal('ADMIN_ORIGIN') || 'https://ulink.ren' }
+    for (const k of ['ADMIN_UID', 'ADMIN_EMAIL', 'ADMIN_TOTP_SECRET', 'ADMIN_SESSION_SECRET']) {
+      const v = readEnvLocal(k)
+      if (!v) throw new Error(`缺少 ${k}：请先运行 node scripts/admin/setup-online.mjs <管理员邮箱>`)
+      out[k] = v
+    }
+    // 登录提醒邮件与反馈函数共用发信账号
+    out.SMTP_USER = readEnvLocal('CLOUDBASE_SMTP_USER') || 'noreply@ulink.ren'
+    out.SMTP_PASS = readEnvLocal('CLOUDBASE_SMTP_PASS')
+    if (!out.SMTP_PASS) throw new Error('缺少 CLOUDBASE_SMTP_PASS：登录提醒邮件发不出去')
+    return out
+  },
   'report-error': () => {
     const out = {
       IP_HASH_SALT: readEnvLocal('IP_HASH_SALT') || 'ulink-report-error',
@@ -505,6 +519,7 @@ const FN_EXTRA_ENV = {
  *     128MB 足够。
  */
 const FN_PROFILE = {
+  'admin-console': { timeout: 30, memorySize: 128 },
   // timeout 120：音频多模态要「下载 → base64 → 上游解析」，8.5MB mp3 实测上游耗时 44s，
   // 90s 会把长音频的流式中途掐断。timeout 只是上限，不改变按实际时长计费。
   'mimo-chat': { timeout: 120, memorySize: 128 },

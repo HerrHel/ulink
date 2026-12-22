@@ -16,6 +16,16 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const JOBS = [
+  // admin-console：线上只读管理后台的登录与取数核心（docs/ADMIN_CONSOLE.md）
+  {
+    from: 'cloudbase/_shared/admin-core.ts',
+    to: 'cloudbase/functions/admin-console/admin-core.js',
+  },
+  // admin-console 的登录提醒邮件复用反馈函数的 SMTP 会话实现
+  {
+    from: 'cloudbase/functions/send-feedback/smtp.js',
+    to: 'cloudbase/functions/admin-console/smtp.js',
+  },
   // kb-api：开放 API + 远程 MCP 核心（含 searchCore 检索内核，docs/MCP_OPEN_API_DESIGN.md §2）
   {
     from: 'cloudbase/_shared/kb-core.ts',
