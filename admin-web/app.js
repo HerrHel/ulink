@@ -167,14 +167,15 @@ const state = { page: 'overview', items: null, more: false, q: '', filter: 'all'
 const codeState = map({ unused: '未使用', used: '已使用', void: '已作废', expired: '已过期' })
 const canRefund = (o) => o.status === 'paid' && ['wechat', 'alipay'].includes(o.channel)
 
-function orderCard(o, showUser) {
+/** siblings：同一用户的全部订单，登记退款时用来提示还有哪些有效订单 */
+function orderCard(o, showUser, siblings = []) {
   const open = showUser && o.email
   return h(open ? 'button' : 'div', { class: 'box', ...(open && { type: 'button', onclick: () => openUser(o.uid) }) },
     line(h('span', { class: 'name' }, `${planName(o.plan_id)} ${yuan(o.amount_cents)}`),
       h('span', { class: o.status === 'paid' ? 'good' : 'muted' }, statusName(o.status))),
     showUser && h('div', {}, o.email || (o.uid === 'unassigned' ? '没有人使用的兑换码' : '已注销或未知用户')),
     small(`${channelName(o.channel)}，${time(o.created_at)}`, o.refunded_cents ? `，已退 ${yuan(o.refunded_cents)}` : ''),
-    !showUser && canRefund(o) && h('div', { class: 'acts' }, h('button', { type: 'button', onclick: () => openOp('refund', o) }, '登记退款')))
+    !showUser && canRefund(o) && h('div', { class: 'acts' }, h('button', { type: 'button', onclick: () => openOp('refund', { ...o, siblings }) }, '登记退款')))
 }
 
 const PAGES = {
@@ -287,7 +288,7 @@ async function openUser(uid) {
       fact('本月用量', u.usage.length ? u.usage.map((x) => `${metricName(x.metric)} ${num(x.amount)}`).join('，') : '无')),
     h('div', { class: 'acts' }, !(e?.pro && !e.expires_at) && act('grant', '延长会员'), act('ban', u.banned_until ? '修改封禁' : '封禁'), u.banned_until && act('unban', '解除封禁')),
     h('h2', {}, '订单'),
-    u.orders.length ? h('div', { class: 'list' }, u.orders.map((o) => orderCard(o, false))) : h('p', { class: 'muted' }, '没有订单'),
+    u.orders.length ? h('div', { class: 'list' }, u.orders.map((o) => orderCard(o, false, u.orders))) : h('p', { class: 'muted' }, '没有订单'),
     h('h2', {}, '最近记录'),
     u.audit.length ? h('div', { class: 'list' }, u.audit.map(auditCard)) : h('p', { class: 'muted' }, '没有记录'))
   box.scrollTop = 0
@@ -337,6 +338,11 @@ const OPS = {
   unban: { title: '解除封禁', submit: '确认解除', fields: () => ({}),
     args: (u) => ({ uid: u.uid }), say: (u) => `解除对 ${who(u)} 的封禁`, done: () => '已解除封禁' },
   refund: { title: '登记退款', submit: '确认登记', danger: true,
+    // 目前全额退任一笔都会终止整个会员（docs/BILLING_OPS.md §6.5），先列出会被连带影响的订单
+    warn: (o) => {
+      const others = o.siblings.filter((x) => x.id !== o.id && x.status === 'paid')
+      return others.length > 0 && `该用户还有 ${others.length} 笔已支付或已兑换的订单：${others.map((x) => `${planName(x.plan_id)}（${channelName(x.channel)}，${time(x.paid_at || x.created_at)}）`).join('、')}。全额退款会把这些订单和人工延长的时长一起终止；如需保留，登记后请用「延长会员」补回。`
+    },
     hint: '这里只记账，不会打款。请先在微信或支付宝商户后台完成退款。全额退款会立即终止该用户的会员。',
     fields: (o) => ({ money: field('退款金额（元）', { inputmode: 'decimal', autocomplete: 'off', value: ((o.amount_cents - o.refunded_cents) / 100).toFixed(2) }) }),
     args: (o, v) => {
@@ -444,6 +450,7 @@ function openOp(name, target) {
     } catch (err) { failed.replaceChildren(errorBox(err)) }
   }
   const form = h('form', { onsubmit: next, oninput: () => failed.replaceChildren(), novalidate: true }, spec.hint && h('p', { class: 'muted' }, spec.hint),
+    spec.warn?.(target) && h('p', { class: 'error', role: 'note' }, spec.warn(target)),
     Object.values(fields).map((f) => f.el), note.el, failed, h('button', { class: 'primary', type: 'submit' }, '下一步'))
 
   function confirm(args, sentence) {

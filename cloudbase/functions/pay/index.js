@@ -59,6 +59,10 @@ const corsPolicy = createCorsPolicy({
 const isOriginAllowed = corsPolicy.isOriginAllowed
 const corsHeaders = corsPolicy.headersFor
 
+/** 读不到 plans 表时的套餐名兜底（价格与名称仍以 plans 为准） */
+const PLAN_NAMES = { plus_monthly: 'PRO 月付', pro_quarterly: 'PRO 季付', plus_yearly: 'PRO 年付' }
+const fallbackPlanName = (planId) => PLAN_NAMES[planId] || planId
+
 function sendText(res, status, text, extra = {}) {
   res.writeHead(status, {
     'Content-Type': 'text/plain; charset=utf-8',
@@ -161,7 +165,7 @@ async function handleAuthed(req, res, action, body, cors) {
             ok: true,
             orderId: reuse.id,
             planId: reuse.plan_id,
-            planName: planName || (reuse.plan_id === 'plus_yearly' ? 'PRO 年付' : reuse.plan_id === 'plus_monthly' ? 'PRO 月付' : reuse.plan_id),
+            planName: planName || fallbackPlanName(reuse.plan_id),
             amountCents: reuse.amount_cents,
             currency: reuse.currency,
             channel: reuse.channel,
@@ -487,7 +491,7 @@ async function handleAuthed(req, res, action, body, cors) {
         statusLabel = '已退款'
       }
 
-      const planName = plansMap[o.plan_id] || (o.plan_id === 'plus_yearly' ? 'PRO 年付' : o.plan_id === 'plus_monthly' ? 'PRO 月付' : o.plan_id === 'pro_quarterly' ? 'PRO 季付' : o.plan_id)
+      const planName = plansMap[o.plan_id] || fallbackPlanName(o.plan_id)
       let notes = '-'
       if (o.channel === 'redeem') {
         notes = o.idempotency_key ? `兑换码: ${o.idempotency_key}` : (planName || '兑换码核销')
