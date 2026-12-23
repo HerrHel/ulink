@@ -32,6 +32,7 @@
     "ssl:status": "node scripts/ssl-renew.mjs",
     "dns:list": "node scripts/dnspod-records.mjs list ulink.ren",
     "check:prod": "node scripts/check-prod-version.mjs",
+    "release:manifest": "node scripts/release-manifest.mjs",
     "admin": "node scripts/admin/server.mjs"
   },
   "devDependencies": {

@@ -306,7 +306,8 @@ jobs:
           # 「Preparing upload」单步就要 6.5 分钟（实际上传仅 50 秒）。
           # 安全性改由上传顺序保证：--entry 列出的入口文件（全部 html + sw.js + version.json）
           # 在其余资源全部上传完成后才上传；中途失败时入口仍是旧版本，旧页面引用的旧 hash
-          # 资源都还在，线上不会坏。回滚 = 对旧提交重跑本 workflow（gh workflow run ci.yml --ref <sha>）。
+          # 资源都还在，线上不会坏。回滚 = 重跑旧提交那次成功的 run（gh run rerun <run id>，30 天内有效），或在 main 上 git revert。
+          # 不能用 gh workflow run --ref <sha>：--ref 只收分支 / 标签，且本 job 限定 refs/heads/main。
           ENTRY=$(cd dist && { find . -name '*.html'; echo ./sw.js; echo ./version.json; } | sed 's#^\./##' | paste -sd, -)
           echo "::notice::入口文件（最后上传）：$ENTRY"
           $CLI hosting deploy ./dist -e "$ENV_ID" --entry "$ENTRY"
