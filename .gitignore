@@ -49,6 +49,7 @@ __pycache__/
 supabase/.temp/
 .dev.vars
 .wrangler/
+.edgeone/
 dist_deploy/
 verify_*.html
 .workbuddy/

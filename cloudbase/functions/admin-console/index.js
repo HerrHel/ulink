@@ -3,7 +3,7 @@
  *
  * 登录、会话、取数与写操作逻辑全部在 admin-core.js（真源 cloudbase/_shared/admin-core.ts，
  * scripts/build-fn-assets.mjs 派生，勿手改）；本文件只做 HTTP 收发与端口接线。
- * 只有 POST JSON 接口（动作在 body.action）；页面与同源转发在 admin-web/（Cloudflare Pages，ADMIN_ORIGIN），不开放跨域。
+ * 只有 POST JSON 接口（动作在 body.action）；页面与同源转发在 admin-web/（EdgeOne Makers，ADMIN_ORIGIN），不开放跨域。
  * 部署与绑定步骤见 docs/ADMIN_CONSOLE.md。
  */
 const http = require('http')

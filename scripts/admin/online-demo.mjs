@@ -6,7 +6,7 @@
  */
 import http from 'node:http'
 import { createRequire } from 'node:module'
-import { forward } from '../../admin-web/functions/admin-console.js'
+import { forward } from '../../admin-web/edge-functions/admin-console.js'
 import { buildPage } from './build-web.mjs'
 import { openDemo } from './db.mjs'
 import { lit } from './queries.mjs'

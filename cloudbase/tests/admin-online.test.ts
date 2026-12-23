@@ -14,7 +14,7 @@ import { makeUser, openDb, su } from './harness'
 // @ts-expect-error 运维脚本为 .mjs，无类型声明
 import { reads } from '../../scripts/admin/queries.mjs'
 // @ts-expect-error 同上
-import { forward } from '../../admin-web/functions/admin-console.js'
+import { forward, setCookies } from '../../admin-web/edge-functions/admin-console.js'
 // @ts-expect-error 同上
 import { buildPage } from '../../scripts/admin/build-web.mjs'
 // @ts-expect-error 云函数为 CJS，无类型声明
@@ -586,6 +586,11 @@ describe('HTTP 壳', () => {
       expect((await forward(new Request('https://admin.example.test/'), url)).status).toBe(405)
     })
     expect((await forward(new Request('https://admin.example.test/', { method: 'POST', body: '{}' }), 'http://127.0.0.1:1/')).status).toBe(502)
+  })
+  it('运行时没有 getSetCookie 时也能拆出多个 Cookie', () => {
+    const list = ['__Secure-a=1; Expires=Wed, 23 Dec 2026 00:00:00 GMT; HttpOnly', '__Secure-b=; Max-Age=0']
+    expect(setCookies({ get: () => list.join(', ') })).toEqual(list)
+    expect(setCookies({ get: () => null })).toEqual([])
   })
   it('拒绝其他方法、坏内容、过大内容；未配置时 503', async () => {
     await serve(handle, async (url) => {

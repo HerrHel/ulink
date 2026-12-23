@@ -1,10 +1,10 @@
 # 线上管理后台（手机用）
 
-> 状态：2026-12-22 已部署（写操作、指纹确认、独立域名）。电脑上的本机管理页见 `BILLING_OPS.md` §6。
+> 状态：2026-12-22 已部署（写操作、指纹确认、独立域名）；2026-12-23 页面由 Cloudflare Pages 迁到腾讯云 EdgeOne Makers。电脑上的本机管理页见 `BILLING_OPS.md` §6。
 
 手机浏览器打开 `https://admin.ulink.ren`，看概览、用户、订单、兑换码、反馈、报错，前台每 30 秒自动刷新；并能执行下面几种操作。
 
-页面在 Cloudflare Pages（不含任何密钥）；请求经同项目的转发函数 `admin-web/functions/admin-console.js` 送到 CloudBase 接口 `https://ulink.ren/admin-console`，登录与权限全部由后者校验。
+页面在 EdgeOne Makers 免费版（项目 `ulink-admin`，不含任何密钥）；请求经同项目的边缘函数 `admin-web/edge-functions/admin-console.js` 送到 CloudBase 接口 `https://ulink.ren/admin-console`，登录与权限全部由后者校验。
 
 | 部分 | 位置 |
 | --- | --- |
@@ -40,7 +40,7 @@
 
 ### 与主站的隔离
 
-云开发个人版只允许 1 个自定义域名（再绑会报 `QUOTA_EXCEEDED`），默认域名又会把网页强制变成下载，所以页面放在 Cloudflare Pages，用独立来源与主站隔开：
+云开发个人版只允许 1 个自定义域名（再绑会报 `QUOTA_EXCEEDED`），默认域名又会把网页强制变成下载，所以页面放在 EdgeOne Makers，用独立来源与主站隔开（不用 Cloudflare：域名已备案，解析到境外对备案的影响没有查到明确规定）：
 
 - 接口只认 `Origin: https://admin.ulink.ren`，主站页面发来的请求一律 403，也不开放跨域。
 - 不让浏览器直连接口：`ulink.ren` 的网关会去掉跨域响应头，要放行就得改安全域名名单；同源转发不用放宽任何设置。
@@ -51,16 +51,18 @@
 
 ### 剩余风险
 
-- 后台数据会经过 Cloudflare 转发（不存储）。Cloudflare 账号能替换后台页面，等同后台入口，**必须开两步验证**；`ulink.ren` 的域名解析账号同理。
+- 后台数据会经过 EdgeOne 转发（函数本身不存储）。腾讯云账号能替换后台页面、改解析，等同后台入口，**必须开两步验证**。
+- EdgeOne 会往 HTML 里自动插入平台脚本 `cdnstatic.tencentcs.com/edgeone/pages/assets/unified.js`；页面 CSP 只放行自己的脚本哈希，浏览器会拦下它（控制台有一条 CSP 报错，属正常）。**不要为消除报错放宽 `script-src`。**
+- EdgeOne 自定义域名默认不强制 https，由 `admin-web/middleware.js` 把 http 一律 301 到 https。
 - 动态码仍可能被假网站骗走；平时用指纹，只在 `admin.ulink.ren` 输动态码。每日上限和提醒邮件用来限制损失、尽早发现。
-- CloudBase 接口仍可被直接访问，不受 Cloudflare 保护；接口靠登录、确认与限次把关。
+- CloudBase 接口仍可被直接访问，不受 EdgeOne 保护；接口靠登录、确认与限次把关。
 - 函数里有 `CLOUDBASE_APIKEY`（与其他云函数相同），它本身能读写数据库；「只能做固定几种操作」由本函数代码保证。函数里没有腾讯云主密钥。
 
 ## 部署步骤
 
 1. 应用迁移 `20261222000001`～`20261222000003`（先迁移，后部署函数）。
 2. 首次：生成密钥并扫码（二维码等同密码，在自己的终端里运行）：`node scripts/admin/setup-online.mjs <管理员邮箱>`
-3. 部署页面：`node scripts/admin/build-web.mjs`，再**进入 `admin-web/` 目录**执行 `npx wrangler pages deploy dist --project-name ulink-admin --branch main`（在仓库根目录执行会把根目录的 `functions/` 误传上去）。首次还要在该项目绑定自定义域名 `admin.ulink.ren`，并在域名解析处加 CNAME `admin → ulink-admin.pages.dev`。
+3. 部署页面：`node scripts/admin/build-web.mjs`，再**进入 `admin-web/dist/` 目录**执行 `npx edgeone makers deploy . -n ulink-admin`（先 `npx edgeone login --site china`）。首次还要绑定自定义域名 `admin.ulink.ren`：加归属验证 TXT → 等平台分配 CNAME 目标 → 改解析 `admin CNAME admin.ulink.ren.pages.dnsoe5.com.` → **最后**才申请免费证书（目标分配前申请会丢失目标）。测试域名上登录会报「来源不对」，属正常。
 4. 部署接口：`node scripts/deploy-cloudbase-fn.mjs admin-console`。若在更新环境变量时断网失败，加 `--env-only` 重跑。
 5. 验收：用动态码登录一次，绑定指纹，刷新后用指纹登录；建一个兑换码再作废；确认提醒邮件都收到。
 

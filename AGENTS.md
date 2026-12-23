@@ -21,6 +21,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 > - 视频/媒体解析现状：`ulink-video-worker` 云托管容器已于 2026-11 **下线并删除**（消除每月 ~365 元常驻成本与版权下载风险；`scripts/video-worker/` 已移出工作树，切勿重新部署）；深度媒体解析已升级为音视频直连境内大模型（MiMo-V2.6-Flash 原生多模态，音频客户端 16kHz 压缩并物化、视频关键帧秒级对齐），用户在聊天面板直接上传拥有权利的媒体文件；`extract-video` 保留 B 站原生适配器与 r.jina.ai 兜底
 > - 云函数部署：`node scripts/deploy-cloudbase-fn.mjs <fn>`（`--env-only` 只换环境变量；`maintenance` 会自动幂等补建每日 03:00 备份触发器）；派生资产 `node scripts/build-fn-assets.mjs`（云函数共享 TS 真源在 `cloudbase/_shared/`，改真源后重跑，CI 有漂移守卫）
 > - **前端部署**：`ulink.ren` = **CloudBase 静态托管**，由 `.github/workflows/ci.yml` 的 `deploy` job 用 `tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>` 发布（测试全绿才发；入口文件最后上传）。Cloudflare Pages **已全面退役**（原 `/api/ai-candidates` 与 `/api/extract-metadata` 已于 2026-11-09 迁入 CloudBase `ai-api`，`CF_FN_BASE` 默认置空），不要用 `npm run pages:deploy`
+> - **`www.ulink.ren`**（2026-12-23 起）：云开发个人版只能绑一个域名，`www` 单独放在 EdgeOne Makers 免费版（项目 `ulink-www`，源码 `www-redirect/`），边缘函数 301 到 `ulink.ren` 并保留路径与参数。解析 `www CNAME www.ulink.ren.pages.dnsoe4.com.`（原值 `ulink.ren.tcbaccess.tencentcloudbase.com.`）。重新发布：进入 `www-redirect/` 执行 `npx edgeone makers deploy . -n ulink-www`
 > - 线上自检：`npm run check:prod`（比对 `https://ulink.ren/version.json` 的 commit 与本地 HEAD；构建时 `buildInfoPlugin` 注入）
 > - 客户端数据访问入口：`src/lib/dbApi.ts`（`dbFrom`/`dbRpc` → CloudBase rdb，返回 `RdbBuilder`）；测试里的 CloudBase envId / 基址在 `vitest.config.ts` 钉死
 > - 网络策略：公开读只能走 SECURITY DEFINER RPC；`consume_rate_limit` 拒绝时返回 `{}`，判定必须 `data !== true`；分享访问密码最短 6 位，`share-admin` CORS 为 fail-closed

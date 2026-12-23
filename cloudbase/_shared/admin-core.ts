@@ -1,7 +1,7 @@
 /**
  * admin-core — 线上管理后台的登录、取数与写操作核心（真源；派生到 functions/admin-console/admin-core.js）
  *
- * 页面在独立域名（ADMIN_ORIGIN，Cloudflare Pages），请求经同源转发（admin-web/functions）到本函数。
+ * 页面在独立域名（ADMIN_ORIGIN，EdgeOne Makers），请求经同源转发（admin-web/edge-functions）到本函数。
  * 日常用通行密钥（指纹 / 面容）登录：设备持有 + 生物验证，一步即两个因素。
  * 首次使用或指纹不可用时走两步，缺一不可：
  *   1) 邮箱验证码：只给 ADMIN_EMAIL 发，换回的 CloudBase 令牌经验签后 uid 必须等于 ADMIN_UID

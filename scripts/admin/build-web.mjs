@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * 线上后台页面（admin-web/）→ admin-web/dist：单个 HTML + Cloudflare Pages 的 _headers。
+ * 线上后台页面（admin-web/）→ admin-web/dist：单个 HTML + EdgeOne Makers 的 edgeone.json（响应头）与转发函数。
  *   node scripts/admin/build-web.mjs
  * 内联脚本 / 样式用哈希放行，其余一律禁止；页面里没有任何密钥。上线步骤见 docs/ADMIN_CONSOLE.md。
  */
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -40,6 +40,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out)
   writeFileSync(resolve(out, 'index.html'), html)
-  writeFileSync(resolve(out, '_headers'), `/*\n${Object.entries(headers).map(([k, v]) => `  ${k}: ${v}`).join('\n')}\n`)
+  cpSync(resolve(DIR, 'edge-functions'), resolve(out, 'edge-functions'), { recursive: true })
+  cpSync(resolve(DIR, 'middleware.js'), resolve(out, 'middleware.js'))
+  const list = Object.entries(headers).map(([key, value]) => ({ key, value }))
+  writeFileSync(resolve(out, 'edgeone.json'), JSON.stringify({ headers: [{ source: '/*', headers: list }] }, null, 2))
+  writeFileSync(resolve(out, 'package.json'), '{"name":"ulink-admin","private":true,"type":"module"}\n')
   console.log('已生成 admin-web/dist')
 }
