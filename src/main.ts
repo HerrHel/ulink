@@ -13,6 +13,8 @@ import { installChunkLoadRecovery, isOptionalChunkLoading } from './lib/chunkLoa
 // #50：旧缓存 HTML 指向已清理的 hashed asset 时，脚本 404 会白屏。
 // 在最早时机挂上自愈监听：清 Workspace 缓存 + 整页刷新一次（60s 内只救一次）。
 installChunkLoadRecovery()
+// 主脚本已跑起来：app.html 里的首屏自救脚本交班给上面的监听
+;(window as Window & { __lvBooted?: () => void }).__lvBooted?.()
 loadWebFonts()
 
 const pinia = createPinia()

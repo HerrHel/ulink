@@ -42,6 +42,48 @@
      自托管于同域 /fonts/gf/（scripts/selfhost-google-fonts.mjs 生成），不再阻塞于 Google Fonts -->
 <!-- 首次绘制前定下主题，深色用户不闪浅色。键名与取值同 src/lib/theme.ts；CSP 按内容哈希放行（build/plugins/bootShell.ts） -->
 <script>(function(){try{var s=localStorage,d=document.documentElement,t=s.getItem('lv_themeMode')==='auto'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):s.getItem('lv_theme');if(t==='dark'||t==='light'){d.setAttribute('data-theme',t);d.style.colorScheme=t}}catch(e){}})()</script>
+<!-- 首屏脚本 / 主样式表下载中断时的自救：此时主脚本没跑起来，src/lib/chunkLoadRecovery.ts 还不存在，页面会永远停在骨架。
+     浏览器会记住失败的模块地址，原地重试无效，所以先把缺的文件（连同页面本身）重新取进缓存、确认网络通了再刷新；
+     自动刷新最多 2 次，之后交给用户点「重试」。主脚本启动时调用 __lvBooted 交班。行为由 e2e/boot-retry.spec.ts 覆盖 -->
+<script>
+(function(){
+var w=window,d=document,K='lv_boot_retry',busy,gone,failed,box,zh;
+try{zh=localStorage.getItem('lv_locale')}catch(e){}
+zh=zh?zh==='zh-CN':/^zh/i.test(navigator.language);
+function say(a,b,btn){
+if(!d.body)return;
+if(!box){box=d.createElement('div');box.id='bootTip';box.setAttribute('role','status');box.style.cssText='position:fixed;z-index:9999;left:50%;bottom:48px;transform:translateX(-50%);width:max-content;max-width:90vw;box-sizing:border-box;padding:10px 16px;border-radius:10px;background:#122E8A;color:#fff;font:14px/1.5 system-ui,sans-serif;text-align:center'}
+box.textContent=zh?a:b;
+if(btn){var x=d.createElement('button');x.type='button';x.textContent=zh?'重试':'Retry';x.style.cssText='margin-left:12px;padding:4px 14px;border:0;border-radius:6px;background:#fff;color:#122E8A;font:inherit;cursor:pointer';x.onclick=function(){start(1)};box.appendChild(x)}
+d.body.appendChild(box)}
+function get(u,n){return fetch(u).then(function(r){if(r.status===404){gone=1;return}if(!r.ok)throw 0;return r.arrayBuffer()}).catch(function(){if(n>3)throw 0;return new Promise(function(ok){setTimeout(ok,1000<<n)}).then(function(){return get(u,n+1)})})}
+function fail(){busy=0;failed=1;say('加载失败，请检查网络后重试','Failed to load. Check your connection and retry.',1)}
+function start(manual){
+if(busy)return;
+var n=0;busy=1;failed=0;gone=0;
+try{n=manual?0:+sessionStorage.getItem(K)||0;sessionStorage.setItem(K,n+1)}catch(e){n=manual?0:9}
+if(n>1)return fail();
+say('网络不稳定，正在重试…','Unstable connection, retrying…');
+var u=[location.href.split('#')[0]];
+d.querySelectorAll('script[src^="/assets/"],link[href^="/assets/"]').forEach(function(x){u.push(x.src||x.href)});
+Promise.all(u.map(function(x){return get(x,0)})).then(function(){
+if(gone&&w.caches)return caches.keys().then(function(k){return Promise.all(k.filter(function(x){return !x.indexOf('workbox-')}).map(function(x){return caches.delete(x)}))}).catch(function(){})
+}).then(function(){location.reload()},fail)}
+function onErr(e){
+var t=e.target,g=t&&t.tagName;
+if(g!=='SCRIPT'&&!(g==='LINK'&&t.rel==='stylesheet'))return;
+if((t.src||t.href||'').indexOf(location.origin+'/assets/'))return;
+if(d.readyState==='loading')d.addEventListener('DOMContentLoaded',function(){start()});else start()}
+var slow=setTimeout(function(){if(!busy&&!failed)say('网络较慢，正在加载…','Slow connection, still loading…')},15000);
+w.addEventListener('error',onErr,true);
+w.addEventListener('online',function(){if(failed)start(1)});
+w.__lvBooted=function(){
+clearTimeout(slow);w.removeEventListener('error',onErr,true);
+if(busy||failed)return;
+if(box)box.remove();
+try{sessionStorage.removeItem(K)}catch(e){}}
+})()
+</script>
 <style>
 .boot{--b0:#F5EFEA;--b1:#FDFBF9;--b2:#F8F3ED;--b3:#EBE3D9;--bb:#122E8A;--bg2:#10B981;position:fixed;inset:0;display:flex;background:var(--b0);overflow:hidden}
 [data-theme="dark"] .boot{--b0:#1A1A1D;--b1:#25252B;--b2:#16161B;--b3:#35353D;--bb:#4A90F7;--bg2:#E2E7BF}

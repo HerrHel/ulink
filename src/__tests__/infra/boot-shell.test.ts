@@ -40,12 +40,12 @@ describe('内联脚本 CSP 哈希', () => {
     expect(inlineScriptHashes('<script type="module" src="/x.js"></script><script type="application/ld+json">{}</script><!--<script>x</script>-->')).toEqual([])
   })
 
-  it('app.html 只有主题引导这一段内联脚本；追加哈希不引入 unsafe-inline', () => {
+  it('app.html 只有主题引导与首屏自救两段内联脚本；追加哈希不引入 unsafe-inline', () => {
     const hashes = inlineScriptHashes(appHtml)
-    expect(hashes).toHaveLength(1)
+    expect(hashes).toHaveLength(2)
     const csp = withScriptSources(securityHeaders['Content-Security-Policy'], hashes)
     const scriptSrc = csp.split('; ').find((d) => d.startsWith('script-src'))!
-    expect(scriptSrc).toContain(hashes[0])
+    expect(scriptSrc).toContain(hashes.join(' '))
     expect(scriptSrc).not.toContain('unsafe-inline')
   })
 })
