@@ -21,6 +21,7 @@ export interface SyncConflict {
 export const useSyncStore = defineStore('sync', () => {
   // ── 主同步状态 ──
   const syncStatus = ref<'idle' | 'syncing' | 'success' | 'error'>('idle')
+  const ownerBlocked = ref(false)
   const lastSyncAt = ref(0)
   const syncError = ref<string | null>(null)
   // 错误归因（classifySyncError 产出）：quota 触顶时 UI 必须把「云端满了、本地
@@ -122,6 +123,7 @@ export const useSyncStore = defineStore('sync', () => {
   }
 
   return {
+    ownerBlocked,
     // 只读状态
     syncStatus: readonly(syncStatus),
     lastSyncAt: readonly(lastSyncAt),

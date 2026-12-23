@@ -5,16 +5,18 @@
  * enqueueDirtyAsOps 直接 return（不入队），一刷新标记全丢。之后重新登录，「云端已有
  * 该 id」的离线修改不会再被补推，本地与云端永久分叉。
  *
- * 现在随主页数据一起落到 lv_sync_dirty_v1（随账号分仓走，见 lib/dataOwner.ts），
+ * 现在与主页快照一并写入 IDB，lv_sync_dirty_v1 保留为旧版兼容镜像，
  * 启动与切回主页时并回内存。
  */
 import { safeGetItem, safeSetItem, safeJsonParse } from '../lib/storageSafe.js'
 import { isWriteAllowed } from '../lib/dataOwner.js'
+import { newId } from '../lib/newId.js'
 import type { TableName } from '../types.js'
 
 export const K_SYNC_DIRTY = 'lv_sync_dirty_v1'
 
 interface DirtyShape {
+  revision?: string
   dirty: string[]
   added: string[]
   deleted: Array<[string, TableName]>
@@ -28,25 +30,49 @@ interface DirtyHolder {
   _changedFields: Map<string, Set<string>>
 }
 
-/** 把内存标记写盘（调用方保证当前是主页空间） */
-export function persistDirty(ds: DirtyHolder): void {
-  if (!isWriteAllowed()) return
+// 只在主页快照内保留 ID 与字段名。WeakMap 避免元数据进入导出、云同步及私密空间。
+const snapshots = new WeakMap<object, string>()
+const revisions = new WeakMap<object, string>()
+
+export function snapshotDirty(ds: DirtyHolder): string {
+  const revision = newId('dirty')
+  revisions.set(ds, revision)
+  return serializeDirty(ds, revision)
+}
+
+function serializeDirty(ds: DirtyHolder, revision?: string) {
   const shape: DirtyShape = {
+    revision,
     dirty: [...ds._dirtyIds],
     added: [...ds._newIds],
     deleted: [...ds._deletedIds],
     fields: [...ds._changedFields].map(([id, f]) => [id, [...f]]),
   }
-  if (!shape.dirty.length && !shape.added.length && !shape.deleted.length && !shape.fields.length) {
-    // 空集合也要写：覆盖掉已入队（drain）后残留的旧标记
-    if (safeGetItem(K_SYNC_DIRTY) === null) return
-  }
-  safeSetItem(K_SYNC_DIRTY, JSON.stringify(shape))
+  return JSON.stringify(shape)
+}
+
+export function rememberDirty(data: object, raw: unknown) {
+  if (typeof raw === 'string') snapshots.set(data, raw)
+}
+
+export function dirtyRevision(ds: DirtyHolder) {
+  return revisions.get(ds)
+}
+
+export function mirrorDirty(raw: string) {
+  if (isWriteAllowed()) safeSetItem(K_SYNC_DIRTY, raw)
+}
+
+export function persistDirty(ds: DirtyHolder) {
+  if (!isWriteAllowed()) return
+  mirrorDirty(serializeDirty(ds))
 }
 
 /** 把落盘标记并回内存（取并集，不覆盖内存里已有的） */
-export function restoreDirty(ds: DirtyHolder): void {
-  const s = safeJsonParse<Partial<DirtyShape> | null>(safeGetItem(K_SYNC_DIRTY), null)
+export function restoreDirty(ds: DirtyHolder, data?: object): void {
+  const raw = data && snapshots.get(data)
+  const s = safeJsonParse<Partial<DirtyShape> | null>(raw ?? safeGetItem(K_SYNC_DIRTY), null)
+  if (s?.revision) revisions.set(ds, s.revision)
   if (!s) return
   for (const id of s.dirty || []) if (typeof id === 'string') ds._dirtyIds.add(id)
   for (const id of s.added || []) if (typeof id === 'string') ds._newIds.add(id)

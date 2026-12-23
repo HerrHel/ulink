@@ -12,8 +12,7 @@ import type { VitePWAOptions } from 'vite-plugin-pwa';
  */
 export const pwaOptions: Partial<VitePWAOptions> = {
   // #50：保持 autoUpdate，不改成 prompt（会改变产品行为）。此处只负责 SW 换代自动
-  // skipWaiting；换代后的整页 reload 由 src/main.ts 的 controllerchange 监听触发，
-  // 「未保存编辑」判断需改该处（本批次越界），详见下方 runtimeCaching 的说明。
+  // skipWaiting，换代后的刷新及未保存编辑保护由 src/lib/appWorker.ts 统一处理。
   registerType: 'autoUpdate',
   manifest: {
     name: '与链',
@@ -79,11 +78,7 @@ export const pwaOptions: Partial<VitePWAOptions> = {
       // 这比「在 SW 里做 revision 比对」更直接：真正会在意的就是「资源拿不到 → 白屏」，
       // 而 injectManifest 自写路由的改造面远大于此。TTL 收敛仍保留，减少触发概率。
       //
-      // #50 换代刷新丢未保存编辑：registerType:'autoUpdate'（下方）只是让 SW 换代
-      // 自动 skipWaiting，真正无条件 `window.location.reload()` 在
-      // src/main.ts 的 controllerchange 监听里（非本文件生成）。给它加「未保存编辑」
-      // 判断需要改 src/ 生产代码（本批次越界），且不能在此注入内联脚本（CSP 为
-      // script-src 'self'，无 unsafe-inline）。见修复报告「需要产品决策」。
+      // 首次访问尚未被 SW 控制，appWorker 仅为无参数静态入口补缓存。
       urlPattern: ({ request, url }) => request.mode === 'navigate' && !url.pathname.startsWith('/s/'),
       handler: 'NetworkFirst',
       options: {

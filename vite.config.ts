@@ -14,6 +14,7 @@ import { metadataExtractorPlugin } from './build/plugins/metadataExtractor';
 import { bundleBudgetPlugin } from './build/plugins/bundleBudget';
 import { pwaOptions } from './build/pwa';
 import { manualChunks } from './build/manualChunks';
+import { compactPinyinPlugin } from './build/plugins/compactPinyin';
 
 /**
  * Vite 配置（2026-12-01 起只做「装配」：插件实现在 build/plugins/，PWA 与分包在 build/pwa.ts、build/manualChunks.ts，说明见 AGENTS.md「构建系统」）。
@@ -38,6 +39,8 @@ const meta = createBuildMeta(pkg.version);
 
 export default defineConfig({
   define: {
+    // Web 组件全部使用 script setup，Pinia 保留自己的 store 选项解析。
+    __VUE_OPTIONS_API__: false,
     // 构建时注入版本信息：__BUILD_TIME__ 每次部署必变，设置面板显示以确认线上是否为最新构建
     __APP_VERSION__: JSON.stringify(pkg.version),
     // 与 /version.json 共用同一时刻，避免两处时间戳不一致
@@ -46,6 +49,7 @@ export default defineConfig({
     __GIT_COMMIT__: JSON.stringify(meta.commitShort),
   },
   plugins: [
+    compactPinyinPlugin(),
     legalDocsPlugin({ dir: here('./docs/legal') }),
     metadataExtractorPlugin(),
     vue(),
@@ -61,6 +65,11 @@ export default defineConfig({
     bundleBudgetPlugin({ budgetFile: here('./build/bundle-budget.json'), strict: STRICT }),
   ],
   root: '.',
+  worker: { plugins: () => [compactPinyinPlugin()] },
+  // 仅浏览器构建。CloudBase Web SDK 也静态导入小程序适配器及其流实现。
+  resolve: {
+    alias: [{ find: /^@cloudbase\/adapter-wx_mp$/, replacement: here('./build/webOnlyAdapter.ts') }],
+  },
   build: {
     outDir: 'dist',
     rollupOptions: {
@@ -75,7 +84,9 @@ export default defineConfig({
         entryFileNames: 'assets/[name]-[hash].js',
         chunkFileNames: 'assets/[name]-[hash].js',
         assetFileNames: 'assets/[name]-[hash][extname]',
-        manualChunks,
+        codeSplitting: {
+          groups: [{ name: id => manualChunks(id) ?? null, includeDependenciesRecursively: false }],
+        },
       }
     }
   },

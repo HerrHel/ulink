@@ -3,7 +3,7 @@
  * 组合 data / ui 两个子 Store，提供统一接口。
  * 新代码也可直接使用 useDataStore / useUIStore。
  */
-import { computed } from 'vue'
+import { computed, toRaw } from 'vue'
 import { defineStore } from 'pinia'
 import { useDataStore, _flushPendingHist } from './data.js'
 import { useUIStore } from './ui.js'
@@ -16,7 +16,7 @@ import type { Bookmark, SiblingGroup, Category, CustomAttribute, AppData } from 
 import { AppDataSchema } from '../schemas.js'
 import { notifyDataSaved } from '../lib/crossInstance.js'
 import { isWriteAllowed } from '../lib/dataOwner.js'
-import { persistDirty } from './dirtyPersist.js'
+import { snapshotDirty } from './dirtyPersist.js'
 
 /**
  * 轻量指纹：长度 + 实体数 + 关键时间戳；避免每次完整 JSON.stringify 两遍。
@@ -258,10 +258,14 @@ export const useAppStore = defineStore('app', () => {
         d._saveTimer = null
       }
       const data = d._dataSnapshot()
+      // 仅在保存路径解开数组代理。快照外壳是新对象，不替换 store 中的响应式数组。
+      // 指纹、完整 schema 校验与序列化共用同一视图，避免逐字段反复触发 Vue getter。
+      data.bookmarks = toRaw(data.bookmarks)
+      data.siblingGroups = toRaw(data.siblingGroups)
+      data.categories = toRaw(data.categories)
+      data.customAttributes = toRaw(data.customAttributes)
       const fp = _fingerprint(data)
       const space = ui().curSpace
-      // 待同步标记随主页数据落盘（未登录时不入队，刷新后靠它补推离线修改）
-      if (space === 'main') persistDirty(d)
       if (!force && fp && fp === _lastSavedFp[space]) return Promise.resolve(true)
       // #56 写入侧 schema 守卫：绝不落盘「读取侧会拒绝」的快照。
       // 读取侧 AppDataSchema 校验失败会回退 DEFAULTS（用户看到整库消失），
@@ -304,7 +308,9 @@ export const useAppStore = defineStore('app', () => {
       // IDB 权威写入（含 localStorage 尽力缓存）；按当前数据空间选存储键——
       // 主页 linkvault_v2 / 私密空间 linkvault_vault_v1，物理隔离。
       // E1-003：返回 Promise 供 flush 可 await；toast 仍链式处理。
-      const p = persist.saveData(data, space).then(ok => {
+      // 主页快照与待同步标记由同一次 IDB put 提交。校验失败时保留上次完整状态。
+      const pending = space === 'main' ? snapshotDirty(d) : undefined
+      const p = persist.saveData(data, space, pending).then(ok => {
         if (ok) {
           _lastSavedFp[space] = fp
           // 通知同浏览器内的其他实例（另一个标签页 / 扩展侧边栏）从 IDB 重新载入，避免后写覆盖
@@ -330,7 +336,7 @@ export const useAppStore = defineStore('app', () => {
         toast(t('msg.storageUnavailable'), false)
         return false
       })
-      if (d._saveCount % 10 === 0) useUndoStore().cleanStale()
+      if (d._saveCount % 10 === 0) useUndoStore().cleanStale(d.groupMap)
       return p
     },
 

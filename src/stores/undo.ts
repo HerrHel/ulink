@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { useDataStore } from './data.js'
+import type { SiblingGroup } from '../types.js'
 
 export interface UndoSnapshot {
   notes: string
@@ -60,10 +60,9 @@ export const useUndoStore = defineStore('undo', {
       if (this.timers[gid]) { clearTimeout(this.timers[gid]); delete this.timers[gid] }
     },
 
-    cleanStale() {
-      const ds = useDataStore()
+    cleanStale(groups: Readonly<Record<string, SiblingGroup>>) {
       for (const gid in this.stacks) {
-        const g = ds.groupMap[gid]
+        const g = groups[gid]
         if (!g || g.deletedAt) {
           this.clearStack(gid)
         }

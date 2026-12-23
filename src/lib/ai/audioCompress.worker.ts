@@ -6,6 +6,9 @@
  */
 import { Mp3Encoder } from '@breezystack/lamejs'
 
+// 同一份 ES 模块供 Worker 与无 Worker 环境使用，避免重复打包编码器。
+export const workerUrl = import.meta.url
+
 export interface WorkerCompressRequest {
   id: string
   pcm: Float32Array
@@ -68,7 +71,7 @@ export function encodePcmSamples(
 }
 
 // 仅在真实 Web Worker 环境绑定 onmessage
-if (typeof self !== 'undefined') {
+if (typeof self !== 'undefined' && typeof document === 'undefined') {
   const workerScope = self as unknown as {
     onmessage: ((e: MessageEvent<WorkerCompressRequest>) => void) | null
     postMessage: (message: unknown, transfer?: Transferable[]) => void

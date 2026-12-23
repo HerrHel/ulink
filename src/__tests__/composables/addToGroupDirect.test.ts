@@ -58,7 +58,7 @@ vi.mock('../../composables/useInlineCard.js', () => ({
   groupRefCardHTML: vi.fn(),
 }))
 
-vi.mock('../../composables/interaction/useKeyboardOps.js', () => ({
+vi.mock('../../composables/interaction/navState.js', () => ({
   pushNavState: vi.fn(),
 }))
 

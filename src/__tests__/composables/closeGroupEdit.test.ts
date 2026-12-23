@@ -55,7 +55,7 @@ vi.mock('../../lib/editor.js', () => ({
   },
 }))
 
-vi.mock('../../composables/interaction/useKeyboardOps.js', () => ({
+vi.mock('../../composables/interaction/navState.js', () => ({
   pushNavState: vi.fn(),
 }))
 

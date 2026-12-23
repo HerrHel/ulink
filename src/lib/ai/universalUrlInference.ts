@@ -8,7 +8,7 @@
  */
 
 import type { Category, CustomAttribute } from '../../types.js'
-import { extractBrandFromHostname } from './smartPrefill.js'
+import { extractBrandFromHostname } from './hostnameBrand.js'
 import { CATEGORY_SYNONYMS } from './knowledge/categorySynonyms.js'
 
 export interface UniversalInferenceResult {

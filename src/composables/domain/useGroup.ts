@@ -8,7 +8,7 @@ import { useE2EStore } from '../../stores/e2e.js';
 import { toast, toastWithUndo, showConfirm } from '../../lib/toast.js';
 import { t } from '../../i18n/index.js';
 import { EditorManager } from '../../lib/editor.js';
-import { pushNavState } from '../interaction/useKeyboardOps.js';
+import { pushNavState } from '../interaction/navState.js';
 import { previewIconUrl, clearIcon } from '../ui/useIconPreview.js';
 import { inlineCardHTML, groupRefCardHTML } from '../useInlineCard.js';
 import { CAT_ALL, CAT_UNCATEGORIZED, ATTR_IS_GROUP } from '../../config/constants.js';

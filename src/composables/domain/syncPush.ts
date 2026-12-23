@@ -3,6 +3,7 @@
  *
  * 含 _mergeOps、RE-2 锁定敏感字段、per-op 成败、死信 MAX_PUSH_RETRIES。
  */
+import { toRaw } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { useSyncStore } from '../../stores/sync.js'
 import { useUIStore } from '../../stores/ui.js'
@@ -20,7 +21,8 @@ import { _markPendingSync, _clearPendingSync, rememberDeadDelete, forgetDeadDele
 import { recordSyncFailure, recordSyncSuccess, classifySyncError } from './syncCircuit.js'
 import { safeGetItem, safeSetItem } from '../../lib/storageSafe.js'
 import { isSyncAllowedFor } from '../../lib/dataOwner.js'
-import { persistDirty } from '../../stores/dirtyPersist.js'
+import { acknowledgeDirty } from '../../stores/persist.js'
+import { dirtyRevision, persistDirty } from '../../stores/dirtyPersist.js'
 
 /** 单条 sync op 最大推送重试次数 */
 export const MAX_PUSH_RETRIES = 3
@@ -37,6 +39,34 @@ export const PUSH_CONCURRENCY = 8
 
 /** 批量推送单批最大行数（同一张表且全量 upsert 的条目打包批量发送，显著减少网络 RTT 与并发压力） */
 export const UPSERT_BATCH_SIZE = 5
+const BATCH_BYTES = 256 * 1024
+
+// _mergeOps 已按实体合并。同一小窗口内只让无依赖的书签越过组，
+// 遇到引用、父子关系、其他表、局部更新或删除，先交还此前操作。
+function* groupWrites(ops: SyncOp[]) {
+  const groups: SyncOp[] = []
+  const members = new Set<string>()
+  let size = 0
+  for (const op of ops) {
+    const data = op.data
+    const full = op.action === 'upsert' && data && (data._isNew || !data._changedFields)
+    const group = full && op.table === 'sibling_groups' && Array.isArray(data?.bookmarkIds)
+    const bookmark = full && op.table === 'bookmarks' && !data?.parentId
+    if (size >= PUSH_CONCURRENCY * UPSERT_BATCH_SIZE || (!group && !bookmark) || members.has(op.itemId)) {
+      yield* groups
+      groups.length = size = 0
+      members.clear()
+    }
+    size++
+    if (group) {
+      groups.push(op)
+      for (const id of data!.bookmarkIds as string[]) members.add(id)
+    } else {
+      yield op
+    }
+  }
+  yield* groups
+}
 
 /**
  * 锁定态判定所用的敏感字段表,复用 useE2E 的 ENCRYPT_FIELDS 单一来源,
@@ -161,6 +191,7 @@ export async function enqueueDirtyAsOps(): Promise<void> {
   // 不入队，标记原样保留在内存与落盘里，归属账号重新登录后再推
   if (!isSyncAllowedFor(userId)) return
 
+  const revision = dirtyRevision(ds)
   const dirty = ds.drainDirtyIds()
   const deleted = ds.drainDeletedIds()
   const _newIds = ds.drainNewIds()
@@ -176,12 +207,13 @@ export async function enqueueDirtyAsOps(): Promise<void> {
   }
   for (const type of SYNC_ENTITY_ORDER) {
     const table = entityTypeToTable[type]
-    for (const item of localByType[type]) {
+    // 只读遍历，入库前仍由 enqueueSyncOps 深拷贝，避免逐行克隆 Proxy 再回退 JSON。
+    for (const item of toRaw(localByType[type])) {
       if (!dirty.has(item.id)) continue
       ops.push({
         action: 'upsert', table, itemId: item.id,
         data: {
-          ...item, _userId: userId, _isNew: _newIds.has(item.id),
+          ...toRaw(item), _userId: userId, _isNew: _newIds.has(item.id),
           _changedFields: changedFields.has(item.id) ? [...changedFields.get(item.id)!] : null,
         },
         ts: item.updatedAt || Date.now(),
@@ -210,7 +242,11 @@ export async function enqueueDirtyAsOps(): Promise<void> {
       console.error('[sync] enqueueSyncOps 失败：本地变更未入队，已保留 dirty 标记等待重试')
     }
     // 入队成功 → 落盘标记随之清空；失败 → 回填后的标记重新落盘
-    persistDirty(ds)
+    if (ok && revision) {
+      try { await acknowledgeDirty(revision) }
+      catch { /* 已持久入队，保留旧标记供下次恢复 */ }
+    }
+    if (userId === _getUserId() && isSyncAllowedFor(userId) && ui.curSpace === 'main') persistDirty(ds)
     void refreshPendingCount()
   }
 }
@@ -357,13 +393,15 @@ export async function pushFromQueue(): Promise<boolean> {
   const userId = _getUserId()
   if (!userId) return false
   // 同步总闸（见 lib/dataOwner.ts）：队列里的 op 属于本地归属账号，绝不以别的账号身份推送
-  if (!isSyncAllowedFor(userId)) return false
+  const stillCurrent = () => ui.curSpace === 'main' && _getUserId() === userId && isSyncAllowedFor(userId)
+  if (!stillCurrent()) return false
   if (!navigator.onLine) { syncStore.setSyncError('网络离线'); syncStore.setSyncErrorKind('network'); return false }
 
   const e2eGuard = useE2E()
   const isLocked = e2eGuard.isE2EEnabled.value && !e2eGuard.isUnlocked.value
 
   const rawOps = await drainSyncOps()
+  if (!stillCurrent()) return false
   if (!rawOps.length) return true
 
   // 未解决冲突的实体暂停推送：否则本地存活快照会把远端刚写入的墓碑覆盖掉（删除复活）。
@@ -442,6 +480,7 @@ export async function pushFromQueue(): Promise<boolean> {
         }
       }
     }
+    if (!stillCurrent()) return false
     _saveHistory(userId, historyItems).catch(() => {})
 
     // 收集的是「任务工厂」而非已启动的 Promise：每个工厂返回一组 op 结果。
@@ -455,11 +494,14 @@ export async function pushFromQueue(): Promise<boolean> {
     const port = getSyncRemotePort()
 
     let pendingUpsertBatch: Array<{ op: SyncOp; row: Record<string, unknown> }> = []
+    let batchBytes = 2
+    const encoder = new TextEncoder()
 
     const flushUpsertBatch = () => {
       if (!pendingUpsertBatch.length) return
       const batch = pendingUpsertBatch
       pendingUpsertBatch = []
+      batchBytes = 2
       if (batch.length === 1) {
         const item = batch[0]
         taskFactories.push(() => port.upsert(item.op.table, item.row)
@@ -469,14 +511,16 @@ export async function pushFromQueue(): Promise<boolean> {
         taskFactories.push(async () => {
           const table = batch[0].op.table
           const rows = batch.map(b => b.row)
-          const batchRes = await port.upsert(table, rows).catch(e => ({
+          const batchRes: SyncPortResult = await port.upsert(table, rows).catch(e => ({
             data: null,
             error: { message: String(e?.message || e) },
           }))
-          if (!batchRes.error) {
+          // 回查只命中部分 ID 时无法定位缺失项，逐条确认后才能出队。
+          if (!batchRes.error && (batchRes.count == null || batchRes.count === rows.length)) {
             return batch.map(b => ({ op: b.op, result: batchRes }))
           }
           // 批量失败时降级逐条重试，隔离错误单项，避免一损俱损
+          if (!stillCurrent()) return []
           return Promise.all(
             batch.map(b =>
               port.upsert(b.op.table, b.row)
@@ -488,7 +532,7 @@ export async function pushFromQueue(): Promise<boolean> {
       }
     }
 
-    for (const op of ops) {
+    for (const op of groupWrites(ops)) {
       if (op.action === 'delete') {
         flushUpsertBatch()
         taskFactories.push(() => port.delete(op.table, op.itemId, userId)
@@ -523,9 +567,13 @@ export async function pushFromQueue(): Promise<boolean> {
       }
 
       if (isNew || !changedFields) {
-        if (pendingUpsertBatch.length > 0 && pendingUpsertBatch[0].op.table !== op.table) {
+        // 单行超限仍按原路径单发，不截断笔记。序列化异常也隔离到单行。
+        let bytes = BATCH_BYTES
+        try { bytes = encoder.encode(JSON.stringify(row)).length + 1 } catch { /* 单发 */ }
+        if (pendingUpsertBatch.length && (pendingUpsertBatch[0].op.table !== op.table || batchBytes + bytes > BATCH_BYTES)) {
           flushUpsertBatch()
         }
+        batchBytes += bytes
         pendingUpsertBatch.push({ op, row })
         if (pendingUpsertBatch.length >= UPSERT_BATCH_SIZE) {
           flushUpsertBatch()
@@ -574,8 +622,10 @@ export async function pushFromQueue(): Promise<boolean> {
     // 不带 CORS 头被浏览器报成 Failed to fetch）照常累计到死信，不会永远卡在队里。
     const outageKeys = new Set<string>()
     for (let i = 0; i < taskFactories.length; i += PUSH_CONCURRENCY) {
+      if (!stillCurrent()) return false
       const chunk = taskFactories.slice(i, i + PUSH_CONCURRENCY)
       const chunkResults = await Promise.all(chunk.map(f => f()))
+      if (!stillCurrent()) return false
       const flat: Array<{ op: SyncOp; result: SyncPortResult }> = []
       for (const list of chunkResults) {
         for (const r of list) { results.push(r); flat.push(r) }

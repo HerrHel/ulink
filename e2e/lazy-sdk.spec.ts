@@ -49,10 +49,15 @@ test('已登录用户 SDK 下载失败：书签可用、不刷新页面，恢复
   const synced = () => backend.liveFor('bookmarks', backend.user.sub).some((b) => b.title === 'SDK 缺席时新增')
   expect(synced()).toBe(false)
 
+  const reconnect = Date.now()
   await page.unroute(SDK_CHUNK)
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
   await expect.poll(synced, { timeout: 30000 }).toBe(true)
+  const uploadMs = Date.now() - reconnect
   await expect(userCard).not.toContainText('正在恢复登录…')
+  await test.info().attach('recovery', {
+    body: JSON.stringify({ uploadMs, recoveredByMs: Date.now() - reconnect }), contentType: 'application/json',
+  })
   expect(await alive()).toBe(true)
   await context.close()
 })

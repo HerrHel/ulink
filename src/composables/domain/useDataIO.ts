@@ -438,15 +438,14 @@ export function _mergeBookmarks(
 
   // order 基线用现存最大 order+1（而非 bookmarks.length），避免永久删缩短后新值与现存项重复
   const orderBase = ds.nextBookmarkOrder()
+  const seen = new Set(ds.bookmarks.map(b => b.id))
+  const batch: Bookmark[] = []
   const pendingChildParents = new Map<string, string>()
 
   for (const b of bookmarks) {
     if (!b.title || !b.url) continue
     const targetId = b.id || newBookmarkId(imported)
-    if (b.parentId) {
-      pendingChildParents.set(targetId, b.parentId)
-    }
-    if (ds.bookmarks.some(existing => existing.id === b.id)) {
+    if (seen.has(targetId)) {
       if (b.id) idMap.set(b.id, b.id)
       continue
     }
@@ -483,12 +482,16 @@ export function _mergeBookmarks(
       updatedAt: b.updatedAt || now,
     })
     if (!parsed.success) { skipped++; continue }
-    ds.addBookmark(parsed.data)
+    batch.push(parsed.data)
+    seen.add(targetId)
+    if (b.parentId) pendingChildParents.set(targetId, b.parentId)
     if (b.id) idMap.set(b.id, targetId)
     if (urlKey) existingUrlToBm.set(urlKey, parsed.data)
     knownBmIds.add(targetId)
     imported++
   }
+
+  if (batch.length && !ds.appendBookmarks(batch)) return { imported: 0, skipped: skipped + imported }
 
   // 二次对账：若有子书签的 parentId 指向被去重重映射的父 ID 或导入时父书签尚未入库，刷新其 parentId 为映射后的真实本地 ID
   let reconciled = false
@@ -555,6 +558,7 @@ export function _mergeGroups(
 
 // 导出供单测覆盖组 bookmarkIds 悬空过滤逻辑（仍以 _ 风格名为私有约定）
 export function importFromDataInternal(data: Partial<AppData>, source: string) {
+  if (useUIStore().shareMode) return
   const ds = useDataStore()
 
   // 缺陷5：canary 是 AppDataSchema 未声明的附带字段（safeParse 会 strip），必须在
@@ -601,6 +605,7 @@ export function importFromDataInternal(data: Partial<AppData>, source: string) {
   const attrs = _mergeAttributes(ds, customAttributes)
   const idMap = new Map<string, string>()
   const bms = _mergeBookmarks(ds, bookmarks, idMap)
+  // 导入组沿用原成员 ID，不能把仅 URL 相同的本地书签自动加入导入组。
   const groups = _mergeGroups(ds, siblingGroups)
 
   saveAppData()

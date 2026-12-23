@@ -162,6 +162,27 @@ describe('installChunkLoadRecovery', () => {
   })
 })
 
+describe('离线和未保存编辑保护', () => {
+  it.each(['offline', 'modal'])('%s 时保留缓存和当前页面', async mode => {
+    const { host, emit } = makeHost()
+    const clearCaches = vi.fn(async () => {})
+    const reload = vi.fn()
+    const dispose = installChunkLoadRecovery({ window: host, clearCaches, reload, storage: makeStorage(), sameOrigin: SAME_ORIGIN })
+    try {
+      vi.stubGlobal('navigator', { onLine: mode !== 'offline' })
+      vi.stubGlobal('document', { querySelector: (s: string) => s === '.modal-mask.open' && mode === 'modal' })
+      emit('error', assetError('SCRIPT', 'https://ulink.ren/assets/app-test.js'))
+      emit('vite:preloadError', { preventDefault: vi.fn() })
+      await Promise.resolve()
+      expect(clearCaches).not.toHaveBeenCalled()
+      expect(reload).not.toHaveBeenCalled()
+    } finally {
+      dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
 describe('loadOptionalChunk（后台加载、失败不刷新页面）', () => {
   it('加载期间的失败事件不触发自愈，结束后恢复正常自愈', async () => {
     const { host, emit } = makeHost()

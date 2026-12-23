@@ -61,7 +61,7 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
 }
 
 // 拼音库在 Worker 内动态加载（与主线程分包互不阻塞）；加载失败则无拼音继续服务
-import('pinyin-pro')
+import('../pinyin.js')
   .then(mod => { index.setPinyin(mod.pinyin as unknown as PinyinArrayFn) })
   .catch(() => { /* 无拼音降级：原文/网址/属性检索照常 */ })
   .finally(() => {

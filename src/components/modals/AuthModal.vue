@@ -165,7 +165,7 @@
 import { ref, watch, nextTick, computed, onBeforeUnmount } from 'vue'
 import { useAuth } from '../../composables/domain/useAuth.js'
 import { useCloudSync } from '../../composables/domain/useCloudSync.js'
-import { useE2E } from '../../composables/domain/useE2E.js'
+import { prepareSession } from '../../composables/domain/prepareSession.js'
 import { promptAmbiguousStashes } from '../../composables/domain/useAccountStash.js'
 import { I } from '../../config/icons.js'
 import { t, getLocale } from '../../i18n/index.js'
@@ -181,7 +181,6 @@ const extPanel = useExtPanelStore()
 /** 只显示后台已配置好的第三方登录方式（见 config/authProviders.ts） */
 const oauthProviders = ENABLED_OAUTH_PROVIDERS
 const sync = useCloudSync()
-const e2e = useE2E()
 const email = ref('')
 const code = ref('')
 const step = ref<'email' | 'code'>('email')
@@ -300,26 +299,12 @@ function schedulePostLogin() {
   if (syncTimer.value !== null) clearTimeout(syncTimer.value)
   syncTimer.value = window.setTimeout(async () => {
     syncTimer.value = null
+    // SDK 的登录事件可能晚于登录请求返回，以成功提示结束时的会话为准。
     auth.authModalOpen = false
-    // 本地数据归属另一个账号时先整体换仓并重载（见 lib/dataOwner.ts）。在此之前绝不能
-    // 拿本地（上一个账号的）E2E 校验值去比对 / 上传到当前账号云端。
-    if (sync.ensureLocalOwner && !(await sync.ensureLocalOwner())) return
-    // 登录后刷�?E2E 状态：checkE2EStatus 在未登录时只能判本地 canary（判不到云端），
-    // 登录后才能读云端 master_canary。不刷新则「本地无 canary、云端有」的账户登录�?
-    // isE2EEnabled 停留 false �?编辑加密书签解锁成功仍提示设置主密码，且新建密码�?
-    // 误走 base64 而非 E2E 加密�?
-    await e2e.checkE2EStatus()
-    try {
-      await e2e.ensureCloudCanarySynced()
-      const r = await e2e.detectCloudCanaryMismatch()
-      if (r.mismatch) {
-        const { useUIStore } = await import('../../stores/ui.js')
-        const ui = useUIStore()
-        ui.modals.e2eCanaryConflict = true
-        ui.modals.e2eCanaryConflictUpgraded = r.upgraded
-      }
-    } catch { /* ignore */ }
+    const current = await prepareSession(auth, sync, 'login')
+    if (!current?.()) return
     await sync.initialSync()
+    if (!current()) return
     void promptAmbiguousStashes()
     // CloudBase 迁移：老用户首次登录会认领历史数据，认领到东西时给个明确反馈，
     // 否则用户只会看到书架「突然有了东西」而不知道发生了什么�?

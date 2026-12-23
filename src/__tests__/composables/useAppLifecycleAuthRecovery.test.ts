@@ -20,6 +20,32 @@ describe('useAppLifecycle registerAuthRecoverListeners', () => {
     Object.defineProperty(Document.prototype, 'visibilityState', { configurable: true, get: () => state })
   }
 
+  it.each(['logout', 'switch', 'dispose'])('恢复期间合并重复事件并丢弃过期订阅 %s', async mode => {
+    setOnline(true)
+    setVisibility('visible')
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const auth = {
+      isLoggedIn: false, authModalOpen: false, user: { id: 'A' },
+      ensureFreshSession: vi.fn(async () => { auth.isLoggedIn = true; return true }),
+    }
+    const subscribeRealtime = vi.fn()
+    const cleanup = registerAuthRecoverListeners({
+      auth, ui: { shareMode: false }, subscribeRealtime, bootstrapSignedInSession: () => gate,
+    })
+    window.dispatchEvent(new Event('online'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushMicrotasks()
+    expect(auth.ensureFreshSession).toHaveBeenCalledOnce()
+    if (mode === 'dispose') cleanup()
+    else if (mode === 'logout') auth.isLoggedIn = false
+    else auth.user = { id: 'B' }
+    release()
+    await flushMicrotasks()
+    expect(subscribeRealtime).not.toHaveBeenCalled()
+    cleanup()
+  })
+
   it('联网恢复（online）从启动断网状态接回登录后，触发 bootstrap 与 subscribeRealtime', async () => {
     setOnline(true)
     setVisibility('visible')

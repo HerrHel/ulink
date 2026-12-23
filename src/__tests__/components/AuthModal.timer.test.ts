@@ -31,6 +31,7 @@ const initialSyncMock = vi.hoisted(() => vi.fn())
 // reactive 模拟 Pinia store：auth.authModalOpen 直接读写属性即触发响应式
 function mkAuthState() {
   return reactive({
+    user: null as { id: string } | null,
     authModalOpen: false,
     authError: null as string | null,
   })
@@ -39,6 +40,7 @@ let authState: ReturnType<typeof mkAuthState>
 
 vi.mock('../../composables/domain/useAuth.js', () => ({
   useAuth: () => ({
+    get user() { return authState.user },
     get authModalOpen() { return authState.authModalOpen },
     set authModalOpen(v: boolean) { authState.authModalOpen = v },
     get authError() { return authState.authError },
@@ -51,7 +53,7 @@ vi.mock('../../composables/domain/useAuth.js', () => ({
   }),
 }))
 vi.mock('../../composables/domain/useCloudSync.js', () => ({
-  useCloudSync: () => ({ initialSync: initialSyncMock }),
+  useCloudSync: () => ({ ensureLocalOwner: async () => true, initialSync: initialSyncMock }),
 }))
 vi.mock('../../composables/domain/useE2E.js', () => ({
   useE2E: () => ({ checkE2EStatus: checkE2EStatusMock, isE2EEnabled: { value: false } }),
@@ -115,6 +117,8 @@ describe('AuthModal setTimeout 清理', () => {
     const wrapper = mount(AuthModal)
     await openAndVerify(wrapper)
     expect(verifyOtpMock).toHaveBeenCalledWith('a@b.com', '123456')
+    // SDK 登录事件晚于请求返回，成功提示期间才有账号。
+    authState.user = { id: 'ready' }
     // 不关弹窗，让 timer 自然到点
     vi.advanceTimersByTime(800)
     await flushPromises()
@@ -122,6 +126,19 @@ describe('AuthModal setTimeout 清理', () => {
     expect(authState.authModalOpen).toBe(false)
     expect(checkE2EStatusMock).toHaveBeenCalledTimes(1)
     expect(initialSyncMock).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+
+  it('主密码检查期间切换账号，不继续旧会话的首次同步', async () => {
+    vi.useFakeTimers()
+    const wrapper = mount(AuthModal)
+    await openAndVerify(wrapper)
+    authState.user = { id: 'A' }
+    checkE2EStatusMock.mockImplementationOnce(async () => { authState.user = { id: 'B' } })
+    vi.advanceTimersByTime(800)
+    await flushPromises()
+    expect(checkE2EStatusMock).toHaveBeenCalledOnce()
+    expect(initialSyncMock).not.toHaveBeenCalled()
     vi.useRealTimers()
   })
 

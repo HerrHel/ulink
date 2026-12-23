@@ -15,7 +15,7 @@ import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
 import { useI18n } from '../../i18n/index.js'
 import { toast } from '../../lib/toast.js'
-import { saveCandidate } from '../../lib/ai/candidateSave.js'
+import { saveCandidates } from '../../lib/ai/candidateSave.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { saveAppData } from '../../stores/app.js'
 import { updateSession, resetSessionToDraft, type ChatTurn } from '../../lib/ai/chatSessions.js'
@@ -242,15 +242,10 @@ export function useAiChat(options: UseAiChatOptions = {}) {
 
   function addAllInTurn(turn: ChatTurn) {
     if (!turn.candidates || !turn.candidates.length) return
-    let count = 0
-    for (const c of turn.candidates) {
-      if (!c.isAdded) {
-        saveCandidate(ds, c)
-        c.isAdded = true
-        count++
-      }
-    }
+    const pending = turn.candidates.filter(c => !c.isAdded)
+    const count = saveCandidates(ds, pending).length
     if (count > 0) {
+      for (const c of pending) c.isAdded = true
       saveAppData()
       toast(t('ai.addedBatchSuccess', { n: count }), true)
     }

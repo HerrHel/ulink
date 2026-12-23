@@ -279,6 +279,36 @@ describe('createCloudBaseSyncPort — delete / 查询过滤', () => {
 })
 
 describe('createCloudBaseSyncPort — 分页', () => {
+  it('同一毫秒的行跨页删除后重读，返回最新存活集合且无重复', async () => {
+    const rows = Array.from({ length: 2100 }, (_, i) => ({ id: String(10000 + i), updated_at_num: 500 }))
+    const { client, calls } = makeFakeDb(call => {
+      const [from, to] = call.range!
+      if (calls.length === 2) rows.splice(10, 2)
+      return { data: rows.slice(from, to + 1), error: null }
+    })
+    const port = createCloudBaseSyncPort(client)
+    expect(await port.selectSince('bookmarks', 'u1', 499)).toEqual({ data: rows, error: null })
+    expect(calls.filter(c => c.range?.[0] === 0)).toHaveLength(2)
+  })
+
+  it('持续乱序时有界退出，不返回部分结果，恢复后可重拉', async () => {
+    const rows = Array.from({ length: 1002 }, (_, i) => ({ id: String(10000 + i) }))
+    let unstable = true
+    const { client, calls } = makeFakeDb(call => {
+      const [from, to] = call.range!
+      const page = rows.slice(from, to + 1)
+      if (unstable && from) page.reverse()
+      return { data: page, error: null }
+    })
+    const port = createCloudBaseSyncPort(client)
+    const failed = await port.selectAllIds('bookmarks', 'u1')
+    expect(failed.data).toBeNull()
+    expect(failed.error).toBeTruthy()
+    expect(calls).toHaveLength(4)
+    unstable = false
+    expect((await port.selectAllIds('bookmarks', 'u1')).data).toEqual(rows)
+  })
+
   it('首页满 1000 行时继续翻页，总计跨页累加', async () => {
     const PAGE = 1000
     const { client, calls } = makeFakeDb((call) => {
@@ -286,7 +316,7 @@ describe('createCloudBaseSyncPort — 分页', () => {
       if (from === 0) {
         return { data: Array.from({ length: PAGE }, (_, i) => ({ id: `b${i}` })), error: null }
       }
-      return { data: [{ id: 'tail' }], error: null }
+      return { data: [{ id: 'b999' }, { id: 'tail' }], error: null }
     })
     const port = createCloudBaseSyncPort(client)
 
@@ -296,7 +326,7 @@ describe('createCloudBaseSyncPort — 分页', () => {
     expect(r.data).toHaveLength(PAGE + 1)
     expect(calls).toHaveLength(2)
     expect(calls[0].range).toEqual([0, PAGE - 1])
-    expect(calls[1].range).toEqual([PAGE, PAGE * 2 - 1])
+    expect(calls[1].range).toEqual([PAGE - 1, PAGE * 2 - 2])
   })
 
   it('首页不足一页时立即停止（只发一次请求）', async () => {

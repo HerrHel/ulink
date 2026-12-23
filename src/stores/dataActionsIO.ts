@@ -4,7 +4,7 @@
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../config/constants.js'
 import { getLocale, t } from '../i18n/index.js'
 import * as persist from './persist.js'
-import { restoreDirty } from './dirtyPersist.js'
+import { restoreDirty, snapshotDirty } from './dirtyPersist.js'
 import { runMigrations } from './migrations.js'
 import { useUIStore } from './ui.js'
 import { useUndoStore } from './undo.js'
@@ -14,7 +14,7 @@ import type { DataStoreThis } from './dataShared.js'
 import type { AppData } from '../types.js'
 import type { Space } from './ui.js'
 import { toast } from '../lib/toast.js'
-import { dropRetiredVaultKey } from '../lib/vaultKeyRing.js'
+import { dropRetiredVaultKey, isVaultKeyActive } from '../lib/vaultKeyRing.js'
 import { VaultKeyMismatchError, VaultLockedError } from '../lib/vaultCrypto.js'
 
 let _switchingSpaceTarget: Space | null = null
@@ -120,7 +120,12 @@ export const ioActions = {
     // 必须捕获：序列化/IDB 异常若冒泡，后面会继续改 curSpace 与内存数组，
     // 形成「空间键已切、数据仍是上一个空间」的半切换态并可能被下次 save 写错键。
     try {
-      await persist.saveData(this._dataSnapshot(), cur)
+      const pending = cur === 'main' ? snapshotDirty(this) : undefined
+      if (await persist.saveData(this._dataSnapshot(), cur, pending) === false) {
+        toast(t('msg.storageUnavailable'), false)
+        // 锁定或登出必须撤下私密内容，即使退役密钥已过期也不能滞留在私密视图。
+        if (cur !== 'vault' || isVaultKeyActive()) return
+      }
     } catch (e) {
       console.error('[switchSpace] 当前空间落盘失败，中止切换:', e)
       throw e
@@ -181,7 +186,7 @@ export const ioActions = {
     // 复用 importFromData 整集替换语义（runMigrations + _syncMaps + 清缓存）
     this.importFromData(target)
     // 回到主页：并回落盘的待同步标记（离开主页时内存标记已清，未登录时它们没入队）
-    if (space === 'main') restoreDirty(this)
+    if (space === 'main') restoreDirty(this, target)
     // 已离开私密空间且最后一次落盘已完成：丢弃锁定时退役的密钥
     if (cur === 'vault') dropRetiredVaultKey()
     // 私密空间首进：runMigrations 会从 DEFAULTS 注入全部示例分类（邮箱/工具/AI等），

@@ -1016,7 +1016,7 @@ describe('模块 2 补漏第五阶段：QuickLook 联动关闭、历史栈清理
     undo.ensureStack('g_alive')
     undo.ensureStack('g_deleted')
 
-    undo.cleanStale()
+    undo.cleanStale(ds.groupMap)
 
     expect(undo.stacks['g_alive']).toBeDefined()
     // 已软删除组的 undo 栈应被自动回收释放内存

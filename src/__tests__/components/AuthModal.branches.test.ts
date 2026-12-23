@@ -29,6 +29,7 @@ let authState: ReturnType<typeof mkAuthState>
 
 vi.mock('../../composables/domain/useAuth.js', () => ({
   useAuth: () => ({
+    user: { id: 'login' },
     get authModalOpen() { return authState.authModalOpen },
     set authModalOpen(v: boolean) { authState.authModalOpen = v },
     get authError() { return authState.authError },
@@ -42,7 +43,7 @@ vi.mock('../../composables/domain/useAuth.js', () => ({
   }),
 }))
 vi.mock('../../composables/domain/useCloudSync.js', () => ({
-  useCloudSync: () => ({ initialSync: initialSyncMock }),
+  useCloudSync: () => ({ ensureLocalOwner: async () => true, initialSync: initialSyncMock }),
 }))
 vi.mock('../../composables/domain/useE2E.js', () => ({
   useE2E: () => ({ checkE2EStatus: checkE2EStatusMock, isE2EEnabled: { value: false } }),

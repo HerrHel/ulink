@@ -45,7 +45,7 @@ export { _mergeIntoLocal, _deleteWithoutEcho, _permanentDeleteWithoutEcho } from
 export { _opNeedsUnlock } from './syncPush.js'
 export { setGroupPublic, fetchPublicGroup } from './syncShare.js'
 
-let _initialized = false
+let _initialized: { uid: string } | null = null
 let _syncTimer: ReturnType<typeof setTimeout> | null = null
 /** 身份认领只试一次（模块级，跨 initialSync 复用同一会话） */
 let _claimTried = false
@@ -60,7 +60,7 @@ const _lastClaim = ref<{ count: number; moved: Record<string, number> } | null>(
 // 之后切账号/重登需 resetSyncState 配合重置它）。单测编排需逐用例从干净态起步，
 // 导出此无副作用钩子复位守卫（与 __testPendingSync/setSyncRemotePort 同属测试注入面）。
 export function __resetInitialSync(): void {
-  _initialized = false
+  _initialized = null
   _claimTried = false
   _lastClaim.value = null
 }
@@ -388,15 +388,33 @@ export function useCloudSync() {
   async function ensureLocalOwner(): Promise<boolean> {
     const userId = _getUserId()
     if (!userId) return true
-    if (getDataOwner() === userId && isSyncAllowedFor(userId)) return true
+    if (getDataOwner() === userId && isSyncAllowedFor(userId)) {
+      syncStore.ownerBlocked = false
+      return true
+    }
     // 换仓前把本实例未落盘的编辑写进「原归属账号」的现场，随后整体入仓
-    try { await flushSaveAppData() } catch { /* 落盘失败也继续：现场是上次成功落盘的状态 */ }
+    let saved = false
+    try { saved = await flushSaveAppData() } catch { /* 保护尚未落盘的旧账号编辑 */ }
+    if (_getUserId() !== userId) return false
+    if (!saved) {
+      unsubscribeRealtime()
+      syncStore.ownerBlocked = true
+      syncStore.setSyncStatus('error')
+      syncStore.setSyncError(t('sync.ownerSwitchFailed'))
+      return false
+    }
     if (_syncTimer) {
       clearTimeout(_syncTimer)
       _syncTimer = null
     }
-    const r = await withLock('linkvault-sync', () => ensureOwnerFor(userId))
-    if (r === 'same' || r === 'adopted') return true
+    const r = await withLock('linkvault-sync', async () => {
+      if (_getUserId() !== userId) return null
+      return ensureOwnerFor(userId)
+    })
+    if (!r) return false
+    if (r === 'failed') unsubscribeRealtime()
+    syncStore.ownerBlocked = r === 'failed'
+    if (r === 'same' || r === 'adopted') return _getUserId() === userId
     if (r === 'switched' || r === 'stale') {
       requestReload()
       return false
@@ -408,15 +426,19 @@ export function useCloudSync() {
   }
 
   async function initialSync(): Promise<void> {
-    if (_initialized || !isLoggedIn.value) return
-    _initialized = true
+    const uid = _getUserId()
+    if (!uid || _initialized?.uid === uid || !isLoggedIn.value) return
+    const session = { uid }
+    const current = () => uid === _getUserId() && _initialized === session && !syncStore.ownerBlocked
+    _initialized = session
 
-    if (!(await ensureLocalOwner())) {
-      _initialized = false
+    if (!(await ensureLocalOwner()) || !current()) {
+      if (_initialized === session) _initialized = null
       return
     }
 
     await withLock('linkvault-sync', async () => {
+      if (!current()) return
       // CloudBase 专属：老用户首次登录时，把历史数据从 Supabase 时代的 uuid 认领到
       // 当前 CloudBase sub。**必须早于任何按 user_id 的读写**——否则 RLS 会把还没
       // 改写的行全部过滤掉，用户看到空书架，随后对账还会把本地数据当「云端已删」。
@@ -438,7 +460,7 @@ export function useCloudSync() {
       }
 
       const userId = _getUserId()
-      if (!userId) return
+      if (!userId || !current()) return
 
       const pulled = await pullChanges(false)
       // R-RESURRECT：pull 失败（离线/限流/解密中断）时本地视图可能落后云端——此刻
@@ -447,6 +469,7 @@ export function useCloudSync() {
       // 常规增量链路补上，不因跳过本轮补推而丢失。
       // 跨账号：ensureLocalOwner 已保证本地数据归属当前账号（否则早已换仓重载），
       // 这里的补推只会推当前账号自己的数据。
+      if (!current()) return
       if (pulled) {
         // 死信 delete 补偿：重新入队后再统一推送（墓碑已在 pull 合并时阻止复活）
         await reenqueueDeadDeletes()
@@ -463,14 +486,17 @@ export function useCloudSync() {
       // 达到 MAX_PUSH_RETRIES 即进死信永久出队。补 2 轮会让首轮故障一次性吃满 3 次
       // 机会、op 直接死信（本地数据再无上云机会，且队列清空会让对账的「队列未清空」
       // 守卫失效）。留一轮给后续常规同步，兼顾瞬时故障恢复与死信语义。
+      if (!current()) return
       let pushed = await pushFromQueue()
       if (!pushed && (await syncOpsCount())) {
         await new Promise(r => setTimeout(r, 1000))
+        if (!current()) return
         pushed = await pushFromQueue()
       }
-      await pullChanges(false)
+      if (current()) await pullChanges(false)
     })
 
+    if (!current()) return
     subscribeRealtime(async (full?: boolean) => {
       const ok = await pullChanges(full)
       triggerAiSync(false)
@@ -481,6 +507,7 @@ export function useCloudSync() {
   }
 
   function _onOnline() {
+    if (syncStore.ownerBlocked) return
     if (!isLoggedIn.value) return
     const enqueuePromise = enqueueDirtyAsOps()
     if (syncStore.realtimeStatus !== 'connected') {
@@ -504,7 +531,7 @@ export function useCloudSync() {
   }
 
   function _onVisibilityChange() {
-    if (document.visibilityState !== 'visible' || !isLoggedIn.value) return
+    if (syncStore.ownerBlocked || document.visibilityState !== 'visible' || !isLoggedIn.value) return
     if (syncStore.realtimeStatus !== 'connected' && syncStore.realtimeStatus !== 'connecting') {
       unsubscribeRealtime()
       subscribeRealtime()
@@ -536,7 +563,7 @@ export function useCloudSync() {
     document.removeEventListener('visibilitychange', _onVisibilityChange)
     window.addEventListener('online', _onOnline)
     document.addEventListener('visibilitychange', _onVisibilityChange)
-    if (isLoggedIn.value) {
+    if (isLoggedIn.value && !syncStore.ownerBlocked) {
       subscribeRealtime(async (full?: boolean) => {
         const ok = await pullChanges(full)
         triggerAiSync(false)
@@ -568,7 +595,7 @@ export function useCloudSync() {
   }
 
   async function resetSyncState() {
-    _initialized = false
+    _initialized = null
     _claimTried = false
     _lastClaim.value = null
     // 跨账号残留的远端快照会让「内容去重」判定串号（A 的快照参与 B 的 pull 决策），

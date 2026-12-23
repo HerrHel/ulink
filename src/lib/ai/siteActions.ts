@@ -402,6 +402,7 @@ export async function createTopicWorkspace(
       }
     } else {
       const bm = saveCandidate(ds, { ...c, categoryId: finalCatId })
+      if (!bm) return { success: false, group: null, createdBmIds, totalBookmarks: 0, message: '' }
       createdBmIds.push(bm.id)
       if (!allBookmarkIds.includes(bm.id)) {
         allBookmarkIds.push(bm.id)

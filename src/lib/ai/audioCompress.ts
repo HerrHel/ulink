@@ -14,15 +14,6 @@
  */
 import type { WorkerCompressRequest, WorkerCompressResponse } from './audioCompress.worker.js'
 
-/**
- * 主线程兜底编码：动态加载 worker 模块（含 lamejs ~160KB），
- * 避免静态 import 把 MP3 编码器拉进首屏包——只有 Worker 不可用/失败时才付这笔下载。
- */
-async function encodePcmSamples(pcm: Float32Array, sampleRate: number, kbps: number): Promise<ArrayBuffer> {
-  const mod = await import('./audioCompress.worker.js')
-  return mod.encodePcmSamples(pcm, sampleRate, kbps)
-}
-
 /** 自动触发音频压缩的体积阈值：6MB */
 export const AUDIO_COMPRESS_SIZE_THRESHOLD = 6 * 1024 * 1024
 
@@ -47,6 +38,7 @@ export async function encodePcmToMp3(
   kbps = TARGET_KBPS,
 ): Promise<ArrayBuffer> {
   const reqId = 'mp3_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)
+  const { workerUrl, encodePcmSamples } = await import('./audioCompress.worker.js')
 
   // 1. 若支持 Web Worker，则在独立线程编码，避免主线程 UI 卡顿
   if (typeof Worker !== 'undefined') {
@@ -54,7 +46,7 @@ export async function encodePcmToMp3(
       return await new Promise<ArrayBuffer>((resolve, reject) => {
         let worker: Worker | null = null
         try {
-          worker = new Worker(new URL('./audioCompress.worker.js', import.meta.url), { type: 'module' })
+          worker = new Worker(workerUrl, { type: 'module' })
         } catch {
           // Worker 实例化失败（如安全策略或离线），回落主线程
           return resolve(encodePcmSamples(pcm, sampleRate, kbps))

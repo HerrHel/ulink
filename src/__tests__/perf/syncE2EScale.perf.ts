@@ -13,7 +13,7 @@
  * 跑，与浏览器把 AES/PBKDF2 放到后台线程的模型一致；能卡主线程的只剩 JS 侧的循环、
  * base64、对象拷贝与 Promise 调度）。
  */
-import { describe, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useDataStore } from '../../stores/data.js'
 import { useSyncStore } from '../../stores/sync.js'
@@ -101,7 +101,7 @@ function meteredPort(inner: SyncRemotePort, opts: { failAfter?: number; failMsg?
       if (name === 'upsert') {
         const row = a[1] as Record<string, unknown> | Array<Record<string, unknown>>
         const list = Array.isArray(row) ? row : [row]
-        const bytes = JSON.stringify(row).length
+        const bytes = new TextEncoder().encode(JSON.stringify(row)).length
         stats.upsertCalls++; stats.rows += list.length
         stats.maxBytes = Math.max(stats.maxBytes, bytes); stats.totalBytes += bytes
         stats.maxRows = Math.max(stats.maxRows, list.length)
@@ -171,6 +171,9 @@ describe(`Sync × E2E × IDB 万级压测（${N} 书签 + ${G} 笔记组）`, ()
     const ok = await measure('pushFromQueue（全量 upsert）', () => pushFromQueue())
     note('  结果', ok ? '成功' : `失败：${useSyncStore().syncError}`)
     note('  upsert 请求数 / 总请求数', `${stats.upsertCalls} / ${stats.calls}`)
+    expect(ok).toBe(true)
+    expect(stats.rows).toBe(N + G)
+    if (N === 10000) expect(stats.calls).toBeLessThanOrEqual(2660)
     note('  单请求最大行数 / 最大载荷', `${stats.maxRows} 行 / ${(stats.maxBytes / 1024).toFixed(1)} KB`)
     note('  总上行载荷', `${(stats.totalBytes / 1048576).toFixed(2)} MB`)
     note('  按 8 并发 × 150ms RTT 估算墙钟', `${Math.round(stats.calls / 8 * 0.15)} s`)
@@ -188,15 +191,29 @@ describe(`Sync × E2E × IDB 万级压测（${N} 书签 + ${G} 笔记组）`, ()
     for (const g of ds.siblingGroups) ds._markDirty(g.id)
     await enqueueDirtyAsOps()
     const total = await syncOpsCount()
+    const remote = createMemorySyncPort()
     for (let round = 1; round <= 3; round++) {
-      const { port, stats } = meteredPort(createMemorySyncPort(), { failAfter: round === 1 ? 200 : 0 })
+      const { port, stats } = meteredPort(remote, { failAfter: round === 1 ? 200 : 0 })
       setSyncRemotePort(port)
       await measure(`第 ${round} 轮 pushFromQueue（第 1 轮 200 次请求后断网，之后全断）`, () => pushFromQueue())
       note(`  第 ${round} 轮请求数 / 剩余队列`, `${stats.calls} / ${await syncOpsCount()}`)
+      expect(remote.upserts.length + await syncOpsCount()).toBe(total)
     }
     const dead = JSON.parse(localStorage.getItem('lv_sync_dead_upserts') || '[]').length
     note('  3 轮后仍在队列（未丢）', `${await syncOpsCount()} / ${total}`)
     note('  死信补推记录条数', dead)
+    expect(dead).toBe(0)
+    setSyncRemotePort(remote)
+    if (await syncOpsCount()) expect(await pushFromQueue()).toBe(true)
+    expect(await syncOpsCount()).toBe(0)
+    const actual = new Map(remote.upserts.map(({table, row}) => [table + ':' + row.id, row]))
+    expect(actual.size).toBe(total)
+    for (const b of ds.bookmarks) {
+      expect(actual.get('bookmarks:' + b.id)).toEqual(toRemoteRow('bookmark', { ...b, _userId: 'bench-user' }, false))
+    }
+    for (const g of ds.siblingGroups) {
+      expect(actual.get('sibling_groups:' + g.id)).toEqual(toRemoteRow('group', { ...g, _userId: 'bench-user' }, false))
+    }
     setSyncRemotePort(null)
   })
 
@@ -230,7 +247,7 @@ describe(`Sync × E2E × IDB 万级压测（${N} 书签 + ${G} 笔记组）`, ()
     setSyncRemotePort(null)
   })
 
-  it('Sync：offset 分页期间他端物理删除 → 跳行', async () => {
+  it('Sync：分页期间他端物理删除后重新读取，存活集合一致', async () => {
     out('\n── 分页一致性 ──')
     const table = Array.from({ length: 2500 }, (_, i) => ({ id: `id${String(i).padStart(5, '0')}` }))
     let page = 0
@@ -243,6 +260,8 @@ describe(`Sync × E2E × IDB 万级压测（${N} 书签 + ${G} 笔记组）`, ()
     const got = new Set((res.data || []).map(r => r.id))
     const missing = table.filter(r => !got.has(r.id)).map(r => r.id)
     note('  存活但未返回的 id', missing.join(', ') || '无')
+    expect(res.error).toBeNull()
+    expect(res.data).toEqual(table)
     void runPageQuery; void enqueueSyncOps; void drainSyncOps
   })
 

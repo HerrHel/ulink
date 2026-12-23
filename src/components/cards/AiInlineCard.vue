@@ -205,7 +205,7 @@ function saveToVault() {
   const cleanUrl = fixUrl(props.candidate.url)
   if (!cleanUrl) return
 
-  saveCandidate(ds, props.candidate)
+  if (!saveCandidate(ds, props.candidate)) return
   saveAppData()
   localSaved.value = true
 

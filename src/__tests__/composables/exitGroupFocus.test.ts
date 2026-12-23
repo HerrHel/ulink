@@ -55,7 +55,7 @@ vi.mock('../../lib/editor.js', () => ({
   },
 }))
 
-vi.mock('../../composables/interaction/useKeyboardOps.js', () => ({
+vi.mock('../../composables/interaction/navState.js', () => ({
   pushNavState: vi.fn(),
 }))
 
@@ -72,7 +72,7 @@ vi.mock('../../composables/useInlineCard.js', () => ({
 import { exitGroupFocus } from '../../composables/domain/useGroup.js'
 import { saveAppData } from '../../stores/app.js'
 import { EditorManager } from '../../lib/editor.js'
-import { pushNavState } from '../../composables/interaction/useKeyboardOps.js'
+import { pushNavState } from '../../composables/interaction/navState.js'
 
 function makeGroup(overrides: Partial<any> = {}) {
   return {

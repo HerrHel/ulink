@@ -44,7 +44,7 @@
       <div class="search-box">
         <span aria-hidden="true" v-html="I.search"></span>
         <input type="text" class="search-input" :aria-label="t('shell.search')" id="searchInput" data-testid="lv-search-input" v-model="localQuery"
-               :placeholder="t('shell.searchPlaceholder')" autocomplete="off">
+               :placeholder="t('shell.searchPlaceholder')" autocomplete="off" @focus="preloadSearchLibs">
       </div>
       <SearchSuggest />
     </div>
@@ -133,6 +133,7 @@ import { useAuth } from '../../composables/domain/useAuth.js'
 import { useSyncState } from '../../composables/ui/useSyncStatus.js'
 import { useShareStore } from '../../stores/share.js'
 import SearchSuggest from '../overlays/SearchSuggest.vue'
+import { preloadSearchLibs } from '../../lib/search.js'
 // 异步组件：常驻挂载语义不变，但代码在首屏渲染后再拉取，不进首屏包
 const SettingsPanel = defineAsyncComponent(() => import('./SettingsPanel.vue'))
 import SyncStatusPopover from '../overlays/SyncStatusPopover.vue'

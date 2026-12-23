@@ -23,7 +23,8 @@ export function isVaultAccessError(e: unknown): boolean {
 }
 import { STORAGE_KEY, STORAGE_KEY_VAULT, DEFAULTS, buildSeedDefaults } from '../config/constants.js'
 import { runMigrations, CURRENT_SCHEMA_VERSION } from './migrations.js'
-import { idbGet, idbSet } from './storage.js'
+import { acknowledgeSnapshot, idbGet, idbSet } from './storage.js'
+import { mirrorDirty, rememberDirty } from './dirtyPersist.js'
 import { isWriteAllowed } from '../lib/dataOwner.js'
 import { AppDataSchema } from '../schemas.js'
 import { cloneDeep } from '../lib/clone.js'
@@ -118,7 +119,7 @@ async function _saveVaultEncrypted(data: AppData): Promise<boolean> {
   return true
 }
 
-async function _saveDataCore(data: AppData, space: Space = 'main'): Promise<boolean> {
+async function _saveDataCore(data: AppData, space: Space, pending?: string): Promise<boolean> {
   if (_fenced('saveData')) return false
   if (space === 'vault') return _saveVaultEncrypted(data)
   const stamped = _stamp(data)
@@ -142,6 +143,7 @@ async function _saveDataCore(data: AppData, space: Space = 'main'): Promise<bool
   // IDB 权威写入
   try {
     const plain = JSON.parse(raw)
+    if (pending) plain._pendingSync = pending
     const ok = await idbSet(idbKey, plain)
     // idbSet 现在如实返回 false（见 storage.ts）；旧实现吞错致此处恒为 true，
     // 使 app.ts 的「存储不可用」toast 永不触发——隐私模式/配额满时数据丢失无提示。
@@ -154,6 +156,7 @@ async function _saveDataCore(data: AppData, space: Space = 'main'): Promise<bool
     return false
   }
 
+  if (pending) mirrorDirty(pending)
   // localStorage 尽力同步（静默失败），复用已序列化的 raw 免去第二次 stringify
   try {
     localStorage.setItem(lsKey, raw)
@@ -165,8 +168,13 @@ async function _saveDataCore(data: AppData, space: Space = 'main'): Promise<bool
   return true
 }
 
-export function saveData(data: AppData, space: Space = 'main'): Promise<boolean> {
-  const op = () => _saveDataCore(data, space)
+export async function acknowledgeDirty(revision: string) {
+  await _saveChain
+  if (isWriteAllowed()) await acknowledgeSnapshot(revision)
+}
+
+export function saveData(data: AppData, space: Space = 'main', pending?: string): Promise<boolean> {
+  const op = () => _saveDataCore(data, space, pending)
   _saveChain = _saveChain.then(op, op)
   return _saveChain
 }
@@ -324,7 +332,9 @@ export async function loadFromIDB(space: Space = 'main'): Promise<AppData | null
       // 静默失败，本次会话看到内存迁移态但下次刷新仍读旧未迁移态（_schemaVersion 未落库）。
       // 旧版明文私密数据 + 当前有密钥 → 立即以密文回写（就地迁移）
       const migrateVault = space === 'vault' && !fromEnvelope && !!getVaultKeyForPersist()
-      if (needsm || migrateVault) await saveData(parsed.data, space)
+      const pending = space === 'main' && typeof idbData._pendingSync === 'string' ? idbData._pendingSync : undefined
+      if (pending) rememberDirty(parsed.data, pending)
+      if (needsm || migrateVault) await saveData(parsed.data, space, pending)
       return parsed.data
     }
   } catch (e) {

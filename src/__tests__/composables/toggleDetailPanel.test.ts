@@ -19,7 +19,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import { useUIStore } from '../../stores/ui.js'
 
 const pushNavStateMock = vi.fn()
-vi.mock('../../composables/interaction/useKeyboardOps.js', () => ({
+vi.mock('../../composables/interaction/navState.js', () => ({
   pushNavState: (...args: unknown[]) => pushNavStateMock(...args),
 }))
 

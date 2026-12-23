@@ -92,6 +92,10 @@ export async function fetchAllPages<T>(
   const PAGE_SIZE = 1000
   let from = 0
   const all: T[] = []
+  // 各端口均按唯一键稳定排序。每页重读上一页末行，边界漂移时丢弃整轮，
+  // 避免把跳行的结果交给全量对账或据此推进增量水位。
+  const seen = new Set<string>()
+  let retries = 0
   while (true) {
     let res: {
       data: T[] | null
@@ -113,14 +117,25 @@ export async function fetchAllPages<T>(
     if (res.data === null && from === 0) {
       return { data: null, error: null }
     }
-    if (!res.data || res.data.length === 0) {
+    const page = res.data || []
+    let drift = from > 0 && (!page.length || JSON.stringify(page[0]) !== JSON.stringify(all[from]))
+    for (let i = from ? 1 : 0; !drift && i < page.length; i++) {
+      const row = page[i] as { id?: string; table_name?: string; item_id?: string }
+      const key = row.id ?? JSON.stringify([row.table_name, row.item_id])
+      drift = seen.has(key)
+      seen.add(key)
+      all.push(page[i])
+    }
+    if (drift) {
+      if (++retries > 1) return { data: null, error: { message: 'Sync pagination changed during read' } }
+      all.length = from = 0
+      seen.clear()
+      continue
+    }
+    if (page.length < PAGE_SIZE || !res.hasRange) {
       break
     }
-    all.push(...res.data)
-    if (res.data.length < PAGE_SIZE || !res.hasRange) {
-      break
-    }
-    from += PAGE_SIZE
+    from = all.length - 1
   }
   return { data: all, error: null }
 }

@@ -4,6 +4,7 @@
  *
  * PERF-5：fuse.js / pinyin-pro 动态 import，不进首包；未就绪时用 includes 降级。
  */
+import { shallowRef } from 'vue'
 import type { Bookmark, SiblingGroup, CustomAttribute } from '../types.js'
 import { isThreePartCipher } from '../crypto.js'
 import type { searchSemanticBookmarks as SemanticFn } from './ai/semanticSearch.js'
@@ -62,14 +63,19 @@ let matchFn: MatchFn | null = null
 let _libsLoading: Promise<void> | null = null
 /** 语义检索（含概念词表）同样按需加载；未就绪时不追加语义命中，与 Fuse 未就绪的降级口径一致 */
 let _semanticFn: typeof SemanticFn | null = null
-const searchSemanticBookmarks: typeof SemanticFn = (...args) => _semanticFn?.(...args) ?? []
+const ready = shallowRef(false)
+const searchSemanticBookmarks: typeof SemanticFn = (...args) => {
+  ensureSearchLibs()
+  return _semanticFn?.(...args) ?? []
+}
 
 function ensureSearchLibs(): boolean {
-  if (FuseClass && pinyinFn && matchFn) return true
+  // 计算属性先展示字面匹配，首次慢加载就绪后自动重算，无需再输入一个字。
+  if (ready.value) return true
   if (!_libsLoading) {
     _libsLoading = Promise.all([
       import('fuse.js'),
-      import('pinyin-pro'),
+      import('./pinyin.js'),
       // 语义检索加载失败不能连累主搜索
       import('./ai/semanticSearch.js').catch(() => null),
     ]).then(([fuseMod, pyMod, semMod]) => {
@@ -77,6 +83,7 @@ function ensureSearchLibs(): boolean {
       FuseClass = fuseMod.default as unknown as FuseCtor
       pinyinFn = pyMod.pinyin as PinyinFn
       matchFn = pyMod.match as MatchFn
+      ready.value = true
     }).catch(e => {
       console.warn('[search] fuse/pinyin load failed:', e)
       _libsLoading = null
@@ -88,7 +95,7 @@ function ensureSearchLibs(): boolean {
 /**
  * 拼音匹配（供卡片高亮复用同一份动态加载的 pinyin-pro，避免首屏静态引入 ~145KB gzip）。
  * 库未就绪时返回 null（调用方降级为不高亮），并顺带触发加载。
- * 本模块加载即预拉分包，用户开始输入时通常已就绪。
+ * 搜索框聚焦时预拉，程序化查询也会触发加载。
  */
 export function pinyinMatch(text: string, query: string, opts?: { continuous?: boolean }): number[] | null {
   if (!text || !query) return null
@@ -101,9 +108,6 @@ export async function preloadSearchLibs(): Promise<void> {
   ensureSearchLibs()
   if (_libsLoading) await _libsLoading
 }
-
-// 模块加载即开始拉分包（不阻塞主线程解析）
-ensureSearchLibs()
 
 // ── 拼音缓存（避免同一条目重复计算）──
 // L5 修复：旧实现 `_pyCache.size >= _PY_CACHE_MAX` 时执行 `_pyCache.clear()` 全量清空，

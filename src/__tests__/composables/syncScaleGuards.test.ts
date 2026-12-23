@@ -38,6 +38,7 @@ vi.mock('../../stores/storage.js', async (importOriginal) => {
 })
 
 import { useDataStore } from '../../stores/data.js'
+import { useAppStore } from '../../stores/app.js'
 import { useSyncStore } from '../../stores/sync.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { pushFromQueue, PUSH_CONCURRENCY, UPSERT_BATCH_SIZE, MAX_PUSH_RETRIES, __resetDeadUpserts } from '../../composables/domain/syncPush.js'
@@ -45,7 +46,7 @@ import { pullChanges } from '../../composables/domain/syncPull.js'
 import { setSyncRemotePort, createMemorySyncPort } from '../../composables/domain/syncRemotePort.js'
 import { __testPendingSync } from '../../composables/domain/useCloudSync.js'
 import { toRemoteRow } from '../../composables/domain/useSyncMapping.js'
-import type { SyncRemotePort } from '../../composables/domain/syncPortCore.js'
+import { fetchAllPages, type SyncRemotePort } from '../../composables/domain/syncPortCore.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 
 const USER = 'user-scale'
@@ -95,6 +96,98 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
 })
 afterEach(() => setSyncRemotePort(null))
+
+describe('大库同步边界', () => {
+  it('增量拉取第二页失败不推进水位，重拉遇跨页删除仍完整且幂等', async () => {
+    const rows = Array.from({ length: 1003 }, (_, i) =>
+      toRemoteRow('bookmark', { ...bm(String(10000 + i)), _userId: USER }, false))
+    const sync = useSyncStore()
+    sync.setLastSyncAt(1234)
+    const port = createMemorySyncPort()
+    let attempt = 0
+    port.selectSince = async table => {
+      if (table !== 'bookmarks') return { data: [], error: null }
+      return fetchAllPages(async (from, to) => {
+        if (from && ++attempt === 1) throw new Error('timeout')
+        if (from && attempt === 2) rows.splice(20, 1)
+        return { data: rows.slice(from, to + 1), error: null, hasRange: true }
+      })
+    }
+    setSyncRemotePort(port)
+    expect(await pullChanges()).toBe(false)
+    expect(sync.lastSyncAt).toBe(1234)
+    expect(useDataStore().bookmarks).toHaveLength(0)
+    for (let i = 0; i < 2; i++) {
+      expect(await pullChanges()).toBe(true)
+      expect(useDataStore().bookmarks.map(b => b.id).sort()).toEqual(rows.map(r => r.id))
+      expect(_ops).toEqual([])
+    }
+  })
+
+  it('首批请求期间换号，停止降级、后续批次与旧队列清理', async () => {
+    queueUpserts(100)
+    const port = createMemorySyncPort()
+    const spy = vi.spyOn(port, 'upsert').mockImplementation(async () => {
+      Object.assign(useAuthStore(), { user: { id: 'other' } })
+      return { data: null, error: { message: 'Failed to fetch' } }
+    })
+    setSyncRemotePort(port)
+    expect(await pushFromQueue()).toBe(false)
+    expect(spy.mock.calls.length).toBeLessThanOrEqual(PUSH_CONCURRENCY)
+    expect(_ops).toHaveLength(100)
+    expect(_ops.every(o => o.retries === 0)).toBe(true)
+  })
+
+  it('书签可越过独立组，引用该书签的组保持原先顺序', async () => {
+    queueUpserts(6)
+    for (const index of [1, 3]) {
+      const op = _ops[index]
+      op.table = 'sibling_groups'
+      op.data = { ...op.data, name: 'g', bookmarkIds: index === 1 ? [] : ['b4'] }
+    }
+    const port = createMemorySyncPort()
+    const spy = vi.spyOn(port, 'upsert')
+    setSyncRemotePort(port)
+    expect(await pushFromQueue()).toBe(true)
+    expect(spy.mock.calls.map(([, rows]) => [rows].flat().map(r => r.id))).toEqual([
+      ['b0', 'b2'], ['b1', 'b3'], ['b4', 'b5'],
+    ])
+  })
+
+  it('按 UTF-8 字节拆批，超大单行不截断', async () => {
+    queueUpserts(3)
+    const notes = '链'.repeat(50000)
+    _ops.forEach((op, i) => { op.data!.notes = i === 2 ? notes.repeat(2) : notes })
+    const port = createMemorySyncPort()
+    const spy = vi.spyOn(port, 'upsert')
+    setSyncRemotePort(port)
+    expect(await pushFromQueue()).toBe(true)
+    expect(spy).toHaveBeenCalledTimes(3)
+    expect(port.upserts.map(x => x.row.notes)).toEqual([notes, notes, notes.repeat(2)])
+  })
+
+  it('批量回查少一行时逐项确认，未命中项留队', async () => {
+    queueUpserts(3)
+    const counts = [2, 1, 0, 1]
+    setSyncRemotePort(createMemorySyncPort({ upsertCount: () => counts.shift()! }))
+    expect(await pushFromQueue()).toBe(false)
+    expect(_ops.map(o => o.itemId)).toEqual(['b1'])
+  })
+
+  it('落盘失败时水位不变，相同内容重拉后重新保存', async () => {
+    const sync = useSyncStore()
+    sync.setLastSyncAt(1000)
+    const row = toRemoteRow('bookmark', { ...bm('remote'), _userId: USER }, false)
+    setSyncRemotePort(createMemorySyncPort({ sinceRows: { bookmarks: [row] } }))
+    const save = vi.spyOn(useAppStore(), 'save').mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    expect(await pullChanges()).toBe(false)
+    expect(sync.lastSyncAt).toBe(1000)
+    expect(await pullChanges()).toBe(true)
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(sync.lastSyncAt).toBeGreaterThan(1000)
+    expect(useDataStore().bookmarks.filter(b => b.id === 'remote')).toHaveLength(1)
+  })
+})
 
 describe('push：断网不消耗重试', () => {
   it('① 连续 MAX_PUSH_RETRIES+1 轮整轮断网：op 全部留队、retries 不涨、无死信', async () => {

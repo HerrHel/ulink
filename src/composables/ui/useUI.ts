@@ -5,7 +5,7 @@
 import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
 import { saveAppData } from '../../stores/app.js'
-import { pushNavState } from '../interaction/useKeyboardOps.js'
+import { pushNavState } from '../interaction/navState.js'
 import { toast, showConfirm } from '../../lib/toast.js'
 import { t } from '../../i18n/index.js'
 import { useActionSheetStore } from '../../stores/actionSheet.js'

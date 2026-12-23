@@ -156,13 +156,13 @@ vi.mock('../../lib/ai-classify.js', () => ({
   suggestAttributes: vi.fn(() => mockAi.suggestedAttrIds),
 }))
 
-vi.mock('../../composables/interaction/useKeyboardOps.js', () => ({
+vi.mock('../../composables/interaction/navState.js', () => ({
   pushNavState: vi.fn(),
 }))
-// d1-93：原工厂路径 '../interaction/useKeyboardOps.js' 相对测试文件解析到
+// d1-93：原工厂路径 '../interaction/navState.js' 相对测试文件解析到
 // src/__tests__/interaction/——不存在的物理文件，vi.mock 仅桩一个键为该虚拟路径的游离模块，
-// 与 useBookmark.ts:212 真实 import `from '../interaction/useKeyboardOps.js'`（相对被测源
-// 解析到 src/composables/interaction/useKeyboardOps.js）绝对路径不一致 → 桩不匹配 useBookmark
+// 与 useBookmark.ts:212 真实 import `from '../interaction/navState.js'`（相对被测源
+// 解析到 src/composables/interaction/navState.js）绝对路径不一致 → 桩不匹配 useBookmark
 // 内部 import，pushNavState 在 openBmModal 内走真实 history.pushState，且测试 import 该旧路径
 // 拿到非 spy 真实函数。改为相对测试文件解析到真实物理模块 '../../composables/interaction/...'，
 // 工厂桩键与 useBookmark.ts 真实 import 归一绝对路径一致 → 桩真正生效注入 useBookmark 内部 + 测试
@@ -200,12 +200,12 @@ import {
   loadBookmarkAssist, bmForm, openBmModal, closeBmModal, saveBm, addSub, deleteBookmarkWithUndo, previewLogo, applyAiCategory, applyAiAttributes, dismissAiSuggestions, autoFetchFromUrl, openBookmark, visit, saveFromExtension, triggerAiFetch, _resetAiResultCacheForTest } from '../../composables/domain/useBookmark.js'
 import { useEntitlement } from '../../composables/domain/useEntitlement.js'
 // d1-93：openBmModal 的 A2-011 opening push 编排需直断 pushNavState 被调。
-// pushNavState 已被上方 vi.mock('../interaction/useKeyboardOps.js') 桩成 vi.fn()，
+// pushNavState 已被上方 vi.mock('../interaction/navState.js') 桩成 vi.fn()，
 // 该工厂路径相对被测源 useBookmark.ts（src/composables/domain/）解析到 src/composables/interaction/，
-// 与 useBookmark.ts:212 `import { pushNavState } from '../interaction/useKeyboardOps.js'` 同源归一，
-// 故这里同样按被测源相对路径 '../interaction/useKeyboardOps.js' import 取桩的 vi.fn() 断言句柄
+// 与 useBookmark.ts:212 `import { pushNavState } from '../interaction/navState.js'` 同源归一，
+// 故这里同样按被测源相对路径 '../interaction/navState.js' import 取桩的 vi.fn() 断言句柄
 // （若用 '../../../composables/interaction/...' 解析到不同物理路径则拿到未桩真实模块报 not-a-spy —— d1-84 教训）。
-import { pushNavState } from '../../composables/interaction/useKeyboardOps.js'
+import { pushNavState } from '../../composables/interaction/navState.js'
 // d1-83：saveFromExtension 的 E1-001 dataHydrated 守卫依赖 lib/dataReady.js 模块级门闩
 // （isDataHydrated 读模块单例 _dataHydrated，默认 false，跨测试不自动重置），
 // 用 __testMarkDataReady/__testResetDataReady 精确控制守卫分支；不 mock dataReady 以测真实门闩语义。

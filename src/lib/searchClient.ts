@@ -259,7 +259,7 @@ class LargeScaleSearchClient {
     this.localReady = Promise.all([
       import('./searchCore/hybridIndex.js'),
       import('./searchCore/ragIndex.js'),
-      import('pinyin-pro').catch(() => null),
+      import('./pinyin.js').catch(() => null),
     ]).then(([hi, ri, pyMod]) => {
       const index = new hi.HybridSearchIndex(pyMod ? (pyMod.pinyin as unknown as PinyinArrayFn) : null)
       this.local = { index, rag: new ri.RagCore() }

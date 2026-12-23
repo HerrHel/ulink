@@ -79,13 +79,13 @@ vi.mock('../../stores/actionSheet.js', () => ({
   useActionSheetStore: vi.fn(() => ({ showActions: vi.fn() })),
 }))
 
-vi.mock('../../composables/interaction/useKeyboardOps.js', () => ({
+vi.mock('../../composables/interaction/navState.js', () => ({
   pushNavState: vi.fn(),
 }))
 
 import { saveAppData } from '../../stores/app.js'
 import { toast, showConfirm } from '../../lib/toast.js'
-import { pushNavState } from '../../composables/interaction/useKeyboardOps.js'
+import { pushNavState } from '../../composables/interaction/navState.js'
 import { deleteCategory, deleteAttribute } from '../../composables/ui/useUI.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 

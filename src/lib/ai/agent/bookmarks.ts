@@ -1,3 +1,4 @@
+import { bookmarkDefaults } from '../../bookmarkDefaults.js'
 /**
  * agent/bookmarks.ts — 全能管家：书签治理 manage_bookmarks（自 universalAgent.ts 拆出，行为不变）
  * 写操作均接入 siteUndoStack 撤销事务栈；破坏性操作走 siteHitl 二次确认。
@@ -113,9 +114,8 @@ export async function executeManageBookmarks(
       }
     }
 
-    const id = gid()
     const newBm: Bookmark = {
-      id,
+      ...bookmarkDefaults(ds.nextBookmarkOrder?.() ?? ds.bookmarks.length),
       title: rawTitle,
       url: validUrl,
       username: '',
@@ -124,14 +124,10 @@ export async function executeManageBookmarks(
       icon: (params.icon || '').trim() || favicon(validUrl),
       categoryId: targetCatId,
       parentId,
-      order: ds.nextBookmarkOrder?.() ?? ds.bookmarks.length,
-      useCount: 0,
       attributes: attrMap,
-      isExpanded: false,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
     }
-    ds.addBookmark(newBm)
+    const { id } = newBm
+    if (ds.addBookmark(newBm) === false) return { success: false, message: '当前无法添加书签' }
     app.save?.()
 
     pushUndoAction({

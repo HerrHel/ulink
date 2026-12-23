@@ -30,6 +30,9 @@ import { recordSyncFailure, recordSyncSuccess, classifySyncError } from './syncC
  */
 export const PULL_SINCE_SAFETY_MS = 10 * 60 * 1000
 
+// 写盘失败后重拉可能得到相同的内存内容，仍须重试持久化再推进水位。
+const needsSave = new WeakSet<object>()
+
 /** 拉取远端变更（full=true 时 since=0 且启用 full-absent 对账） */
 export async function pullChanges(full = false): Promise<boolean> {
   const ui = useUIStore()
@@ -47,6 +50,7 @@ export async function pullChanges(full = false): Promise<boolean> {
 
   try {
     // 时钟偏移安全余量只作用于增量游标；full（since=0）本身无偏移问题
+    const startedAt = Date.now()
     const since = full ? 0 : Math.max(0, (syncStore.lastSyncAt || 0) - PULL_SINCE_SAFETY_MS)
     const port = getSyncRemotePort()
 
@@ -240,6 +244,8 @@ export async function pullChanges(full = false): Promise<boolean> {
     // 跟踪本次 pull 是否实际产生本地变更（insert/assign/revive/soft-delete/reconcileDelete）。
     // 末尾据此决定是否 saveAppData：空 pull（远端无新变更、本地无对账删除）跳过 IDB 写入，
     // 避免每次 realtime/visible 触发的增量 pull 都无效落盘。lastSyncAt/syncStatus 不受影响。
+    const stillCurrent = () => ui.curSpace === 'main' && _getUserId() === userId && isSyncAllowedFor(userId)
+    if (!stillCurrent()) return false
     let localChanged = false
     /** 本轮由全量对账推断软删的 id（墓碑重申须排除，见下） */
     const reconciledThisRound = new Set<string>()
@@ -396,10 +402,17 @@ export async function pullChanges(full = false): Promise<boolean> {
     // 仅本次 pull 实际改写本地时落盘：空 pull（远端无新变更、无对账删除）跳过 IDB 写，
     // 避免 realtime/visible 高频触发的增量 pull 每次都无效落盘。lastSyncAt 仍推进，
     // 标记本次对账点；本地数据未变则无需持久化。
-    if (localChanged) await saveAppData()
+    if (!stillCurrent()) return false
+    if (localChanged || needsSave.has(ds)) {
+      needsSave.add(ds)
+      if (await saveAppData() === false) throw new Error('同步数据未能保存到本机')
+      needsSave.delete(ds)
+    }
     try { syncStore.setPendingCount(await syncOpsCount()) } catch { /* ignore */ }
 
-    syncStore.setLastSyncAt(Date.now())
+    if (!stillCurrent()) return false
+    // 长拉取期间已读页上的新写入由下一轮覆盖。
+    syncStore.setLastSyncAt(startedAt)
     syncStore.setSyncStatus('success')
     syncStore.setSyncErrorKind(null)
     recordSyncSuccess()

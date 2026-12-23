@@ -5,6 +5,7 @@
  * （chunk 预算按「去掉 hash 的 chunk 名」匹配，改名后旧预算条目会被报告为「未匹配」）。
  */
 export function manualChunks(id: string): string | undefined {
+  if (id.endsWith('/src/lib/pinyin.ts')) return 'pinyin-pro'
   if (id.includes('node_modules')) {
     // TipTap 核心（必需）
     if (id.includes('node_modules/@tiptap/core') ||
@@ -14,12 +15,14 @@ export function manualChunks(id: string): string | undefined {
     }
 
     // TipTap 扩展（可延迟加载）
-    if (id.includes('node_modules/@tiptap/extension-')) {
+    if (/node_modules\/@tiptap\/extension(?:-|s\/)/.test(id)) {
       return 'tiptap-extensions'
     }
 
     // ProseMirror（TipTap 底层依赖）
-    if (id.includes('node_modules/prosemirror-')) {
+    // 非递归分组时必须一起收纳底层依赖，否则会从 GroupEditor 反向导入
+    // OrderedMap 等，冷启动时可能在模块初始化前读取 OrderedMap.empty。
+    if (/node_modules\/(?:prosemirror-|(?:orderedmap|rope-sequence|w3c-keyname)\/)/.test(id)) {
       return 'prosemirror'
     }
 
@@ -66,10 +69,24 @@ export function manualChunks(id: string): string | undefined {
   // 知识表只留 domainSets（registrableDomain 首屏要用）；其余数据表的使用方自 2026-12-22 起
   // 全部懒加载，归进来反而会把它们拖回首屏。
   const norm = id.replace(/\\/g, '/')
+  // 同一操作流程中的小型异步视图共用依赖，避免为每个弹窗单独生成加载清单。
+  if (/\/components\/modals\/(?:E2E\w+|Vault\w+|SetPassword)Modal\.vue/.test(norm)) return 'security-dialogs'
+  if (/\/components\/modals\/(?:Category|Attribute|GroupEdit|Choice|Confirm)Modal\.vue/.test(norm)) return 'edit-dialogs'
+  if (/\/components\/overlays\/(?:ContextMenu|ActionSheet|AddPopover|BatchPopover)\.vue/.test(norm)) return 'action-menus'
+  // 只依赖 Vue/Pinia 的首屏状态，保持独立于业务数据和异步面板。
+  if (/\/src\/stores\/(undo|e2e|extPanel|overlay)\.ts$/.test(norm)) return 'base-stores'
   if (
     norm.endsWith('/src/crypto.ts') ||
     // 主页和私密同步共用同一个小型 Web Locks 封装。
     norm.endsWith('/src/lib/withLock.ts') ||
+    // 这些轻量工具已在首屏静态依赖中，合并避免各占一个请求。
+    norm.endsWith('/src/lib/storageSafe.ts') ||
+    norm.endsWith('/src/lib/collectSubIds.ts') ||
+    norm.endsWith('/src/lib/secureContext.ts') ||
+    norm.endsWith('/src/lib/dataReady.ts') ||
+    norm.endsWith('/src/lib/ai/urlGuard.ts') ||
+    norm.endsWith('/src/lib/bookmarkDefaults.ts') ||
+    norm.endsWith('/src/lib/newId.ts') ||
     // 首屏登录状态与懒加载 SDK 共用；单独成包会多一个首屏请求
     norm.endsWith('/src/lib/cbCredentials.ts') ||
     norm.endsWith('/src/lib/ai/knowledge/domainSets.ts') ||

@@ -110,6 +110,39 @@ test.describe('CloudBase 跨账号隔离（仅 prod 构建）', () => {
     expect(titlesOf(backend, B)).not.toContain('A遗留书签')
   })
 
+  test('最后一次编辑写盘失败时暂停换号，重试后旧账号能找回编辑', async ({ browser }) => {
+    const backend = createCloudBaseBackend(A, [B])
+    const device = await newDevice(browser, backend, 'quota', A)
+    devices.push(device)
+    const { page } = device
+    await dropSessionAbnormally(page)
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, ...args) {
+        if (value?.key === 'linkvault_v2' && sessionStorage.getItem('simulate-quota')) {
+          throw new DOMException('simulated quota', 'QuotaExceededError')
+        }
+        return put.call(this, value, ...args)
+      }
+      sessionStorage.setItem('simulate-quota', 'yes')
+    })
+    const title = 'A最后一次编辑'
+    await createBookmark(page, title, 'https://last-edit.test/')
+    await loginViaUi(page, B.email)
+    const dialog = page.locator('dialog.owner-dialog')
+    await expect(dialog).toBeVisible()
+    expect(await page.evaluate(() => localStorage.getItem('lv_data_owner'))).toBe(A.sub)
+    expect(titlesOf(backend, B)).not.toContain(title)
+    await page.evaluate(() => sessionStorage.removeItem('simulate-quota'))
+    await Promise.all([page.waitForEvent('load'), dialog.getByRole('button', { name: '重试' }).click()])
+    await expect(grid(page)).toBeAttached({ timeout: 20000 })
+    await expect(card(page, title)).toHaveCount(0)
+    await logoutViaUi(page)
+    await loginExpectingSwap(page, A.email)
+    await expect(card(page, title)).toBeVisible()
+    expect(titlesOf(backend, B)).not.toContain(title)
+  })
+
   test('双标签页：标签页 2 换成 B 登录，标签页 1 自动重载，不把 A 的内存快照写进 B', async ({ browser }) => {
     const backend = createCloudBaseBackend(A, [B])
     const d = await newDevice(browser, backend, 'D', A)

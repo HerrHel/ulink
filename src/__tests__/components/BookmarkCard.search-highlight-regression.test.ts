@@ -11,6 +11,8 @@
  * build 均放行该错误，只能组件挂载级测试捕捉。修复：两处裸 `bookmark` → `props.bookmark`。
  */
 import { describe, it, expect, beforeEach } from 'vitest'
+import { nextTick } from 'vue'
+import { preloadSearchLibs } from '../../lib/search.js'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import BookmarkCard from '../../components/cards/BookmarkCard.vue'
@@ -70,23 +72,27 @@ describe('BookmarkCard 搜索高亮渲染（组件级回归）', () => {
     expect(wrapper.text()).toContain('Hello Vue World')
   })
 
-  it('searchQuery 为拼音首字母简拼（如 sj）时，卡片标题高亮对应的汉字（如「设计」）', () => {
+  it('searchQuery 为拼音首字母简拼（如 sj）时，卡片标题高亮对应的汉字（如「设计」）', async () => {
     const ui = useUIStore()
     ui.searchQuery = 'sj'
     const zhBm = { ...bm, id: 'b-sheji', title: '设计模式入门', url: 'https://design.test' }
     const wrapper = mount(BookmarkCard, { props: { bookmark: zhBm } })
+    await preloadSearchLibs()
+    await nextTick()
     const mark = wrapper.find('.card-name mark.card-hl')
     expect(mark.exists()).toBe(true)
     expect(mark.text()).toBe('设计')
   })
 
-  it('searchQuery 为拼音全拼或前缀时，卡片标题高亮对应的汉字', () => {
+  it('searchQuery 为拼音全拼或前缀时，卡片标题高亮对应的汉字', async () => {
     const ui = useUIStore()
     const zhBm = { ...bm, id: 'b-sheji', title: '设计模式入门', url: 'https://design.test' }
 
     // 全拼 sheji 高亮「设计」
     ui.searchQuery = 'sheji'
     const w1 = mount(BookmarkCard, { props: { bookmark: zhBm } })
+    await preloadSearchLibs()
+    await nextTick()
     expect(w1.find('.card-name mark.card-hl').text()).toBe('设计')
 
     // 前缀 she 高亮「设」

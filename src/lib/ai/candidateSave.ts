@@ -1,12 +1,7 @@
-/**
- * candidateSave.ts — AI 候选网站入库的统一构造器
- * 背景：dataStore.addBookmark 要求完整 Bookmark（含 id/order/时间戳等必备字段）且返回 void，
- * DetailPanel / AiInlineCard 曾各自传残缺对象导致入库链路损坏。
- * 这里统一补齐字段，调用方只需 ds.addBookmark(bm) + saveAppData()。
- */
+import { bookmarkDefaults } from '../bookmarkDefaults.js'
 import { candidateTags } from './candidateTags.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
-import { newBookmarkId, newId } from '../newId.js'
+import { newId } from '../newId.js'
 import { fixUrl, safeIconUrl } from '../../utils.js'
 import type { Bookmark } from '../../types.js'
 import type { AiCandidateBookmark } from '../../types/ai.js'
@@ -19,8 +14,8 @@ export function candidateToBookmark(
   ds: DataStore,
   c: AiCandidateBookmark,
   icon = '',
+  order = nextOrder(ds),
 ): Bookmark {
-  const now = Date.now()
   const attributes: Record<string, boolean> = {}
   if (c.suggestedAttrIds?.length) {
     const validAttrIds = new Set(
@@ -43,7 +38,7 @@ export function candidateToBookmark(
     categoryId = CAT_UNCATEGORIZED
   }
   return {
-    id: newBookmarkId(),
+    ...bookmarkDefaults(order),
     title: c.title,
     url: fixUrl(c.url) || c.url,
     username: '',
@@ -53,33 +48,37 @@ export function candidateToBookmark(
     iconDark: safeIconUrl(c.iconDark),
     categoryId,
     parentId: null,
-    order:
-      typeof ds?.nextBookmarkOrder === 'function'
-        ? ds.nextBookmarkOrder()
-        : (ds?.bookmarks?.reduce((m: number, b: { order?: number }) => ((b.order ?? 0) > m ? (b.order ?? 0) : m), 0) ?? 0) + 1,
-    useCount: 0,
     attributes,
-    isExpanded: false,
-    createdAt: now,
-    updatedAt: now,
   }
 }
 
-/** 仅在用户选择存入时创建缺少的标签。展示用「智能推荐」等胶囊不写入库。 */
-export function saveCandidate(ds: DataStore, c: AiCandidateBookmark): Bookmark {
-  const bm = candidateToBookmark(ds, c)
-  for (const name of candidateTags(c.tags)) {
-    const key = name.toLowerCase()
-    const matches = ds.customAttributes.filter(a => a.name.trim().toLowerCase() === key)
-    const existing = matches.find(a => !a.deletedAt && a.id !== 'is-group')
-    if (existing) {
-      bm.attributes[existing.id] = true
-    } else if (!matches.length) {
-      const id = newId('attr')
-      ds.addAttribute({ id, name, type: 'boolean' })
-      bm.attributes[id] = true
+function nextOrder(ds: DataStore): number {
+  return ds?.nextBookmarkOrder?.() ?? (ds?.bookmarks?.reduce((m, b) => Math.max(m, b.order || 0), 0) ?? 0) + 1
+}
+
+/** 先规划书签和标签，书签被拒绝时不得创建孤立标签。 */
+export function saveCandidates(ds: DataStore, cards: AiCandidateBookmark[]): Bookmark[] {
+  if (!cards.length) return []
+  const base = nextOrder(ds)
+  const pending = new Map<string, { id: string; name: string; type: 'boolean' }>()
+  const rows = cards.map((c, index) => {
+    const bm = candidateToBookmark(ds, c, '', base + index)
+    for (const name of candidateTags(c.tags)) {
+      const key = name.toLowerCase()
+      const matches = ds.customAttributes.filter(a => a.name.trim().toLowerCase() === key)
+      const existing = matches.find(a => !a.deletedAt && a.id !== 'is-group')
+      if (matches.length && !existing) continue
+      if (!existing && !pending.has(key)) pending.set(key, { id: newId('attr'), name, type: 'boolean' })
+      const attr = existing ?? pending.get(key)
+      if (attr) bm.attributes[attr.id] = true
     }
-  }
-  ds.addBookmark(bm)
-  return bm
+    return bm
+  })
+  if (rows.length === 1 ? ds.addBookmark(rows[0]) === false : !ds.appendBookmarks(rows)) return []
+  for (const attr of pending.values()) ds.addAttribute(attr)
+  return rows
+}
+
+export function saveCandidate(ds: DataStore, c: AiCandidateBookmark): Bookmark | undefined {
+  return saveCandidates(ds, [c])[0]
 }

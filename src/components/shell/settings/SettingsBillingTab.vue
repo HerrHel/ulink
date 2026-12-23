@@ -494,3 +494,5 @@ onBeforeUnmount(() => {
   }
 })
 </script>
+
+<style src="../../../styles/transactions.css"></style>

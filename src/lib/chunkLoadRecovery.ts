@@ -58,6 +58,14 @@ export interface ChunkRecoveryDeps {
   sameOrigin?: (url: string) => boolean
 }
 
+export function hasActiveEdit(): boolean {
+  if (typeof document === 'undefined') return false
+  if (document.querySelector('.modal-mask.open')) return true
+  const el = document.activeElement as HTMLElement | null
+  if (el?.isContentEditable || el?.matches('input:not([type]),input[type=text],input[type=url],input[type=email],input[type=password],input[type=search],textarea')) return true
+  return Array.from(document.querySelectorAll<HTMLTextAreaElement>('.chat-textarea,.ai-minimal-textarea')).some(t => t.value.length > 0)
+}
+
 /** 默认同源判定：只认本站产物，第三方 CDN 恰好带 /assets/ 段也不能触发自愈 */
 function defaultSameOrigin(url: string): boolean {
   try {
@@ -101,6 +109,8 @@ export function installChunkLoadRecovery(deps: ChunkRecoveryDeps = {}): () => vo
   let recovering = false
 
   function recover(reason: string): void {
+    // 离线时无法重新下载静态资源，不能把仍可用的离线应用一起清掉。
+    if ((typeof navigator !== 'undefined' && navigator.onLine === false) || hasActiveEdit()) return
     if (recovering) return
     recovering = true
     // 60s 内只救一次：资源真缺失时反复刷新会把页面锁死在刷新循环里

@@ -87,6 +87,19 @@ export async function idbGet(key: string): Promise<any | null> {
   }
 }
 
+/** 只确认本次入队对应的快照。跨标签或新保存已推进版本时不得清空新标记。 */
+export async function acknowledgeSnapshot(revision: string): Promise<void> {
+  await db.transaction('rw', db.data, async () => {
+    const row = await db.data.get('linkvault_v2')
+    const data = row?.value as { _pendingSync?: string } | undefined
+    if (!row || !data?._pendingSync) return
+    const pending = safeJsonParse<{ revision?: string } | null>(data._pendingSync, null)
+    if (pending?.revision !== revision) return
+    data._pendingSync = '{}'
+    await db.data.put(row)
+  })
+}
+
 // ── 结构化同步队列（P0）──
 
 /** 缺陷6：返回 boolean 如实上报 IDB 入队结果（旧实现吞错恒 resolve → op 永久丢失） */

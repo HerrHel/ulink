@@ -46,6 +46,11 @@ export function bundleBudgetPlugin(opts: BundleBudgetPluginOptions): Plugin {
       for (const item of Object.values(bundle)) {
         if (item.type === 'chunk') {
           if (!item.fileName.endsWith('.js')) continue;
+          // 编辑器底层反向导入组件会导致冷启动时读取未初始化的 OrderedMap.empty。
+          if (['prosemirror', 'tiptap-core', 'tiptap-extensions'].includes(item.name)
+              && item.imports.some(file => /(?:^|\/)GroupEditor-/.test(file))) {
+            this.error(`[分包依赖] ${item.name} 反向依赖 GroupEditor，请检查编辑器依赖的分组`);
+          }
           const meta = (item as { viteMetadata?: { importedCss?: Set<string> } }).viteMetadata;
           chunks.push({
             fileName: item.fileName,

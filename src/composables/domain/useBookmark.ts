@@ -9,8 +9,8 @@ import { favicon, domain, fixUrl, displayText } from '../../utils.js'
 import { toast, toastWithUndo, showConfirm, showChoice } from '../../lib/toast.js'
 import { t } from '../../i18n/index.js'
 import { collectDescendantIds } from '../../lib/collectSubIds.js'
-import { newBookmarkId } from '../../lib/newId.js'
-import { pushNavState } from '../interaction/useKeyboardOps.js'
+import { bookmarkDefaults } from '../../lib/bookmarkDefaults.js'
+import { pushNavState } from '../interaction/navState.js'
 import { previewIconUrl as previewIconUrlBase, clearIcon as clearIconBase } from '../ui/useIconPreview.js'
 import { rememberAiSuggestion } from '../../lib/ai/styleSamples.js'
 import { isPrivateUrl } from '../../lib/ai/urlGuard.js'
@@ -427,17 +427,8 @@ export async function saveBm() {
       ds.updateBookmark(bmForm.id, data)
       toast(t('msg.bookmarkUpdated'))
     } else {
-      const newBm = data as Bookmark
-      newBm.id = newBookmarkId()
-      // order 用「现存最大 order + 1」而非 ds.bookmarks.length：length 在永久删除（回收站清空、
-      // 数组物理移除）后会缩短，新值可能与现存项 order 重复，自定义排序下两条同 order 抖动。
-      // max+1 只取现存项，永久删后仍唯一。与 saveFromExtension 同策略（见其注释）。
-      newBm.order = ds.nextBookmarkOrder()
-      newBm.useCount = 0
-      newBm.isExpanded = false
-      newBm.createdAt = Date.now()
-      newBm.updatedAt = newBm.createdAt
-      ds.addBookmark(newBm)
+      const newBm = { ...data, ...bookmarkDefaults(ds.nextBookmarkOrder()) } as Bookmark
+      if (ds.addBookmark(newBm) === false) return
       const ui = useUIStore()
       if (ui.saveToGroup) {
         const targetGid = ui.saveToGroup
@@ -940,10 +931,9 @@ export function saveFromExtension(url: string, title?: string, notes?: string): 
     return false
   }
 
-  const id = newBookmarkId()
   const dm = domain(safeUrl)
   const newBm: Bookmark = {
-    id,
+    ...bookmarkDefaults(ds.nextBookmarkOrder()),
     title: (title || dm).trim() || dm,
     url: safeUrl,
     username: '',
@@ -952,18 +942,10 @@ export function saveFromExtension(url: string, title?: string, notes?: string): 
     icon: favicon(safeUrl),
     categoryId: CAT_UNCATEGORIZED,
     parentId: null,
-    // order 用「现存最大 order + 1」保证唯一，而非 ds.bookmarks.length。
-    // length 在永久删除（回收站清空，从数组物理移除）后会缩短，新值可能与现存项 order 重复，
-    // 导致"自定义"排序模式下两条同 order 抖动/相对顺序不稳。max+1 只取现存项，永久删后仍唯一。
-    order: ds.nextBookmarkOrder(),
-    useCount: 0,
     attributes: {},
-    isExpanded: false,
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
   }
 
-  ds.addBookmark(newBm)
+  if (ds.addBookmark(newBm) === false) return false
   saveAppData()
   toastWithUndo(t('msg.savedToBookmarks'), () => {
     ds.deleteBookmark(newBm.id)

@@ -22,19 +22,19 @@
  *  3. pushNavState 入参为空（无参调用）——pushNavState() 不传导航 state，与 toggleDetailPanel/openAttrModal 同款 A2-011 语义。
  *
  * 与 d1-84 toggleDetailPanel 同源 pushNavState mock 范本：useUI.ts 在 composables/ui/ 故 import
- * `'../interaction/useKeyboardOps.js'` 归一到 `src/composables/interaction/useKeyboardOps.js`，
+ * `'../interaction/navState.js'` 归一到 `src/composables/interaction/navState.js`，
  * 测试文件在 `src/__tests__/composables/` 故 vi.mock 路径按测试文件目录解析为
- * `'../../composables/interaction/useKeyboardOps.js'`（同 d1-84 教训）。
+ * `'../../composables/interaction/navState.js'`（同 d1-84 教训）。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useUIStore } from '../../stores/ui.js'
 
 // pushNavState 来自 useKeyboardOps.js，护栏里桩成 vi.fn 计调用次数即可（不依赖真实 history.pushState）
-// vi.mock 第一个参数按测试文件当前目录解析相对路径——useUI.ts 内 `import '../interaction/useKeyboardOps.js'`
-// 归一到 `src/composables/interaction/useKeyboardOps.js`，故这里用相对测试文件目录的同款绝对化路径（同 d1-84 教训）
+// vi.mock 第一个参数按测试文件当前目录解析相对路径——useUI.ts 内 `import '../interaction/navState.js'`
+// 归一到 `src/composables/interaction/navState.js`，故这里用相对测试文件目录的同款绝对化路径（同 d1-84 教训）
 const pushNavStateMock = vi.fn()
-vi.mock('../../composables/interaction/useKeyboardOps.js', () => ({
+vi.mock('../../composables/interaction/navState.js', () => ({
   pushNavState: (...args: unknown[]) => pushNavStateMock(...args),
 }))
 

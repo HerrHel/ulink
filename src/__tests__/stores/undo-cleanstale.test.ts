@@ -40,7 +40,7 @@ describe('useUndoStore cleanStale 孤儿栈清理护栏（d1-114）', () => {
   })
 
   it('空 stacks 态调 cleanStale 不抛（for-in 对 {} 零迭代早 return）', () => {
-    expect(() => undo.cleanStale()).not.toThrow()
+    expect(() => undo.cleanStale(data.groupMap)).not.toThrow()
     expect(Object.keys(undo.stacks).length).toBe(0)
   })
 
@@ -48,7 +48,7 @@ describe('useUndoStore cleanStale 孤儿栈清理护栏（d1-114）', () => {
     undo.ensureStack('g_orphan')
     undo.stacks['g_orphan'].undo.push(snap({ notes: 'orphan1' }))
     // data.siblingGroups 为空 → groupMap['g_orphan'] 为 undefined → 孤儿
-    undo.cleanStale()
+    undo.cleanStale(data.groupMap)
     expect(undo.stacks['g_orphan']).toBeUndefined()
     expect(Object.keys(undo.stacks).length).toBe(0)
   })
@@ -59,7 +59,7 @@ describe('useUndoStore cleanStale 孤儿栈清理护栏（d1-114）', () => {
     undo.stacks['g_alive'].undo.push(snap({ notes: 'alive1' }))
     undo.ensureStack('g_orphan')
     undo.stacks['g_orphan'].undo.push(snap({ notes: 'orphan1' }))
-    undo.cleanStale()
+    undo.cleanStale(data.groupMap)
     expect(undo.stacks['g_alive']).toBeDefined()
     expect(undo.stacks['g_alive'].undo.length).toBe(1)
     expect(undo.stacks['g_orphan']).toBeUndefined()
@@ -72,7 +72,7 @@ describe('useUndoStore cleanStale 孤儿栈清理护栏（d1-114）', () => {
     undo.ensureStack('g3')         // orphan
     undo.stacks['g2'].undo.push(snap())
     undo.stacks['g3'].redo.push(snap())
-    undo.cleanStale()
+    undo.cleanStale(data.groupMap)
     expect(undo.stacks['g1']).toBeDefined()
     expect(undo.stacks['g2']).toBeUndefined()
     expect(undo.stacks['g3']).toBeUndefined()
@@ -86,7 +86,7 @@ describe('useUndoStore cleanStale 孤儿栈清理护栏（d1-114）', () => {
     undo.stacks['g_orphan'].undo.push(snap())
     undo.timers['g_orphan'] = setTimeout(() => {}, 100000) as any
     expect(undo.timers['g_orphan']).toBeDefined()
-    undo.cleanStale()
+    undo.cleanStale(data.groupMap)
     // 孤儿栈与 timer 都被清
     expect(undo.stacks['g_orphan']).toBeUndefined()
     expect(undo.timers['g_orphan']).toBeUndefined()
@@ -100,7 +100,7 @@ describe('useUndoStore cleanStale 孤儿栈清理护栏（d1-114）', () => {
     undo.stacks['g_alive'].undo.push(snap())
     const t = setTimeout(() => {}, 100000) as any
     undo.timers['g_alive'] = t
-    undo.cleanStale()
+    undo.cleanStale(data.groupMap)
     expect(undo.stacks['g_alive']).toBeDefined()
     // Pinia state 深度 reactive proxy 包装 timer 对象致外部原始引用 t 与 proxy 后
     // timers['g_alive'] 不再 .toBe 严格相等——改断 key 存在 truthy（timer 不被 cleanStale 碰）
@@ -113,7 +113,7 @@ describe('useUndoStore cleanStale 孤儿栈清理护栏（d1-114）', () => {
     undo.ensureStack('g_orphan')
     undo.stacks['g_orphan'].undo.push(snap())
     // 不预置 timers['g_orphan'] → clearStack 内 `if (this.timers[gid])` falsy 短路不调 clearTimeout
-    undo.cleanStale()
+    undo.cleanStale(data.groupMap)
     expect(undo.stacks['g_orphan']).toBeUndefined()
     expect(clearSpy).not.toHaveBeenCalled()
     clearSpy.mockRestore()
@@ -126,8 +126,8 @@ describe('useUndoStore cleanStale 孤儿栈清理护栏（d1-114）', () => {
     ]
     undo.ensureStack('g1'); undo.ensureStack('g2')
     undo.stacks['g1'].undo.push(snap()); undo.stacks['g2'].redo.push(snap())
-    undo.cleanStale()
-    undo.cleanStale()
+    undo.cleanStale(data.groupMap)
+    undo.cleanStale(data.groupMap)
     expect(Object.keys(undo.stacks).length).toBe(2)
     expect(undo.stacks['g1'].undo.length).toBe(1)
     expect(undo.stacks['g2'].redo.length).toBe(1)

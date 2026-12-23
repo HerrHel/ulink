@@ -21,7 +21,7 @@ describe('AI 推荐卡存入', () => {
     const second = parseMiMoReply(raw, ds.categories, ds.customAttributes).candidates[0]
     expect(first).toEqual(second)
     expect(ds.customAttributes).toHaveLength(1)
-    const bm = saveCandidate(ds, first)
+    const bm = saveCandidate(ds, first)!
     expect(bm.notes).toBe('本地处理照片')
     expect(bm.categoryId).toBe('tools')
     expect(getTagNames(bm, ds.customAttributes)).toEqual(['FREE', '本地处理'])
@@ -34,7 +34,7 @@ describe('AI 推荐卡存入', () => {
     ds.customAttributes = [{ id: 'old', name: '已删', type: 'boolean', deletedAt: 1 },
       { id: 'is-group', name: '笔记', type: 'boolean' }]
     const bm = saveCandidate(ds, { title: 'A', url: 'https://example.org/', notes: '', highlight: 'A',
-      tag: '智能推荐', tags: ['已删', '笔记'], suggestedAttrIds: ['old', 'is-group', 'dead-link'] })
+      tag: '智能推荐', tags: ['已删', '笔记'], suggestedAttrIds: ['old', 'is-group', 'dead-link'] })!
     expect(bm.notes).toBe('')
     expect(bm.attributes).toEqual({})
     expect(ds.customAttributes).toHaveLength(2)

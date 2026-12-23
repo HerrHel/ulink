@@ -48,7 +48,7 @@ vi.mock('../../lib/toast.js', () => ({
 
 // useGroup.ts 顶层 import 了 pushNavState / EditorManager / inlineCardHTML 等（同文件其他函数用），
 // 本测试虽不直接调它们，但模块图加载需 mock 避免真 TipTap/supabase 副作用（同 closeGroupEdit.test 范本）。
-vi.mock('../../composables/interaction/useKeyboardOps.js', () => ({
+vi.mock('../../composables/interaction/navState.js', () => ({
   pushNavState: vi.fn(),
 }))
 

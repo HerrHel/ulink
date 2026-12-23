@@ -258,7 +258,8 @@ export interface DataStoreThis {
   batchPatchBookmarkAttributes(patches: Record<string, Record<string, unknown>>): void
   _persistDeletedGroupMemberships(): void
   _restoreDeletedGroupMemberships(): void
-  addBookmark(bm: Bookmark): void
+  addBookmark(bm: Bookmark): boolean
+  appendBookmarks(items: Bookmark[]): boolean
   updateBookmark(id: string, changes: Partial<Bookmark>): void
   bumpBookmarkUseCount(id: string): void
   deleteBookmark(id: string): void

@@ -3,6 +3,7 @@
  * deleteBookmark / restoreBookmark / permanentDeleteBookmark 含跨实体级联（组关系、子索引、
  * 属性 membership），经 `this` 直达全 store——这是保持单 store 组合而非拆多 store 的原因之一。
  */
+import { toRaw } from 'vue'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../lib/storageSafe.js'
 import { _indexOfById } from '../lib/dataQuery.js'
 import { useUIStore } from './ui.js'
@@ -79,32 +80,51 @@ export const bookmarkActions = {
     const obj = safeJsonParse<Record<string, string[]> | null>(safeGetItem(DGM_KEY), null)
     if (obj) this._deletedGroupMemberships = new Map(Object.entries(obj))
   },
-  addBookmark(this: DataStoreThis, bm: Bookmark) {
-    if (_denyWrite()) return
-    const entry = { ...bm }
-    const parent = entry.parentId ? this._bmMap[entry.parentId] : null
-    if (entry.parentId === entry.id || (parent && parent.deletedAt)) {
-      entry.parentId = null
+  /** 只追加新 ID，先检查整批，拒绝时不留下半批索引或待同步标记。 */
+  appendBookmarks(this: DataStoreThis, items: Bookmark[]): boolean {
+    if (_denyWrite()) return false
+    if (!items.length) return true
+    const seen = new Set<string>()
+    const entries: Bookmark[] = []
+    for (const bm of items) {
+      if (seen.has(bm.id) || this._bmMap[bm.id]) return false
+      seen.add(bm.id)
+      const entry = { ...bm }
+      if (entry.parentId === entry.id || (entry.parentId && this._bmMap[entry.parentId]?.deletedAt)) {
+        entry.parentId = null
+      }
+      entries.push(entry)
     }
-    const existingIdx = _indexOfById(this.bookmarks, this._bmMap, entry.id)
+    // 从底层数组复制，避免把旧记录逐个包装成代理再存回新数组。
+    this.bookmarks = toRaw(this.bookmarks).concat(entries)
+    for (const entry of entries) {
+      this._bmMap[entry.id] = entry
+      if (entry.parentId) (this._childrenIdx[entry.parentId] ??= []).push(entry.id)
+      this._markDirty(entry.id)
+      this._newIds.add(entry.id)
+    }
+    this._searchIndexDirty = true
+    this._debouncedBumpSearchVersion()
+    return true
+  },
+
+  addBookmark(this: DataStoreThis, bm: Bookmark) {
+    if (_denyWrite()) return false
+    const existingIdx = _indexOfById(this.bookmarks, this._bmMap, bm.id)
     if (existingIdx >= 0) {
+      const entry = { ...bm }
+      if (entry.parentId === entry.id || (entry.parentId && this._bmMap[entry.parentId]?.deletedAt)) {
+        entry.parentId = null
+      }
       this.bookmarks[existingIdx] = entry
       this._bmMap[entry.id] = entry
       this._syncMaps()
       this._markDirty(entry.id)
       this._searchIndexDirty = true
       this._debouncedBumpSearchVersion()
-      return
+      return true
     }
-    this.bookmarks = [...this.bookmarks, entry]
-    this._bmMap[entry.id] = entry
-    if (entry.parentId) {
-      const sib = this._childrenIdx[entry.parentId]
-      if (sib) sib.push(entry.id)
-      else this._childrenIdx[entry.parentId] = [entry.id]
-    }
-    this._markDirty(entry.id); this._newIds.add(entry.id)
-    this._searchIndexDirty = true
+    return this.appendBookmarks([bm])
   },
 
   /**

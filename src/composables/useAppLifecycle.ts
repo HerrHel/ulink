@@ -23,27 +23,6 @@ import { restoreDirty } from '../stores/dirtyPersist.js'
 import { promptAmbiguousStashes } from './domain/useAccountStash.js'
 import { useSyncStore } from '../stores/sync.js'
 
-// 多设备主密码一致性维护（每会话一次）：登录后先确保本机 canary 上云（打通
-// 「一个主密码解锁所有设备」——本机设置时未登录、之后登录，云端无 canary 则推送），
-// 再对比本机与云端 canary；mismatch 时弹 E2ECanaryConflictModal 引导解决。
-// 见 useE2E.ensureCloudCanarySynced / detectCloudCanaryMismatch / adoptCloudCanary。
-const E2E_CONFLICT_CHECKED_KEY = 'lv_e2e_canary_conflict_checked'
-async function _checkE2ECanaryConflict(): Promise<void> {
-  try {
-    if (sessionStorage.getItem(E2E_CONFLICT_CHECKED_KEY)) return
-    sessionStorage.setItem(E2E_CONFLICT_CHECKED_KEY, '1')
-    const { ensureCloudCanarySynced, detectCloudCanaryMismatch } = useE2E()
-    // 先 ensure（可能上云）再 detect：ensure 后云端有值，detect 才能准确对比
-    await ensureCloudCanarySynced()
-    const r = await detectCloudCanaryMismatch()
-    if (r.mismatch) {
-      // upgraded（其他设备改过主密码）→ 跟随迁移向导；否则 → 多设备冲突（统一/保留）
-      useUIStore().modals.e2eCanaryConflict = true
-      useUIStore().modals.e2eCanaryConflictUpgraded = r.upgraded
-    }
-  } catch { /* 检测失败静默，不打扰启动 */ }
-}
-
 // D2: Web Share Target 与扩展保存请求统一由 App.vue:saveFromExtension 处理（带 favicon + 撤销 toast + 统计）。
 // 历史上的 _handleShareTarget 在此处同步 addBookmark，但 App.vue 的 onMounted 又会 800ms 后
 // 调 saveFromExtension 读同一个 `url` 参数再添加一次——两者职责重叠且 _handleShareTarget 清理的是
@@ -53,9 +32,9 @@ async function _checkE2ECanaryConflict(): Promise<void> {
 import { useAuth } from './domain/useAuth.js'
 import { useEntitlement } from './domain/useEntitlement.js'
 import { useCloudSync } from './domain/useCloudSync.js'
-import { useE2E } from './domain/useE2E.js'
+import { prepareSession } from './domain/prepareSession.js'
 import { updateCardTagsOverflow, initCardTags, destroyCardTags } from './ui/useUI.js'
-import { captureNavState } from './interaction/useKeyboardOps.js'
+import { captureNavState } from './interaction/navState.js'
 
 let _reloadRetryTimer: ReturnType<typeof setTimeout> | null = null
 const RELOAD_RETRY_MS = 800
@@ -116,7 +95,7 @@ export function useAppLifecycle() {
       // 跨会话恢复软删书签的组归属映射，否则回收站 restore 永远丢组关系（DATA-2）
       ds._restoreDeletedGroupMemberships()
       // 未登录期间的离线修改：待同步标记在上次会话已落盘，并回内存等登录后补推
-      restoreDirty(ds)
+      restoreDirty(ds, loaded)
     } finally {
       // 无论 load 成败都放行扩展保存门闩，避免永久挂起
       markDataReady()
@@ -144,40 +123,13 @@ export function useAppLifecycle() {
     const sync = useCloudSync()
 
     const bootstrapSignedInSession = async () => {
-      // 本地数据归属另一个账号（换号登录 / 会话异常后换号）：先整体换仓并重载，
-      // 在此之前不做任何 E2E 校验值比对或上传——否则会拿上一个账号的本地校验值去比对甚至
-      // 覆盖当前账号的云端主密码校验。
-      // 返回 false：已换仓（页面正在重载）或换仓失败（存储不可写，同步总闸保持关闭）。
-      // 两种情况都只跳过 E2E 与云同步，本地编辑 / 关页保存等其余初始化照常。
-      const ownerOk = !auth.isLoggedIn || await sync.ensureLocalOwner()
-      // 登录后重新检查 E2E 状态：App.vue onMounted 的 checkE2EStatus 执行时尚未登录，
-      // 读不到云端 user_security → isE2EEnabled 为 false。登录后有了 auth.user，
-      // 重新检查才能从云端拉取 canary 并正确设置 isE2EEnabled = true（常见于移动端、
-      // 换设备等本地无 canary 但云端已设置主密码的场景）。
-      if (auth.isLoggedIn && ownerOk) {
-        void useEntitlement().refresh().catch(() => {})
-        try {
-          const e2e = useE2E()
-          if (!e2e.isE2EEnabled.value) {
-            await e2e.checkE2EStatus()
-          }
-        } catch { /* 不阻塞初始化 */ }
-      }
-      // 多设备主密码一致性检测：登录且本机已设主密码时，对比云端 canary。
-      // 不一致时弹解决向导（统一主密码 / 保留本机），每会话最多检测一次不打扰。
-      if (auth.isLoggedIn && ownerOk) {
-        void _checkE2ECanaryConflict()
-      }
-      // initialSync 必须在 initOnlineListener 之前执行：
-      // initOnlineListener → subscribeRealtime → SUBSCRIBED 回调 → _pullChanges → 设 lastSyncAt，
-      // 若 lastSyncAt 先于 initialSync 的 pullChanges(false) 被设置，full-absent-delete 本可
-      // 把本地书签全删（幸而 initialSync 走增量 false，不跑 full 对账，无此风险）。
-      // 注：initialSync 的 initial pull 是增量(false)；全量 ID 对账只在手动 fullSync 跑。
-      if (auth.isLoggedIn && ownerOk) {
-        sync.initialSync()
-          .then(() => promptAmbiguousStashes())
-          .catch((e: Error) => console.warn('[LinkVault] Cloud sync failed:', e.message))
-      }
+      const current = await prepareSession(auth, sync, 'restore')
+      if (!current?.()) return
+      void useEntitlement().refresh().catch(() => {})
+      // 首次拉取要先于实时订阅启动，离线时页面仍可使用。
+      sync.initialSync()
+        .then(() => { if (current()) return promptAmbiguousStashes() })
+        .catch((e: Error) => console.warn('[LinkVault] Cloud sync failed:', e.message))
     }
 
     if (auth.isLoggedIn) {
@@ -196,7 +148,7 @@ export function useAppLifecycle() {
         auth,
         ui,
         bootstrapSignedInSession,
-        subscribeRealtime: () => sync.subscribeRealtime(),
+        subscribeRealtime: () => { if (!useSyncStore().ownerBlocked) sync.subscribeRealtime() },
       }),
     )
 
@@ -262,6 +214,7 @@ export function useAppLifecycle() {
 export interface AuthRecoverListenerDeps {
   auth: {
     readonly isLoggedIn: boolean
+    readonly user?: { id: string } | null
     readonly authModalOpen: boolean
     /** 登录组件没下载到：登录态未知，需要定时重试 */
     readonly sdkUnavailable?: boolean
@@ -290,37 +243,38 @@ export function registerAuthRecoverListeners(deps: AuthRecoverListenerDeps): () 
     if (retryTimer) clearTimeout(retryTimer)
     retryTimer = auth.sdkUnavailable ? setTimeout(onAuthRecoverTrigger, SDK_RETRY_MS) : null
   }
+  let disposed = false
   const onAuthRecoverTrigger = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return
     if (typeof auth.ensureFreshSession !== 'function') return
-    if (recoverBootstrapping) return
+    if (disposed || recoverBootstrapping) return
     const wasLoggedIn = auth.isLoggedIn
-    void auth.ensureFreshSession().then((recovered) => {
+    recoverBootstrapping = true
+    void auth.ensureFreshSession().then(async (recovered) => {
       if (
         recovered &&
         !wasLoggedIn &&
         auth.isLoggedIn &&
         !auth.authModalOpen &&
         !ui.shareMode &&
-        !recoverBootstrapping
+        !disposed
       ) {
-        recoverBootstrapping = true
-        void bootstrapSignedInSession()
-          .then(() => {
-            subscribeRealtime()
-          })
-          .finally(() => {
-            recoverBootstrapping = false
-          })
+        const session = auth.user?.id
+        await bootstrapSignedInSession()
+        if (!disposed && auth.isLoggedIn && auth.user?.id === session && !ui.shareMode) subscribeRealtime()
       }
-    }).catch(() => {}).finally(scheduleRetry)
+    }).catch(() => {}).finally(() => {
+      recoverBootstrapping = false
+      if (!disposed) scheduleRetry()
+    })
   }
   scheduleRetry()
   window.addEventListener('online', onAuthRecoverTrigger)
   document.addEventListener('visibilitychange', onAuthRecoverTrigger)
   return () => {
     if (retryTimer) clearTimeout(retryTimer)
+    disposed = true
     window.removeEventListener('online', onAuthRecoverTrigger)
     document.removeEventListener('visibilitychange', onAuthRecoverTrigger)
   }

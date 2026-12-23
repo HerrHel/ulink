@@ -2,6 +2,11 @@
 <!-- E2-001：Auth/Toast/Confirm 常驻在 MainLayout 父级。分享态不再是独立页面，
      而是主应用内的只读状态（见 stores/share.ts），与常规模式共用同一套覆盖层。 -->
 <ErrorBoundary name="MainLayout">
+  <dialog v-if="syncStore.ownerBlocked" ref="ownerDialog" class="owner-dialog" @cancel.prevent>
+    <p>{{ t('sync.ownerSwitchFailed') }}</p>
+    <button class="btn btn-primary" :disabled="ownerBusy" @click="retryOwner">{{ t('common.retry') }}</button>
+    <button class="btn btn-ghost" :disabled="ownerBusy" @click="cancelOwner">{{ t('userPopover.signOut') }}</button>
+  </dialog>
 <div class="lv-panel" :class="{ 'share-mode-layout': !!uiStore.shareMode, 'ext-panel-mode': extPanelActive }">
   <AppNav v-if="!uiStore.shareMode" />
   <input type="file" id="importFile" accept=".json,.html,.htm,.csv" style="display:none" @change="handlers.onImportFile">
@@ -124,7 +129,7 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, watch, computed } from 'vue'
+import { ref, defineAsyncComponent, onMounted, watch, computed } from 'vue'
 import { useAppStore } from './stores/app.js'
 import { isMobile } from './utils.js'
 import { toggleDetailPanel, toggleRail, closeRail } from './composables/ui/useUI.js'
@@ -252,6 +257,25 @@ const uiStore = useUIStore()
 const dataStore = useDataStore()
 const authStore = useAuthStore()
 const syncStore = useSyncStore()
+const ownerDialog = ref<HTMLDialogElement>()
+const ownerBusy = ref(false)
+watch(ownerDialog, dialog => dialog?.showModal())
+async function retryOwner() {
+  if (ownerBusy.value) return
+  ownerBusy.value = true
+  try {
+    if (authStore.user && await cloudSync.ensureLocalOwner()) location.reload()
+  } finally { ownerBusy.value = false }
+}
+async function cancelOwner() {
+  // 此时队列仍属于旧账号，不能按新账号清空。
+  if (ownerBusy.value) return
+  ownerBusy.value = true
+  try {
+    await authStore.signOut()
+    if (!authStore.isLoggedIn) syncStore.ownerBlocked = false
+  } finally { ownerBusy.value = false }
+}
 
 watch(
   () => authStore.isLoggedIn,
@@ -508,4 +532,7 @@ watch(() => vaultStore.isVaultUnlocked, (unlocked) => {
 }
 @keyframes shareSpin { to { transform: rotate(360deg) } }
 .share-state-error p { max-width: 420px; text-align: center; line-height: 1.6; }
+.owner-dialog { margin: auto; color: inherit; background: var(--bg, Canvas); padding: 24px; border: 1px solid var(--border); border-radius: 12px; }
+.owner-dialog::backdrop { background: var(--bg, Canvas); }
+.owner-dialog p { margin-bottom: 16px; }
 </style>
