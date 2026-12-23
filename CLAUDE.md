@@ -23,6 +23,7 @@ npm run test:db      # 数据库契约 / RLS 断言集（PGlite 本地回放全�
 npm run test:pg-stress  # 真实 PG 17.11 并发 / 锁等待 / 零点翻转压测（embedded-postgres 临时实例，见 docs/HTTP_ENTRY_AUDIT_20261208.md）
 npm run admin        # 本机管理页：查用户 / 订单 / 反馈 / 报错，延长会员、封禁、登记退款（连线上库；-- --demo 用假数据，见 docs/BILLING_OPS.md §6）
 npm run test:e2e     # Playwright E2E（e2e/，自动起 dev server）
+npm run release:manifest  # 发布清单：列出要发的迁移 / 函数 / 站点 / 后台 / 扩展及顺序，查漏发（只读，见 docs/ARCHITECTURE_PHASE_5_20261223.md）
 ```
 
 单文件：`npx vitest run src/__tests__/utils.test.ts`；`npx playwright test e2e/app.spec.ts`

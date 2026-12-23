@@ -28,6 +28,9 @@ npx vitest run --config vitest.db.config.ts cloudbase/tests/share.test.ts   # �
 | `quota.test.ts` | 两段式预扣、终身试用、日 / 月功能额度及退还对称、限流清理口径、账号时区（10 个含夏令时 / ±14h 时区的不变量） |
 | `admin-console.test.ts` | 本机管理页（`scripts/admin`）：口令 / Host / Origin 防护、只读接口、延长会员叠加与去重、封禁、退款 |
 | `lifecycle.test.ts` | 注销清理覆盖面、备份覆盖面与可灌回、旧身份认领、迁移链可重建性、加锁序静态断言 |
+| `contract-replay.test.ts` | 真实 SQL 输出直接喂给分享页渲染核、前端分享解析与 kb-api 核心 |
+| `restore-drill.test.ts` | 恢复演练：原样运行 `restore-db-backup.mjs`，破坏后恢复并逐表比对；中途失败整批回滚 |
+| `release-manifest.test.ts` | 发布清单：共享源 → 函数、漏发演练（不连数据库，放这里是因为需要 Node 环境） |
 | `boundary.test.ts` | **零点 / 月末边界**（2026-12-08）：把 `_quota_now()` 换成固定时刻，验证 23:59:59 扣 / 00:00:01 退、月末预扣次月结算、时区 pending 到点切换、深度解析按登记键退额 |
 
 ## 约定

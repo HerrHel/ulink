@@ -37,6 +37,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 > - **HTML 入口边缘代理 `edge-headers`（2026-10-31 新增；⚠️ 2026-11-12 起已不在入口路径上——`/`、`/app`、`/legal/*` 改为静态托管直连，安全头改由网关「自定义域名 → Headers 设置」注入，见 `scripts/check-prod-version.mjs` 说明；以下为历史形态）**：`/app` 与 `/legal/*` 经该云函数反代静态托管文件，补 `X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、CSP `frame-ancestors 'self'`、HSTS（CloudBase 静态托管无自定义响应头能力）。路由在网关 `*` 域（`/app`、`/legal`，均开 `enablePathTransmission`）；回滚=删除这两条路由，静态兜底会接管。`/`（营销首页）仍直连静态托管，只有构建期 meta CSP/Referrer。
 > - 迁移应用：`node scripts/apply-cloudbase-migration.mjs cloudbase/migrations/<file>.sql`（`tcb db execute` 只有 `--sql`，没有 `--file`）
 > - 部署（cwd 必须为仓库根）：`node scripts/deploy-cloudbase-fn.mjs <fn> [--env-only]`
+> - 发布前先跑 `npm run release:manifest`（只读）：列出要发的迁移 / 函数 / 站点 / 后台 / 扩展及顺序，改共享源时查漏发，见 `docs/ARCHITECTURE_PHASE_5_20261223.md`；派生关系表在 `scripts/fn-asset-jobs.mjs`
 
 ## 常用命令
 
@@ -290,7 +291,7 @@ CSS 按功能模块拆分到 `src/styles/` 目录：tokens.css（设计变量）
   - `unit`：3 分片并行（`--shard=i/3 --reporter=blob`，`VITEST_COVERAGE_SHARD=1` 让分片只产出含覆盖率原始数据的 blob、不判门槛）
   - `coverage`：`needs: unit`，`vitest --merge-reports --coverage` 合并 3 片结果并按 `vitest.config.ts` 的 thresholds 判覆盖率门槛
   - `e2e`：Playwright chromium（带 `~/.cache/ms-playwright` 缓存加速）
-  - `deploy`：`needs: [lint-test, coverage, e2e]`（**测试全绿才发布**）+ `if: refs/heads/main`（PR 与其它分支绝不发布）→ 复用 `lint-test` 构建产物 → `tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>`（CloudBase 静态托管）。**不用 `--safe`**：它每次发布前把线上全部文件服务端复制到 `.cloudbase-backup/` 且从不清理，文件越积越多、单步 6.5 分钟；改由 `--entry` 保证入口最后上传，中途失败线上仍是旧版本。回滚：`gh workflow run ci.yml --ref <旧提交>`
+  - `deploy`：`needs: [lint-test, coverage, e2e]`（**测试全绿才发布**）+ `if: refs/heads/main`（PR 与其它分支绝不发布）→ 复用 `lint-test` 构建产物 → `tcb hosting deploy ./dist --entry <全部 html,sw.js,version.json>`（CloudBase 静态托管）。**不用 `--safe`**：它每次发布前把线上全部文件服务端复制到 `.cloudbase-backup/` 且从不清理，文件越积越多、单步 6.5 分钟；改由 `--entry` 保证入口最后上传，中途失败线上仍是旧版本。回滚：重跑旧提交那次成功的 run（`gh run rerun <run id>`，30 天内有效）或在 main 上 `git revert`；`gh workflow run --ref` 只收分支 / 标签，不能填提交号
     - 认证：`tcb login --cloudbase-api-key`（非交互），密钥取 `secrets.CLOUDBASE_APIKEY`；**未配该 secret 时跳过部署并告警**，门禁照常执行
     - 手动重部署：`gh workflow run ci.yml --ref main`
     - 线上版本自检：`npm run check:prod` —— 比对 `https://ulink.ren/version.json` 的 `commit` 与本地 HEAD（构建时由 vite `buildInfoPlugin` 注入；设置→关于 也显示短提交号），并探测安全防护（CSP/Referrer/XCTO）。退出码 0=一致且安全防护完整 / 1=不一致 / 2=线上无该端点（旧版本）/ 3=网络失败 / 4=版本一致但安全防护不完整

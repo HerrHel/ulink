@@ -44,3 +44,13 @@
 - `src/lib/cbAuthGuard.ts` + `src/lib/cloudbase.ts`：`cloudbase.init` 显式传 `persistence: 'local'` 并安装幂等 `installCbAuthGuard`，以 `withLock('ulink-cb-auth-refresh')`（Web Locks）串行跨标签刷新并在锁内重读存储复用已轮换令牌、拦截非显式登出期间的误清 `setCredentials(null)`、为 `oauth2client.request` 与 `app.request.fetch` 提供 401/`unauthenticated` 静默刷新或同步新令牌重试。`cbAuthGuard.ts`（含 `withLock`）未在打包产物增加新的首屏 chunk。
 - `src/lib/authDriver.ts` + `src/stores/auth.ts` + `src/composables/useAppLifecycle.ts`：驱动层 `refreshSession()` 同标签单飞、`getApiToken()` 对 `<=15s` 将过期会话提前刷新；`auth.ts` 在 `expires_at` 前 5 分钟设主动续期定时器、`recoverSession` 节流分支先复查 `driver.getSession()`、`ensureFreshSession()` 对接主动续期与断网恢复（纯游客不发请求，刷新遇到瞬时网络错误不清登录态）；`useAppLifecycle` 通过 `registerAuthRecoverListeners` 监听 `online`/`visibilitychange` 补救启动断网漏掉的会话引导与实时同步订阅。
 - **验证范围（2026-12-15 本机与干净隔离工作树）**：认证/同步/生命周期 65 个单测文件 874 用例全绿（含新增 `cbAuthGuard.test.ts`、`authDriver.guard.test.ts`、`authProactiveRecovery.test.ts`、`useAppLifecycleAuthRecovery.test.ts`）；数据库契约 `npm run test:db` 10 文件 288 用例通过（1 预期失败）；`npm run lint`、`npm run lint:scripts`、`npm run typecheck`、派生资产防漂移与 `check-bundle-legacy` 均通过；干净隔离工作树下 `ULINK_BUILD_STRICT=1 npm run build` 通过（首屏 `app` JS `477.5KB` / `31` 请求，预算 `31`），`LV_E2E_PROD=1` 下 41 项全套生产产物 E2E 全部通过。待 CI 门禁发布至 `ulink.ren` 后做线上长期留存复核。
+
+## 架构审计基线（2026-12-22）
+
+[分阶段审计](../ARCHITECTURE_AUDIT_20261222.md) 基于 main 4a182d38 含已有未提交改动。严格生产构建首屏 JS 256.0 KiB、总 JS 1084.7 / 1088 KiB，定向测试 119 通过，数据库 352 通过及 F-15 一项预期失败。万条搜索、同步模拟已跑，11,000 条首次写入 3,800 次端口调用，分页漏返样例仍可复现。换号前 flush 失败继续换仓为静态风险，未复现用户数据丢失。方案待评审，未改业务、未发布，模拟耗时不代表生产。
+
+同日按用户要求在本地实施阶段 0–2，见[实施和验证](../ARCHITECTURE_PHASES_0_2_20261222.md)。增加桌面基线、写盘失败阻断换号、主页快照与待同步标记同写、会话准备共用和批量追加。单测 6,980 通过、32 跳过，数据库 352 通过及 F-15 一项预期失败，生产构建浏览器回归 62 通过，含并行启动改动的较新构建另测 12 项通过。万条库保存中位数 657 ms，仍需关注。隔离模拟数据，未发布。
+
+2026-12-22 [阶段 3](../ARCHITECTURE_PHASE_3_20261222.md) 在 main 4cc6f0ab 工作区本地验证。万条库同机交替五轮保存中位数 397 → 264 ms，11,000 条模拟写入端口调用 3,800 → 2,205。分页交界重读、漂移重试一次，拉取写盘失败不推进水位，保留 5 行上限与 8 批并发。全量 6,988 通过、32 跳过，追加定向 37 通过，PGlite 352 通过及 F-15 预期失败，万级压测 6 通过，浏览器 25 通过，最终换号保护构建重测 8 通过。未发布，真实多端与网关待验。
+
+2026-12-23 [阶段 4](../ARCHITECTURE_PHASE_4_20261223.md)与[阶段 5](../ARCHITECTURE_PHASE_5_20261223.md)在 main 4cc6f0ab 工作区完成，未提交、未发布。阶段 5 增加发布清单（`npm run release:manifest`）、跨端契约回放和恢复演练，并修复备份含公开分享组时恢复必失败。
