@@ -1,5 +1,8 @@
 import { test, expect } from '@playwright/test'
-import { createBookmark, grid } from './helpers/cloudbaseDevice'
+import { createBookmark, grid, isProd } from './helpers/cloudbaseDevice'
+
+// 耗时只有生产构建才有意义，拦截规则也按构建后的分包名写
+test.skip(!isProd, '仅生产构建')
 
 // 仅使用隔离浏览器和合成数据，耗时只报告。
 test.use({ serviceWorkers: 'block' })
@@ -8,7 +11,7 @@ for (const size of [0, 1000, 10000]) {
     test.setTimeout(90000)
     await page.route('**/*', route => {
       const url = new URL(route.request().url())
-      return url.hostname === '127.0.0.1' && !/\/assets\/cloudbase.*js/.test(url.pathname)
+      return ['localhost', '127.0.0.1'].includes(url.hostname) && !/\/assets\/cloudbase.*js/.test(url.pathname)
         ? route.continue() : route.abort()
     })
     await page.addInitScript(n => {

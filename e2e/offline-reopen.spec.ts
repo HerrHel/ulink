@@ -4,13 +4,18 @@ import { card, createBookmark, grid, isProd } from './helpers/cloudbaseDevice'
 test('已缓存的应用断网重开后可以新增、刷新和搜索', async ({ page, context }, info) => {
   test.skip(!isProd, '需要生产构建的 Service Worker')
   test.setTimeout(90000)
-  await context.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'
+  await context.route('**/*', route => ['localhost', '127.0.0.1'].includes(new URL(route.request().url()).hostname)
     ? route.continue() : route.abort())
+  const entryFetched = page.waitForEvent('requestfinished', {
+    predicate: r => new URL(r.url()).pathname === '/app' && !r.isNavigationRequest(), timeout: 60000,
+  })
   await page.goto('/app', { waitUntil: 'domcontentloaded' })
   await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 30000 })
   // 首装无需在线刷新，等待入口缓存完成即可断网。
   await expect(grid(page)).toBeAttached()
   await page.waitForFunction(async () => !!await (await caches.open('pages-cache')).match(location.href))
+  // 补缓存的 /app 请求未结束就断网，紧接着的刷新会失败（localhost 上稳定复现）。
+  await entryFetched
   await context.setOffline(true)
   await page.reload({ waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId('lv-search-input')).toBeEditable({ timeout: 15000 })
