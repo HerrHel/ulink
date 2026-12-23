@@ -462,6 +462,10 @@ const insertOrder = ORDER.filter((t) => present.has(t))
 // 语句按「DELETE 段 → INSERT 段 → setval 段」排列，保证 DELETE 段全部位于 INSERT 段之前
 const statements = [] // { sql, table }
 let totalRows = 0
+// 恢复期间停用这些表的业务触发器（外键不受影响），结束前恢复；都在同一事务里，失败会一起回滚。
+// 不停用的话，删除 / 插入会触发登记分享 key、写墓地、写审计与历史：重复的 key 直接撞主键，
+// 只要有公开分享组就整批失败（2026-12-23 本地演练发现，见 cloudbase/tests/restore-drill.test.ts）。
+for (const t of insertOrder) statements.push({ sql: `ALTER TABLE public.${t} DISABLE TRIGGER USER;`, table: 'TRIGGER' })
 for (const t of deleteOrder) {
   statements.push({ sql: `DELETE FROM public.${t};`, table: 'DELETE' })
 }
@@ -486,6 +490,7 @@ for (const t of SEQUENCE_ID_TABLES) {
     table: 'setval',
   })
 }
+for (const t of insertOrder) statements.push({ sql: `ALTER TABLE public.${t} ENABLE TRIGGER USER;`, table: 'TRIGGER' })
 
 // 生成的 SQL 文件：完整单事务，含 BEGIN/COMMIT（供人工审阅/一次性执行）
 const lines = [
@@ -493,6 +498,7 @@ const lines = [
   `-- 备份日期：${backupDay}（${snapshot.exported_at}），大小 ${rec.bytes ?? '?'} 字节`,
   '-- 语义：先 DELETE 再 INSERT，保留表结构、索引与 RLS 策略',
   '-- DELETE 段（逆序、子表先删）全部位于 INSERT 段（正序、父表先插）之前',
+  '-- 全程停用业务触发器，避免恢复动作本身再产生分享 key、墓地、审计与历史记录',
   'BEGIN;',
   ...statements.map((s) => s.sql),
   'COMMIT;',
