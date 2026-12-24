@@ -536,6 +536,10 @@ function createAdminHandler(c, ports, opts = {}) {
     const data = view === "codes" ? await ports.rpc("admin_codes", { p_offset: offset }) : await ports.rpc("admin_read", { p_view: view, p_q: q, p_filter: filter, p_offset: offset });
     if (view === "user" && !data) return fail(404, "\u627E\u4E0D\u5230\u8FD9\u4E2A\u7528\u6237");
     if (data === null || typeof data !== "object") throw new Error("admin_read: unexpected result");
+    if (view === "overview") {
+      const funnel = await ports.rpc("admin_funnel", {}).catch(() => null);
+      return reply(200, { data: { ...data, funnel }, more: false });
+    }
     const more = Array.isArray(data) && data.length > PAGE;
     return reply(200, { data: more ? data.slice(0, PAGE) : data, more });
   }

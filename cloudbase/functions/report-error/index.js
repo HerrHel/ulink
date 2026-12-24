@@ -186,6 +186,19 @@ const handleRequest = async (req, res) => {
     return
   }
 
+  // 转化统计（2026-12-24）：只收一个事件名，白名单、累加与全局限流都在 record_funnel_event 里；
+  // 不读、不存 IP / UA / 网址。失败也回 200，统计永不影响页面
+  if (typeof payload.event === 'string') {
+    try {
+      const r = await getDb().rpc('record_funnel_event', { p_event: trunc(payload.event, 32) })
+      if (r.error) console.error('[report-error] funnel failed:', r.error)
+    } catch (e) {
+      console.error('[report-error] funnel threw:', e)
+    }
+    sendJson(res, 200, { ok: true })
+    return
+  }
+
   const message = trunc(payload.message, LIMIT.message).trim()
   const stack = trunc(payload.stack, LIMIT.stack)
   const component = trunc(payload.component, LIMIT.component)

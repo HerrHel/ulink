@@ -178,6 +178,16 @@ function orderCard(o, showUser, siblings = []) {
     !showUser && canRefund(o) && h('div', { class: 'acts' }, h('button', { type: 'button', onclick: () => openOp('refund', { ...o, siblings }) }, '登记退款')))
 }
 
+/** 转化统计：访客走到哪一步流失（口径见迁移 20261224000001_funnel_stats.sql） */
+const FUNNEL = [['visit', '访客来访'], ['first_save', '存下第一个书签'], ['login_prompt', '看到登录提醒'], ['auth_open', '打开登录框'],
+  ['registered', '注册'], ['purchase_open', '打开购买页'], ['paid', '付费用户']]
+function funnelBox(f) {
+  if (!f || !f.since) return h('div', { class: 'box' }, small(f ? '还没有数据' : '暂时读不到'))
+  return h('div', { class: 'box' },
+    ...FUNNEL.map(([k, name]) => line(h('span', {}, name), h('span', {}, `${num(f.d7[k])} / ${num(f.d30[k])}`))),
+    small(`从 ${f.since} 开始统计；来访等按每台设备每天一次计，存书签只计第一次`))
+}
+
 const PAGES = {
   overview: { name: '概览', render: (d) => {
     const stat = (name, value, extra) => h('div', { class: 'box' }, name, h('b', {}, value), small(extra))
@@ -190,6 +200,7 @@ const PAGES = {
       stat('用过云同步', num(d.sync_users), '个账号'),
       stat('本月 AI token', num(d.ai_tokens_month), ''),
       stat('封禁中', num(d.banned), '')),
+    h('h2', {}, '转化统计（近 7 天 / 近 30 天）'), funnelBox(d.funnel),
     h('button', { type: 'button', class: 'more', onclick: openPasskeys }, '指纹 / 面容设置'))
   } },
   users: { name: '用户', empty: '没有符合条件的用户', card: (u) => h('button', { class: 'box', type: 'button', onclick: () => openUser(u.uid) },

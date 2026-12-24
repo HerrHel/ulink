@@ -136,6 +136,7 @@ import { useAppStore } from './stores/app.js'
 import { isMobile } from './utils.js'
 import { toggleDetailPanel, toggleRail, closeRail } from './composables/ui/useUI.js'
 import { useApp } from './composables/useApp.js'
+import { useFunnelStats } from './composables/useFunnelStats.js'
 // 文件拖放分流需在首屏即挂监听（否则拖入文件会被浏览器直接打开），故同步引入；分享页也挂（拒收文件）
 import FileDropOverlay from './components/overlays/FileDropOverlay.vue'
 // 提示与「撤销」有时效，组件晚到就等于没提示过，故不懒加载（弱网下懒加载分包要 20 秒左右才到）
@@ -346,6 +347,7 @@ const retentionPrompt = computed(() => pickWorkspacePrompt({
   guestLocalCount: guestLocalCount.value,
   coldImportDismissed: coldImportDismissedState.value,
 }))
+useFunnelStats(() => retentionPrompt.value?.kind)
 watch(() => retentionPrompt.value?.kind === 'coldStartImport' || retentionPrompt.value?.kind === 'keepSaving', (v) => { coldImportBannerVisible.value = v }, { immediate: true })
 
 // 访客点「AI 整理」：AI 试用次数记在账号上，先登录，登录弹窗关闭后接着整理；中途取消则作罢、提示保留

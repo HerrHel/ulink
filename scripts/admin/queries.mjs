@@ -57,6 +57,9 @@ const PRO = (e) =>
 const MONTH = `(date_trunc('month', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai')`
 
 export const reads = {
+  /** 转化统计：口径在数据库函数里，与手机后台同源 */
+  funnel: () => 'SELECT public.admin_funnel()::text AS j',
+
   overview: () => one(`
     SELECT
       (SELECT count(*) FROM auth.users) AS users,

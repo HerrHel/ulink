@@ -157,6 +157,7 @@ import {
   type PurchaseCycle,
   type TierCardView,
 } from '../../lib/purchasePlans.js'
+import { trackFunnel } from '../../lib/funnel.js'
 import PurchaseTierCard from './purchase/PurchaseTierCard.vue'
 import PurchaseCompareTable from './purchase/PurchaseCompareTable.vue'
 import PurchaseCheckoutDialog from './purchase/PurchaseCheckoutDialog.vue'
@@ -290,6 +291,7 @@ watch(
   () => props.visible,
   (v) => {
     if (v) {
+      trackFunnel('purchase_open')
       checkout.open()
       void loadPlans()
       void entService.refresh()

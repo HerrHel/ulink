@@ -126,6 +126,30 @@ describe('admin_read', () => {
     }
     await expect(rpc('admin_read', { p_view: 'nope' })).rejects.toThrow('admin_read_unknown_view')
   })
+  it('转化统计：只收白名单事件，窗口不早于开始统计的日期，普通用户无权读写', async () => {
+    const funnel = async () => (await rpc('admin_funnel', {})) as { since: string | null; d7: J; d30: J }
+    expect((await funnel()).since).toBeNull()
+    for (const e of ['visit', 'visit', 'first_save', 'auth_open', 'nope', '']) await rpc('record_funnel_event', { p_event: e })
+    await su(db, `INSERT INTO private.funnel_daily VALUES ((now() AT TIME ZONE 'Asia/Shanghai')::date - 10, 'visit', 5)`)
+    const f = await funnel()
+    expect(f.d7).toMatchObject({ visit: 2, first_save: 1, auth_open: 1, login_prompt: 0, purchase_open: 0 })
+    expect(f.d30).toMatchObject({ visit: 7, first_save: 1 })
+    // 注册数与来访同一窗口：开始统计之前注册的不算进来
+    const regs = async () => Number((await funnel()).d30.registered)
+    const before = await regs()
+    await su(db, `UPDATE auth.users SET created_at = now() - interval '20 days' WHERE sub = 'u1'`)
+    expect(await regs()).toBe(before - 1)
+    await su(db, `UPDATE auth.users SET created_at = now() WHERE sub = 'u1'`)
+    expect(await regs()).toBe(before)
+
+    await su(db, `UPDATE private.rate_limit_counters SET count = 300 WHERE key = 'funnel:global'`)
+    expect(await rpc('record_funnel_event', { p_event: 'visit' })).toBe(false)
+    for (const sig of ['public.admin_funnel()', 'public.record_funnel_event(text)']) {
+      const [r] = await su<J>(db, `SELECT has_function_privilege('anon', '${sig}', 'EXECUTE') AS a, has_function_privilege('authenticated', '${sig}', 'EXECUTE') AS b`)
+      expect(r).toEqual({ a: false, b: false })
+    }
+    await su(db, 'DELETE FROM private.funnel_daily')
+  })
   it('只读，且普通用户无权执行', async () => {
     const sig = 'public.admin_read(text,text,text,integer)'
     const [r] = await su<J>(db, `SELECT provolatile, has_function_privilege('anon', '${sig}', 'EXECUTE') AS a,
@@ -139,7 +163,11 @@ describe('登录边界', () => {
   it('完整登录后可读数据，写审计并发提醒', async () => {
     expect((await call({ action: 'status' })).body.stage).toBe('email')
     await login()
-    expect((await call({ action: 'overview' })).body.data).toMatchObject({ users: 4 })
+    expect((await call({ action: 'overview' })).body.data).toMatchObject({ users: 4, funnel: { since: null } })
+    // 转化统计取不到时概览照常可用
+    ports.rpc.mockImplementation((n: string, a: J) => (n === 'admin_funnel' ? Promise.reject(new Error('x')) : rpc(n, a)))
+    expect((await call({ action: 'overview' })).body.data).toMatchObject({ users: 4, funnel: null })
+    ports.rpc.mockImplementation(rpc)
     expect((await call({ action: 'user', q: 'nobody' })).status).toBe(404)
     expect(ports.notify).toHaveBeenCalledOnce()
     const rows = await su<J>(db, `SELECT DISTINCT action FROM audit_log WHERE uid = 'boss' ORDER BY action`)

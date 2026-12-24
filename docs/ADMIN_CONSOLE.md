@@ -36,7 +36,7 @@
 - **两步登录（首次与备用）**：邮箱验证码（只发给 `ADMIN_EMAIL`，换回的账号 uid 必须等于 `ADMIN_UID`）→ 手机验证器动态码。
 - **限次**：邮件每小时 5 封；邮箱验证码 15 分钟 10 次；动态码 15 分钟 5 次、每天 40 次，每个码只能用一次。
 - **留痕**：新设备验证与登录写 `audit_log`（`admin_device` / `admin_login`），每次登录发提醒邮件。
-- **固定入口**：函数只调用 `admin_read`、`admin_codes`、`admin_write`、`admin_op_result`、`admin_passkey`、`consume_rate_limit`、`fn_audit_write`，不能执行任意 SQL。`admin_read` 标为 STABLE，数据库会拒绝其中的写入；不返回书签 / 笔记正文、密码、兑换码明文。
+- **固定入口**：函数只调用 `admin_read`、`admin_funnel`、`admin_codes`、`admin_write`、`admin_op_result`、`admin_passkey`、`consume_rate_limit`、`fn_audit_write`，不能执行任意 SQL。`admin_read` 标为 STABLE，数据库会拒绝其中的写入；不返回书签 / 笔记正文、密码、兑换码明文。
 
 ### 与主站的隔离
 
@@ -60,7 +60,7 @@
 
 ## 部署步骤
 
-1. 应用迁移 `20261222000001`～`20261222000003`（先迁移，后部署函数）。
+1. 应用迁移 `20261222000001`～`20261222000003` 与 `20261224000001`（转化统计）（先迁移，后部署函数）。
 2. 首次：生成密钥并扫码（二维码等同密码，在自己的终端里运行）：`node scripts/admin/setup-online.mjs <管理员邮箱>`
 3. 部署页面：`node scripts/admin/build-web.mjs`，再**进入 `admin-web/dist/` 目录**执行 `npx edgeone makers deploy . -n ulink-admin`（先 `npx edgeone login --site china`）。首次还要绑定自定义域名 `admin.ulink.ren`：加归属验证 TXT → 等平台分配 CNAME 目标 → 改解析 `admin CNAME admin.ulink.ren.pages.dnsoe5.com.` → **最后**才申请免费证书（目标分配前申请会丢失目标）。测试域名上登录会报「来源不对」，属正常。
 4. 部署接口：`node scripts/deploy-cloudbase-fn.mjs admin-console`。若在更新环境变量时断网失败，加 `--env-only` 重跑。

@@ -83,11 +83,15 @@ function pager(more) {
     h('button', { type: 'button', disabled: !more, onclick: () => go(50) }, '下一页'))
 }
 
+/** 转化统计：访客走到哪一步流失（口径见迁移 20261224000001_funnel_stats.sql） */
+const FUNNEL = [['visit', '访客来访'], ['first_save', '存下第一个书签'], ['login_prompt', '看到登录提醒'], ['auth_open', '打开登录框'],
+  ['registered', '注册'], ['purchase_open', '打开购买页'], ['paid', '付费用户']]
+
 const pages = {
   overview: ['概览', async () => {
-    const { data: d } = await api('overview')
+    const [{ data: d }, f] = await Promise.all([api('overview'), api('funnel').then((r) => r.data, () => null)])
     const stat = (name, value, extra) => h('div', { class: 'stat' }, name, h('b', {}, value), h('span', { class: 'muted small' }, extra))
-    return h('div', { class: 'stats' },
+    return h('div', {}, h('div', { class: 'stats' },
       stat('注册用户', num(d.users), `近 7 天 +${num(d.new7)}，近 30 天 +${num(d.new30)}`),
       stat('用过云同步', num(d.sync_users), '云端有书签记录的账号'),
       stat('有效会员', num(d.pro), `${num(d.expiring)} 个在 7 天内到期`),
@@ -95,7 +99,12 @@ const pages = {
       stat('本月 AI token', num(d.ai_tokens_month), '北京时间自然月'),
       stat('近 7 天反馈', num(d.feedback7), ''),
       stat('近 24 小时报错', num(d.errors1), ''),
-      stat('封禁中', num(d.banned), ''))
+      stat('封禁中', num(d.banned), '')),
+      h('h3', {}, '转化统计'),
+      f?.since
+        ? h('div', {}, table([['步骤', (r) => r[1]], ['近 7 天', (r) => num(f.d7[r[0]])], ['近 30 天', (r) => num(f.d30[r[0]])]], FUNNEL),
+          h('p', { class: 'muted small' }, `从 ${f.since} 开始统计；来访等按每台设备每天一次计，存书签只计第一次。只有总次数，不含任何访客信息`))
+        : h('p', { class: 'muted' }, f ? '还没有数据' : '读不到（迁移 20261224000001 可能还没应用）'))
   }],
 
   users: ['用户', async () => {

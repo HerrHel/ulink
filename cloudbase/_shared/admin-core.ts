@@ -424,6 +424,11 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
       : await ports.rpc('admin_read', { p_view: view, p_q: q, p_filter: filter, p_offset: offset })
     if (view === 'user' && !data) return fail(404, '找不到这个用户')
     if (data === null || typeof data !== 'object') throw new Error('admin_read: unexpected result')
+    // 转化统计单独取：取不到（如迁移还没应用）时概览照常显示
+    if (view === 'overview') {
+      const funnel = await ports.rpc('admin_funnel', {}).catch(() => null)
+      return reply(200, { data: { ...data, funnel }, more: false })
+    }
     const more = Array.isArray(data) && data.length > PAGE
     return reply(200, { data: more ? data.slice(0, PAGE) : data, more })
   }
