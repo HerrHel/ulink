@@ -231,12 +231,18 @@ ON CONFLICT (user_id) DO UPDATE
 -- 2) 留痕（cents 为本次退款金额；累计退款不得超过订单金额）
 SELECT public.mark_order_refunded('<order_id>', <cents>, '{"operator":"手工退款"}'::jsonb);
 
--- 3) 全额退款会自动：orders.status='refunded'，用户 entitlements.status='refunded'、
---    expires_at=now()（resolve_entitlement / ai_quota_check 因此回落 free 额度）
+-- 3) 全额退款会自动：orders.status='refunded'，从 entitlements.expires_at 扣掉该订单的套餐天数；
+--    扣完没有剩余才把会员置为 refunded、expires_at=now()，回落 free 额度
+--    返回值 deducted_days = 本次扣减天数，downgraded = 会员是否已终止，expires_at = 扣减后的到期时间
 -- 4) 误退需恢复权益：按上一节「人工开通一个月」处理，并在备注里写明原因
 ```
 
-注意：多笔订单叠加时，全额退其中一笔会终止当前权益（简化语义）；若需按订单精确扣减，需先补 entitlement ↔ order 关联。
+多笔订单叠加（2026-12-23 起按单扣减，迁移 `20261223000001_refund_per_order.sql`）：
+
+- 只扣退掉的那一笔，其他订单、兑换码和人工延长的时长保留。例：月付 + 年付，第 5 天退月付，剩余 390 → 360 天，仍是 PRO。
+- 会员中断过再重新购买的，退中断前的旧订单不扣天数（那笔时长早已用完）。人工延长不在订单里，若中断期恰好由人工延长接上，也按中断处理，需要时手动核对。
+- 永久会员不受订单退款影响。部分退款只留痕，累计退满订单金额那一次才扣。
+- 天数取当前 `plans.period_days`；改套餐周期前先处理完待退款订单。
 
 ## 7. 回滚
 

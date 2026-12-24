@@ -36,7 +36,7 @@
 | `attach_pay_payload(orderId, payload, channelOrderId)` | 存二维码 | 仅 `pending` 可写 |
 | `settle_paid_order(orderId, channel, channelOrderId, paidCents, raw)` | **发货** | `FOR UPDATE` 锁行；`status='pending'` 条件更新防双发；金额不符拒绝；过期单拒绝 |
 | `fail_payment_order(orderId, reason)` | 置失败 | 仅 `pending` 可改 |
-| `mark_order_refunded(orderId, cents, raw)` | 退款留痕 + **全额退款自动降级** | 仅 `paid`；累计退款不得超过订单额；全额退款时把 `entitlements` 置 `refunded` 并 `expires_at=now()`（2026-10-31） |
+| `mark_order_refunded(orderId, cents, raw)` | 退款留痕 + **全额退款自动降级** | 仅 `paid`；累计退款不得超过订单额；全额退款时扣掉该订单的套餐天数，扣完没有剩余才把 `entitlements` 置 `refunded`（2026-12-23 起按单扣减，见 `BILLING_OPS.md` §6.5） |
 
 全部 `SECURITY DEFINER` + 固定 `search_path`，**只 GRANT 给 `service_role`**，anon/authenticated 不可执行。
 

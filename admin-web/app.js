@@ -322,6 +322,11 @@ function field(label, props) {
 
 const PLANS = ['plus_monthly', 'pro_quarterly', 'plus_yearly'].map((k) => [k, planName(k)])
 
+/** 全额退款对会员的影响；部分退款不动会员 */
+const refundEffect = (d) => d.downgraded ? '，会员已终止'
+  : d.deducted_days ? `，已扣 ${d.deducted_days} 天，会员到期时间：${time(d.expires_at)}`
+    : d.full_refund ? '，这笔订单没有可扣的时长，会员不变' : ''
+
 /** fields：要填的项；args：提交内容；say：核对页的一句话；done：成功后的说明 */
 const OPS = {
   grant: { title: '延长会员', submit: '确认延长',
@@ -338,12 +343,12 @@ const OPS = {
   unban: { title: '解除封禁', submit: '确认解除', fields: () => ({}),
     args: (u) => ({ uid: u.uid }), say: (u) => `解除对 ${who(u)} 的封禁`, done: () => '已解除封禁' },
   refund: { title: '登记退款', submit: '确认登记', danger: true,
-    // 目前全额退任一笔都会终止整个会员（docs/BILLING_OPS.md §6.5），先列出会被连带影响的订单
+    // 全额退款只扣这笔订单的天数（docs/BILLING_OPS.md §6.5），列出其他订单方便核对
     warn: (o) => {
       const others = o.siblings.filter((x) => x.id !== o.id && x.status === 'paid')
-      return others.length > 0 && `该用户还有 ${others.length} 笔已支付或已兑换的订单：${others.map((x) => `${planName(x.plan_id)}（${channelName(x.channel)}，${time(x.paid_at || x.created_at)}）`).join('、')}。全额退款会把这些订单和人工延长的时长一起终止；如需保留，登记后请用「延长会员」补回。`
+      return others.length > 0 && `该用户还有 ${others.length} 笔已支付或已兑换的订单：${others.map((x) => `${planName(x.plan_id)}（${channelName(x.channel)}，${time(x.paid_at || x.created_at)}）`).join('、')}。全额退款只扣这一笔的天数，其他订单和人工延长的时长会保留。`
     },
-    hint: '这里只记账，不会打款。请先在微信或支付宝商户后台完成退款。全额退款会立即终止该用户的会员。',
+    hint: '这里只记账，不会打款。请先在微信或支付宝商户后台完成退款。全额退款会扣掉这笔订单的天数，扣完没有剩余时会员立即终止。',
     fields: (o) => ({ money: field('退款金额（元）', { inputmode: 'decimal', autocomplete: 'off', value: ((o.amount_cents - o.refunded_cents) / 100).toFixed(2) }) }),
     args: (o, v) => {
       const left = o.amount_cents - o.refunded_cents
@@ -351,8 +356,8 @@ const OPS = {
       if (cents < 1 || cents > left) throw new Error(`退款金额必须在 0.01～${(left / 100).toFixed(2)} 元之间`)
       return { orderId: o.id, cents }
     },
-    say: (o, v, a) => `登记退款 ${yuan(a.cents)}（${planName(o.plan_id)}，${channelName(o.channel)}${a.cents === o.amount_cents - o.refunded_cents ? '，退完后会员立即终止' : ''}）`,
-    done: (r) => `已登记退款 ${yuan(r.detail.cents)}${r.detail.downgraded ? '，会员已终止' : ''}` },
+    say: (o, v, a) => `登记退款 ${yuan(a.cents)}（${planName(o.plan_id)}，${channelName(o.channel)}${a.cents === o.amount_cents - o.refunded_cents ? '，全额，会扣掉这笔的天数' : ''}）`,
+    done: (r) => `已登记退款 ${yuan(r.detail.cents)}${refundEffect(r.detail)}` },
   codes: { title: '创建兑换码', submit: '确认创建', note: '用途',
     fields: () => ({ plan: choice('套餐', PLANS), count: choice('数量', [1, 3, 5, 10].map((n) => [n, `${n} 个`])), days: choice('多久内有效', dayChoices([7, 30, 90, 365]), { value: 30 }) }),
     args: (_, v) => v,

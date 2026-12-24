@@ -151,7 +151,7 @@ const pages = {
       action === 'admin_grant' && `+${d.days} 天，到期 ${day(d.expires_at)}`,
       action === 'admin_ban' && banText(d.banned_until),
       action === 'admin_codes' && `${planName(d.plan_id)} ${d.count} 个`,
-      action === 'admin_refund' && `${yuan(d.cents)}${d.full_refund ? '，全额' : ''}${d.downgraded ? '，会员已终止' : ''}`,
+      action === 'admin_refund' && `${yuan(d.cents)}${d.full_refund ? '，全额' : ''}${d.downgraded ? '，会员已终止' : d.deducted_days ? `，扣 ${d.deducted_days} 天` : ''}`,
     ].filter(Boolean).join('') || '—'
     return h('div', {}, table([
       ['时间', (r) => time(r.created_at)], ['操作', (r) => actionName(r.action)], ['用户', userLink],
@@ -305,7 +305,7 @@ function askRefund(o, after) {
     title: '登记退款', submit: '确认登记', danger: true, name: 'refund', after,
     fields: [h('p', {}, `这里只做登记，不会把钱退给用户。请先在${channelName(o.channel)}商户后台完成退款。`), h('label', {}, '本次已退金额（元）', money)],
     effect: () => !money.validity.valid ? `请输入 0.01～${(left / 100).toFixed(2)} 元。`
-      : cents() >= left ? `${o.email || ''} 的这笔订单将记为全额退款，当前会员会立即终止（包括其他订单或人工延长的时长）。`
+      : cents() >= left ? `${o.email || ''} 的这笔订单将记为全额退款，会扣掉这笔订单的天数；其他订单和人工延长的时长保留，扣完没有剩余时会员立即终止。`
         : `将登记部分退款 ${yuan(cents())}，会员不受影响。`,
     build: () => ({ orderId: o.id, cents: cents() }),
   })

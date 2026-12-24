@@ -164,16 +164,81 @@ describe('退款', () => {
     expect(await svc(`_is_paid_entitlement($1::jsonb)`, [JSON.stringify(resolved)])).toBe(false)
   })
 
-  // 已知简化语义（docs/legal/PENDING.md「退款后权益降级」）：全额退任一笔即终止整个权益
-  it.fails('[F-15] 退掉一笔旧订单不应终止由另一笔订单续上的权益', async () => {
+  // [F-15] 2026-12-23 起按单扣减（20261223000001）：只扣退掉那笔的套餐天数
+  const buy = async (uid: string, plan: string, daysAgo = 0) => {
+    const o = await svc(`create_payment_order($1, $2, 'wechat', 30)`, [uid, plan])
+    await svc(`settle_paid_order($1, 'wechat', $1, $2, '{}')`, [o.order_id, o.amount_cents])
+    if (daysAgo) await su(db, `UPDATE orders SET paid_at = now() - make_interval(days => $2::int) WHERE id = $1`, [o.order_id, daysAgo])
+    return o
+  }
+  const refund = (o: J) => svc(`mark_order_refunded($1, $2, '{}')`, [o.order_id, o.amount_cents])
+  const setLeft = (uid: string, days: number) =>
+    su(db, `UPDATE entitlements SET expires_at = now() + make_interval(days => $2::int) WHERE user_id = $1`, [uid, days])
+  const left = async (uid: string) => {
+    const [r] = await su(db, `SELECT round(extract(epoch FROM expires_at - now()) / 86400)::int AS d FROM entitlements WHERE user_id = $1`, [uid])
+    return (r as { d: number }).d
+  }
+
+  it('[F-15] 月付 + 年付退月付：只扣 30 天，年付保留', async () => {
     await makeUser(db, 'refund-v')
-    const o1 = await svc(`create_payment_order('refund-v', 'plus_monthly', 'wechat', 30)`)
-    await svc(`settle_paid_order($1, 'wechat', 'v1', $2, '{}')`, [o1.order_id, o1.amount_cents])
-    const o2 = await svc(`create_payment_order('refund-v', 'plus_yearly', 'wechat', 30)`)
-    await svc(`settle_paid_order($1, 'wechat', 'v2', $2, '{}')`, [o2.order_id, o2.amount_cents])
-    await svc(`mark_order_refunded($1, $2, '{}')`, [o1.order_id, o1.amount_cents])
-    // 年付订单仍有效：权益应保留（最多扣掉月付那 30 天）
-    expect((await ent('refund-v')).status).toBe('active')
+    const o1 = await buy('refund-v', 'plus_monthly', 5)
+    await buy('refund-v', 'plus_yearly', 5)
+    await setLeft('refund-v', 390)
+    const r = await refund(o1)
+    expect(r).toMatchObject({ ok: true, full_refund: true, downgraded: false, deducted_days: 30 })
+    expect(await ent('refund-v')).toMatchObject({ status: 'active', plan_id: 'plus_yearly' })
+    expect(await left('refund-v')).toBe(360)
+  })
+
+  it('[F-15] 退年付留月付：套餐改回月付；再退月付才终止；重复登记被拒', async () => {
+    await makeUser(db, 'refund-w')
+    const m = await buy('refund-w', 'plus_monthly', 5)
+    const y = await buy('refund-w', 'plus_yearly', 5)
+    await setLeft('refund-w', 390)
+    await refund(y)
+    expect(await ent('refund-w')).toMatchObject({ status: 'active', plan_id: 'plus_monthly' })
+    expect(await left('refund-w')).toBe(25)
+    expect((await refund(y)).reason).toBe('not_paid')
+    expect(await left('refund-w')).toBe(25)
+    expect(await refund(m)).toMatchObject({ downgraded: true })
+    expect((await ent('refund-w')).status).toBe('refunded')
+    expect(await left('refund-w')).toBe(0)
+  })
+
+  it('[F-15] 兑换码与人工延长的时长保留', async () => {
+    await makeUser(db, 'refund-x')
+    const o = await buy('refund-x', 'plus_monthly')
+    await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key)
+                  VALUES (gen_random_uuid()::text, 'unassigned', 'plus_monthly', 0, 'redeem', 'pending', 'KEEP-0001')`)
+    await svc(`redeem_code('KEEP-0001', 'refund-x')`)
+    await setLeft('refund-x', 70) // 30 订单 + 30 兑换 + 10 人工延长
+    expect(await refund(o)).toMatchObject({ downgraded: false, deducted_days: 30 })
+    expect(await left('refund-x')).toBe(40)
+  })
+
+  it('[F-15] 中断后重新购买：退旧订单不扣新会员，退新订单照常终止', async () => {
+    await makeUser(db, 'refund-y')
+    const old = await buy('refund-y', 'plus_monthly', 100)
+    const cur = await buy('refund-y', 'plus_monthly', 10)
+    await setLeft('refund-y', 20)
+    expect(await refund(old)).toMatchObject({ full_refund: true, downgraded: false, deducted_days: 0 })
+    expect(await left('refund-y')).toBe(20)
+    expect(await refund(cur)).toMatchObject({ downgraded: true, deducted_days: 30 })
+  })
+
+  it('[F-15] 永久会员不受退款影响；分次退满时只扣一次', async () => {
+    await makeUser(db, 'refund-z'); await makeUser(db, 'refund-p')
+    const perm = await buy('refund-z', 'plus_monthly')
+    await su(db, `UPDATE entitlements SET expires_at = NULL WHERE user_id = 'refund-z'`)
+    expect(await refund(perm)).toMatchObject({ ok: true, downgraded: false, deducted_days: 0 })
+    expect(await ent('refund-z')).toMatchObject({ status: 'active', expires_at: null })
+
+    const o = await buy('refund-p', 'plus_monthly')
+    await buy('refund-p', 'plus_monthly')
+    expect((await svc(`mark_order_refunded($1, 100, '{}')`, [o.order_id])).deducted_days).toBe(0)
+    expect(await left('refund-p')).toBe(60)
+    expect((await svc(`mark_order_refunded($1, $2, '{}')`, [o.order_id, (o.amount_cents as number) - 100])).deducted_days).toBe(30)
+    expect(await left('refund-p')).toBe(30)
   })
 })
 

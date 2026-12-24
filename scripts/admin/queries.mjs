@@ -205,7 +205,7 @@ export const writes = {
   v_detail := jsonb_build_object('note', ${reason});`)
   },
 
-  /** 登记退款：不发起渠道退款，只留痕；全额时由 mark_order_refunded 终止会员 */
+  /** 登记退款：不发起渠道退款，只留痕；全额时由 mark_order_refunded 扣掉该订单的天数 */
   refund: ({ orderId, cents, note: n }, opId) => {
     const o = id(orderId, '订单号')
     const c = int(cents, 1, 100_000_000, '退款金额（分）')
