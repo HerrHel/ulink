@@ -12,6 +12,8 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* 关掉下拉刷新：登录状态只在内存里，误刷新就得重新登录 */
+html, body { overscroll-behavior-y: none; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
 header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 4px; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; background: var(--bg); }
 h1 { flex: 1; min-width: 0; margin: 0; font-size: 20px; overflow-wrap: anywhere; }
@@ -34,6 +36,8 @@ nav button[aria-current="page"] { color: var(--accent); font-weight: 600; box-sh
 .login .code { font-size: 24px; letter-spacing: 8px; text-align: center; }
 .login .plain { display: block; margin: 8px auto; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stats button { display: flex; flex-direction: column; justify-content: flex-start; }
+.stats .line { width: 100%; }
 .box { display: block; width: 100%; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; text-align: left; overflow-wrap: anywhere; }
 .box b { display: block; font-size: 24px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .list { display: grid; gap: 8px; }
@@ -45,12 +49,15 @@ nav button[aria-current="page"] { color: var(--accent); font-weight: 600; box-sh
 .small { font-size: 13px; }
 .good { color: var(--green); }
 .bad { color: var(--red); }
-.search { display: flex; gap: 8px; margin-bottom: 12px; }
+.search { margin-bottom: 12px; }
+.search .line { align-items: stretch; gap: 8px; }
+.tip { margin-bottom: 12px; border-color: var(--accent); }
+.strong { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .search input { flex: 1; min-width: 0; }
 .more { width: 100%; margin-top: 12px; }
 .empty { padding: 48px 0; text-align: center; color: var(--muted); }
 .error { margin: 0 0 12px; color: var(--red); }
-dialog { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: calc(8px + env(safe-area-inset-top)) 16px 32px; border: 0; background: var(--bg); color: var(--text); overflow-y: auto; }
+dialog { overscroll-behavior: contain; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: calc(8px + env(safe-area-inset-top)) 16px 32px; border: 0; background: var(--bg); color: var(--text); overflow-y: auto; }
 dialog > * { max-width: 720px; margin-inline: auto; }
 dialog > .list:nth-child(2) { margin-block: 16px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin-block: 12px; }
@@ -68,3 +75,4 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .say { margin-block: 20px 8px; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
 .codes { display: grid; gap: 8px; margin-block: 16px; }
 .codes code { padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font: 600 20px/1.4 ui-monospace, monospace; letter-spacing: 2px; text-align: center; user-select: all; }
+.field > .field { margin: 0; }
