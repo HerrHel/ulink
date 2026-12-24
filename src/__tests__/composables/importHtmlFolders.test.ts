@@ -111,6 +111,14 @@ describe('importData 导入带文件夹的 HTML', () => {
     expect(ds.bookmarks.every((b) => b.notes === '')).toBe(true)
   })
 
+  it('文件夹叫「全部」：落到未分类，不挂到虚拟分类 all 上', async () => {
+    ds.categories = [{ id: 'all', name: '全部', icon: 'star', color: '', order: 0 }, ...ds.categories] as Category[]
+    ds._syncMaps()
+    await run(file(dir('全部', a('x'))))
+    expect(byTitle('x').categoryId).toBe(CAT_UNCATEGORIZED)
+    expect(live()).toHaveLength(3)
+  })
+
   it('都放进未分类：不建分类', async () => {
     h.choice.mockResolvedValue('flat')
     await run(html)

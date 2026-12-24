@@ -10,7 +10,7 @@
  *
  * 导入书签 HTML 文件（useDataIO.importData）共用这里的统计与「文件夹 → 分类」规则。
  */
-import { CAT_UNCATEGORIZED } from '../config/constants.js'
+import { CAT_ALL, CAT_UNCATEGORIZED } from '../config/constants.js'
 import { newBookmarkId, newId } from './newId.js'
 import type { ExtBrowserBookmark } from './extPanel.js'
 import type { AppData, Bookmark, Category } from '../types.js'
@@ -57,7 +57,9 @@ export function createFolderCategories(existing: ReadonlyArray<ExistingCategory>
 } {
   const byName = new Map<string, string>()
   for (const c of existing) {
-    if (!c.deletedAt && c.name) byName.set(c.name.trim(), c.id)
+    if (c.deletedAt || !c.name) continue
+    // 「全部」是虚拟分类，书签不能归进去：同名文件夹改放未分类
+    byName.set(c.name.trim(), c.id === CAT_ALL ? CAT_UNCATEGORIZED : c.id)
   }
   const categories: AppData['categories'] = []
   function categoryFor(folder: string): string {
