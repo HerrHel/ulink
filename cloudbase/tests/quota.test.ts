@@ -6,7 +6,9 @@
  */
 import type { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { makeUser, ok, openDb, rpc, su } from './harness'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { makeUser, MIGRATIONS_DIR, ok, openDb, rpc, run, su } from './harness'
 
 let db: PGlite
 type J = Record<string, unknown>
@@ -65,6 +67,26 @@ describe('免费终身试用 consume_ai_access', () => {
     await pro('t2')
     expect((await svc(`consume_ai_access('t2')`)).tier).toBe('pro')
     expect(await su(db, `SELECT 1 FROM ai_trial_usage WHERE user_id = 't2'`)).toEqual([])
+  })
+
+  it('新账号 10 次；调整前注册的账号保底 30 次，扣次与展示同一上限，重复执行迁移不影响新账号', async () => {
+    const free = await su<{ n: string }>(db, `SELECT features->>'ai.trial.total' AS n FROM plans WHERE id = 'free'`)
+    expect(free[0].n).toBe('10')
+    await makeUser(db, 'old1')
+    await makeUser(db, 'new1')
+    await su(db, `UPDATE auth.users SET created_at = '2026-12-01' WHERE sub = 'old1'`)
+    await su(db, `UPDATE auth.users SET created_at = '2027-01-01' WHERE sub <> 'old1'`)
+    await su(db, `INSERT INTO ai_trial_usage (user_id, used) VALUES ('old1', 12)`)
+    const sql = readFileSync(resolve(MIGRATIONS_DIR, '20261224000002_ai_trial_limit_10.sql'), 'utf8')
+    await db.exec(sql)
+    await db.exec(sql)
+    // 已用次数不变，只补保底
+    expect(await su(db, `SELECT used, limit_floor FROM ai_trial_usage WHERE user_id = 'old1'`)).toEqual([{ used: 12, limit_floor: 30 }])
+    expect(await svc(`consume_ai_access('old1')`)).toMatchObject({ ok: true, used: 13, limit: 30 })
+    for (const [uid, limit, remaining] of [['old1', 30, 17], ['new1', 10, 10]] as const) {
+      const r = await run<{ r: unknown }>(db, 'authenticated', uid, `SELECT my_ai_access() AS r`)
+      expect(r.rows[0].r).toMatchObject({ tier: 'trial', limit, remaining })
+    }
   })
 
   it('试用次数不会被退成负数', async () => {

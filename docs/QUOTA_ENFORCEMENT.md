@@ -52,6 +52,10 @@
 
 > ⚠️ **2026-12-01 发现：日 / 月额度在线上约每 10 分钟被清零**（自 2026-10-22 起）。`consume_rate_limit` 的 5% 概率清理按**调用方**窗口删**全表**（`20261022000037`），60 秒窗口的分钟限流一命中就删掉所有超过 10 分钟的计数行。受影响：`linkcheck.daily`、`video.extract.daily`、PRO AI 日次数与月 token、匿名日额度、下单频率限制、匿名通行证额度。**不受影响**：AI 终身试用（`public.ai_trial_usage` 单独计）。修复迁移 `20261201000001_rate_limit_per_row_window.sql`（每行记录自身窗口，只删超过两倍自身窗口的行），回归守卫 `src/__tests__/infra/rate-limit-cleanup.test.ts`。下文「已强制」的各项，在修复迁移执行前实际只在约 10 分钟窗口内生效。
 
+> 2026-12-24：**免费 AI 终身试用 30 → 10 次**（迁移 `20261224000002_ai_trial_limit_10.sql`）。依据：20 个注册账号里 5 个用过 AI、
+> 中位数 3 次、无人用完 30 次。此前注册的账号保留 30 次（`ai_trial_usage.limit_floor = 30`），实际上限统一由
+> `_ai_trial_limit(uid) = greatest(套餐值, limit_floor)` 计算，扣次与展示共用；前端提醒阈值 5 → 3。
+
 ## 一、总览
 
 | 额度键 | 是否强制 | 强制点 | 备注 |
@@ -59,7 +63,7 @@
 | `ai.tokens.monthly` | ✅ | `mimo-chat` → `ai_quota_check`（`BILLING_MODE=enforce`） | 仅 PRO（300 万/月成本兜底；2026-12-08 起账期按账号时区自然月，与 `ai.requests.monthly` 同一重置时刻） |
 | `ai.requests.monthly` | ✅ **2026-11-27** | `mimo-chat` / `ai-api` → `consume_daily_feature_quota` 内连带扣月度键 | **仅 PRO 主限额：3000 次/月**（按账号时区自然月刷新；免费档无） |
 | `ai.requests.daily` | ✅ **2026-10-31 补 / 11-27 调** | `mimo-chat` / `ai-api`（2026-11-21 起）→ `consume_daily_feature_quota` | **仅 PRO 防滥用上限：300 次/日**（按账号时区 0 点刷新；免费档已撤下，改用 `ai.trial.total`） |
-| `ai.trial.total` | ✅ **2026-11-21** | `consume_ai_access`（`mimo-chat`、`ai-api` 的 extract / candidates）→ `ai_trial_usage` 原子 +1 | 仅免费档：累计 30 次不重置；上游失败退还；必须登录 |
+| `ai.trial.total` | ✅ **2026-11-21** | `consume_ai_access`（`mimo-chat`、`ai-api` 的 extract / candidates）→ `ai_trial_usage` 原子 +1 | 仅免费档：累计 10 次不重置（老账号 30 次）；上游失败退还；必须登录 |
 | `video.extract.daily` | ✅ | `extract-video`（`consume_rate_limit`） | 轻量解析（匿名走 PoW 通行证 + 全局分池） |
 | `video.deep.daily` | ✅ | `extract-video` deep 提交 / 状态查询（失败退额度） | 2026-10-31 正式生效 |
 | `linkcheck.daily` | ✅ **2026-10-31 补 / 12-01 收口** | `check-link` → **强制鉴权**（`cb-auth`，匿名 401 `login_required`）+ `consume_daily_feature_quota('linkcheck.daily')` | 按账号时区 0 点刷新；只计**手动**检查（`mode=manual`）；自动巡检按 `linkcheck.auto.max` 另行限制 |
@@ -73,7 +77,7 @@
 
 ### 1) `ai.requests.monthly` / `ai.requests.daily` / `ai.trial.total`
 - `mimo-chat` 与 `ai-api` 入口（**2026-12-01 起均强制登录，匿名直接 401**）统一调用 `consume_ai_access` / `consume_daily_feature_quota(uid, 'ai.requests.daily', 'ai:req:')`：
-  - 免费档无日/月配额，消耗 `ai.trial.total`（30 次终身试用，写 `public.ai_trial_usage`）；
+  - 免费档无日/月配额，消耗 `ai.trial.total`（10 次终身试用，2026-12-24 前注册的账号 30 次，写 `public.ai_trial_usage`）；
   - PRO 档放行日上限（300 次/日）并连带扣月上限（3000 次/月），均按账号绑定时区（`user_quota_tz`）刷新，过期/退款自动回落免费档；超额返回 429 `quota_exceeded`。
 - `mimo-chat` 另检查 `ai.tokens.monthly`（300 万/月成本兜底）：两段式 `reserve_quota` → `settle_quota`，RPC 失败
   **fail-closed**（503，2026-11-14 审计 #1 起；此前写的 fail-open 已过时）。服务端原因失败（上游非 2xx / 超时）且未向用户

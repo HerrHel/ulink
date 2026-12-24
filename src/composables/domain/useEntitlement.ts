@@ -331,7 +331,7 @@ export function notifyAiTrialExhausted(): void {
 }
 
 /** 试用剩余 ≤ 该值时进入提醒态（标签变色 + 升级入口） */
-export const AI_TRIAL_LOW_THRESHOLD = 5
+export const AI_TRIAL_LOW_THRESHOLD = 3
 
 export type AiQuotaKind = 'pro' | 'trial' | 'low' | 'exhausted' | 'anonymous' | 'unknown'
 

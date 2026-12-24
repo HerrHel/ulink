@@ -121,7 +121,7 @@ export function fmtFeature(key: string, v: number | undefined): string {
 // ── 卡片构建 ──
 
 function buildFreeCard(free: PlanRow, ctx: CardBuildContext): TierCardView {
-  const trial = free.features?.['ai.trial.total'] ?? 30
+  const trial = free.features?.['ai.trial.total'] ?? 10
   return {
     ...free,
     name: t('purchase.freeTierTitle') || '基础免费版',
