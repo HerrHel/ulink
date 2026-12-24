@@ -3,9 +3,10 @@ import {
   __resetRetentionPromptsForTest,
   BULK_IMPORT_AI_THRESHOLD,
   clearGuestShareSaved,
-  clearRecentImportPrompt,
+  clearOrganizePending,
   COLD_IMPORT_DISMISSED_KEY,
   countCustomBookmarks,
+  countUncategorized,
   coldImportDismissedState,
   dismissColdImportPrompt,
   dismissGuestSyncPrompt,
@@ -16,11 +17,18 @@ import {
   guestSyncReminderCount,
   hasCustomBookmarks,
   markGuestShareSaved,
-  markRecentImportPrompt,
+  markOrganizePending,
   pickWorkspacePrompt,
-  recentImportCountState,
+  ORGANIZE_PENDING_KEY,
+  organizePendingState,
+  syncRetentionFromStorage,
   type WorkspacePromptContext,
+  SEED_BOOKMARK_IDS,
 } from '../../lib/retentionPrompts.js'
+import { isUncategorized } from '../../lib/ai/localClustering.js'
+import { parseInboxIntent } from '../../lib/ai/siteIntents.js'
+import { setLocale, t } from '../../i18n/index.js'
+import type { Bookmark } from '../../types.js'
 
 function baseCtx(overrides: Partial<WorkspacePromptContext> = {}): WorkspacePromptContext {
   return {
@@ -35,7 +43,7 @@ function baseCtx(overrides: Partial<WorkspacePromptContext> = {}): WorkspaceProm
     aiEnabled: true,
     customCount: 0,
     guestShareSaved: false,
-    recentImportCount: 0,
+    organizeCount: 0,
     guestLocalCount: 0,
     coldImportDismissed: false,
     ...overrides,
@@ -74,14 +82,14 @@ describe('retentionPrompts', () => {
       isLoggedIn: false,
       guestShareSaved: true,
       focusedGroupId: 'g-forked',
-      recentImportCount: 20,
+      organizeCount: 20,
     }))).toEqual({ kind: 'guestShareSync' })
 
     expect(pickWorkspacePrompt(baseCtx({
       isLoggedIn: true,
       guestShareSaved: true,
-      recentImportCount: 15,
-    }))).toEqual({ kind: 'aiOrganizeImport', importCount: 15 })
+      organizeCount: 15,
+    }))).toEqual({ kind: 'aiOrganizeImport', uncatCount: 15 })
 
     expect(pickWorkspacePrompt(baseCtx({
       isLoggedIn: true,
@@ -92,16 +100,16 @@ describe('retentionPrompts', () => {
 
   it('aiOrganizeImport 受 focusedGroupId / aiEnabled / 阈值约束', () => {
     expect(pickWorkspacePrompt(baseCtx({
-      recentImportCount: BULK_IMPORT_AI_THRESHOLD - 1,
+      organizeCount: BULK_IMPORT_AI_THRESHOLD - 1,
       customCount: 5,
     }))).toBeNull()
     expect(pickWorkspacePrompt(baseCtx({
-      recentImportCount: BULK_IMPORT_AI_THRESHOLD,
+      organizeCount: BULK_IMPORT_AI_THRESHOLD,
       aiEnabled: false,
       customCount: 5,
     }))).toBeNull()
     expect(pickWorkspacePrompt(baseCtx({
-      recentImportCount: BULK_IMPORT_AI_THRESHOLD,
+      organizeCount: BULK_IMPORT_AI_THRESHOLD,
       focusedGroupId: 'g1',
     }))).toBeNull()
   })
@@ -123,7 +131,7 @@ describe('retentionPrompts', () => {
     const due = { guestLocalCount: 6, customCount: 5 }
     expect(pickWorkspacePrompt(baseCtx(due))).toEqual({ kind: 'guestLocalSync', localCount: 6 })
     expect(pickWorkspacePrompt(baseCtx({ ...due, guestShareSaved: true }))).toEqual({ kind: 'guestShareSync' })
-    expect(pickWorkspacePrompt(baseCtx({ ...due, recentImportCount: 12 }))?.kind).toBe('aiOrganizeImport')
+    expect(pickWorkspacePrompt(baseCtx({ ...due, organizeCount: 12 }))?.kind).toBe('aiOrganizeImport')
     for (const o of [{ isLoggedIn: true }, { isFiltered: true }, { focusedGroupId: 'g1' }, { startupSettled: false }]) {
       expect(pickWorkspacePrompt(baseCtx({ ...due, ...o }))).toBeNull()
     }
@@ -150,6 +158,28 @@ describe('retentionPrompts', () => {
     const own = Array.from({ length: 9 }, (_, i) => ({ id: `u${i}` }))
     expect(countCustomBookmarks([{ id: 'b1' }, { id: 'x', deletedAt: 1 }, ...own.slice(0, 2)])).toBe(2)
     expect(countCustomBookmarks(own)).toBe(5)
+  })
+
+  it('countUncategorized 与 AI 整理的「未分类」口径一致', () => {
+    const base = { title: 't', url: 'https://a.example' }
+    const list = [
+      { ...base, id: 'u1' },
+      { ...base, id: 'u2', categoryId: 'uncategorized' },
+      { ...base, id: 'u3', categoryId: 'c1' },
+      { ...base, id: 'u4', parentId: 'u1' },
+      { ...base, id: 'u5', deletedAt: 1 },
+      ...[...SEED_BOOKMARK_IDS].filter((id) => id.startsWith('bm_ulink')).map((id) => ({ ...base, id })),
+    ] as Bookmark[]
+    expect(countUncategorized(list)).toBe(2)
+    expect(list.filter((b) => isUncategorized(b)).length).toBe(2)
+  })
+
+  it('横幅发给助手的话命中「整理未分类」指令（中英文），否则只会得到普通聊天回复', () => {
+    for (const locale of ['zh-CN', 'en-US'] as const) {
+      setLocale(locale)
+      expect(parseInboxIntent(t('retention.aiOrganizePrompt'))).toBe(true)
+    }
+    setLocale('zh-CN')
   })
 
   it('coldStartImport 等待首次同步落定，防止老用户登录瞬间闪烁', () => {
@@ -182,12 +212,15 @@ describe('retentionPrompts', () => {
     expect(localStorage.getItem(GUEST_SHARE_SAVED_KEY)).toBeNull()
     expect(guestShareSavedState.value).toBe(false)
 
-    markRecentImportPrompt(5)
-    expect(recentImportCountState.value).toBe(0)
-    markRecentImportPrompt(12)
-    expect(recentImportCountState.value).toBe(12)
-    clearRecentImportPrompt()
-    expect(recentImportCountState.value).toBe(0)
+    markOrganizePending(5)
+    expect(organizePendingState.value).toBe(false)
+    markOrganizePending(12)
+    organizePendingState.value = false
+    syncRetentionFromStorage() // 相当于刷新页面：标记仍在
+    expect(organizePendingState.value).toBe(true)
+    clearOrganizePending()
+    expect(organizePendingState.value).toBe(false)
+    expect(localStorage.getItem(ORGANIZE_PENDING_KEY)).toBeNull()
 
     dismissColdImportPrompt()
     expect(localStorage.getItem(COLD_IMPORT_DISMISSED_KEY)).toBe('1')

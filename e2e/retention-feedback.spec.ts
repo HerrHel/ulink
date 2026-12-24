@@ -129,36 +129,51 @@ test.describe('浅层反馈与工作区留存提示', () => {
     await expect(banner).toHaveAttribute('data-kind', 'guestLocalSync', { timeout: 15000 })
   })
 
-  test('访客点 AI 整理后完成登录，自动接着整理且只发一次', async ({ page }) => {
+  test('访客点 AI 整理后登录，直接得到分类方案；应用后剩下的继续提示，刷新仍在', async ({ page }) => {
     const cb = await installCloudBaseSession(page)
-    let aiCalls = 0
+    let chatCalls = 0
+    let classifyCalls = 0
     await page.route((u) => /\/(functions\/v1\/)?mimo-chat$/.test(u.pathname), async (route) => {
       const req = route.request()
-      // stream:false 是后台辅助请求（改写检索词等），只数用户可见的对话请求
-      if (req.method() === 'POST' && req.postDataJSON()?.stream !== false) aiCalls++
+      const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }
+      if (req.method() !== 'POST') return route.fulfill({ status: 204, headers: cors })
+      const body = req.postDataJSON()
+      if (!String(body?.messages?.[0]?.content).includes('书签归类助手')) {
+        if (body?.stream !== false) chatCalls++
+        return route.fulfill({ status: 200, headers: cors, contentType: 'text/event-stream', body: 'data: [DONE]\n\n' })
+      }
+      classifyCalls++
+      const picks = Array.from({ length: 12 }, (_, i) => ({ i: i + 1, c: '测试站', n: 1 }))
       await route.fulfill({
         status: 200,
-        headers: { 'content-type': 'text/event-stream', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' },
-        body: 'data: {"choices":[{"delta":{"content":"分类建议已备好"}}]}\n\ndata: [DONE]\n\n',
+        headers: cors,
+        contentType: 'application/json',
+        body: JSON.stringify({ choices: [{ message: { content: JSON.stringify(picks) } }] }),
       })
     })
 
     await page.goto('/app', { waitUntil: 'domcontentloaded' })
     const banner = page.getByTestId('lv-retention-banner')
     await expect(banner).toBeVisible({ timeout: 15000 })
-    const links = Array.from({ length: 12 }, (_, i) => `<DT><A HREF="https://site${i}.example.com/">站点${i}</A>`).join('\n')
-    await page.locator('#importFile').setInputFiles({
-      name: 'bookmarks.html',
-      mimeType: 'text/html',
-      buffer: Buffer.from(`<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n${links}\n</DL><p>`),
-    })
-    await expect(banner).toHaveAttribute('data-kind', 'aiOrganizeImport', { timeout: 10000 })
+    await importLinks(page, 24)
+    await expect(banner).toContainText('24 个书签还没分类', { timeout: 10000 })
     await page.getByTestId('lv-retention-ai').click()
     await submitPasswordLogin(page, cb.user.email)
 
-    await expect(page.getByText('刚导入的 12 个书签').first()).toBeVisible({ timeout: 15000 })
+    // 走「整理未分类」方案卡片，不是普通聊天；整理期间横幅收起
+    const apply = page.locator('.diff-apply-btn')
+    await expect(apply).toBeVisible({ timeout: 15000 })
     await expect(banner).toBeHidden()
-    await expect.poll(() => aiCalls, { timeout: 10000 }).toBe(1)
+    expect(classifyCalls).toBe(1)
+    expect(chatCalls).toBe(0)
+
+    await apply.click()
+    await expect(apply).toBeHidden({ timeout: 10000 })
+    await page.locator('#detailPanel .chat-btn-icon.close-btn, .detail-panel .chat-btn-icon.close-btn').last().click()
+    await expect(banner).toContainText('12 个书签还没分类', { timeout: 10000 })
+
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(banner).toContainText('12 个书签还没分类', { timeout: 15000 })
   })
 
   test.describe('手机触屏', () => {

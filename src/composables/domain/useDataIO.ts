@@ -16,7 +16,7 @@ import { esc as escHtml } from '../../utils.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { AppDataSchema, BookmarkSchema, SiblingGroupSchema, CategorySchema, CustomAttributeSchema } from '../../schemas.js'
 import { clearSearchCache } from '../../lib/search.js'
-import { markRecentImportPrompt } from '../../lib/retentionPrompts.js'
+import { markOrganizePending } from '../../lib/retentionPrompts.js'
 import { buildSeedDefaults } from '../../config/constants.js'
 import { runMigrations } from '../../stores/migrations.js'
 import { clearAllSyncOps } from '../../stores/storage.js'
@@ -622,7 +622,7 @@ export function importFromDataInternal(data: Partial<AppData>, source: string) {
     if (attrs.imported) parts.push(tN('msg.importedAttributes', attrs.imported))
     const skippedMsg = skipped ? tN('msg.importSkippedSuffix', skipped) : ''
     toast(t('msg.importSummary', { source, list: parts.join(t('msg.listSeparator')) }) + skippedMsg)
-    markRecentImportPrompt(bms.imported)
+    markOrganizePending(bms.imported)
   }
 }
 

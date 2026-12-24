@@ -31,6 +31,8 @@ export interface LlmClassifyResult {
   assignments: Map<string, string>
   /** 实际送审条数（排除密文/空标题等不可外发项后） */
   sentCount: number
+  /** 可外发但超出单次上限、这次没轮到的条目 id */
+  unsentIds?: string[]
   /** 失败原因（未启用 / 网络 / 额度等）；成功为空 */
   error?: string
 }
@@ -203,6 +205,8 @@ export async function classifyWithLlm(
 
   const { messages, sendable, byName } = buildLlmClassifyMessages(items, categories, opts?.isZh !== false)
   if (!sendable.length) return { assignments, sentCount: 0 }
+  const sentIds = new Set(sendable.map((s) => s.id))
+  const unsentIds = items.filter((it) => !sentIds.has(it.id) && describe(it)).map((it) => it.id)
 
   const controller = new AbortController()
   const onAbort = () => controller.abort()
@@ -211,7 +215,7 @@ export async function classifyWithLlm(
   try {
     // 只输出 JSON 的归类任务不需要思考：关掉省一半输出与首包时间
     const reply = await askMiMoRaw(messages, { signal: controller.signal, temperature: 0.1, thinking: false })
-    return { assignments: mapLlmClassifyReply(reply, sendable, byName), sentCount: sendable.length }
+    return { assignments: mapLlmClassifyReply(reply, sendable, byName), sentCount: sendable.length, unsentIds }
   } catch (e) {
     return { assignments, sentCount: sendable.length, error: e instanceof Error ? e.message : String(e) }
   } finally {

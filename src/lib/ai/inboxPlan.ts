@@ -45,9 +45,14 @@ export interface InboxPlan {
   aiSentCount: number
   /** 大模型失败原因：'disabled' = AI 未开启；空 = 成功或未调用 */
   aiError: string
+  /** left 中因单次上限还没轮到大模型看的项数（再整理一次即可接着处理） */
+  unsent: number
   /** 本预案覆盖不到、仍留在未分类的项（口径对齐侧栏） */
   left: { bookmarks: number; groups: number; total: number }
 }
+
+/** 本次打开已送审过的条目：下一轮排到后面，免得拿不准的那批一直占着单次名额，后面的永远轮不到 */
+const triedIds = new Set<string>()
 
 export async function planInboxZero(
   data: { bookmarks: Bookmark[]; siblingGroups?: SiblingGroup[]; categories: Category[] },
@@ -125,18 +130,27 @@ export async function planInboxZero(
   const aiClusters: BookmarkCluster[] = []
   let aiError = ''
   let aiSentCount = 0
+  let unsentIds: string[] = []
   // 没有任何现有分类也送审：模型可以建议新分类
   if (opts?.useLlm !== false && (leftoverBookmarks.length || leftoverGroups.length)) {
+    const items = [
+      ...leftoverBookmarks.map((b) => ({ id: `b:${b.id}`, title: b.title, url: b.url })),
+      ...leftoverGroups.map((g) => ({ id: `g:${g.id}`, title: g.name })),
+    ]
     const llm = await classifyWithLlm(
-      [
-        ...leftoverBookmarks.map((b) => ({ id: `b:${b.id}`, title: b.title, url: b.url })),
-        ...leftoverGroups.map((g) => ({ id: `g:${g.id}`, title: g.name })),
-      ],
+      [...items.filter((it) => !triedIds.has(it.id)), ...items.filter((it) => triedIds.has(it.id))],
       activeCats,
       { signal: opts?.signal, isZh: getLocale() === 'zh-CN' },
     )
     aiError = llm.error || ''
     aiSentCount = llm.sentCount
+    if (!llm.error && llm.sentCount > 0) {
+      unsentIds = llm.unsentIds || []
+      const waiting = new Set(unsentIds)
+      for (const it of items) if (!waiting.has(it.id)) triedIds.add(it.id)
+      // 上一轮看过、仍拿不准的不算「没轮到」
+      unsentIds = unsentIds.filter((id) => !triedIds.has(id))
+    }
     // 送审过大模型就可能消耗了 AI 试用次数：以服务端为准刷新剩余次数（额度标签随之更新）
     if (llm.sentCount > 0) refreshAiAccessSoon()
     const aiGroupMoves: InboxGroupMove[] = []
@@ -187,6 +201,7 @@ export async function planInboxZero(
     groupMoves,
     aiSentCount,
     aiError,
+    unsent: unsentIds.filter((id) => (id.startsWith('b:') ? !plannedIds.has(id.slice(2)) : !plannedGroupIds.has(id.slice(2)))).length,
     left: { bookmarks: leftB, groups: leftG, total: leftB + leftG },
   }
 }

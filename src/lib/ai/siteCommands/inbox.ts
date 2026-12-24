@@ -23,7 +23,7 @@ export const inboxBlock: SiteCommandBlock = async (
   if (!parseInboxIntent(ctx.query)) return null
 
   const plan = await planInboxZero(ds, { signal: ctx.signal })
-  const { localClusters, aiClusters, relations, groupMoves, aiError, left } = plan
+  const { localClusters, aiClusters, relations, groupMoves, aiError, left, unsent } = plan
   const totalToMove = inboxPlanMoveCount(plan)
 
   const aiSteps: ChatTurnStep[] =
@@ -37,6 +37,7 @@ export const inboxBlock: SiteCommandBlock = async (
     if (left.total > 0 && aiError) {
       reply += '\n\n' + t('aiCmd.inboxAiFailed', { reason: aiError === 'disabled' ? t('aiCmd.inboxAiDisabled') : aiError })
     }
+    if (unsent > 0) reply += '\n\n' + tN('aiCmd.inboxUnsentRetry', unsent)
     return {
       handled: true,
       action: 'inbox_zero',
@@ -65,9 +66,10 @@ export const inboxBlock: SiteCommandBlock = async (
   if (relations.length > 0) {
     lines.push(tN('aiCmd.inboxNestPlanLine', relations.length))
   }
-  if (left.total > 0) {
-    lines.push(tN('aiCmd.inboxLeftLine', left.total))
+  if (left.total > unsent) {
+    lines.push(tN('aiCmd.inboxLeftLine', left.total - unsent))
   }
+  if (unsent > 0) lines.push(tN('aiCmd.inboxUnsentLine', unsent))
   if (aiError && aiError !== 'disabled') {
     lines.push('', t('aiCmd.inboxAiFailed', { reason: aiError }))
   }

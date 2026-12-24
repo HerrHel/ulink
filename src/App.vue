@@ -160,7 +160,7 @@ import {
   coldImportBannerVisible,
   coldImportDismissedState,
   clearGuestShareSaved,
-  clearRecentImportPrompt,
+  clearOrganizePending,
   dismissColdImportPrompt,
   dismissGuestSyncPrompt,
   guestShareSavedState,
@@ -168,11 +168,13 @@ import {
   guestSyncReminderCount,
   guestSyncSnoozedState,
   countCustomBookmarks,
+  countUncategorized,
   importGuideOpen,
   openImportGuide,
   pickImportFile,
   pickWorkspacePrompt,
-  recentImportCountState,
+  organizePendingState,
+  organizeRunningState,
   snoozeGuestSyncPrompt,
   syncRetentionFromStorage,
 } from './lib/retentionPrompts.js'
@@ -343,7 +345,7 @@ const retentionPrompt = computed(() => pickWorkspacePrompt({
   aiEnabled: uiStore.aiEnabled,
   customCount: countCustomBookmarks(dataStore.bookmarks),
   guestShareSaved: guestShareSavedState.value,
-  recentImportCount: recentImportCountState.value,
+  organizeCount: organizePendingState.value && !organizeRunningState.value ? countUncategorized(dataStore.bookmarks) : 0,
   guestLocalCount: guestLocalCount.value,
   coldImportDismissed: coldImportDismissedState.value,
 }))
@@ -365,10 +367,11 @@ function onRetentionAiOrganize() {
     authStore.authModalOpen = true
     return
   }
-  const n = retentionPrompt.value?.importCount ?? 0
-  clearRecentImportPrompt()
-  uiStore.openAiAssistant(t('retention.aiOrganizePrompt', { n }))
+  organizeRunningState.value = true
+  // 固定说法命中「整理未分类」指令：先出方案卡片，确认后才移动（见 siteIntents.parseInboxIntent）
+  uiStore.openAiAssistant(t('retention.aiOrganizePrompt'))
 }
+watch(() => uiStore.panels.detail, (open) => { if (!open) organizeRunningState.value = false })
 
 function onRetentionDismiss() {
   const kind = retentionPrompt.value?.kind
@@ -376,7 +379,7 @@ function onRetentionDismiss() {
     clearGuestShareSaved()
     dismissGuestSyncPrompt() // 同样是劝登录，拒绝过就不换个说法再问
   } else if (kind === 'aiOrganizeImport') {
-    clearRecentImportPrompt()
+    clearOrganizePending()
     snoozeGuestSyncPrompt()
   } else if (kind === 'guestLocalSync') dismissGuestSyncPrompt()
   else if (kind === 'coldStartImport' || kind === 'keepSaving') dismissColdImportPrompt()

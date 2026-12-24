@@ -37,9 +37,9 @@ describe('WorkspaceGuideBanner', () => {
     w.unmount()
   })
 
-  it('aiOrganizeImport：渲染导入条数并触发 ai-organize / dismiss 事件', async () => {
+  it('aiOrganizeImport：渲染未分类条数并触发 ai-organize / dismiss 事件', async () => {
     const w = mount(WorkspaceGuideBanner, {
-      props: { prompt: { kind: 'aiOrganizeImport', importCount: 73 }, edgeUrl: EDGE_ADDON_URL },
+      props: { prompt: { kind: 'aiOrganizeImport', uncatCount: 73 }, edgeUrl: EDGE_ADDON_URL },
     })
 
     expect(w.text()).toContain('73')
@@ -111,7 +111,7 @@ describe('WorkspaceGuideBanner', () => {
 
   it('访客看到的 AI 整理文案提前说明需要登录', () => {
     const w = mount(WorkspaceGuideBanner, {
-      props: { prompt: { kind: 'aiOrganizeImport', importCount: 12 }, edgeUrl: EDGE_ADDON_URL, guest: true },
+      props: { prompt: { kind: 'aiOrganizeImport', uncatCount: 12 }, edgeUrl: EDGE_ADDON_URL, guest: true },
     })
     expect(w.text()).toContain('登录后可免费试用')
     w.unmount()
@@ -120,9 +120,9 @@ describe('WorkspaceGuideBanner', () => {
   it('英文模式文案与复数正常渲染', () => {
     setLocale('en-US')
     const w = mount(WorkspaceGuideBanner, {
-      props: { prompt: { kind: 'aiOrganizeImport', importCount: 12 }, edgeUrl: EDGE_ADDON_URL },
+      props: { prompt: { kind: 'aiOrganizeImport', uncatCount: 12 }, edgeUrl: EDGE_ADDON_URL },
     })
-    expect(w.text()).toContain('Imported 12 bookmarks')
+    expect(w.text()).toContain('12 bookmarks are uncategorized')
     expect(w.text()).toContain('Organize with AI')
     w.unmount()
   })

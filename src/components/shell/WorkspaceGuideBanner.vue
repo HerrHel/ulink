@@ -136,7 +136,7 @@ const titleText = computed(() => {
   if (props.prompt.kind === 'guestShareSync') return t('retention.guestShareTitle')
   if (props.prompt.kind === 'guestLocalSync') return tN('retention.guestLocalTitle', props.prompt.localCount ?? 0)
   if (props.prompt.kind === 'aiOrganizeImport') {
-    return tN('retention.aiOrganizeTitle', props.prompt.importCount ?? 0)
+    return tN('retention.aiOrganizeTitle', props.prompt.uncatCount ?? 0)
   }
   if (props.prompt.kind === 'keepSaving') return tN('retention.keepSavingTitle', props.prompt.localCount ?? 0)
   return t(props.touch ? 'retention.coldStartTitleTouch' : 'retention.coldStartTitle')

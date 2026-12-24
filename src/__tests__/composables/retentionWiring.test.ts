@@ -34,7 +34,7 @@ import type { Bookmark } from '../../types.js'
 import {
   __resetRetentionPromptsForTest,
   guestShareSavedState,
-  recentImportCountState,
+  organizePendingState,
 } from '../../lib/retentionPrompts.js'
 
 describe('retention wiring (share.fork & useDataIO.import)', () => {
@@ -63,7 +63,7 @@ describe('retention wiring (share.fork & useDataIO.import)', () => {
     expect(guestShareSavedState.value).toBe(false)
   })
 
-  it('批量导入 >=10 个新书签时记录 recentImportCountState，<10 个不触发', () => {
+  it('批量导入 >=10 个新书签时记录待整理标记，<10 个不触发', () => {
     const mk = (n: number, prefix: string): Bookmark[] =>
       Array.from({ length: n }, (_, i) => ({
         id: `${prefix}-${i}`,
@@ -84,9 +84,9 @@ describe('retention wiring (share.fork & useDataIO.import)', () => {
       }))
 
     importFromDataInternal({ bookmarks: mk(5, 'few') }, 'HTML')
-    expect(recentImportCountState.value).toBe(0)
+    expect(organizePendingState.value).toBe(false)
 
     importFromDataInternal({ bookmarks: mk(12, 'many') }, 'HTML')
-    expect(recentImportCountState.value).toBe(12)
+    expect(organizePendingState.value).toBe(true)
   })
 })

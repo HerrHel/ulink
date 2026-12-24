@@ -623,6 +623,28 @@ describe('siteCommander — 站内指令调度器 (In-App Agent CLI)', () => {
     expect(bms.map((b) => b.categoryId)).toEqual(['c1', 'c1'])
   })
 
+  it('/inbox 超出单次上限的书签说明「没轮到」；下一轮先看没看过的', async () => {
+    const mk = (id: string) => ({ id, title: `条目 ${id}`, url: `https://${id}.example.org`, categoryId: 'uncategorized' })
+    const ds = {
+      ...mockDs,
+      siblingGroups: [],
+      bookmarks: [mk('q1'), mk('q2'), mk('q3'), mk('q4')] as Bookmark[],
+      bookmarkMap: { q1: mk('q1'), q2: mk('q2'), q3: mk('q3'), q4: mk('q4') },
+    }
+    // 单次只看前 2 条：q1 归入 c1，q2 拿不准，q3 / q4 没轮到
+    llmClassifyMock.mockResolvedValueOnce({ assignments: new Map([['b:q1', 'c1']]), sentCount: 2, unsentIds: ['b:q3', 'b:q4'] })
+    const first = await dispatchSiteCommand('/inbox', { ds: ds as any, ui: mockUi, app: mockApp })
+    expect(first.reply).toContain('还有 2 项这次没轮到')
+    expect(first.reply).toContain('另有 1 项没有把握归类')
+
+    ds.bookmarks = ds.bookmarks.filter((b: Bookmark) => b.id !== 'q1')
+    llmClassifyMock.mockResolvedValueOnce({ assignments: new Map(), sentCount: 2, unsentIds: ['b:q2'] })
+    const second = await dispatchSiteCommand('/inbox', { ds: ds as any, ui: mockUi, app: mockApp })
+    expect(llmClassifyMock.mock.calls[1]![0].map((x: { id: string }) => x.id)).toEqual(['b:q3', 'b:q4', 'b:q2'])
+    // q2 上一轮看过，不再说它「没轮到」
+    expect(second.reply).not.toContain('没轮到')
+  })
+
   it('/inbox 大模型失败时如实报数并说明原因', async () => {
     llmClassifyMock.mockResolvedValue({ assignments: new Map(), sentCount: 1, error: '额度已用完' })
     const ds = {
