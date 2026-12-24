@@ -13,7 +13,7 @@
       <span class="ws-guide-desc">{{ descText }}</span>
     </div>
     <div class="ws-guide-actions">
-      <template v-if="prompt.kind === 'guestShareSync'">
+      <template v-if="prompt.kind === 'guestShareSync' || prompt.kind === 'guestLocalSync'">
         <button
           type="button"
           class="btn btn-primary btn-xs"
@@ -88,13 +88,14 @@ const { t, tN } = useI18n()
 const showEdge = computed(() => !props.touch && isDesktopEdge())
 
 const iconSvg = computed(() => {
-  if (props.prompt.kind === 'guestShareSync') return I.cloud
+  if (props.prompt.kind === 'guestShareSync' || props.prompt.kind === 'guestLocalSync') return I.cloud
   if (props.prompt.kind === 'aiOrganizeImport') return I.sparkles
   return I.import
 })
 
 const titleText = computed(() => {
   if (props.prompt.kind === 'guestShareSync') return t('retention.guestShareTitle')
+  if (props.prompt.kind === 'guestLocalSync') return tN('retention.guestLocalTitle', props.prompt.localCount ?? 0)
   if (props.prompt.kind === 'aiOrganizeImport') {
     return tN('retention.aiOrganizeTitle', props.prompt.importCount ?? 0)
   }
@@ -103,6 +104,7 @@ const titleText = computed(() => {
 
 const descText = computed(() => {
   if (props.prompt.kind === 'guestShareSync') return t('retention.guestShareDesc')
+  if (props.prompt.kind === 'guestLocalSync') return t('retention.guestLocalDesc')
   if (props.prompt.kind === 'aiOrganizeImport') return t(props.guest ? 'retention.aiOrganizeDescGuest' : 'retention.aiOrganizeDesc')
   return t(props.touch ? 'retention.coldStartDescTouch' : 'retention.coldStartDesc')
 })

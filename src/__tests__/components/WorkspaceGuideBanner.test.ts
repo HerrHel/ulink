@@ -29,6 +29,14 @@ describe('WorkspaceGuideBanner', () => {
     w.unmount()
   })
 
+  it('guestLocalSync：写明本机书签数量并触发 login', async () => {
+    const w = mount(WorkspaceGuideBanner, { props: { prompt: { kind: 'guestLocalSync', localCount: 6 }, edgeUrl: EDGE_ADDON_URL } })
+    expect(w.text()).toContain('6 个书签只存在这个浏览器里')
+    await w.find('[data-testid="lv-retention-login"]').trigger('click')
+    expect(w.emitted('login')).toHaveLength(1)
+    w.unmount()
+  })
+
   it('aiOrganizeImport：渲染导入条数并触发 ai-organize / dismiss 事件', async () => {
     const w = mount(WorkspaceGuideBanner, {
       props: { prompt: { kind: 'aiOrganizeImport', importCount: 73 }, edgeUrl: EDGE_ADDON_URL },

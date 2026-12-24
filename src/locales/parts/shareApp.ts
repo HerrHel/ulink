@@ -135,6 +135,8 @@ export const shareAppZh = {
     guestShareTitle: '已存到这台浏览器',
     guestShareDesc: '绑定邮箱即可多端同步，换设备不丢失',
     guestShareCta: '登录同步',
+    guestLocalTitle: '{n} 个书签只存在这个浏览器里',
+    guestLocalDesc: '免费登录后，换设备、换浏览器也能找回',
     aiOrganizeTitle: '已导入 {n} 个书签',
     aiOrganizeDesc: '试试让 AI 帮你分类归档、补全说明',
     aiOrganizeDescGuest: '登录后可免费试用，让 AI 帮你分类归档、补全说明',

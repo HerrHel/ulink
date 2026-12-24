@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { submitPasswordLogin } from './helpers/cloudbaseMock'
 import { installCloudBaseSession } from './helpers/cloudbaseSession'
 
@@ -87,6 +87,46 @@ test.describe('浅层反馈与工作区留存提示', () => {
     await expect(page.locator('#authEmailInput')).toBeHidden({ timeout: 5000 })
     await expect(banner).toHaveAttribute('data-kind', 'aiOrganizeImport')
     expect(aiCalls).toBe(0)
+  })
+
+  const importLinks = (page: Page, n: number) => page.locator('#importFile').setInputFiles({
+    name: 'bookmarks.html',
+    mimeType: 'text/html',
+    buffer: Buffer.from('<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n'
+      + Array.from({ length: n }, (_, i) => `<DT><A HREF="https://site${i}.example.com/">站点${i}</A>`).join('\n')
+      + '\n</DL><p>'),
+  })
+
+  test('访客存满 5 个书签后提醒登录；关闭后刷新也不再出现', async ({ page }) => {
+    await page.goto('/app', { waitUntil: 'domcontentloaded' })
+    const banner = page.getByTestId('lv-retention-banner')
+    await expect(banner).toHaveAttribute('data-kind', 'coldStartImport', { timeout: 15000 })
+    await importLinks(page, 6)
+    await expect(banner).toHaveAttribute('data-kind', 'guestLocalSync', { timeout: 10000 })
+    await expect(banner).toContainText('6 个书签只存在这个浏览器里')
+
+    await page.getByTestId('lv-retention-login').click()
+    await expect(page.locator('#authEmailInput')).toBeVisible({ timeout: 5000 })
+    await page.keyboard.press('Escape')
+    await page.getByTestId('lv-retention-dismiss').click()
+    await expect(banner).toBeHidden({ timeout: 5000 })
+
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(page.getByText('站点0').first()).toBeVisible({ timeout: 15000 })
+    await expect(banner).toBeHidden()
+  })
+
+  test('关掉 AI 整理提示后不紧接着提醒登录，下次打开才提醒', async ({ page }) => {
+    await page.goto('/app', { waitUntil: 'domcontentloaded' })
+    const banner = page.getByTestId('lv-retention-banner')
+    await expect(banner).toBeVisible({ timeout: 15000 })
+    await importLinks(page, 12)
+    await expect(banner).toHaveAttribute('data-kind', 'aiOrganizeImport', { timeout: 10000 })
+    await page.getByTestId('lv-retention-dismiss').click()
+    await expect(banner).toBeHidden({ timeout: 5000 })
+
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(banner).toHaveAttribute('data-kind', 'guestLocalSync', { timeout: 15000 })
   })
 
   test('访客点 AI 整理后完成登录，自动接着整理且只发一次', async ({ page }) => {

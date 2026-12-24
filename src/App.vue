@@ -157,10 +157,15 @@ import {
   clearGuestShareSaved,
   clearRecentImportPrompt,
   dismissColdImportPrompt,
+  dismissGuestSyncPrompt,
   guestShareSavedState,
+  guestSyncDismissedState,
+  guestSyncReminderCount,
+  guestSyncSnoozedState,
   hasCustomBookmarks,
   pickWorkspacePrompt,
   recentImportCountState,
+  snoozeGuestSyncPrompt,
   syncRetentionFromStorage,
 } from './lib/retentionPrompts.js'
 import { getDataOwner, GUEST_OWNER, isSyncAllowedFor } from './lib/dataOwner.js'
@@ -289,6 +294,11 @@ watch(
 const authSettled = computed(() => !authStore.loading
   || (dataStore.bookmarks.length > 0 && getDataOwner() === GUEST_OWNER))
 
+// 只提醒从没登录过的访客：退出或登录过期的人云端已有数据，「只存在这个浏览器里」对他们不成立
+const guestLocalCount = computed(() =>
+  authStore.isLoggedIn || guestSyncDismissedState.value || guestSyncSnoozedState.value || getDataOwner() !== GUEST_OWNER
+    ? 0
+    : guestSyncReminderCount(dataStore.bookmarks))
 const retentionPrompt = computed(() => pickWorkspacePrompt({
   shareMode: !!uiStore.shareMode,
   extPanelActive: extPanelActive.value,
@@ -303,6 +313,7 @@ const retentionPrompt = computed(() => pickWorkspacePrompt({
   hasCustomBookmarks: hasCustomBookmarks(dataStore.bookmarks),
   guestShareSaved: guestShareSavedState.value,
   recentImportCount: recentImportCountState.value,
+  guestLocalCount: guestLocalCount.value,
   coldImportDismissed: coldImportDismissedState.value,
 }))
 watch(() => retentionPrompt.value?.kind === 'coldStartImport', (v) => { coldImportBannerVisible.value = v }, { immediate: true })
@@ -337,8 +348,13 @@ function onRetentionImport() {
 
 function onRetentionDismiss() {
   const kind = retentionPrompt.value?.kind
-  if (kind === 'guestShareSync') clearGuestShareSaved()
-  else if (kind === 'aiOrganizeImport') clearRecentImportPrompt()
+  if (kind === 'guestShareSync') {
+    clearGuestShareSaved()
+    dismissGuestSyncPrompt() // 同样是劝登录，拒绝过就不换个说法再问
+  } else if (kind === 'aiOrganizeImport') {
+    clearRecentImportPrompt()
+    snoozeGuestSyncPrompt()
+  } else if (kind === 'guestLocalSync') dismissGuestSyncPrompt()
   else if (kind === 'coldStartImport') dismissColdImportPrompt()
 }
 
