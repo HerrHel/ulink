@@ -15,6 +15,8 @@ export const modalsEn = {
       urlPlaceholder: 'e.g. github.com',
       siteName: 'Site name',
       titlePlaceholder: 'Leave empty to auto-detect',
+      titleReading: 'Reading the title…',
+      titleUnknown: 'Title not found — add one to find it later',
       username: 'Username',
       notes: 'Notes',
       notesPlaceholder: 'Notes…',

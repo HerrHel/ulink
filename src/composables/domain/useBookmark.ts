@@ -5,6 +5,8 @@ import { useE2EStore } from '../../stores/e2e.js'
 import { saveAppData, debouncedSaveAppData } from '../../stores/app.js'
 import { useExtPanelStore } from '../../stores/extPanel.js'
 import { favicon, domain, fixUrl, displayText } from '../../utils.js'
+import { parseSharedLink } from '../../lib/sharedLink.js'
+import { useAuthStore } from '../../stores/auth.js'
 
 import { toast, toastWithUndo, showConfirm, showChoice } from '../../lib/toast.js'
 import { t } from '../../i18n/index.js'
@@ -103,6 +105,10 @@ interface BmFormState {
   aiRefined: boolean
   candidateUsernames: string[]
   _autoTitle: string
+  /** 标题取自分享文字时对应的网址：网址没变就不让自动预填 / 网页标题覆盖它 */
+  _shareTitleUrl: string
+  /** 只认得出是哪个平台的内容页（如某个 B 站视频），认不出具体标题：提示用户自己写 */
+  titleUnknown: boolean
   _autoNotes: string
   _autoIcon: string
   _autoAttrIds: string[]
@@ -157,6 +163,8 @@ export const bmForm = reactive<BmFormState>({
   aiRefined: false,
   candidateUsernames: [],
   _autoTitle: '',
+  _shareTitleUrl: '',
+  titleUnknown: false,
   _autoNotes: '',
   _autoIcon: '',
   _autoAttrIds: [],
@@ -270,6 +278,8 @@ export async function openBmModal(editId?: string) {
     bmForm.aiRefined = false
     bmForm.candidateUsernames = []
     bmForm._autoTitle = ''
+    bmForm._shareTitleUrl = ''
+    bmForm.titleUnknown = false
     bmForm._autoNotes = ''
     bmForm._autoIcon = ''
     bmForm._autoAttrIds = []
@@ -497,7 +507,18 @@ export function previewLogo() {
  */
 export function autoFetchFromUrl() {
   if (bmForm._fetchTimer) { clearTimeout(bmForm._fetchTimer); bmForm._fetchTimer = null }
+  // 粘贴的是 App 分享文字（「【标题】 https://…」）：只留网址，标题直接用文字里的
+  const shared = parseSharedLink(bmForm.url)
+  if (shared) {
+    bmForm.url = shared.url
+    if (shared.title && (!bmForm.title.trim() || (!bmForm._userEditedTitle && bmForm.title === bmForm._autoTitle))) {
+      bmForm.title = shared.title
+      bmForm._autoTitle = shared.title
+      bmForm._shareTitleUrl = shared.url
+    }
+  }
   const raw = bmForm.url.trim()
+  bmForm.titleUnknown = false
 
   // 1. 如果用户清空了网址或删减到无效长度（<4），且当前标题/备注是之前自动生成的，顺畅同步清空
   if (!raw || raw.length < 4) {
@@ -561,14 +582,17 @@ function _applyPrefill(raw: string, assist: BookmarkAssist): void {
     ? assist.getSmartPrefill(url, ds.bookmarks, ds.categories, ds.customAttributes)
     : { title: '', notes: '', categoryId: null, suggestedAttrIds: [], suggestedUsername: '', candidateUsernames: [], confidence: 'fallback' as const }
 
-  const candidateTitle = prefill.title || (dm.replace(/^www\./, '').split('.')[0]
+  // 内容页只认得出平台时不填标题：存几条同平台内容会全叫一个名字
+  const titleUnknown = 'genericTitle' in prefill && !!prefill.genericTitle
+  const candidateTitle = titleUnknown ? '' : prefill.title || (dm.replace(/^www\./, '').split('.')[0]
     .charAt(0).toUpperCase() + dm.replace(/^www\./, '').split('.')[0].slice(1))
 
   // 标题：如果当前标题为空，或者当前标题是由上一次自动预填生成且用户未手动修改过，则顺畅替换为新网址标题
   const canUpdateTitle = !bmForm.title.trim() || (!bmForm._userEditedTitle && bmForm.title === bmForm._autoTitle)
-  if (canUpdateTitle) {
+  if (canUpdateTitle && bmForm._shareTitleUrl !== url) {
     bmForm.title = candidateTitle
     bmForm._autoTitle = candidateTitle
+    bmForm.titleUnknown = titleUnknown
   }
 
   // 简介与备注：如果当前备注为空，或者是由上一次自动预填生成且用户未手动修改过，则顺畅替换为新网址备注
@@ -577,7 +601,7 @@ function _applyPrefill(raw: string, assist: BookmarkAssist): void {
     bmForm.notes = prefill.notes || ''
     bmForm._autoNotes = prefill.notes || ''
   }
-  if (prefill.confidence === 'high' && prefill.title && prefill.notes) {
+  if (prefill.confidence === 'high' && !titleUnknown && prefill.title && prefill.notes) {
     bmForm.aiFetchedSuccess = true
   }
 
@@ -660,7 +684,9 @@ function _applyPrefill(raw: string, assist: BookmarkAssist): void {
   }
 
   // 自动异步发起 Layer 2 真实网页内容与元数据提取（无需用户手动点击）
-  if (ui.smartFillEnabled && !bmForm.isEdit) {
+  // 访客除外：读网页的两个接口都只对登录用户开放，必然 401，白等几秒还白发一次网址
+  const auth = useAuthStore()
+  if (ui.smartFillEnabled && !bmForm.isEdit && (auth.isLoggedIn || auth.isRestoring)) {
     triggerAiFetch(url, false)
   }
 }
@@ -775,7 +801,8 @@ export async function triggerAiFetch(targetUrl?: string, isManual = false) {
       const aiOrigin: NonNullable<typeof bmForm._aiOrigin> = {}
       bmForm.aiFetchedSuccess = true
       // 真实标题：仅在用户未手动修改过标题时平滑填入
-      if (res.title && (!bmForm._userEditedTitle || !bmForm.title.trim() || bmForm.title === bmForm._autoTitle)) {
+      // 分享文字里的标题比网页标题更准（短链常只读到平台首页），用户主动点「AI 补全」时才替换
+      if (res.title && (isManual || bmForm._shareTitleUrl !== url) && (!bmForm._userEditedTitle || !bmForm.title.trim() || bmForm.title === bmForm._autoTitle)) {
         bmForm.title = res.title
         bmForm._autoTitle = res.title
         if (aiUsed) aiOrigin.title = res.title

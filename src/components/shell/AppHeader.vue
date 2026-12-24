@@ -136,7 +136,8 @@ import SearchSuggest from '../overlays/SearchSuggest.vue'
 import { preloadSearchLibs } from '../../lib/search.js'
 // 异步组件：常驻挂载语义不变，但代码在首屏渲染后再拉取，不进首屏包
 const SettingsPanel = defineAsyncComponent(() => import('./SettingsPanel.vue'))
-import SyncStatusPopover from '../overlays/SyncStatusPopover.vue'
+// 只有登录后点同步状态才用到，不占首屏
+const SyncStatusPopover = defineAsyncComponent(() => import('../overlays/SyncStatusPopover.vue'))
 import { displayText } from '../../utils.js'
 import { isUnnamedGroupName } from '../../composables/domain/useGroup.js'
 import { t, tN } from '../../i18n/index.js'

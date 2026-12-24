@@ -100,7 +100,7 @@ function _closeOnOutsideClick(e: MouseEvent) {
 watch(() => store.open, (open) => {
   if (open) document.addEventListener('click', _closeOnOutsideClick)
   else document.removeEventListener('click', _closeOnOutsideClick)
-})
+}, { immediate: true }) // 异步加载：可能在本组件就绪前就已点开
 
 onUnmounted(() => {
   document.removeEventListener('click', _closeOnOutsideClick)

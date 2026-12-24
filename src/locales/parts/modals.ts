@@ -12,6 +12,8 @@ export const modalsZh = {
       urlPlaceholder: '例如：github.com',
       siteName: '网站名称',
       titlePlaceholder: '留空将自动识别',
+      titleReading: '正在读取标题…',
+      titleUnknown: '没读到标题，写一个方便以后找',
       username: '用户名',
       notes: '备注',
       notesPlaceholder: '备注…',

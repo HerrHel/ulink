@@ -49,7 +49,7 @@
             id="bmTitle"
             data-testid="lv-bm-title"
             v-model="bmForm.title"
-            :placeholder="t('modal.bookmark.titlePlaceholder')"
+            :placeholder="titlePlaceholder"
             @input="onTitleInput"
             @keydown.enter="onSave"
             ref="titleRef"
@@ -557,6 +557,11 @@ function onNotesInput() {
   }
 }
 function onUrlInput() { autoFetchFromUrl() }
+/** 认不出这一页的标题时，明确请用户写一个（留空只会存成域名） */
+const titlePlaceholder = computed(() => {
+  if (!bmForm.titleUnknown) return t('modal.bookmark.titlePlaceholder')
+  return bmForm.isAiFetching ? t('modal.bookmark.titleReading') : t('modal.bookmark.titleUnknown')
+})
 const canAiFetch = computed(() => {
   const u = bmForm.url.trim()
   return u.length >= 4 && (u.startsWith('http://') || u.startsWith('https://') || u.includes('.'))

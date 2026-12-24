@@ -93,7 +93,9 @@ export function manualChunks(id: string): string | undefined {
     norm.endsWith('/src/lib/ai/secretFilter.ts') ||
     norm.endsWith('/src/lib/searchCore/text.ts') ||
     // 扩展纯协议层：首屏（useExtPanel）与多个懒加载扩展子分包共用，归入 core-shared 避免拆出微小 chunk。
-    norm.endsWith('/src/lib/extPanel.ts')
+    norm.endsWith('/src/lib/extPanel.ts') ||
+    // 纯函数，首屏「分享到与链」与新建书签都要同步用到
+    norm.endsWith('/src/lib/sharedLink.ts')
   ) {
     return 'core-shared'
   }

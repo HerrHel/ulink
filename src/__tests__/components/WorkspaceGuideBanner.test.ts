@@ -76,12 +76,17 @@ describe('WorkspaceGuideBanner', () => {
     w.unmount()
   })
 
-  it('触屏设备只给导入、不推荐装扩展', () => {
+  it('触屏设备主推粘贴网址，导入降为文字入口，不推荐装扩展', async () => {
     mockUA(`${CHROME} Edg/149.0.0.0`)
     const w = mount(WorkspaceGuideBanner, { props: { prompt: { kind: 'coldStartImport' }, edgeUrl: EDGE_ADDON_URL, touch: true } })
     expect(w.find('[data-testid="lv-retention-edge"]').exists()).toBe(false)
-    expect(w.find('[data-testid="lv-retention-import"]').classes()).toContain('btn-primary')
+    expect(w.find('[data-testid="lv-retention-import"]').classes()).not.toContain('btn-primary')
     expect(w.text()).not.toContain('扩展')
+    expect(w.text()).not.toContain('电脑')
+    await w.find('[data-testid="lv-retention-add"]').trigger('click')
+    expect(w.emitted('add')).toHaveLength(1)
+    await w.find('[data-testid="lv-retention-import"]').trigger('click')
+    expect(w.emitted('import')).toHaveLength(1)
     w.unmount()
   })
 

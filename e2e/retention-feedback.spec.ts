@@ -172,10 +172,11 @@ test.describe('浅层反馈与工作区留存提示', () => {
       await expect(page.getByTestId('lv-guide-import')).toBeVisible()
     })
 
-    test('只引导导入、不推荐扩展；「+」好点且工具栏不压住内容', async ({ page }) => {
+    test('主推粘贴网址、不推荐扩展；「+」好点且工具栏不压住内容', async ({ page }) => {
       await page.goto('/app', { waitUntil: 'domcontentloaded' })
       const banner = page.getByTestId('lv-retention-banner')
       await expect(banner).toHaveAttribute('data-kind', 'coldStartImport', { timeout: 15000 })
+      await expect(page.getByTestId('lv-retention-add')).toBeVisible()
       await expect(page.getByTestId('lv-retention-import')).toBeVisible()
       await expect(page.getByTestId('lv-retention-edge')).toHaveCount(0)
 

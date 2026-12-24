@@ -24,6 +24,27 @@ export interface SmartPrefillResult {
   suggestedUsername?: string
   candidateUsernames?: string[]
   confidence: 'high' | 'medium' | 'fallback'
+  /** title 只是平台通用名（如「知乎问答讨论」），不是这一页的真实标题：不要直接当书签标题存 */
+  genericTitle?: boolean
+}
+
+/** 网址指向单条内容（视频 / 帖子 / 文章）、但从网址看不出标题的平台页面 */
+const CONTENT_PAGE_RULES: Array<[host: RegExp, path: RegExp]> = [
+  [/^(m\.)?bilibili\.com$/, /^\/(video|read|opus)\/./],
+  [/^(b23\.tv|xhslink\.com|v\.douyin\.com|v\.kuaishou\.com|t\.cn)$/, /^\/./],
+  [/^douyin\.com$/, /^\/(video|note)\/./],
+  [/^xiaohongshu\.com$/, /^\/(explore|discovery\/item)\/./],
+  [/^(zhihu\.com|zhuanlan\.zhihu\.com)$/, /^\/(p|question)\/./],
+  [/^mp\.weixin\.qq\.com$/, /^\/s(\/|$)/],
+  [/^v2ex\.com$/, /^\/t\/./],
+  [/^juejin\.cn$/, /^\/post\/./],
+  [/^sspai\.com$/, /^\/post\/./],
+  [/^xiachufang\.com$/, /^\/recipe\/./],
+]
+
+function isContentPage(u: URL): boolean {
+  const host = u.hostname.replace(/^www\./i, '').toLowerCase()
+  return CONTENT_PAGE_RULES.some(([h, p]) => h.test(host) && p.test(u.pathname))
 }
 
 /**
@@ -391,5 +412,6 @@ export function getSmartPrefill(
     suggestedUsername: inheritedUsername,
     candidateUsernames,
     confidence,
+    genericTitle: isContentPage(urlObj),
   }
 }

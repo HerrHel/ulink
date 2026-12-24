@@ -4,7 +4,6 @@
  * 选图/拖拽/粘贴 → 前端压缩 → 上传 Storage → 光标处插入 <img>。
  * 依赖登录态（云端上传），未登录时提示。成功静默（图片出现在编辑器即反馈），失败弹 toast。
  */
-import { compressImage, computeScale } from '../../lib/imageCompress.js'
 import { uploadGroupImage } from '../../lib/imageStorage.js'
 import { EditorManager } from '../../lib/editor.js'
 import { _getUserId } from './useSyncHistory.js'
@@ -31,6 +30,8 @@ export async function uploadAndInsertImage(gid: string, file: File | Blob): Prom
   if (!EditorManager.get(gid)) return false
 
   try {
+    // 传图时才用到，不占首屏
+    const { compressImage, computeScale } = await import('../../lib/imageCompress.js')
     const { blob, name, width: srcW, height: srcH } = await compressImage(file)
     const url = await uploadGroupImage(userId, gid, blob, name)
     if (!url) {

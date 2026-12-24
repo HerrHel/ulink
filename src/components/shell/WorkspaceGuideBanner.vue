@@ -29,6 +29,21 @@
           @click="$emit('ai-organize')"
         >{{ t('retention.aiOrganizeCta') }}</button>
       </template>
+      <!-- 手机上很少有人能拿到书签文件：先引导粘贴网址，导入降为文字入口 -->
+      <template v-else-if="touch">
+        <button
+          type="button"
+          class="ws-guide-link"
+          data-testid="lv-retention-import"
+          @click="$emit('import')"
+        >{{ t('retention.coldStartImportFile') }}</button>
+        <button
+          type="button"
+          class="btn btn-primary btn-xs"
+          data-testid="lv-retention-add"
+          @click="$emit('add')"
+        >{{ t('retention.coldStartAdd') }}</button>
+      </template>
       <template v-else>
         <a
           v-if="showEdge"
@@ -69,7 +84,7 @@ import type { WorkspacePrompt } from '../../lib/retentionPrompts.js'
 const props = defineProps<{
   prompt: WorkspacePrompt
   edgeUrl: string
-  /** 触屏设备：手机装不了 Edge 扩展，只给导入 */
+  /** 触屏设备：装不了 Edge 扩展，主推粘贴网址 */
   touch?: boolean
   /** 未登录：AI 整理前会先要求登录，文案提前说明 */
   guest?: boolean
@@ -79,6 +94,7 @@ defineEmits<{
   login: []
   'ai-organize': []
   import: []
+  add: []
   dismiss: []
 }>()
 
@@ -90,6 +106,7 @@ const showEdge = computed(() => !props.touch && isDesktopEdge())
 const iconSvg = computed(() => {
   if (props.prompt.kind === 'guestShareSync' || props.prompt.kind === 'guestLocalSync') return I.cloud
   if (props.prompt.kind === 'aiOrganizeImport') return I.sparkles
+  if (props.touch) return I.link
   return I.import
 })
 
@@ -99,7 +116,7 @@ const titleText = computed(() => {
   if (props.prompt.kind === 'aiOrganizeImport') {
     return tN('retention.aiOrganizeTitle', props.prompt.importCount ?? 0)
   }
-  return t('retention.coldStartTitle')
+  return t(props.touch ? 'retention.coldStartTitleTouch' : 'retention.coldStartTitle')
 })
 
 const descText = computed(() => {
@@ -162,6 +179,10 @@ const descText = computed(() => {
   flex-shrink: 0;
 }
 .ws-guide-link {
+  border: none;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
   padding: 4px 6px;
   font-size: var(--fs-xs);
   color: var(--text-secondary);
@@ -211,7 +232,7 @@ const descText = computed(() => {
   .ws-guide-desc { grid-area: desc; }
   .ws-guide-actions { grid-area: actions; justify-content: flex-end; }
   .ws-guide-close { grid-area: close; }
-  /* 冷启动说明在窄窗口省掉；手机上保留，否则不知道书签文件从哪来 */
+  /* 冷启动说明在窄窗口省掉；手机上保留，说明网址从哪来 */
   .ws-guide-banner[data-kind='coldStartImport']:not(.is-touch) .ws-guide-desc { display: none; }
 }
 </style>

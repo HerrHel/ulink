@@ -44,6 +44,7 @@
                 @login="authStore.authModalOpen = true"
                 @ai-organize="onRetentionAiOrganize"
                 @import="onRetentionImport"
+                @add="openBmModal()"
                 @dismiss="onRetentionDismiss"
               />
               <CardGrid />
@@ -248,7 +249,8 @@ const AuthModal = defineAsyncComponent({
   errorComponent: AuthModalPlaceholder,
   delay: 0,
 })
-import { saveFromExtension } from './composables/domain/useBookmark.js'
+import { openBmModal, saveFromExtension } from './composables/domain/useBookmark.js'
+import { parseSharedLink } from './lib/sharedLink.js'
 import { detectShareRoute, parseCategoryShareRoute } from './composables/domain/useDataShare.js'
 
 const BookmarkModal = defineAsyncComponent(() => import('./components/modals/BookmarkModal.vue'))
@@ -446,6 +448,11 @@ onMounted(async () => {
   const params = new URLSearchParams(window.location.search)
   const extSaveUrl = params.get('ext_save_url')
   const shareUrl = params.get('url')
+  // 安卓分享到与链时，多数 App 把网址放在 text 里（常夹着标题），url 为空
+  const sharedText = extSaveUrl || shareUrl ? '' : (params.get('text') || '').trim()
+  const shared = sharedText
+    ? parseSharedLink(sharedText) ?? (/^https?:\/\/\S+$/i.test(sharedText) ? { url: sharedText, title: '' } : null)
+    : null
   // 宣传页「登录」按钮经 /app?login=1 直开认证弹窗（H8：读参即清 query）
   if (params.get('login') === '1') {
     window.history.replaceState(null, '', window.location.origin + window.location.pathname)
@@ -457,10 +464,10 @@ onMounted(async () => {
     useUIStore().openPurchase()
   }
   // ext_save 优先，share_target 次之
-  const incomingUrl = extSaveUrl || shareUrl
+  const incomingUrl = extSaveUrl || shareUrl || shared?.url
   if (incomingUrl) {
-    const incomingTitle = params.get('ext_save_title') || params.get('title') || ''
-    const incomingText = params.get('ext_save_notes') || params.get('text') || ''
+    const incomingTitle = params.get('ext_save_title') || shared?.title || params.get('title') || ''
+    const incomingText = params.get('ext_save_notes') || (shared ? '' : params.get('text')) || ''
     const cleanUrl = window.location.origin + window.location.pathname
     window.history.replaceState(null, '', cleanUrl)
     whenDataReady().then(() => {
