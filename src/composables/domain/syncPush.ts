@@ -7,7 +7,7 @@ import { toRaw } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { useSyncStore } from '../../stores/sync.js'
 import { useUIStore } from '../../stores/ui.js'
-import { useE2E } from './useE2E.js'
+import { useE2ECipher } from './e2eCipher.js'
 import {
   enqueueSyncOps, drainSyncOps, removeSyncOps, updateSyncOpRetry, syncOpsCount,
   type SyncOp,
@@ -69,12 +69,11 @@ function* groupWrites(ops: SyncOp[]) {
 }
 
 /**
- * 锁定态判定所用的敏感字段表,复用 useE2E 的 ENCRYPT_FIELDS 单一来源,
+ * 锁定态判定所用的敏感字段表,复用 e2eFields 的 ENCRYPT_FIELDS 单一来源,
  * 通过 tableToEntityType 把表名映射到 EntityType 查表。避免两份硬编码漂移
  * (一处新增敏感字段另一处漏加 → 锁定态把仍加密的旧密文/明文敏感内容误推云)。
  */
-import { ENCRYPT_FIELDS } from './useE2E.js'
-import { _fieldsNeedUnlock } from '../../lib/e2eFields.js'
+import { ENCRYPT_FIELDS, _fieldsNeedUnlock } from '../../lib/e2eFields.js'
 import { tableToEntityType, entityTypeToTable, SYNC_ENTITY_ORDER, type TableName } from './syncMappingTables.js'
 
 /** 锁定态下该 upsert op 是否需要等解锁才能安全推送 */
@@ -82,7 +81,7 @@ export function _opNeedsUnlock(op: SyncOp): boolean {
   if (!op.data) return false
   const type = tableToEntityType[op.table as TableName]
   if (!type) return false
-  // 与 useE2E.encryptItem 锁定判定共用 _fieldsNeedUnlock（单一来源），基于
+  // 与 e2eCipher.encryptItem 锁定判定共用 _fieldsNeedUnlock（单一来源），基于
   // op.data._changedFields（真实变更字段）判定，避免全量 patch 携带未改动 username
   // 时把仅移动/改标题的变更误判为需解锁。
   return _fieldsNeedUnlock(type, op.data as Record<string, unknown>, (op.data as Record<string, unknown>)._changedFields as string[] | null)
@@ -95,9 +94,7 @@ export function _opNeedsUnlock(op: SyncOp): boolean {
  *  注意：脱敏集合 ≠ 加密集合。ENCRYPT_FIELDS 刻意把 password 排除（它走
  *  EncryptedPassword 独立链路），但**日志脱敏**必须也盖住 password——E2E 关闭时
  *  op.data.password 就是纯明文字符串，是本系统最敏感的单字段，绝不能漏进 warn。
- *  所以运行时在 ENCRYPT_FIELDS 基础上再补 password（仅日志面，不触碰加密语义）。
- *  不能模块顶层就把两表拼好：useE2E↔syncPush 循环依赖，顶层求值时 useE2E 的
- *  ENCRYPT_FIELDS 可能尚未初始化（undefined），必须推迟到函数调用时才读。 */
+ *  所以运行时在 ENCRYPT_FIELDS 基础上再补 password（仅日志面，不触碰加密语义）。 */
 const REDACT_EXTRA_FIELDS: Partial<Record<EntityType, readonly string[]>> = {
   bookmark: ['password', 'notes'] as const,
   group: ['notes'] as const,
@@ -397,7 +394,7 @@ export async function pushFromQueue(): Promise<boolean> {
   if (!stillCurrent()) return false
   if (!navigator.onLine) { syncStore.setSyncError('网络离线'); syncStore.setSyncErrorKind('network'); return false }
 
-  const e2eGuard = useE2E()
+  const e2eGuard = useE2ECipher()
   const isLocked = e2eGuard.isE2EEnabled.value && !e2eGuard.isUnlocked.value
 
   const rawOps = await drainSyncOps()
@@ -446,7 +443,7 @@ export async function pushFromQueue(): Promise<boolean> {
       }
     }
     const historyItems: Array<{ id: string; type: string; data: Record<string, unknown> }> = []
-    const histE2e = useE2E()
+    const histE2e = useE2ECipher()
     const existingByType: Record<'bookmark' | 'group', (id: string) => unknown> = {
       bookmark: (id) => ds.bookmarkMap[id],
       group: (id) => ds.groupMap[id],
@@ -490,7 +487,7 @@ export async function pushFromQueue(): Promise<boolean> {
     // encFailedOps 保留对应 merged op 引用：retry 决策需用 merged.retries（即 _mergeOps 算的
     // maxRetries），而非末条 raw.retries（与 _mergeOps 不对称会致死信计数漂移，见 cleanup 段）。
     const encFailedOps: Array<{ table: string; itemId: string; error: string; op: SyncOp }> = []
-    const e2e = useE2E()
+    const e2e = useE2ECipher()
     const port = getSyncRemotePort()
 
     let pendingUpsertBatch: Array<{ op: SyncOp; row: Record<string, unknown> }> = []

@@ -40,8 +40,8 @@ vi.mock('../../composables/domain/useAuth.js', () => ({
 }))
 
 // useE2E：关闭，histData 透传原文（焦点在 silent，不在加密链）
-vi.mock('../../composables/domain/useE2E.js', () => ({
-  useE2E: () => ({
+vi.mock('../../composables/domain/e2eCipher.js', () => ({
+  useE2ECipher: () => ({
     isE2EEnabled: { get value() { return false } },
     isUnlocked: { get value() { return false } },
     decryptItem: vi.fn(async (_t: string, item: Record<string, unknown>) => item),

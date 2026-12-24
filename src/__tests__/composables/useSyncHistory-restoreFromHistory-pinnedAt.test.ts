@@ -21,8 +21,8 @@ const _authState = vi.hoisted(() => ({ user: { id: 'u1' } as { id: string } | nu
 vi.mock('../../composables/domain/useAuth.js', () => ({
   useAuth: () => ({ get user() { return _authState.user } }),
 }))
-vi.mock('../../composables/domain/useE2E.js', () => ({
-  useE2E: () => ({
+vi.mock('../../composables/domain/e2eCipher.js', () => ({
+  useE2ECipher: () => ({
     isE2EEnabled: { get value() { return false } },
     isUnlocked: { get value() { return false } },
     decryptItem: vi.fn(async (_t: string, item: Record<string, unknown>) => item),

@@ -626,6 +626,10 @@ export function useCloudSync() {
     __resetSyncCircuit()
   }
 
+  function requestSyncAfterResolve() {
+    void debouncedSync().catch(e => console.warn('[sync] 冲突解决后触发同步失败:', e))
+  }
+
   return {
     syncStatus: toRef(syncStore, 'syncStatus'),
     lastSyncAt: toRef(syncStore, 'lastSyncAt'),
@@ -655,8 +659,14 @@ export function useCloudSync() {
 
     conflicts: toRef(syncStore, 'conflicts'),
     conflictBannerDismissed: toRef(syncStore, 'conflictBannerDismissed'),
-    resolveConflict,
-    resolveAllConflicts,
+    // 保留本地时要把本地版本推上云。debouncedSync 自带登录 / 自动同步门控，不满足时不做事；
+    // 触发失败不能打断冲突解决。
+    resolveConflict: (idOrKey: string, keepLocal: boolean, type?: EntityType) => {
+      if (resolveConflict(idOrKey, keepLocal, type)) requestSyncAfterResolve()
+    },
+    resolveAllConflicts: (keepLocal: boolean) => {
+      if (resolveAllConflicts(keepLocal)) requestSyncAfterResolve()
+    },
     resetConflictBannerDismissed: syncStore.resetConflictBanner,
 
     // 分享 API 实现见 syncShare；保留 facade 字段兼容旧调用方

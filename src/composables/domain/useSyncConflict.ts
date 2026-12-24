@@ -7,9 +7,6 @@
 import { useDataStore } from '../../stores/data.js'
 import { useSyncStore } from '../../stores/sync.js'
 import { saveAppData } from '../../stores/app.js'
-// #26: keepLocal 需要触发同步调度把本地版本推上云。此处为函数体内调用（非顶层求值），
-// 规避 useCloudSync ↔ useSyncConflict 的 ESM 循环依赖求值期问题。
-import { useCloudSync } from './useCloudSync.js'
 import { EditorManager } from '../../lib/editor.js'
 import { _clearPendingSync } from './syncPending.js'
 import { removeSyncOpsByItemId } from '../../stores/storage.js'
@@ -43,10 +40,14 @@ export function _applyRemoteToLocal(type: EntityType, id: string, remote: Record
   apply[type]?.()
 }
 
-export function resolveConflict(idOrKey: string, keepLocal: boolean, type?: EntityType) {
+/**
+ * 解决单条冲突。返回 true 表示本地版本需要推上云，由 useCloudSync 的 facade 统一触发同步；
+ * 本模块不引用 useCloudSync（避免循环依赖），界面一律走 facade，不要直接调这里。
+ */
+export function resolveConflict(idOrKey: string, keepLocal: boolean, type?: EntityType): boolean {
   const store = useSyncStore()
   const conflict = store.getConflict(idOrKey, type)
-  if (!conflict) return
+  if (!conflict) return false
   // 之后所有按 id 的操作都用冲突记录里的真实 id（idOrKey 可能是 'type:id' 复合键）
   const id = conflict.id
   const ds = useDataStore()
@@ -105,26 +106,23 @@ export function resolveConflict(idOrKey: string, keepLocal: boolean, type?: Enti
     // pull 去重只 _markDirty），changedFields 可能只含 updatedAt，partial 更新会把内容
     // 留在本机、云端仍是旧值。删除追踪后 syncPush 走 isNew||!changedFields 的全量分支。
     ds._changedFields.delete(id)
-    // #26: 补落盘与同步调度（keepLocal=false 分支已有 saveAppData）。keepLocal 的选择
-    // 必须持久化并触发推送把本地版本覆盖云端，否则刷新回退 / 本地版本永不上云。
-    // debouncedSync 内含 autoSync / isLoggedIn 门控，关闭自动同步或未登录时安全 no-op。
+    // #26: 补落盘（keepLocal=false 分支已有）。推送由调用方按返回值触发，
+    // 否则刷新回退 / 本地版本永不上云。
     _safeSave()
-    try {
-      void Promise.resolve(useCloudSync().debouncedSync()).catch(() => {})
-    } catch {
-      // 未登录或 facade 尚未初始化时忽略，不让异常打断冲突解决
-    }
   }
-  // 记住「这个远端版本已由用户裁决」：随后触发的 debouncedSync 若拉到同一版本，
+  // 记住「这个远端版本已由用户裁决」：随后触发的同步若拉到同一版本，
   // 不再重新判定冲突（否则横幅刚关就被挂回来）。
   markConflictResolved(conflict.type, id, Number((conflict.remote as { updatedAt?: number })?.updatedAt) || 0)
   _remoteSnapshots.delete(`${conflict.type}:${id}`)
   store.removeConflict(id, conflict.type)
+  return keepLocal
 }
 
-export function resolveAllConflicts(keepLocal: boolean) {
+export function resolveAllConflicts(keepLocal: boolean): boolean {
   const store = useSyncStore()
+  let needsPush = false
   for (const c of store.conflicts.slice()) {
-    resolveConflict(c.id, keepLocal, c.type)
+    if (resolveConflict(c.id, keepLocal, c.type)) needsPush = true
   }
+  return needsPush
 }

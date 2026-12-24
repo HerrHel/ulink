@@ -13,16 +13,9 @@ vi.mock('../../stores/app.js', () => ({
   debouncedSaveAppData: vi.fn(),
 }))
 
-// #26: useSyncConflict 静态 import useCloudSync 触发同步调度；用 spy 隔离门控/队列副作用
-const _sync = vi.hoisted(() => ({ debouncedSync: vi.fn() }))
-vi.mock('../../composables/domain/useCloudSync.js', () => ({
-  useCloudSync: () => ({ debouncedSync: _sync.debouncedSync }),
-}))
-
 beforeEach(() => {
   setActivePinia(createPinia())
   _remoteSnapshots.clear()
-  _sync.debouncedSync.mockClear()
 })
 
 describe('resolveConflict', () => {
@@ -73,7 +66,7 @@ describe('resolveConflict', () => {
 
   it('不存在的 id：no-op', () => {
     const sync = useSyncStore()
-    resolveConflict('missing', false)
+    expect(resolveConflict('missing', false)).toBe(false)
     expect(sync.conflicts).toHaveLength(0)
   })
 })
@@ -178,7 +171,7 @@ describe('resolveConflict 持久化与快照编排', () => {
   })
 
   // #26: keepLocal 分支必须补落盘 + 同步调度，否则选择刷新回退 / 本地版本永不上云
-  it('keepLocal=true：补 saveAppData 落盘 + 触发 debouncedSync 同步调度', () => {
+  it('keepLocal=true：落盘并告知调用方需要推送', () => {
     const ds = useDataStore()
     const sync = useSyncStore()
     ds.addBookmark({
@@ -188,10 +181,9 @@ describe('resolveConflict 持久化与快照编排', () => {
     } as any)
     sync.addConflict({ id: 'bm-p2', type: 'bookmark', local: { title: '本地' }, remote: { title: '远端' } })
 
-    resolveConflict('bm-p2', true)
+    expect(resolveConflict('bm-p2', true)).toBe(true)
 
     expect(saveAppData).toHaveBeenCalledTimes(1)
-    expect(_sync.debouncedSync).toHaveBeenCalledTimes(1)
     // 保留本地内容与 dirty（既有冲突语义不破坏）
     expect(ds.bookmarkMap['bm-p2']?.title).toBe('本地')
     expect(ds._dirtyIds.has('bm-p2')).toBe(true)

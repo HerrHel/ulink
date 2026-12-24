@@ -29,8 +29,8 @@ const _e2eState = vi.hoisted(() => ({
   isUnlocked: false,
   decryptItem: vi.fn(async (_type: string, item: Record<string, unknown>) => item),
 }))
-vi.mock('../../composables/domain/useE2E.js', () => ({
-  useE2E: () => ({
+vi.mock('../../composables/domain/e2eCipher.js', () => ({
+  useE2ECipher: () => ({
     isE2EEnabled: { get value() { return _e2eState.isE2EEnabled } },
     isUnlocked: { get value() { return _e2eState.isE2EEnabled && _e2eState.isUnlocked } },
     decryptItem: _e2eState.decryptItem,

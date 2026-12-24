@@ -6,7 +6,7 @@ import { useDataStore } from '../../stores/data.js'
 import { useSyncStore } from '../../stores/sync.js'
 import { saveAppData } from '../../stores/app.js'
 import { useUIStore } from '../../stores/ui.js'
-import { useE2E } from './useE2E.js'
+import { useE2ECipher } from './e2eCipher.js'
 import type { EntityType } from '../../types.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { FROM_REMOTE, type AnyRemoteRow } from './useSyncMapping.js'
@@ -77,7 +77,7 @@ export async function pullChanges(full = false): Promise<boolean> {
     }
 
     const ds = useDataStore()
-    const e2e = useE2E()
+    const e2e = useE2ECipher()
 
     type RemoteRow = { id: string; updatedAt?: number; deletedAt?: number }
     const remotes: Record<EntityType, RemoteRow[]> = {

@@ -8,7 +8,7 @@ import { useUIStore } from '../../stores/ui.js'
 import { saveAppData } from '../../stores/app.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { useAuth } from './useAuth.js'
-import { useE2E } from './useE2E.js'
+import { useE2ECipher } from './e2eCipher.js'
 import { fetchLocalHistory, getLocalHistoryVersion, type LocalHistoryVersion } from '../../stores/storage.js'
 import { EditorManager } from '../../lib/editor.js'
 import type { EntityType, Bookmark } from '../../types.js'
@@ -80,7 +80,7 @@ export async function fetchHistory(itemId: string): Promise<HistoryVersion[]> {
   // 若不解密历史面板会显示密文乱码、diff 无意义。E2E 启用且解锁时按 itemId 类型揭密
   // 云端版本 data；本地历史本就明文存，无需解密。失败则保留原密文态（不阻断列出版本）。
   if (remote.length) {
-    const e2e = useE2E()
+    const e2e = useE2ECipher()
     if (e2e.isE2EEnabled.value && e2e.isUnlocked.value) {
       const ds = useDataStore()
       const type: EntityType = ds.groupMap[itemId] ? 'group' : 'bookmark'
@@ -133,7 +133,7 @@ export async function restoreFromHistory(historyId: number, itemId: string, item
   // historyItems 处），restore 读出的 histData.username/notes 等可能是三段密文。直接赋值
   // 会让 store 写入密文态、UI 显示乱码。E2E 启用且已解锁时先 decryptItem 揭密再赋值；
   // 未解锁/未启用时 decryptItem 透传原文（明文历史无密文字段），无影响。
-  const e2e = useE2E()
+  const e2e = useE2ECipher()
   const e2eType: EntityType = itemType  // 'bookmark' | 'group' 同 EntityType 子集
   const plain = (e2e.isE2EEnabled.value && e2e.isUnlocked.value)
     ? (await e2e.decryptItem(e2eType, histData as Record<string, unknown>).catch(() => histData) as Record<string, unknown>)
