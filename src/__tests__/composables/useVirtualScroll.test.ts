@@ -1,157 +1,277 @@
 /**
- * useVirtualScroll onScroll rAF 合并 —— 修 F2 CPU 热点真 bug 的回归测
+ * useVirtualScroll — 按行开窗的虚拟滚动
  *
- * 触发链（修复前）：scroll 事件 → onScroll 同步 `scrollTop.value = scrollEl.scrollTop`
- * → 触发 `watch([startIndex,...], rebuildVisibleItems, { flush: 'sync' })` 同步重建
- * visibleItems（spread + push + 重写数组 + grid 重渲染）。fling 滚动每帧多次 scroll 事件
- * 每次都同步重建，1000+ 卡分类滚动掉帧。
- *
- * 修复：onScroll 加 rAF 合并 —— 多个 scroll 事件同帧只 sched 1 rAF，rAF 内读最新 scrollTop
- * 一次性更新。bindScrollRoot(null) cancel 在途 rAF 防泄漏。
- *
- * 此测锁定核心契约：连续 N 次 dispatch scroll 不 flush rAF 时，rAF 队列最多 1 个待跑回调
- * （修复前 rAF 不被用，scrollTop 每次 scroll 事件同步更新 N 次）；flush rAF 后 scrollTop
- * 反映最后一次 scroll 位置。
- *
- * 验证：回退 onScroll 改回 ``scrollTop.value = scrollEl.scrollTop`` 后，断言 rafQueue 大小
- * 为 0（无 rAF）+ scrollTop 同步直跳到最终值 —— 该测不再能锁住 rAF 合并契约（fail scenario
- * 体现为 rafQueue.length===0 而非修复后的 ≤1）。
+ * jsdom 没有真实布局，这里用一套假布局驱动：普通卡 82px、高卡片 282px、间距 8px，
+ * 列数由 layout.cols 决定；真实浏览器里的排版由 e2e/virtual-list.spec.ts 覆盖。
+ * rAF 推入队列手动执行，用来断言滚动与尺寸变化的合并。
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { ref } from 'vue'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { ref, defineComponent, h, nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
-import { defineComponent, h } from 'vue'
 import { useVirtualScroll } from '../../composables/useVirtualScroll.js'
 
-interface CardItem {
-  type: 'bookmark' | 'group'
-  data: { id: string }
-}
+interface Item { data: { id: string } }
 
+const PLAIN = 82
+const TALL = 282
+const GAP = 8
+const STRIDE = PLAIN + GAP
+const EXTRA = TALL - PLAIN
+
+const layout = { cols: 1, listTop: 0, visible: true }
 let rafId = 0
 const rafQueue = new Map<number, () => void>()
-beforeEach(() => {
-  vi.useFakeTimers()
-  rafId = 0
-  rafQueue.clear()
-  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
-    const id = ++rafId
-    rafQueue.set(id, () => cb(0))
-    return id
-  })
-  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id: number) => {
-    rafQueue.delete(id)
-  })
-})
+let resizeCb: (() => void) | null = null
+let observed = new Set<Element>()
+
+class MockRO {
+  constructor(cb: () => void) { resizeCb = cb }
+  observe(el: Element) { observed.add(el) }
+  unobserve(el: Element) { observed.delete(el) }
+  disconnect() { observed = new Set() }
+}
 
 function flushRaf() {
-  // 真跑所有已 sched 的 rAF 回调（rAF 被 mock 成塞队列不立即跑；runAllTimers 推进的是
-  // fake timer 队列不含 rAF，故必须手动 drain rafQueue 执行回调）。回调内若又触发 rAF
-  // 也会入队，循环到队列空。
   while (rafQueue.size > 0) {
-    const firstKey = rafQueue.keys().next().value as number
-    const cb = rafQueue.get(firstKey)!
-    rafQueue.delete(firstKey)
+    const [id, cb] = rafQueue.entries().next().value as [number, () => void]
+    rafQueue.delete(id)
     cb()
   }
 }
 
-/** 构造 N 张假卡片 items ref */
-function makeItems(n: number) {
-  const arr: CardItem[] = []
-  for (let i = 0; i < n; i++) arr.push({ type: 'bookmark', data: { id: 'b' + i } })
-  return ref(arr)
+const makeItems = (n: number): Item[] => Array.from({ length: n }, (_, i) => ({ data: { id: 'b' + i } }))
+const panel = () => document.getElementById('panelContent') as HTMLElement
+
+async function scrollTo(y: number) {
+  panel().scrollTop = y
+  panel().dispatchEvent(new Event('scroll'))
+  flushRaf()
+  await nextTick()
 }
 
-/**
- * mount 一个调 useVirtualScroll 的占位组件，setup 内付 onMounted（绑 scroll 监听）。
- * 返回 visibleItems ref 与 scrollEl，供测试 dispatch scroll + flush rAF 观察行为。
- */
-function setupComp(opts?: { itemsLen?: number; height?: number }) {
-  document.body.innerHTML = `<div id="panelContent"></div>`
-  const scrollEl = document.getElementById('panelContent') as HTMLElement
-  Object.defineProperty(scrollEl, 'clientHeight', {
-    value: opts?.height ?? 600,
-    configurable: true,
-  })
-  const items = makeItems(opts?.itemsLen ?? 500)
-  // captured 在 setup 内赋值；用 ReturnType 不带泛型（T 推断丢但 visibleItems/totalHeight
-  // 字段类型推断为带 T 的并集仍兼容 TS），用 undefined union 表「未赋值」+ ! 断言已赋。
-  let captured: ReturnType<typeof useVirtualScroll> | undefined
-  const Comp = defineComponent({
+let unmount: (() => void) | null = null
+
+async function setup(opts: { n?: number; tall?: string[]; enabled?: boolean } = {}) {
+  const items = ref(makeItems(opts.n ?? 500))
+  const tall = ref<string[]>(opts.tall ?? [])
+  const enabled = ref(opts.enabled ?? true)
+  let vs!: ReturnType<typeof useVirtualScroll<Item>>
+  const w = mount(defineComponent({
     setup() {
-      captured = useVirtualScroll<CardItem>(items, {
-        itemHeight: 120,
-        containerHeight: opts?.height ?? 600,
-        overscan: 5,
-        scrollRootSelector: '#panelContent',
+      const listRef = ref<HTMLElement | null>(null)
+      vs = useVirtualScroll<Item>(items, {
+        enabled,
+        listRef,
+        isTall: it => tall.value.includes(it.data.id),
+        tallSelector: ref('.tall'),
+        overscan: 180,
       })
-      // 让 useVirtualScroll onMounted 跑：占位渲染本身绑 containerRef 不必要，
-      // 我们的 scroll El via #panelContent selector；onMounted 内会 querySelector 找到它。
-      return () => h('div')
+      return () => h('div', { class: 'grid' }, [
+        h('div', { ref: listRef, class: 'inner' }, vs.visibleItems.value.map(it =>
+          h('div', { key: it.data.id, 'data-id': it.data.id, class: ['cell', tall.value.includes(it.data.id) && 'tall'] }))),
+      ])
     },
-  })
-  mount(Comp)
-  return { scrollEl, items, visibleItems: captured!.visibleItems, totalHeight: captured!.totalHeight }
+  }), { attachTo: panel() ?? document.body })
+  unmount = () => w.unmount()
+  await nextTick()
+  return { vs, items, tall, enabled, ids: () => vs.visibleItems.value.map(it => it.data.id) }
 }
 
-describe('useVirtualScroll onScroll rAF 合并（F2 真热点修复回归）', () => {
-  it('连续 dispatch N 次 scroll 事件，rAF 队列恰好 1 个待跑回调（合并契约）', () => {
-    const { scrollEl } = setupComp()
-    scrollEl.scrollTop = 100
-    scrollEl.dispatchEvent(new Event('scroll'))
-    scrollEl.scrollTop = 500
-    scrollEl.dispatchEvent(new Event('scroll'))
-    scrollEl.scrollTop = 1200
-    scrollEl.dispatchEvent(new Event('scroll'))
-    scrollEl.scrollTop = 2000
-    scrollEl.dispatchEvent(new Event('scroll'))
-    // 修复后：4 次 scroll 全合并到恰好 1 个 rAF；回退后（无 rAF）rafQueue.size=0 → 此断言正确 fail
-    expect(rafQueue.size).toBe(1)
+beforeEach(() => {
+  Object.assign(layout, { cols: 1, listTop: 0, visible: true })
+  rafId = 0
+  rafQueue.clear()
+  observed = new Set()
+  document.body.innerHTML = '<div id="panelContent"></div>'
+  Object.defineProperty(panel(), 'clientHeight', { value: 600, configurable: true })
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
+    rafQueue.set(++rafId, () => cb(0))
+    return rafId
+  })
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id: number) => { rafQueue.delete(id) })
+  vi.stubGlobal('ResizeObserver', MockRO)
+
+  const rowOf = (el: Element) => Math.floor(Array.from(el.parentElement!.children).indexOf(el) / layout.cols)
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => (layout.visible ? 100 : 0))
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) { return rowOf(this) * 1000 })
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return { top: this.classList.contains('grid') ? layout.listTop - panel().scrollTop : 0 } as DOMRect
+  })
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) => {
+    if (el.classList.contains('inner')) {
+      return { display: layout.cols > 1 ? 'grid' : 'flex', gridTemplateColumns: Array(layout.cols).fill('300px').join(' '), rowGap: GAP + 'px' } as CSSStyleDeclaration
+    }
+    // 同一行里有高卡片时，普通卡片被拉到一样高
+    const mates = Array.from(el.parentElement!.children).filter(c => rowOf(c) === rowOf(el))
+    return { height: (mates.some(c => c.classList.contains('tall')) ? TALL : PLAIN) + 'px' } as CSSStyleDeclaration
+  })
+})
+
+afterEach(() => {
+  unmount?.()
+  unmount = null
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('useVirtualScroll 行距与列数取自实际布局', () => {
+  it('单列：按卡片高度 + 间距计算总高，只渲染视口附近的条目', async () => {
+    const { vs } = await setup()
+    expect(vs.totalHeight.value).toBe(500 * STRIDE)
+    expect(vs.startIndex.value).toBe(0)
+    expect(vs.endIndex.value).toBe(Math.floor((600 + 180) / STRIDE) + 1)
+    expect(vs.padTop.value).toBe(0)
   })
 
-  it('flush rAF 后 scrollTop 反映最后一次 scroll 位置（合并不丢最终值）', () => {
-    const { scrollEl, visibleItems } = setupComp({ itemsLen: 2000 })
-    scrollEl.scrollTop = 100
-    scrollEl.dispatchEvent(new Event('scroll'))
-    scrollEl.scrollTop = 1200
-    scrollEl.dispatchEvent(new Event('scroll'))
-    flushRaf()
-    expect(visibleItems.value.length).toBeGreaterThan(0)
-    // startIndex 应对应 scrollTop=1200 → floor(1200/120)-5=5
-    expect(visibleItems.value[0]._virtualIndex).toBe(5)
+  it('多列：总高按行计，起点始终落在整行开头', async () => {
+    layout.cols = 3
+    const { vs } = await setup({ n: 500 })
+    expect(vs.columns.value).toBe(3)
+    expect(vs.totalHeight.value).toBe(167 * STRIDE)
+    await scrollTo(5000)
+    expect(vs.startIndex.value % 3).toBe(0)
+    expect(vs.padTop.value).toBe((vs.startIndex.value / 3) * STRIDE)
   })
 
-  it('未 flush rAF 时 scrollTop 未更新 → visibleItems 不反映新窗口（rAF 推迟生效）', () => {
-    const { scrollEl, visibleItems } = setupComp({ itemsLen: 2000 })
-    // mount 时 visibleItems=[]（watch 默认无 immediate，需依赖变才首次 rebuild）。
-    // 先 scroll 到 1200 + flush 让 visibleItems 初始化到 startIndex=5 窗口。
-    scrollEl.scrollTop = 1200
-    scrollEl.dispatchEvent(new Event('scroll'))
-    flushRaf()
-    expect(visibleItems.value[0]._virtualIndex).toBe(5)
-
-    // 再 scroll 到 2400 但不 flush rAF —— scrollTop.value 仍 1200 → watch 不触发 → visibleItems 不变
-    scrollEl.scrollTop = 2400
-    scrollEl.dispatchEvent(new Event('scroll'))
-    expect(visibleItems.value[0]._virtualIndex).toBe(5)
-    // flush 后才反映 scrollTop=2400 → startIndex=floor(2400/120)-5=15
-    flushRaf()
-    expect(visibleItems.value[0]._virtualIndex).toBe(15)
+  it('任意滚动位置：上占位 + 已渲染行 + 下占位 = 总高', async () => {
+    const { vs } = await setup()
+    for (const y of [0, 1234, 20000, 44400]) {
+      await scrollTo(y)
+      const rendered = (vs.endIndex.value - vs.startIndex.value) * STRIDE
+      expect(vs.padTop.value + rendered + vs.padBottom.value).toBe(vs.totalHeight.value)
+    }
+    expect(vs.endIndex.value).toBe(500)
   })
 
-  it('rAF 在途时再次 scroll 不新增 rAF 调度（合并的真正含义）', () => {
-    const { scrollEl } = setupComp()
-    scrollEl.scrollTop = 100
-    scrollEl.dispatchEvent(new Event('scroll'))
-    expect(rafQueue.size).toBe(1)
-    scrollEl.scrollTop = 200
-    scrollEl.dispatchEvent(new Event('scroll'))
-    expect(rafQueue.size).toBe(1)
-    scrollEl.scrollTop = 300
-    scrollEl.dispatchEvent(new Event('scroll'))
-    expect(rafQueue.size).toBe(1)
+  it('列表上方有横幅时扣除列表起点', async () => {
+    layout.listTop = 900
+    const { vs } = await setup()
+    await scrollTo(900 + 180 + STRIDE * 10)
+    expect(vs.startIndex.value).toBe(10)
+  })
+
+  it('面板隐藏量不到尺寸时沿用上次的行距', async () => {
+    const { vs } = await setup()
+    layout.visible = false
+    resizeCb!()
     flushRaf()
+    expect(vs.totalHeight.value).toBe(500 * STRIDE)
+  })
+
+  it('尺寸变化合并到下一帧重新测量列数', async () => {
+    const { vs } = await setup()
+    layout.cols = 2
+    resizeCb!()
+    resizeCb!()
+    expect(rafQueue.size).toBe(1)
+    expect(vs.columns.value).toBe(1)
+    flushRaf()
+    expect(vs.columns.value).toBe(2)
+  })
+})
+
+describe('useVirtualScroll 高卡片', () => {
+  it('展开后计入实际高度，后面的行整体下移；收起后还原', async () => {
+    const { vs, tall } = await setup()
+    tall.value = ['b2']
+    await nextTick()
+    resizeCb!()
+    flushRaf()
+    expect(vs.totalHeight.value).toBe(500 * STRIDE + EXTRA)
+    vs.scrollToIndex(2)
+    expect(panel().scrollTop).toBe(2 * STRIDE)
+    vs.scrollToIndex(10)
+    expect(panel().scrollTop).toBe(10 * STRIDE + EXTRA)
+    tall.value = []
+    expect(vs.totalHeight.value).toBe(500 * STRIDE)
+  })
+
+  it('同一行有多张高卡片只计一次，且不拿被拉高的普通卡片当行距', async () => {
+    layout.cols = 3
+    const { vs } = await setup({ n: 300, tall: ['b0', 'b1'] })
+    expect(vs.totalHeight.value).toBe(100 * STRIDE + EXTRA)
+  })
+
+  it('没渲染过的高卡片按最近量到的高度估算', async () => {
+    const { vs } = await setup({ tall: ['b0', 'b400'] })
+    expect(vs.totalHeight.value).toBe(500 * STRIDE + 2 * EXTRA)
+  })
+
+  it('视口停在高卡片中间时，该卡片仍在渲染范围内', async () => {
+    const { vs, ids } = await setup({ tall: ['b20'] })
+    await scrollTo(20 * STRIDE + 100)
+    vs.scrollToIndex(20)
+    resizeCb!()
+    flushRaf()
+    await scrollTo(20 * STRIDE + 180 + 250)
+    expect(ids()[0]).toBe('b20')
+    await scrollTo(20 * STRIDE + 180 + TALL + GAP)
+    expect(ids()[0]).toBe('b21')
+  })
+})
+
+describe('useVirtualScroll 滚动、数据变化与生命周期', () => {
+  it('同一帧内多次滚动只排一次 rAF，执行时取最新位置', async () => {
+    const { vs } = await setup()
+    for (const y of [1000, 5000, 9000]) {
+      panel().scrollTop = y
+      panel().dispatchEvent(new Event('scroll'))
+    }
+    expect(rafQueue.size).toBe(1)
+    expect(vs.startIndex.value).toBe(0)
+    flushRaf()
+    expect(vs.startIndex.value).toBe(Math.floor((9000 - 180) / STRIDE))
+  })
+
+  it('等长替换数据立即反映；列表骤减后不留空白', async () => {
+    const { vs, items, ids } = await setup()
+    items.value = items.value.map((_, i) => ({ data: { id: 'n' + i } }))
+    expect(ids()[0]).toBe('n0')
+    await scrollTo(40000)
+    items.value = makeItems(10)
+    expect(ids()).toContain('b9')
+    expect(vs.padBottom.value).toBe(0)
+  })
+
+  it('scrollToIndex 越界时钳制到首尾', async () => {
+    const { vs } = await setup({ n: 50 })
+    vs.scrollToIndex(999)
+    expect(panel().scrollTop).toBe(49 * STRIDE)
+    vs.scrollToIndex(-5)
+    expect(panel().scrollTop).toBe(0)
+  })
+
+  it('未启用时原样返回全部条目；启用后立即测量并开窗', async () => {
+    const { vs, enabled } = await setup({ enabled: false })
+    expect(vs.visibleItems.value.length).toBe(500)
+    expect(observed.size).toBe(0)
+    enabled.value = true
+    await nextTick()
+    expect(vs.visibleItems.value.length).toBeLessThan(20)
+    expect(observed.has(panel())).toBe(true)
+  })
+
+  it('卸载后取消在途 rAF、断开观察并不再响应滚动', async () => {
+    const { vs } = await setup()
+    panel().dispatchEvent(new Event('scroll'))
+    expect(rafQueue.size).toBe(1)
+    unmount!()
+    unmount = null
     expect(rafQueue.size).toBe(0)
+    expect(observed.size).toBe(0)
+    panel().dispatchEvent(new Event('scroll'))
+    expect(rafQueue.size).toBe(0)
+    panel().scrollTop = 7
+    vs.scrollToIndex(3)
+    expect(panel().scrollTop).toBe(7)
+  })
+
+  it('没有 ResizeObserver 或找不到滚动容器时不报错', async () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    panel().id = 'other'
+    const { vs } = await setup({ n: 300 })
+    vs.scrollToIndex(5)
+    expect(vs.visibleItems.value.length).toBeGreaterThan(0)
+    expect(vs.visibleItems.value.length).toBeLessThan(300)
   })
 })

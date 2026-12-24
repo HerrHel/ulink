@@ -12,6 +12,7 @@ import { nextTick } from 'vue'
 import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
 import { CAT_ALL } from '../../config/constants.js'
+import { cardReveal } from '../../composables/useListNav.js'
 
 export interface LocateCardOptions {
   id: string
@@ -124,8 +125,9 @@ export async function locateAndHighlightCard(
 
   let el = queryDom()
 
-  // 若首查未命中，给微任务延时再查一次（如分类切换过渡）
+  // 若首查未命中，先让虚拟列表滚到目标所在行，再延时重查一次（也覆盖分类切换过渡）
   if (!el && typeof window !== 'undefined') {
+    cardReveal.fn?.({ type: targetType === 'group' ? 'group' : 'bm', id: rawId })
     await new Promise((resolve) => setTimeout(resolve, 80))
     el = queryDom()
   }

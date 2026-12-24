@@ -73,14 +73,22 @@
   grid-template-columns:repeat(auto-fill,minmax(280px,1fr));
   gap:12px;
 }
-/* PERF-2：虚拟滚动用 absolute 行堆叠，禁用 multi-col grid */
-.card-grid.virtual-scroll{
+/* 虚拟滚动（见 useVirtualScroll）：外层只放「上占位 / 卡片 / 下占位」，
+   列数与间距交给内层，与普通列表同一套数值 */
+.card-grid.card-grid.virtual-scroll{
   display:block;
 }
-.card-grid-virtual{
-  position:relative;
-  width:100%;
+.grid-view.virtual-scroll .card-list-inner{
+  display:grid;grid-template-columns:inherit;gap:inherit;
 }
+/* 只有标题和域名的书签：整行都是时收紧，同行有带正文的卡片时随行拉齐 */
+.grid-view.virtual-scroll .card.card-compact{height:auto;min-height:108px}
+/* 滚动中不断挂载新卡片，入场动画会让它们逐个闪现 */
+.card-grid.virtual-scroll .card-list-inner>.card:not(.card-expanded):not(.group-expanded){
+  animation:none;
+}
+/* 小宫格名字一行或两行都占两行高，保证每行等高、滚动位置可算 */
+.mini-grid-view.virtual-scroll .tile-name{min-height:2.7em}
 
 /* ==================== SHARE MODE SHOWCASE LAYOUT ==================== */
 .share-mode-layout{

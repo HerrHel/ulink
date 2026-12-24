@@ -71,7 +71,6 @@ export const en = {
     bookmark: 'Bookmark',
     note: 'Note',
     emptyTitle: 'No bookmarks yet',
-    virtualSwitchToast: 'Too many items — switched to list view',
     group: 'Note',
     unnamedGroup: 'Untitled note',
     unnamedBookmark: 'Untitled bookmark',

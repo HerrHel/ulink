@@ -29,3 +29,9 @@ export function provideListNav(nav: Ref<ListNav | null>) {
 export function useListNav(): Ref<ListNav | null> {
   return inject(LIST_NAV_KEY, ref(null))
 }
+
+/**
+ * 把虚拟列表里未渲染的卡片滚进视野。CardGrid 挂载时登记，供组件树外的 AI 引用定位
+ * （lib/ai/cardLocator.ts）使用；列表未虚拟化时调用无副作用。
+ */
+export const cardReveal: { fn: ((t: ListNavTarget) => void) | null } = { fn: null }

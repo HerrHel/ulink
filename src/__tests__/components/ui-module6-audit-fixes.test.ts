@@ -56,7 +56,6 @@ import AppNav from '../../components/shell/AppNav.vue'
 
 import { bmForm } from '../../composables/domain/useBookmark.js'
 import { geForm } from '../../composables/domain/useGroup.js'
-import { useVirtualScroll } from '../../composables/useVirtualScroll.js'
 import type { Bookmark, SiblingGroup } from '../../types.js'
 
 if (!('ResizeObserver' in globalThis)) {
@@ -139,36 +138,8 @@ describe('模块 6：界面交互、组件体系与 TipTap 编辑器深度审计
     const wrapper = mount(CardGrid)
     await nextTick()
 
-    // 聚焦模式下 useVirtual 必须为 false，不应渲染 card-grid-virtual
-    expect(wrapper.find('.card-grid-virtual').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  // ── 3. useVirtualScroll 虚拟卡片样式防止重叠穿透 ──
-  it('3. useVirtualScroll: 虚拟滚动条目样式必须包含 overflow: hidden 与 absolute 定位', async () => {
-    let capturedVisibleItems: any[] = []
-    const wrapper = mount({
-      setup() {
-        const items = ref([{ id: '1' }, { id: '2' }, { id: '3' }])
-        const itemHeight = ref(100)
-        const { visibleItems } = useVirtualScroll(items, {
-          itemHeight,
-          containerHeight: 500,
-          overscan: 2,
-        })
-        capturedVisibleItems = visibleItems.value as any
-        return { visibleItems }
-      },
-      render() {
-        return null
-      },
-    })
-    await nextTick()
-
-    expect(capturedVisibleItems.length).toBeGreaterThan(0)
-    const firstStyle = capturedVisibleItems[0]._virtualStyle
-    expect(firstStyle.position).toBe('absolute')
-    expect(firstStyle.overflow).toBe('hidden')
+    // 聚焦模式下 useVirtual 必须为 false，不应进入虚拟列表
+    expect(wrapper.find('.virtual-scroll').exists()).toBe(false)
     wrapper.unmount()
   })
 
