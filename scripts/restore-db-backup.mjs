@@ -10,6 +10,7 @@
  *   node scripts/restore-db-backup.mjs --day 2026-11-03       # 指定日期
  *   node scripts/restore-db-backup.mjs --apply --yes          # 生成并直接执行（危险，须显式 --yes）
  *   node scripts/restore-db-backup.mjs --apply --dry-run      # 恢复演练：真跑全部语句后强制回滚
+ *   node scripts/restore-db-backup.mjs --from _prerestore_x --apply --yes   # 恢复错了：退回恢复前的数据
  *   node scripts/restore-db-backup.mjs --self-test            # 只验证分片执行链路（临时表）
  *
  * 安全设计：默认**只生成文件**，产物在 outputs/restore-<day>.sql，人工审阅后再执行；
@@ -18,9 +19,9 @@
  * DELETE 段集中在所有 INSERT 之前，DELETE 逆序、INSERT 正序以避开外键。
  * 事务性（#15）：生成的文件是唯一一对 BEGIN/COMMIT 包住的**整批单事务**。
  *
- * --apply 在 2026-11-14 之后可以安全执行任意大小的备份，机制是「分片暂存 + 单语句执行」：
- *   1. 建一张临时表 _restore_<tag>(id, stmt)，把每条语句按 ≤8KB 的批 INSERT 进去
- *      （绕过 ExecutePGSql ~10KB/批的限制，但只写暂存表，不碰业务数据）；
+ * --apply 的机制是「库内写回 + 单语句执行」（2026-12-24 起；此前逐条上传全部数据）：
+ *   1. 备份就在同一个库里，每张业务表用一条语句直接从备份写回，不上传数据；
+ *      这些语句（十几 KB）分片存进另一张暂存表 _restore_<tag>，绕过 ExecutePGSql ~10KB/批的限制；
  *   2. 用**一条** DO 块（body 固定几百字节）循环 `EXECUTE r.stmt` 逐条执行全部语句，
  *      全部都在这一条语句隐含的**同一个事务**里完成；
  *   3. 任一条失败 → DO 块抛异常 → 整条语句回滚 → DELETE 也不会提交；
@@ -30,7 +31,7 @@
  * 自检：`--self-test` 会针对临时表跑一遍「全成功」与「中途失败必回滚」两个用例，
  * 只碰 _restore_selftest 表，可随时执行，用于验证分片执行链路本身没坏。
  */
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { homedir } from 'node:os'
@@ -41,21 +42,51 @@ const ENV_ID = process.env.VITE_CLOUDBASE_ENV_ID || 'ulink-d1g5srvjo54b1886a'
 const args = process.argv.slice(2)
 const dayIdx = args.indexOf('--day')
 const day = dayIdx >= 0 ? args[dayIdx + 1] : null
+// --from <表名>：从恢复前留下的快照表（_prerestore_*）退回，默认读每日备份
+const fromIdx = args.indexOf('--from')
+const source = fromIdx >= 0 ? args[fromIdx + 1] : 'db_backup'
+if (source !== 'db_backup' && !/^_prerestore_\w+$/.test(source || '')) {
+  console.error('✖ --from 只接受恢复时打印的 _prerestore_* 表名')
+  process.exit(1)
+}
 const apply = args.includes('--apply')
 // --dry-run：配合 --apply 做一次「真执行 + 强制回滚」的恢复演练，不改动任何数据
 const dryRun = args.includes('--dry-run')
 // --apply 是破坏性操作，必须显式 --yes 才真正执行；默认只生成 SQL 文件
 const yes = args.includes('--yes')
 
-function runSql(sql) {
+function sqlCommand(sql) {
   const directJs = resolve(homedir(), '.workbuddy/binaries/node/cli-connector-packages/node_modules/@cloudbase/cli/bin/tcb')
   const executable = existsSync(directJs) ? process.execPath : 'bash'
-  const argv = existsSync(directJs) ? [directJs, ...sqlArgs(), '-e', ENV_ID] : [TCB, ...sqlArgs(), '-e', ENV_ID]
-  const out = execFileSync(executable, argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, MSYS_NO_PATHCONV: '1' } })
-  return out
-  function sqlArgs() {
-    return ['db', 'execute', '--json', '--sql', sql]
+  const argv = [existsSync(directJs) ? directJs : TCB, 'db', 'execute', '--json', '--sql', sql, '-e', ENV_ID]
+  // 连腾讯云接口时 IPv6 常断，优先 IPv4
+  const NODE_OPTIONS = `${process.env.NODE_OPTIONS || ''} --dns-result-order=ipv4first`.trim()
+  return [executable, argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS, MSYS_NO_PATHCONV: '1' } }]
+}
+
+const NETWORK_ERROR_RE = /NETWORK_ERROR|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|socket hang up|TLS/
+
+/**
+ * 断线自动重试。例外是真正写业务表的那条语句（带 'restore stmt #' 标记）：断线时不知道它提交没有，
+ * 必须停下来让人核对；演练时它必定回滚，可以重试。其余语句都是只读或可重复执行的。
+ */
+function runSql(sql) {
+  const tries = sql.includes("'restore stmt #") && !dryRun ? 1 : 8
+  for (let n = 1; ; n++) {
+    try { return execFileSync(...sqlCommand(sql)) } catch (e) {
+      const text = `${e.stdout || ''}${e.stderr || ''}`
+      // 没有任何输出 = 命令行工具自己崩了（Windows 上偶发），同样重试
+      if (n >= tries || (text.trim() && !NETWORK_ERROR_RE.test(text))) throw e
+      console.warn(`  连接中断，第 ${n} 次重试…`)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000 * n)
+    }
   }
+}
+
+/** 一次查出多张表的行数 */
+function countRows(tables) {
+  const raw = scalarStrict(`SELECT jsonb_build_object(${tables.map((t) => `'${t}', (SELECT count(*) FROM public.${t})`).join(', ')})::text;`, '统计行数')
+  return Object.fromEntries(Object.entries(JSON.parse(raw)).map(([t, n]) => [t, String(n)]))
 }
 
 /** 从 tcb 输出里抠出 Rows 数组（CLI 输出混有进度行，且 Rows 元素是 JSON 字符串） */
@@ -83,6 +114,36 @@ function runSqlStrict(sql, label) {
     throw new Error(`${label} 返回错误标记，恢复中止：${text.slice(-800)}`)
   }
   return out
+}
+
+/** 并行上传暂存片，断线自动重试（调用方须保证语句可重复执行） */
+async function runBatches(sqls, concurrency = 6, tries = 6) {
+  let next = 0
+  let done = 0
+  let failed = null
+  const one = (sql) => new Promise((ok, bad) => {
+    execFile(...sqlCommand(sql), (e, stdout, stderr) => {
+      const text = `${stdout || ''}${stderr || ''}`
+      if (e || SQL_ERROR_RE.test(String(stdout || ''))) bad(new Error(text.slice(-800) || String(e)))
+      else ok()
+    })
+  })
+  async function worker() {
+    while (next < sqls.length && !failed) {
+      const i = next++
+      for (let n = 1; ; n++) {
+        try { await one(sqls[i]); break } catch (e) {
+          if (failed) return
+          if (n >= tries) { failed = new Error(`暂存第 ${i + 1}/${sqls.length} 批连续 ${tries} 次失败：${e.message}`); return }
+          await new Promise((r) => { setTimeout(r, 1000 * n) })
+        }
+      }
+      done++
+      if (done % 50 === 0) console.log(`  已暂存 ${done}/${sqls.length} 批`)
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, worker))
+  if (failed) throw failed
 }
 
 /** 执行一批 SQL 并逐批校验：execFileSync 抛错或返回含错误标记都退出 1 */
@@ -144,6 +205,17 @@ function splitByBytes(text, maxBytes) {
   return parts
 }
 
+/** 暂存表装着用户数据，又建在对外的 public 里：与建表同一事务内锁死，任何客户端身份都读不到 */
+function lockDown(table) {
+  return `ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.${table} FROM PUBLIC;
+DO $acl$ DECLARE r record; BEGIN
+  FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated') LOOP
+    EXECUTE format('REVOKE ALL ON public.${table} FROM %I', r.rolname);
+  END LOOP;
+END $acl$;`
+}
+
 /** 清理上次中途被杀可能留下的暂存表（只匹配本脚本的命名空间） */
 function sweepStaleStages() {
   runSqlStrict(`DO $do$ DECLARE r record; BEGIN
@@ -157,9 +229,9 @@ END $do$;`, '清理遗留暂存表')
  * 把 stmtList 全部语句放在**同一个事务**里执行。
  * @param {string[]} stmtList 已去掉 BEGIN/COMMIT 的裸语句
  * @param {string} label 日志标签
- * @param {{ expectFail?: boolean, onError?: (msg: string) => void }} [opts] expectFail=true 时失败不退出，返回 false（供自检/演练用）
+ * @param {{ expectFail?: boolean, maxSeconds?: number, onError?: (msg: string) => void }} [opts] expectFail=true 时失败不退出，返回 false（供自检/演练用）
  */
-function execStagedInOneTx(stmtList, label, opts = {}) {
+async function execStagedInOneTx(stmtList, label, opts = {}) {
   const expectFail = opts.expectFail === true
   if (!stmtList.length) {
     if (expectFail) return false
@@ -199,17 +271,18 @@ function execStagedInOneTx(stmtList, label, opts = {}) {
   let created = false
   try {
     runSqlStrict(
-      `CREATE TABLE public.${stage} (grp int NOT NULL, seq int NOT NULL, part text NOT NULL, PRIMARY KEY (grp, seq));`,
+      `CREATE TABLE IF NOT EXISTS public.${stage} (grp int NOT NULL, seq int NOT NULL, part text NOT NULL, PRIMARY KEY (grp, seq));
+       ${lockDown(stage)}`,
       '建暂存表',
     )
     created = true
-    batches.forEach((batch, i) => {
+    // ON CONFLICT：断线时可能其实已写入，重试不能算错
+    await runBatches(batches.map((batch) => {
       const values = batch.map((p) => `(${p.grp}, ${p.seq}, ${lit(p.part)})`).join(',\n')
-      runSqlStrict(
-        `INSERT INTO public.${stage} (grp, seq, part) VALUES ${values};`,
-        `暂存第 ${i + 1}/${batches.length} 批（${batch.length} 片）`,
-      )
-    })
+      return `INSERT INTO public.${stage} (grp, seq, part) VALUES ${values} ON CONFLICT DO NOTHING;`
+    }))
+    const staged = Number(scalarStrict(`SELECT count(*) FROM public.${stage};`, '核对暂存片数'))
+    if (staged !== parts.length) throw new Error(`暂存片数不符：应 ${parts.length}，实 ${staged}`)
     console.log(`→ ${stmtList.length} 条语句切成 ${parts.length} 片、分 ${batches.length} 批暂存，开始单事务执行…`)
     // 关键：整个循环是一条 DO 语句 = 一个事务。同 grp 的片先拼回完整语句，再 EXECUTE。
     // 内层 BEGIN/EXCEPTION 只为在报错时带上「第几条语句 + SQL 前缀」，便于定位；
@@ -227,7 +300,10 @@ BEGIN
     EXCEPTION WHEN OTHERS THEN
       RAISE EXCEPTION 'restore stmt #% : %', g, SQLERRM;
     END;
-    n := n + 1;
+    n := n + 1;${opts.maxSeconds ? `
+    IF clock_timestamp() - statement_timestamp() > interval '${Number(opts.maxSeconds)} seconds' THEN
+      RAISE EXCEPTION 'restore: 超过 ${Number(opts.maxSeconds)} 秒上限，停在第 % 条', g;
+    END IF;` : ''}
   END LOOP;
   IF n = 0 THEN RAISE EXCEPTION 'restore: staged statement set is empty'; END IF;
 END
@@ -243,6 +319,7 @@ $do$;`
       console.log(`✔ 预期内失败（已回滚）：${e.message.slice(0, 200)}`)
       return false
     }
+    try { sweepStaleStages() } catch { /* 下次运行会再清 */ }
     console.error(`✖ ${label} 失败，整批已回滚：${e.message}`)
     process.exit(1)
   }
@@ -255,14 +332,14 @@ $do$;`
 }
 
 /** 自检：验证分片执行链路本身（只碰 _restore_selftest 表） */
-function runSelfTest() {
+async function runSelfTest() {
   const T = 'public._restore_selftest'
   const cleanup = () => runSqlChecked(`DROP TABLE IF EXISTS ${T};`, '自检清理')
   sweepStaleStages()
   cleanup()
 
   console.log('▶ 自检 1/3：全部成功 → 数据应提交')
-  const ok = execStagedInOneTx([
+  const ok = await execStagedInOneTx([
     `CREATE TABLE ${T} (a int PRIMARY KEY);`,
     `INSERT INTO ${T} (a) VALUES (1);`,
     `INSERT INTO ${T} (a) VALUES (2);`,
@@ -281,7 +358,7 @@ function runSelfTest() {
   cleanup()
 
   console.log('▶ 自检 2/3：中途失败 → 整批必须回滚（连 CREATE 也要撤销）')
-  const failed = execStagedInOneTx([
+  const failed = await execStagedInOneTx([
     `CREATE TABLE ${T} (a int PRIMARY KEY);`,
     `INSERT INTO ${T} (a) VALUES (1);`,
     `INSERT INTO ${T} (a) VALUES (2);`,
@@ -312,7 +389,7 @@ function runSelfTest() {
   bulk.push(`INSERT INTO ${T} (a, pad) VALUES (${N + 1}, '${'y'.repeat(20000)}');`)
   const bytes = bulk.reduce((n, s) => n + Buffer.byteLength(s, 'utf8'), 0)
   console.log(`  构造 ${bulk.length} 条语句 / ${(bytes / 1024).toFixed(0)}KB（约 ${Math.ceil(bytes / CHUNK_BYTES)} 批）`)
-  execStagedInOneTx(bulk, '自检-多批用例')
+  await execStagedInOneTx(bulk, '自检-多批用例')
   const bulkGot = String(scalar(`SELECT count(*) FROM ${T};`))
   if (bulkGot !== String(N + 1)) {
     console.error(`✖ 自检 3 失败：期望 ${N + 1} 行，实际 ${bulkGot}`)
@@ -331,14 +408,14 @@ function runSelfTest() {
 
 // 自检模式：只验证分片执行链路，不读取也不改动任何业务数据
 if (args.includes('--self-test')) {
-  runSelfTest()
+  await runSelfTest()
   process.exit(0)
 }
 
 const where = day ? `WHERE day = '${day.replace(/'/g, '')}'` : ''
 console.log(`读取备份${day ? `（${day}）` : '（最新）'}…`)
 // 单列 jsonb 返回，避免依赖列顺序
-const rows = extractRows(runSql(`SELECT jsonb_build_object('day', day, 'bytes', bytes, 'payload', payload) AS b FROM public.db_backup ${where} ORDER BY day DESC LIMIT 1`))
+const rows = extractRows(runSql(`SELECT jsonb_build_object('day', day, 'bytes', bytes, 'payload', payload) AS b FROM public.${source} ${where} ORDER BY day DESC LIMIT 1`))
 if (!rows.length) {
   console.error('✖ 没找到对应备份；可用 list_db_backups() 查看已有日期')
   process.exit(1)
@@ -483,14 +560,36 @@ for (const t of insertOrder) {
     totalRows += 1
   }
 }
-// 末尾对所有 BIGSERIAL/identity 表重置序列到 max(id)
+// 末尾对所有 BIGSERIAL/identity 表把序列推进到 max(id)+1。
+// 不能用 setval：它不随事务回滚，演练或中途失败后数据回来了、序列却停在备份时的旧值，线上随后写入全撞主键。
 for (const t of SEQUENCE_ID_TABLES) {
   statements.push({
-    sql: `SELECT setval(pg_get_serial_sequence('public.${t}','id'), COALESCE((SELECT max(id) FROM public.${t}),1));`,
+    sql: `DO $sq$ BEGIN EXECUTE format('ALTER SEQUENCE %s RESTART WITH %s', pg_get_serial_sequence('public.${t}','id'), (SELECT COALESCE(max(id), 0) + 1 FROM public.${t})); END $sq$;`,
     table: 'setval',
   })
 }
 for (const t of insertOrder) statements.push({ sql: `ALTER TABLE public.${t} ENABLE TRIGGER USER;`, table: 'TRIGGER' })
+
+/**
+ * 库内恢复：与 statements 语义一致，只是每张表的逐行 INSERT 换成一条直接从备份写回的语句。
+ * 逐条上传 5MB 数据要近 40 分钟，断线就前功尽弃（2026-12-24 线上演练实测）。
+ */
+function inDbStatements() {
+  const pick = `day = '${backupDay}' AND payload->>'exported_at' = ${sqlQuote(snapshot.exported_at)}`
+  // 先锁住这份备份并确认就是刚才校验过的那份：每日轮转若删掉它，后面会清空业务表却什么都写不回
+  const out = [`DO $ck$ BEGIN PERFORM 1 FROM public.${source} WHERE ${pick} FOR SHARE; IF NOT FOUND THEN RAISE EXCEPTION '备份已变化，请重跑'; END IF; END $ck$;`]
+  const done = new Set()
+  for (const { sql, table } of statements) {
+    if (!table.startsWith('INSERT ')) { out.push(sql); continue }
+    const t = table.slice(7)
+    if (done.has(t)) continue
+    done.add(t)
+    const cols = Object.keys(tables[t][0]).map((c) => `"${c}"`).join(', ')
+    out.push(`INSERT INTO public.${t} (${cols})${IDENTITY_ALWAYS.has(t) ? ' OVERRIDING SYSTEM VALUE' : ''} `
+      + `SELECT ${cols} FROM jsonb_populate_recordset(NULL::public.${t}, (SELECT payload->'tables'->'${t}' FROM public.${source} WHERE ${pick}));`)
+  }
+  return out
+}
 
 // 生成的 SQL 文件：完整单事务，含 BEGIN/COMMIT（供人工审阅/一次性执行）
 const lines = [
@@ -521,7 +620,6 @@ if (apply) {
   // 后续 INSERT 失败即清库。现在改为：语句先写入暂存表（只写暂存表，不碰业务数据），
   // 再用**一条** DO 块在同一事务里逐条 EXECUTE —— 既绕过 10KB 限制，又保持全有或全无。
   // 生成的文件（fullSql）仍是人工审阅 / psql 回放用的单一事务版本，语义不变。
-  const sqlBytes = Buffer.byteLength(fullSql, 'utf8')
 
   /** 执行前完整预检：确认产物是且仅是「一个完整事务」，绝不在中途夹带 ROLLBACK/额外 COMMIT */
   function preflightSingleTx(sql) {
@@ -535,25 +633,26 @@ if (apply) {
       console.error(`✖ 预检失败：生成的 SQL 不是单一完整事务（BEGIN=${begins} COMMIT=${commits} ROLLBACK=${rollbacks}，首=${meaningful[0]} 尾=${meaningful[meaningful.length - 1]}）`)
       process.exit(1)
     }
-    return statements.length
   }
 
-  const stmtCount = preflightSingleTx(fullSql) // 无论走哪条路径，执行前都先完整预检
+  preflightSingleTx(fullSql) // 无论走哪条路径，执行前都先完整预检
 
   // ── 演练模式：真跑全部语句，末尾强制抛错 → 整批回滚，数据零变化 ──
   // 灾难恢复路径不演练等于没有：这条分支用真实备份的每一条语句压一遍链路，
   // 但以 RAISE EXCEPTION 收尾，任何语法/约束/顺序错误都会在真正 --apply 之前暴露。
   if (dryRun) {
-    const before = {}
-    for (const t of insertOrder) before[t] = String(scalar(`SELECT count(*) FROM public.${t};`))
-    console.log(`▶ 恢复演练：${stmtCount} 条语句全部真实执行，末尾强制回滚（不改动任何数据）`)
+    const before = countRows(insertOrder)
+    console.log(`▶ 恢复演练：${totalRows} 行全部真实写回，末尾强制回滚（不改动任何数据）`)
     sweepStaleStages()
+    const list = inDbStatements()
     let lastErr = ''
-    const ended = execStagedInOneTx(
-      [...statements.map((s) => s.sql), `DO $dr$ BEGIN RAISE EXCEPTION 'dry-run drill finished, roll back'; END $dr$;`],
+    const ended = await execStagedInOneTx(
+      // 等不到锁就放弃，不让线上写入排在演练后面
+      ["SELECT set_config('lock_timeout', '5s', true);", ...list, `DO $dr$ BEGIN RAISE EXCEPTION 'dry-run drill finished, roll back (锁表 % 毫秒)', round(extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000); END $dr$;`],
       '恢复演练',
-      { expectFail: true, onError: (m) => { lastErr = String(m || '') } },
+      { expectFail: true, maxSeconds: 60, onError: (m) => { lastErr = String(m || '') } },
     )
+    sweepStaleStages()
     if (ended) {
       console.error('✖ 演练失败：末尾的强制抛错没有生效（事务未按预期回滚），请立即人工检查数据')
       process.exit(1)
@@ -565,8 +664,8 @@ if (apply) {
       console.error(`  实际错误：${lastErr.slice(0, 1200)}`)
       const m = lastErr.match(/stmt #(\d+)/)
       if (m) {
-        const idx = Number(m[1]) - 1
-        const bad = idx >= 0 && idx < statements.length ? statements[idx].sql : '(演练收尾语句)'
+        const idx = Number(m[1]) - 2 // 第 1 条是设置锁超时
+        const bad = idx >= 0 && idx < list.length ? list[idx] : '(演练收尾语句)'
         console.error(`  失败语句 #${m[1]}（${Buffer.byteLength(bad, 'utf8')} 字节）：`)
         console.error('  ' + bad.slice(0, 1500).replace(/\n/g, '\n  '))
       }
@@ -574,16 +673,19 @@ if (apply) {
       process.exit(1)
     }
     const changed = []
+    const after = countRows(insertOrder)
     for (const t of insertOrder) {
-      const after = String(scalar(`SELECT count(*) FROM public.${t};`))
-      if (after !== before[t]) changed.push(`${t}: 演练前 ${before[t]} 演练后 ${after}`)
+      if (after[t] !== before[t]) changed.push(`${t}: 演练前 ${before[t]} 演练后 ${after[t]}`)
     }
-    if (changed.length) {
-      console.error('✖ 演练失败：强制回滚后行数发生变化（回滚不彻底）：')
+    // 触发强制回滚的那条异常已证明事务撤销；行数只增不减是演练期间线上正常写入，减少才可疑
+    if (changed.length && insertOrder.every((t) => Number(after[t]) >= Number(before[t]))) {
+      console.warn(`⚠ 演练期间线上有新写入（不是演练造成的）：${changed.join('；')}`)
+    } else if (changed.length) {
+      console.error('✖ 强制回滚后行数与演练前不同：有表变少了，可能回滚不彻底，也可能线上正好有人删除，请核对：')
       for (const c of changed) console.error('  - ' + c)
       process.exit(1)
     }
-    console.log('✔ 演练通过：全部语句可执行，强制失败时整体回滚、数据零变化')
+    console.log(`✔ 演练通过：全部语句可执行，强制失败时整体回滚（业务表锁定 ${lastErr.match(/锁表 (\d+)/)?.[1] ?? '?'} 毫秒）`)
     process.exit(0)
   }
 
@@ -593,30 +695,31 @@ if (apply) {
   }
 
   // 恢复前先给「当前库」拍一张快照：万一选错日期或备份本身损坏，还有退路。
-  // fn_create_db_backup 是 maintenance 每日调用的同一个函数（幂等，按 day 覆盖）。
+  // 不能用 fn_create_db_backup：当天已有备份时它直接跳过，等于没存。
+  const undo = `_prerestore_${makeTag()}`
   try {
-    // 必须严格：fn_create_db_backup 失败时 tcb 仍可能 exit 0 并把错误塞进 --json，
-    // 旧 scalar() 会返回 null → 下面照样 DELETE 重建 17 张业务表（不可逆）却没有退路。
-    const raw2 = scalarStrict('SELECT public.fn_create_db_backup(30);', '恢复前快照')
-    const info = raw2 ? JSON.parse(String(raw2)) : null
-    if (!info || !info.day) {
-      throw new Error('fn_create_db_backup 未返回有效 day：快照可能没落库，拒绝执行恢复')
-    }
-    console.log(`✔ 恢复前已为当前数据创建快照（${info.day}），必要时可再跑一次回退`)
+    runSqlStrict(
+      `CREATE TABLE IF NOT EXISTS public.${undo} AS SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date AS day, length(p::text) AS bytes, p AS payload FROM (SELECT public.fn_dump_all_tables() AS p) d;\n${lockDown(undo)}`,
+      '恢复前快照',
+    )
+    if (!Number(scalarStrict(`SELECT bytes FROM public.${undo};`, '核对恢复前快照'))) throw new Error('快照为空')
+    console.log(`✔ 恢复前的数据已存到 public.${undo}；要退回：--from ${undo} --apply --yes。确认无误后请手工删除该表`)
   } catch (e) {
     console.error(`✖ 恢复前快照创建失败，拒绝执行恢复（没有退路）：${e.message}`)
     process.exit(1)
   }
 
-  console.log(`→ ${stmtCount} 条语句（${sqlBytes} 字节）将分片暂存，随后在单事务内逐条执行`)
+  console.log(`→ ${totalRows} 行将在单事务内从备份写回`)
   sweepStaleStages()
-  execStagedInOneTx(statements.map((s) => s.sql), '完整恢复（单事务）')
+  await execStagedInOneTx(inDbStatements(), '完整恢复（单事务）')
+  sweepStaleStages()
 
   // 恢复后逐表核对行数：与快照实际行数比对，不一致即视为恢复不完整
   const mismatched = []
+  const restored = countRows(insertOrder)
   for (const t of insertOrder) {
     const expected = Array.isArray(tables[t]) ? tables[t].length : 0
-    const actual = Number(scalar(`SELECT count(*) FROM public.${t};`))
+    const actual = Number(restored[t])
     if (actual !== expected) mismatched.push(`${t}: 期望 ${expected} 实际 ${actual}`)
   }
   if (mismatched.length) {

@@ -22,6 +22,8 @@ const U = 'drill-user'
 let db: PGlite
 let server: Server
 let home: string
+/** 暂存表存在期间，是否有任何一张对客户端角色可读 */
+let stageOpen = false
 
 const FAKE_CLI = `
 const http = require('node:http')
@@ -46,6 +48,10 @@ beforeAll(async () => {
     req.on('end', async () => {
       try {
         const out = await db.exec(sql, { rowMode: 'array' })
+        const open = await db.query(`SELECT 1 FROM pg_class c, unnest(ARRAY['anon','authenticated']) r
+          WHERE c.relname ~ '^_(pre)?restore_' AND c.relkind = 'r'
+            AND (NOT c.relrowsecurity OR has_table_privilege(r, c.oid, 'SELECT'))`)
+        if (open.rows.length) stageOpen = true
         const rows = (out.at(-1)?.rows ?? []) as unknown[][]
         // 与 tcb --json 一致：每行是 JSON 数组字符串，json 列以文本返回
         const Rows = rows.map((r) => JSON.stringify(r.map((v) => (v && typeof v === 'object' ? JSON.stringify(v) : v))))
@@ -125,6 +131,38 @@ describe('恢复演练', () => {
     expect(await su(db, `SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgenabled <> 'O'`)).toEqual([])
     // 自增序列已推进：恢复后还能正常写入
     await su(db, `INSERT INTO error_logs (message) VALUES ('恢复后新增')`)
+  })
+
+  it('演练（--dry-run）：数据与自增序列都不变，之后还能正常写入；暂存表对客户端不可读', async () => {
+    const [{ day }] = await su<{ day: string }>(db, `SELECT min(day)::text AS day FROM db_backup`)
+    await su(db, `INSERT INTO error_logs (message) SELECT '备份之后 ' || i FROM generate_series(1, 5) i`)
+    const before = await contents()
+    stageOpen = false
+    const r = await restore('--day', day, '--apply', '--dry-run')
+    expect(r.out).toContain('演练通过')
+    expect(r.code).toBe(0)
+    expect(stageOpen).toBe(false)
+    expect(await contents()).toEqual(before)
+    // setval 不随事务回滚：曾经演练完序列退回备份时的值，下一次写入撞主键
+    await su(db, `INSERT INTO error_logs (message) VALUES ('演练后新增')`)
+    expect(await su(db, `SELECT tablename FROM pg_tables WHERE tablename LIKE '\\_restore\\_%'`)).toEqual([])
+  })
+
+  it('当天已有备份时恢复：恢复前的数据另存一份，选错了能退回', async () => {
+    const [{ day }] = await su<{ day: string }>(db, `SELECT min(day)::text AS day FROM db_backup`)
+    await su(db, `SELECT fn_create_db_backup(30)`)
+    await su(db, `INSERT INTO categories (user_id, id, name) VALUES ($1, 'new', '备份之后新增')`, [U])
+    const before = await contents()
+    stageOpen = false
+    const r = await restore('--day', day, '--apply', '--yes')
+    expect(r.out).toContain('恢复完成并核对通过')
+    expect(await contents()).not.toEqual(before)
+
+    const undo = r.out.match(/_prerestore_\w+/)?.[0] ?? ''
+    const back = await restore('--from', undo, '--apply', '--yes')
+    expect(back.out).toContain('恢复完成并核对通过')
+    expect(await contents()).toEqual(before)
+    expect(stageOpen).toBe(false)
   })
 
   it('恢复中途失败：整批回滚，当前数据一条不少', async () => {
