@@ -1004,7 +1004,7 @@ defineExpose({
     background: rgba(0, 0, 0, 0.45);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
-    z-index: 95;
+    z-index: var(--z-drawer);
     pointer-events: auto;
   }
 
@@ -1026,7 +1026,7 @@ defineExpose({
     top: auto !important;
     width: 100% !important;
     max-width: 100vw !important;
-    z-index: 100 !important;
+    z-index: calc(var(--z-drawer) + 1) !important;
     pointer-events: auto;
     user-select: none;
   }

@@ -361,3 +361,7 @@
   *,*::before,*::after{animation-duration:0.01ms!important;animation-delay:0s!important;transition-duration:0.01ms!important}
 }
 
+/* 窄屏速览抽屉挂在暂存架容器（z-index:85）里，开着时抬高容器，否则遮罩压不住标签栏 */
+@media (max-width:768px){
+  #edgeStagingSidebar:has(.corner-inspector-backdrop){z-index:var(--z-drawer)}
+}

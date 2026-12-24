@@ -14,9 +14,11 @@ const port = isProd ? 5174 : 5173
 // process.env 的值类型是 string | undefined，而 Playwright 的 webServer.env 只接受
 // Record<string, string>（含 undefined 既过不了类型检查、运行时还可能注入 "undefined" 字符串）。
 // 先收敛成纯字符串表，作为 dev / prod 两种 webServer 共用的底座。
-const baseEnv: Record<string, string> = Object.fromEntries(
-  Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined),
-)
+// BROWSER=none：vite.config 开了 server.open，E2E 起 dev / preview 时不要在本机弹浏览器。
+const baseEnv: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
+  BROWSER: 'none',
+}
 
 export default defineConfig({
   testDir: './e2e',
