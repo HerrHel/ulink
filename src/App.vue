@@ -43,7 +43,7 @@
                 :guest="!authStore.isLoggedIn"
                 @login="authStore.authModalOpen = true"
                 @ai-organize="onRetentionAiOrganize"
-                @import="onRetentionImport"
+                @import="openImportGuide"
                 @add="openBmModal()"
                 @dismiss="onRetentionDismiss"
               />
@@ -124,6 +124,7 @@
 <FileDropOverlay />
 <ConfirmModal />
 <ChoiceModal />
+<ImportGuideModal v-if="importGuideOpen" />
 <AuthModal />
 <ExtReaderDialog v-if="extPanelStore.readerBookmarkId && extPanelActive" />
 <ToastContainer />
@@ -165,7 +166,10 @@ import {
   guestSyncDismissedState,
   guestSyncReminderCount,
   guestSyncSnoozedState,
-  hasCustomBookmarks,
+  countCustomBookmarks,
+  importGuideOpen,
+  openImportGuide,
+  pickImportFile,
   pickWorkspacePrompt,
   recentImportCountState,
   snoozeGuestSyncPrompt,
@@ -234,6 +238,14 @@ const ShortcutHelpPanel = defineAsyncComponent(() => import('./components/overla
 const UserPopover = defineAsyncComponent(() => import('./components/overlays/UserPopover.vue'))
 const ConfirmModal = defineAsyncComponent(() => import('./components/modals/ConfirmModal.vue'))
 const ChoiceModal = defineAsyncComponent(() => import('./components/modals/ChoiceModal.vue'))
+// 步骤弹窗没下载到时退回直接选文件，别让按钮点了没反应（失败可能以 undefined 兑现，见 loadAuthModal）
+const ImportGuideModal = defineAsyncComponent(async () => {
+  const mod = await import('./components/modals/ImportGuideModal.vue').catch(() => null)
+  if (mod) return mod
+  importGuideOpen.value = false
+  pickImportFile()
+  throw new Error('ImportGuideModal chunk load failed')
+})
 /** 加载失败时 main.ts 的 vite:preloadError 处理会让 import() 以 undefined 兑现，这里还原成报错才能走到失败提示 */
 const loadAuthModal = async () => {
   const mod = await import('./components/modals/AuthModal.vue')
@@ -328,13 +340,13 @@ const retentionPrompt = computed(() => pickWorkspacePrompt({
   startupSettled: authSettled.value && (!authStore.isLoggedIn
     || syncStore.lastSyncAt > 0 || syncStore.syncStatus === 'success' || syncStore.syncStatus === 'error'),
   aiEnabled: uiStore.aiEnabled,
-  hasCustomBookmarks: hasCustomBookmarks(dataStore.bookmarks),
+  customCount: countCustomBookmarks(dataStore.bookmarks),
   guestShareSaved: guestShareSavedState.value,
   recentImportCount: recentImportCountState.value,
   guestLocalCount: guestLocalCount.value,
   coldImportDismissed: coldImportDismissedState.value,
 }))
-watch(() => retentionPrompt.value?.kind === 'coldStartImport', (v) => { coldImportBannerVisible.value = v }, { immediate: true })
+watch(() => retentionPrompt.value?.kind === 'coldStartImport' || retentionPrompt.value?.kind === 'keepSaving', (v) => { coldImportBannerVisible.value = v }, { immediate: true })
 
 // 访客点「AI 整理」：AI 试用次数记在账号上，先登录，登录弹窗关闭后接着整理；中途取消则作罢、提示保留
 let aiOrganizeAfterLogin = false
@@ -356,14 +368,6 @@ function onRetentionAiOrganize() {
   uiStore.openAiAssistant(t('retention.aiOrganizePrompt', { n }))
 }
 
-function onRetentionImport() {
-  const el = document.getElementById('importFile') as HTMLInputElement | null
-  if (el) {
-    el.accept = '.json,.html,.htm,.csv'
-    el.click()
-  }
-}
-
 function onRetentionDismiss() {
   const kind = retentionPrompt.value?.kind
   if (kind === 'guestShareSync') {
@@ -373,7 +377,7 @@ function onRetentionDismiss() {
     clearRecentImportPrompt()
     snoozeGuestSyncPrompt()
   } else if (kind === 'guestLocalSync') dismissGuestSyncPrompt()
-  else if (kind === 'coldStartImport') dismissColdImportPrompt()
+  else if (kind === 'coldStartImport' || kind === 'keepSaving') dismissColdImportPrompt()
 }
 
 /**

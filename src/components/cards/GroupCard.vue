@@ -121,7 +121,7 @@
         <span class="card-tag tag-custom" v-for="(tag, i) in tagNames" :key="tag + '-' + i" @click.stop="filterByTagName(tag)">{{ tag }}</span>
       </div>
       <!-- 上手指南：新手的导入入口（原欢迎弹窗的「从其他工具导入」移到这里）；导入横幅在显示时收起 -->
-      <button v-if="isGuide && !coldImportBannerVisible && !ui.batchMode && !isShareReadonly" type="button" class="guide-import-btn" data-testid="lv-guide-import" @click.stop="openImport" :title="t('cards.importBookmarks')">{{ t('cards.guideImport') }}</button>
+      <button v-if="isGuide && !coldImportBannerVisible && !ui.batchMode && !isShareReadonly" type="button" class="guide-import-btn" data-testid="lv-guide-import" @click.stop="openImportGuide" :title="t('cards.importBookmarks')">{{ t('cards.guideImport') }}</button>
       <div class="group-head-actions" v-if="!ui.batchMode && !isShareReadonly">
         <button class="btn-undo-group" :class="{ disabled: !hasUndo }" @click.stop="undo" :title="t('common.undo')" :aria-label="t('common.undo')" v-html="I.undo"></button>
         <button class="btn-redo-group" :class="{ disabled: !hasRedo }" @click.stop="redo" :title="t('common.redo')" :aria-label="t('common.redo')" v-html="I.redo"></button>
@@ -184,7 +184,7 @@ import { performUndo, performRedo } from '../../composables/domain/useUndo.js'
 import { useEditorFormat, type FormatKey } from '../../composables/ui/useEditorFormat.js'
 import { uploadAndInsertImages, isImageFile } from '../../composables/domain/useImageUpload.js'
 import { toast } from '../../lib/toast.js'
-import { coldImportBannerVisible } from '../../lib/retentionPrompts.js'
+import { coldImportBannerVisible, openImportGuide } from '../../lib/retentionPrompts.js'
 import { handleListCardKeydown } from '../../composables/interaction/listCardKeyboard.js'
 import { useListNav } from '../../composables/useListNav.js'
 import { t, tN } from '../../i18n/index.js'
@@ -220,10 +220,6 @@ const isFocused = computed(() => !props.detailMode && ui.focusedGroupId === prop
 const isShareReadonly = computed(() => !!ui.shareMode)
 /** 示例数据里的「上手指南」笔记（固定 id，见 config/constants.ts） */
 const isGuide = computed(() => props.group.id === 'sg_welcome')
-function openImport() {
-  const el = document.getElementById('importFile') as HTMLInputElement | null
-  if (el) { el.accept = '.json,.html,.htm,.csv'; el.click() }
-}
 const isExpanded = computed(() => ui.layoutMode === 'list' && ui.expandedIds.includes(props.group.id) && !ui.batchMode)
 const isSelected = computed(() => (ui.batchSelected ?? []).includes('group:' + props.group.id))
 const noteIcon = I.note

@@ -27,7 +27,7 @@ test('手机引导直接打开添加窗口，粘贴 B 站分享文字即可保�
   await expect(page.getByTestId('lv-bm-title')).toHaveValue('三分钟学会做饭')
   await page.getByTestId('lv-bm-save').click()
   await expect(card(page, '三分钟学会做饭')).toBeVisible()
-  await expect(banner).toBeHidden()
+  await expect(banner).toHaveAttribute('data-kind', 'keepSaving')
 })
 
 test('只有网址、读不到标题时请用户自己写，不填平台通用名', async ({ page }) => {

@@ -34,7 +34,7 @@
       <h3>{{ t('cards.emptyTitle') }}</h3>
       <div v-if="!ui.shareMode" class="empty-actions">
         <button type="button" class="btn btn-primary btn-sm" data-testid="lv-empty-add" @click="openBmModal()">{{ t('common.add') }}</button>
-        <button type="button" class="btn btn-sm" data-testid="lv-empty-import" @click="openImport">{{ t('cards.importBookmarks') }}</button>
+        <button type="button" class="btn btn-sm" data-testid="lv-empty-import" @click="openImportGuide">{{ t('cards.importBookmarks') }}</button>
       </div>
     </div>
   </div>
@@ -53,6 +53,7 @@ import GroupCard from './GroupCard.vue'
 import { provideListNav, type ListNav, type ListNavTarget } from '../../composables/useListNav.js'
 import { t } from '../../i18n/index.js'
 import { openBmModal } from '../../composables/domain/useBookmark.js'
+import { openImportGuide } from '../../lib/retentionPrompts.js'
 import { provideTileLayout } from './tileLayout.js'
 
 const ui = useUIStore()
@@ -65,10 +66,6 @@ function onAiSearch() {
   const q = aiSearchQ.value
   ui.searchQuery = ''
   ui.openAiAssistant(q)
-}
-function openImport() {
-  const el = document.getElementById('importFile') as HTMLInputElement | null
-  if (el) { el.accept = '.json,.html,.htm,.csv'; el.click() }
 }
 const gridRef = ref(null)
 const normalGridRef = ref(null)

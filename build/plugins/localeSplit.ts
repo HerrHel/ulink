@@ -18,6 +18,7 @@ import { zh } from '../../src/locales/zh';
 
 export const LAZY_NAMESPACES = [
   'ai', 'aiCmd', 'settings', 'purchase', 'apiTokens', 'e2e', 'vaultModal', 'recoveryKey', 'extPanel', 'shortcut',
+  'importGuide',
 ] as const;
 
 /** 属于懒加载命名空间、但首屏代码就要用的键 */

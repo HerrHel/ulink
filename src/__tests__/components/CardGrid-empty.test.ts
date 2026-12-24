@@ -11,6 +11,7 @@ vi.mock('../../composables/domain/useBookmark.js', async (orig) => ({
   openBmModal: () => openBmModal(),
 }))
 
+import { importGuideOpen } from '../../lib/retentionPrompts.js'
 import CardGrid from '../../components/cards/CardGrid.vue'
 
 describe('CardGrid 空状态', () => {
@@ -21,24 +22,17 @@ describe('CardGrid 空状态', () => {
     ds.siblingGroups = []
   })
 
-  it('无内容：显示新建与导入按钮，点新建打开书签弹窗，点导入触发文件选择', async () => {
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.id = 'importFile'
-    const click = vi.spyOn(input, 'click').mockImplementation(() => {})
-    document.body.appendChild(input)
-
+  it('无内容：显示新建与导入按钮，点新建打开书签弹窗，点导入打开导出步骤', async () => {
     const w = mount(CardGrid)
     await nextTick()
     expect(w.find('[data-testid="lv-empty"]').exists()).toBe(true)
     await w.find('[data-testid="lv-empty-add"]').trigger('click')
     expect(openBmModal).toHaveBeenCalledTimes(1)
     await w.find('[data-testid="lv-empty-import"]').trigger('click')
-    expect(click).toHaveBeenCalledTimes(1)
-    expect(input.accept).toBe('.json,.html,.htm,.csv')
+    expect(importGuideOpen.value).toBe(true)
+    importGuideOpen.value = false
 
     w.unmount()
-    input.remove()
   })
 
   it('搜索无结果：只显示无匹配，不出现新建/导入按钮', async () => {

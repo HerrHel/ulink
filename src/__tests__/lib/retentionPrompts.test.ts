@@ -5,6 +5,7 @@ import {
   clearGuestShareSaved,
   clearRecentImportPrompt,
   COLD_IMPORT_DISMISSED_KEY,
+  countCustomBookmarks,
   coldImportDismissedState,
   dismissColdImportPrompt,
   dismissGuestSyncPrompt,
@@ -32,7 +33,7 @@ function baseCtx(overrides: Partial<WorkspacePromptContext> = {}): WorkspaceProm
     isLoggedIn: false,
     startupSettled: true,
     aiEnabled: true,
-    hasCustomBookmarks: false,
+    customCount: 0,
     guestShareSaved: false,
     recentImportCount: 0,
     guestLocalCount: 0,
@@ -85,19 +86,19 @@ describe('retentionPrompts', () => {
     expect(pickWorkspacePrompt(baseCtx({
       isLoggedIn: true,
       startupSettled: true,
-      hasCustomBookmarks: false,
+      customCount: 0,
     }))).toEqual({ kind: 'coldStartImport' })
   })
 
   it('aiOrganizeImport 受 focusedGroupId / aiEnabled / 阈值约束', () => {
     expect(pickWorkspacePrompt(baseCtx({
       recentImportCount: BULK_IMPORT_AI_THRESHOLD - 1,
-      hasCustomBookmarks: true,
+      customCount: 5,
     }))).toBeNull()
     expect(pickWorkspacePrompt(baseCtx({
       recentImportCount: BULK_IMPORT_AI_THRESHOLD,
       aiEnabled: false,
-      hasCustomBookmarks: true,
+      customCount: 5,
     }))).toBeNull()
     expect(pickWorkspacePrompt(baseCtx({
       recentImportCount: BULK_IMPORT_AI_THRESHOLD,
@@ -119,7 +120,7 @@ describe('retentionPrompts', () => {
   })
 
   it('guestLocalSync：仅未登录时显示，让位于分享与 AI 整理提示，筛选 / 专注笔记 / 登录态未定时不显示', () => {
-    const due = { guestLocalCount: 6, hasCustomBookmarks: true }
+    const due = { guestLocalCount: 6, customCount: 5 }
     expect(pickWorkspacePrompt(baseCtx(due))).toEqual({ kind: 'guestLocalSync', localCount: 6 })
     expect(pickWorkspacePrompt(baseCtx({ ...due, guestShareSaved: true }))).toEqual({ kind: 'guestShareSync' })
     expect(pickWorkspacePrompt(baseCtx({ ...due, recentImportCount: 12 }))?.kind).toBe('aiOrganizeImport')
@@ -137,24 +138,38 @@ describe('retentionPrompts', () => {
     expect(pickWorkspacePrompt(baseCtx({ isLoggedIn: false, startupSettled: false }))).toBeNull()
   })
 
+  it('keepSaving：存了头 1–4 个时接着引导，满 5 个、关过引导或该提醒登录时不显示', () => {
+    expect(pickWorkspacePrompt(baseCtx({ customCount: 1 }))).toEqual({ kind: 'keepSaving', localCount: 1 })
+    expect(pickWorkspacePrompt(baseCtx({ customCount: 4, isLoggedIn: true }))).toEqual({ kind: 'keepSaving', localCount: 4 })
+    expect(pickWorkspacePrompt(baseCtx({ customCount: 5 }))).toBeNull()
+    expect(pickWorkspacePrompt(baseCtx({ customCount: 1, coldImportDismissed: true }))).toBeNull()
+    expect(pickWorkspacePrompt(baseCtx({ customCount: 2, guestLocalCount: 2 }))?.kind).toBe('guestLocalSync')
+  })
+
+  it('countCustomBookmarks：示例与软删不计，数到上限即停', () => {
+    const own = Array.from({ length: 9 }, (_, i) => ({ id: `u${i}` }))
+    expect(countCustomBookmarks([{ id: 'b1' }, { id: 'x', deletedAt: 1 }, ...own.slice(0, 2)])).toBe(2)
+    expect(countCustomBookmarks(own)).toBe(5)
+  })
+
   it('coldStartImport 等待首次同步落定，防止老用户登录瞬间闪烁', () => {
     expect(pickWorkspacePrompt(baseCtx({
       isLoggedIn: true,
       startupSettled: false,
-      hasCustomBookmarks: false,
+      customCount: 0,
     }))).toBeNull()
 
     expect(pickWorkspacePrompt(baseCtx({
       isLoggedIn: true,
       startupSettled: true,
       isFiltered: true,
-      hasCustomBookmarks: false,
+      customCount: 0,
     }))).toBeNull()
 
     expect(pickWorkspacePrompt(baseCtx({
       isLoggedIn: true,
       startupSettled: true,
-      hasCustomBookmarks: true,
+      customCount: 5,
     }))).toBeNull()
   })
 

@@ -29,6 +29,28 @@
           @click="$emit('ai-organize')"
         >{{ t('retention.aiOrganizeCta') }}</button>
       </template>
+      <template v-else-if="prompt.kind === 'keepSaving'">
+        <button
+          v-if="!touch"
+          type="button"
+          class="ws-guide-link"
+          data-testid="lv-retention-import"
+          @click="$emit('import')"
+        >{{ t('retention.coldStartImport') }}</button>
+        <button
+          v-else-if="guest"
+          type="button"
+          class="ws-guide-link"
+          data-testid="lv-retention-login"
+          @click="$emit('login')"
+        >{{ t('retention.guestShareCta') }}</button>
+        <button
+          type="button"
+          class="btn btn-primary btn-xs"
+          data-testid="lv-retention-add"
+          @click="$emit('add')"
+        >{{ t('retention.keepSavingAdd') }}</button>
+      </template>
       <!-- 手机上很少有人能拿到书签文件：先引导粘贴网址，导入降为文字入口 -->
       <template v-else-if="touch">
         <button
@@ -106,7 +128,7 @@ const showEdge = computed(() => !props.touch && isDesktopEdge())
 const iconSvg = computed(() => {
   if (props.prompt.kind === 'guestShareSync' || props.prompt.kind === 'guestLocalSync') return I.cloud
   if (props.prompt.kind === 'aiOrganizeImport') return I.sparkles
-  if (props.touch) return I.link
+  if (props.touch || props.prompt.kind === 'keepSaving') return I.link
   return I.import
 })
 
@@ -116,6 +138,7 @@ const titleText = computed(() => {
   if (props.prompt.kind === 'aiOrganizeImport') {
     return tN('retention.aiOrganizeTitle', props.prompt.importCount ?? 0)
   }
+  if (props.prompt.kind === 'keepSaving') return tN('retention.keepSavingTitle', props.prompt.localCount ?? 0)
   return t(props.touch ? 'retention.coldStartTitleTouch' : 'retention.coldStartTitle')
 })
 
@@ -123,6 +146,10 @@ const descText = computed(() => {
   if (props.prompt.kind === 'guestShareSync') return t('retention.guestShareDesc')
   if (props.prompt.kind === 'guestLocalSync') return t('retention.guestLocalDesc')
   if (props.prompt.kind === 'aiOrganizeImport') return t(props.guest ? 'retention.aiOrganizeDescGuest' : 'retention.aiOrganizeDesc')
+  if (props.prompt.kind === 'keepSaving') {
+    if (!props.touch) return t('retention.keepSavingDesc')
+    return t(props.guest ? 'retention.keepSavingDescGuest' : 'retention.keepSavingDescTouch')
+  }
   return t(props.touch ? 'retention.coldStartDescTouch' : 'retention.coldStartDesc')
 })
 </script>

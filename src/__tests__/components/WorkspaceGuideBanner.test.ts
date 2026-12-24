@@ -90,6 +90,25 @@ describe('WorkspaceGuideBanner', () => {
     w.unmount()
   })
 
+  it('keepSaving：主按钮再存一个；电脑可导入，手机访客可登录', async () => {
+    const prompt = { kind: 'keepSaving' as const, localCount: 1 }
+    const pc = mount(WorkspaceGuideBanner, { props: { prompt, edgeUrl: EDGE_ADDON_URL, guest: true } })
+    expect(pc.text()).toContain('已存好 1 个')
+    await pc.find('[data-testid="lv-retention-add"]').trigger('click')
+    await pc.find('[data-testid="lv-retention-import"]').trigger('click')
+    expect(pc.emitted('add')).toHaveLength(1)
+    expect(pc.emitted('import')).toHaveLength(1)
+    pc.unmount()
+
+    const phone = mount(WorkspaceGuideBanner, { props: { prompt, edgeUrl: EDGE_ADDON_URL, touch: true, guest: true } })
+    expect(phone.find('[data-testid="lv-retention-import"]').exists()).toBe(false)
+    await phone.find('[data-testid="lv-retention-login"]').trigger('click')
+    expect(phone.emitted('login')).toHaveLength(1)
+    await phone.setProps({ guest: false })
+    expect(phone.find('[data-testid="lv-retention-login"]').exists()).toBe(false)
+    phone.unmount()
+  })
+
   it('访客看到的 AI 整理文案提前说明需要登录', () => {
     const w = mount(WorkspaceGuideBanner, {
       props: { prompt: { kind: 'aiOrganizeImport', importCount: 12 }, edgeUrl: EDGE_ADDON_URL, guest: true },
