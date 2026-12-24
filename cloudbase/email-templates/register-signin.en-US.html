@@ -9,9 +9,9 @@
   NOTE: nothing may follow the comment terminator. It used to be followed by a
         stray semicolon, which was rendered as the first character of the mail
         and also swallowed the inbox preview snippet.
-  NOTE: the platform owns the subject line, so the snippet shown in inbox lists
-        and OS notifications comes from the FIRST text in this body. A hidden
-        preheader at the very top carries the code, invisible to the reader.
+  NOTE: subject and sender name are set in apply-cloudbase-email-templates.mjs.
+        The subject accepts the code variable, which is how notifications show
+        the code. The hidden preheader serves clients that show a body snippet.
 -->
 <style>
   @media (prefers-color-scheme: dark) {

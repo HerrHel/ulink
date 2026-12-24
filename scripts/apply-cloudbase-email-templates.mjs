@@ -10,8 +10,6 @@
  *   node scripts/apply-cloudbase-email-templates.mjs --status      # 只看当前 provider 状态
  *   node scripts/apply-cloudbase-email-templates.mjs --dry-run     # 打印将要提交的载荷
  *   node scripts/apply-cloudbase-email-templates.mjs               # 真正写入
- *   node scripts/apply-cloudbase-email-templates.mjs --subject-with-code
- *                                                                   # 试探主题是否支持 {{.VerificationCode}} 变量
  *
  * 底层 API：TCB `ModifyProvider`
  *   { EnvId, Id, On, EmailConfig: { On, SmtpConfig?, TemplateConfig } }
@@ -122,24 +120,12 @@ const en = readFileSync(resolve('cloudbase/email-templates/register-signin.en-US
 const reg = {
   ZhCN: zh,
   EnUS: en,
-  // 实测 GetProviders 会回显这四个字段 —— 主题与发件人显示名是可配的。
-  // 注意：社区 issue #1559 里工程师回复「不可配」是当时的结论，字段现在已存在。
-  // ⚠️ 但「回显 ≠ 生效」：发信引擎是否采用这两个字段尚未实证。见 docs §13.1。
-  SubjectZhCN: '与链 ulink 验证码',
-  SubjectEnUS: 'Your ulink verification code',
+  // 主题支持 {{.VerificationCode}} 变量（2026-12-23 发真实邮件实测生效）。
+  // 验证码放最前面，通知栏不点开就能看到；品牌名由发件人显示名承担，主题里不再重复。
+  SubjectZhCN: '{{.VerificationCode}} 是你的验证码',
+  SubjectEnUS: '{{.VerificationCode}} is your code',
   SenderNameZhCN: '与链 ulink',
   SenderNameEnUS: 'ulink',
-}
-
-// --subject-with-code：试探「主题里放变量」是否会被引擎替换。
-// 这是让验证码出现在系统通知栏最直接的做法（通知栏一定显示主题），但
-// CloudBase 文档没写主题支持变量，必须先发一封看是替换成 6 位数字、
-// 还是原样打印 {{.VerificationCode}}。原样打印说明不支持，重跑一次不带
-// 该参数即可回退。
-const subjectWithCode = args.includes('--subject-with-code')
-if (subjectWithCode) {
-  reg.SubjectZhCN = '{{.VerificationCode}} 是你的与链验证码'
-  reg.SubjectEnUS = '{{.VerificationCode}} is your ulink code'
 }
 
 // ── 发信方式：平台代发（默认）/ 自有 SMTP / 直接沿用 Supabase 的 SMTP ──
@@ -175,8 +161,6 @@ async function fetchSupabaseMailConfig() {
     host: c.smtp_host,
     port: Number(c.smtp_port) || 465,
     secure: /465/.test(String(c.smtp_port)) ? 'SSL' : 'STARTSSL',
-    senderName: c.smtp_sender_name,
-    subject: c.mailer_subjects_magic_link,
     maxFrequency: c.smtp_max_frequency,
   }
 }
@@ -207,17 +191,6 @@ const smtpPort =
   supabaseMail?.port || Number(process.env.CLOUDBASE_SMTP_PORT || readEnvLocal('CLOUDBASE_SMTP_PORT') || 465)
 const smtpSecure =
   supabaseMail?.secure || process.env.CLOUDBASE_SMTP_SECURE || readEnvLocal('CLOUDBASE_SMTP_SECURE') || 'SSL'
-
-// 主题与发件人显示名：沿用 Supabase 的文案（只有中文主题，英文用等价翻译）
-// --subject-with-code 是显式实验开关，优先级高于沿用 Supabase 的存档文案。
-if (supabaseMail?.subject && !subjectWithCode) {
-  reg.SubjectZhCN = supabaseMail.subject
-  reg.SubjectEnUS = 'Your ulink verification code'
-}
-if (supabaseMail?.senderName) {
-  reg.SenderNameZhCN = supabaseMail.senderName
-  reg.SenderNameEnUS = supabaseMail.senderName
-}
 
 const useSmtp = Boolean(smtpSender && smtpUser && smtpPass)
 
@@ -255,7 +228,8 @@ const enablePayload = {
 //   RegisterSignIn 只覆盖「注册/验证码登录」，而 resetPasswordForEmail（设置/重设密码）
 //   等其它用途全部落到 DefaultTpl。只配前者，用户收到的重置密码邮件就是平台通用模板，
 //   品牌卡片样式和隐藏摘要（通知栏可见验证码）全部失效。
-const defTpl = { ZhCN: zh, EnUS: en }
+// 两个槽位用同一套主题与发件人名称，否则重置密码邮件没有发件人名
+const defTpl = { ...reg }
 const templatePayload = {
   Id: providerId,
   EmailConfig: { TemplateConfig: { RegisterSignIn: reg, DefaultTpl: defTpl } },
@@ -292,7 +266,7 @@ if (dryRun) {
         EmailConfig: {
           TemplateConfig: {
             RegisterSignIn: { ...reg, ZhCN: `<${zh.length} chars>`, EnUS: `<${en.length} chars>` },
-            DefaultTpl: { ZhCN: `<${zh.length} chars>`, EnUS: `<${en.length} chars>` },
+            DefaultTpl: { ...defTpl, ZhCN: `<${zh.length} chars>`, EnUS: `<${en.length} chars>` },
           },
         },
       },

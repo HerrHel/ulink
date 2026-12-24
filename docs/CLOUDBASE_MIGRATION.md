@@ -360,15 +360,15 @@ CloudBase 内置短信走**资源点**，也可以用腾讯云短信套餐包：
 
 ## 13. 自定义邮件模板（2026-10-22）
 
-结论：**正文 HTML 可以完全自定义，能做得和 Supabase 时期一模一样；但邮件主题和发件人显示名改不了。**
+结论：**正文 HTML 可以完全自定义，能做得和 Supabase 时期一模一样；邮件主题和发件人显示名也可配**（2026-12-23 实测更正，原结论「改不了」已过时）。
 
 ### 13.1 能力边界
 
 | 项 | 能否自定义 | 说明 |
 | --- | --- | --- |
 | 正文 HTML（中/英各一份） | ✅ 完全自定义 | `EmailConfig.TemplateConfig.RegisterSignIn.{ZhCN,EnUS}` |
-| **邮件主题 Subject** | ❌ **实际不可配** | `SubjectZhCN`/`SubjectEnUS` 写进去 `getProviders` 会**回显**，但发信引擎不采用（社区 #1559 官方工程师确认字段未暴露）。**回显 ≠ 生效**，别再被这次回显骗一次 |
-| **发件人显示名** | ❌ **实际不可配** | 同上，`SenderNameZhCN` 只是回显 |
+| 邮件主题 Subject | ✅ 可配，支持变量 | `SubjectZhCN`/`SubjectEnUS`；`{{.VerificationCode}}` 实测会替换成真实验证码（2026-12-23）。此前按社区 #1559 记为「不采用」，已过时 |
+| 发件人显示名 | 可配 | `SenderNameZhCN`/`SenderNameEnUS`，静态文本；两个模板槽位都要写 |
 | 发件邮箱地址 | ✅ 可配（走自有 SMTP） | 平台代发时固定 `cloudbase_noreply@tencent.com`；配 SMTP 后可用 `noreply@ulink.ren` |
 
 ### 13.2 模板变量与 Supabase 不同（迁移必改）
@@ -543,7 +543,7 @@ SMTP 主机         = smtp.exmail.qq.com:465 (SSL)
 
 **问题 2：只有打开邮件才看得到验证码**
 
-不能靠改主题解决 —— CloudBase 的邮件主题/发件人显示名虽然写进 API 会回显，但发信引擎并不采用（见 §13.1）。**收件箱列表和系统通知里那行摘要，取的是正文第一段文本**，原文里这段是「你的与链验证码是 123456…」，但它前面还躺着那个游离的 `;`，摘要就被挤成了分号。
+当时认为主题不可配（2026-12-23 已推翻，见本节末尾），只能靠正文摘要。**收件箱列表和系统通知里那行摘要，取的是正文第一段文本**，原文里这段是「你的与链验证码是 123456…」，但它前面还躺着那个游离的 `;`，摘要就被挤成了分号。
 
 解法是**隐藏摘要（preheader）**：在正文最顶部放一段 `display:none` 的文字，里面写验证码。人眼看不见，但 Gmail / Outlook / Apple Mail 的列表与通知都会拿它当摘要——这是邮件营销里用了十年的标准做法（不是 hack）。
 
@@ -562,14 +562,7 @@ SMTP 主机         = smtp.exmail.qq.com:465 (SSL)
 
 自检数据（Chromium 渲染）：隐藏块 `getBoundingClientRect()` 为 0×0；可见文本 `innerText` 开头仍是 `与链 ulink 验证码 你的登录邮箱：…`，页面外观与原版一致。
 
-**仍待实证（可选实验）**：主题里放 `{{.VerificationCode}}` 会不会被替换。CloudBase 文档只写了正文变量，但主题字段能回显，只有发一封才知道。脚本已加开关：
-
-```bash
-node scripts/apply-cloudbase-email-templates.mjs --from-supabase --dry-run --subject-with-code
-node scripts/apply-cloudbase-email-templates.mjs --from-supabase --subject-with-code
-# 发一封给自己：主题变成「482913 是你的与链验证码」= 支持；原样打出 {{.VerificationCode}} = 不支持
-node scripts/apply-cloudbase-email-templates.mjs --from-supabase   # 回退
-```
+**2026-12-23 更正：主题可带验证码，已上线**。发真实邮件实测，主题里的 `{{.VerificationCode}}` 会被替换。部分邮箱 App 的通知只显示发件人和主题、不显示正文摘要，所以通知可见性以主题为准：两个模板槽位的主题都是「{{.VerificationCode}} 是你的验证码」/「{{.VerificationCode}} is your code」，发件人「与链 ulink」/「ulink」。原实验开关 `--subject-with-code` 已删除，脚本默认就写这套。
 
 **部署注意（新增防呆）**：线上用的是自有 SMTP（`noreply@ulink.ren`）。直接跑脚本时若解析不到 SMTP 凭据，会把 provider 悄悄改回平台代发（发件地址变成 `cloudbase_noreply@tencent.com`）。脚本现在会直接报错退出，必须显式加 `--from-supabase`（或补齐 `.env.local` 的 `CLOUDBASE_SMTP_*`），或用 `--allow-relay` 表示确实要平台代发。
 
