@@ -90,6 +90,9 @@ export const modalsZh = {
     }, // AttributeModal
     auth: {
       ariaLabel: '登录',
+      opening: '正在打开登录…',
+      openFailed: '登录窗口加载失败，请检查网络',
+      reload: '刷新重试',
       enterCode: '输入验证码',
       emailHint: '输入邮箱地址，我们将发送一个 6 位验证码',
       noPasswordHint: '无需密码，首次登录即自动注册',

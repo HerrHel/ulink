@@ -148,7 +148,9 @@ import { useE2EStore } from './stores/e2e.js'
 import { useVaultStore } from './stores/vault.js'
 import { useUIStore } from './stores/ui.js'
 import { useDataStore } from './stores/data.js'
-import { useAuthStore } from './stores/auth.js'
+import { K_SESSION_HINT, useAuthStore } from './stores/auth.js'
+import { safeGetItem } from './lib/storageSafe.js'
+import AuthModalPlaceholder from './components/modals/AuthModalPlaceholder.vue'
 import { useSyncStore } from './stores/sync.js'
 import { useShareStore } from './stores/share.js'
 import {
@@ -231,7 +233,21 @@ const ShortcutHelpPanel = defineAsyncComponent(() => import('./components/overla
 const UserPopover = defineAsyncComponent(() => import('./components/overlays/UserPopover.vue'))
 const ConfirmModal = defineAsyncComponent(() => import('./components/modals/ConfirmModal.vue'))
 const ChoiceModal = defineAsyncComponent(() => import('./components/modals/ChoiceModal.vue'))
-const AuthModal = defineAsyncComponent(() => import('./components/modals/AuthModal.vue'))
+/** 加载失败时 main.ts 的 vite:preloadError 处理会让 import() 以 undefined 兑现，这里还原成报错才能走到失败提示 */
+const loadAuthModal = async () => {
+  const mod = await import('./components/modals/AuthModal.vue')
+  if (!mod) throw new Error('AuthModal chunk load failed')
+  return mod
+}
+// 登录弹窗挂在模板末尾，弱网下要排在三十来个懒加载分包后面（实测点登录后等了 35 秒以上）。
+// 没登录的人随时可能点登录，趁其他分包还没开始就先下它；到之前点了则先显示占位弹窗
+if (safeGetItem(K_SESSION_HINT) !== '1') void loadAuthModal().catch(() => { /* 失败由下面的 errorComponent 提示 */ })
+const AuthModal = defineAsyncComponent({
+  loader: loadAuthModal,
+  loadingComponent: AuthModalPlaceholder,
+  errorComponent: AuthModalPlaceholder,
+  delay: 0,
+})
 import { saveFromExtension } from './composables/domain/useBookmark.js'
 import { detectShareRoute, parseCategoryShareRoute } from './composables/domain/useDataShare.js'
 

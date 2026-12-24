@@ -92,6 +92,9 @@ export const modalsEn = {
     }, // AttributeModal
     auth: {
       ariaLabel: 'Sign in',
+      opening: 'Opening sign-in…',
+      openFailed: 'Sign-in failed to load. Check your connection.',
+      reload: 'Reload',
       enterCode: 'Enter verification code',
       emailHint: "Enter your email and we'll send a 6-digit verification code",
       noPasswordHint: 'No password needed — your first sign-in creates your account automatically',

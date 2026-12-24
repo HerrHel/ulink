@@ -162,7 +162,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick, computed, onBeforeUnmount } from 'vue'
+import { ref, watch, nextTick, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useAuth } from '../../composables/domain/useAuth.js'
 import { useCloudSync } from '../../composables/domain/useCloudSync.js'
 import { prepareSession } from '../../composables/domain/prepareSession.js'
@@ -230,6 +230,9 @@ watch(() => auth.authModalOpen, (open) => {
     }
   }
 })
+
+// 弱网下弹窗晚到：挂载时已处于打开状态，上面的 watch 不会触发，这里补上聚焦
+onMounted(() => { if (auth.authModalOpen) inputRef.value?.focus() })
 
 async function onSendCode() {
   // busy 早退：@keydown.enter 与连续点击会绕过按钮 disabled，OTP 一次性，
