@@ -148,7 +148,7 @@ composables 按职责分三组：
 - `stats.ts` — 本地匿名使用统计（localStorage 计数器），仅存不上传
 - `head.ts` — 客户端 `<head>` 动态注入（title/meta/OG/canonical/JSON-LD），幂等、可清理，用于分享页等 SEO 元数据覆盖
 - `recoveryKeyPDF.ts` — 纯 HTML+print 生成 Recovery Key PDF 下载
-- `deadLinkDecision.ts` — 死链判定纯函数（状态分类 / 评分 / 决策）；`bookmarkDedup.ts` — 书签去重；`dragSwap.ts` — 置顶/换序内核；`importParse.ts` — 导入解析（Raindrop JSON / 书签 HTML / CSV）；`dataQuery.ts` — 数据过滤/排序纯函数；`e2eFields.ts` — 加密字段集；`imageCompress.ts` / `imageExtension.ts` / `imageStorage.ts` — 图片压缩、TipTap 图片扩展、图片存储；`menuConfig.ts` — 右键菜单配置；`pow.ts` — 前端 PoW 挑战；`secureContext.ts` — 生物识别可用环境判定；`avatar.ts` — 头像占位；`preview.ts` — 预览辅助
+- `deadLinkDecision.ts` — 死链判定纯函数（状态分类 / 评分 / 决策）；`bookmarkDedup.ts` — 书签去重；`dragSwap.ts` — 置顶/换序内核；`importParse.ts` — 导入解析（Raindrop JSON / 书签 HTML / CSV；HTML 带出第一层文件夹名，由 `composables/domain/folderImportChoice.ts` 询问是否转为分类，规则与扩展的浏览器书签导入共用）；`dataQuery.ts` — 数据过滤/排序纯函数；`e2eFields.ts` — 加密字段集；`imageCompress.ts` / `imageExtension.ts` / `imageStorage.ts` — 图片压缩、TipTap 图片扩展、图片存储；`menuConfig.ts` — 右键菜单配置；`pow.ts` — 前端 PoW 挑战；`secureContext.ts` — 生物识别可用环境判定；`avatar.ts` — 头像占位；`preview.ts` — 预览辅助
 - `legal/renderLegalDoc.ts` — **法律文档构建期渲染器**：把 `docs/legal/*.md`（协议/隐私/退款政策，唯一真源）渲染成自包含 HTML 页面（内联 CSS、零 JS）。只做「标题锚点 / 目录 / 表格包裹 / 段落语义归类」四类 DOM 增强，条款文字逐字保留；末尾「**发布前检查**」内部引用块会自动剥离，绝不外泄。改法律文本**只改 md**，不要改 `public/privacy.html`、`public/terms.html`（现已降级为跳转桩，正文以 `/legal/<slug>.html` 为准）
 
 > 法律文档产出路径（`build/plugins/legal/index.ts` 的 `legalDocsPlugin`）：`/legal/<slug>.html`（站内链接用）、`/legal/<slug>/`、`/legal/` 索引页；`/legal/<slug>.md` 保留原始 Markdown 供取证。站内链接常量在 `src/config/aiProviders.ts` 的 `LEGAL_DOC_LINKS`，落地页页脚在 `index.html`（键 `foot.terms` / `foot.privacy` / `foot.refund`，英文词典同步 `public/landing.js`）。

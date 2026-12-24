@@ -29,8 +29,11 @@ import { normalizeSyncUrl } from './syncDedup.js' // 缺陷11：导入与同步�
 import { newBookmarkId } from '../../lib/newId.js'
 import { cloneDeep } from '../../lib/clone.js'
 import type { AppData, Bookmark } from '../../types.js'
-import { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseCSV, resolveCsvColumns, validateImportData, CSV_CATEGORY_PREFIX } from '../../lib/importParse.js'
+import { chooseFolderImport, summarizeAgainstStore } from './folderImportChoice.js'
+import { createFolderCategories } from '../../lib/browserBookmarkImport.js'
+import { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseBookmarkHTMLWithFolders, parseCSV, resolveCsvColumns, validateImportData, CSV_CATEGORY_PREFIX } from '../../lib/importParse.js'
 export { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseCSV, resolveCsvColumns, validateImportData }
+import type { ParsedBookmarkHTML } from '../../lib/importParse.js'
 export type { CsvColumns } from '../../lib/importParse.js'
 
 // ── E2E/保险柜 canary 元数据附带与恢复（换设备正确姿势） ──
@@ -332,9 +335,9 @@ export function importData(file: File) {
           toast(t('msg.jsonFormatUnrecognized'), false)
         }
       } else if (fmt === 'html') {
-        const bookmarks = parseBookmarkHTML(content)
-        if (!bookmarks.length) { toast(t('msg.noBookmarksInHtml'), false); return }
-        importFromDataInternal({ categories: [], bookmarks, customAttributes: [], siblingGroups: [] }, t('settings.exportHtml'))
+        const parsed = parseBookmarkHTMLWithFolders(content)
+        if (!parsed.bookmarks.length) { toast(t('msg.noBookmarksInHtml'), false); return }
+        _importHtmlBookmarks(parsed).catch((e) => toast(t('msg.importFailed', { msg: (e as Error).message }), false))
       } else if (fmt === 'csv') {
         const bookmarks = parseCSV(content)
         if (!bookmarks.length) { toast(t('msg.csvInvalid'), false); return }
@@ -349,6 +352,25 @@ export function importData(file: File) {
   reader.readAsText(file)
 }
 
+/** 书签 HTML：新书签里有带文件夹的就先问要不要按文件夹分类；没有文件夹直接导入 */
+async function _importHtmlBookmarks({ bookmarks, folders }: ParsedBookmarkHTML): Promise<void> {
+  if (useUIStore().shareMode) return
+  const sum = summarizeAgainstStore(bookmarks.map((b, i) => ({ url: b.url, folder: folders[i] })))
+  let categories: AppData['categories'] = []
+  if (sum.folders.length) {
+    const head = tN('extPanel.bmFileFound', sum.total) + (sum.existing ? tN('extPanel.bmImportExisting', sum.existing) : '')
+    const choice = await chooseFolderImport(head, sum, 'file')
+    if (!choice) return
+    if (choice === 'folders') {
+      const resolver = createFolderCategories(useDataStore().categories)
+      // 只为有新书签的文件夹建分类，里面全是已有书签的文件夹会留下空分类
+      const wanted = new Set(sum.folders)
+      bookmarks.forEach((b, i) => { if (wanted.has(folders[i])) b.categoryId = resolver.categoryFor(folders[i]) })
+      categories = resolver.categories
+    }
+  }
+  importFromDataInternal({ categories, bookmarks, customAttributes: [], siblingGroups: [] }, t('settings.exportHtml'))
+}
 
 // ── 导入内部逻辑（合并模式，不覆盖已有数据）──
 

@@ -14,11 +14,11 @@ import { useDataStore } from '../stores/data.js'
 import { useUIStore } from '../stores/ui.js'
 import { postToExtension } from './extPanelChannel.js'
 import { importFromDataInternal } from './domain/useDataIO.js'
-import { normalizeSyncUrl } from './domain/syncDedup.js'
+import { chooseFolderImport, summarizeAgainstStore } from './domain/folderImportChoice.js'
 import { whenDataReady } from '../lib/dataReady.js'
-import { browserBookmarksToImportData, summarizeBrowserBookmarks } from '../lib/browserBookmarkImport.js'
+import { browserBookmarksToImportData } from '../lib/browserBookmarkImport.js'
 import { buildSiteIndex } from '../lib/extSiteIndex.js'
-import { showChoice, toast } from '../lib/toast.js'
+import { toast } from '../lib/toast.js'
 import { t, tN } from '../i18n/index.js'
 import type { ExtInboundMessage } from '../lib/extPanel.js'
 
@@ -52,11 +52,7 @@ export async function handleBrowserBookmarks(msg: Extract<ExtInboundMessage, { t
   }
   await whenDataReady()
   const ds = useDataStore()
-  const existingKeys = new Set<string>()
-  for (const b of ds.bookmarks) {
-    if (!b.deletedAt && b.url) existingKeys.add(normalizeSyncUrl(b.url) || b.url)
-  }
-  const sum = summarizeBrowserBookmarks(msg.items, existingKeys, normalizeSyncUrl)
+  const sum = summarizeAgainstStore(msg.items)
   if (!sum.fresh) {
     toast(tN('extPanel.bmImportAllExist', sum.total), true)
     return
@@ -64,18 +60,8 @@ export async function handleBrowserBookmarks(msg: Extract<ExtInboundMessage, { t
   const head = tN('extPanel.bmImportFound', sum.total) +
     (sum.existing ? tN('extPanel.bmImportExisting', sum.existing) : '') +
     (msg.total > msg.items.length ? t('extPanel.bmImportTruncated', { n: msg.items.length }) : '')
-  const options = [
-    ...(sum.folders.length
-      ? [{
-          id: 'folders',
-          label: tN('extPanel.bmImportByFolder', sum.fresh),
-          description: tN('extPanel.bmImportByFolderDesc', sum.folders.length, { list: sum.folders.slice(0, 4).join('、') + (sum.folders.length > 4 ? '…' : '') }),
-        }]
-      : []),
-    { id: 'flat', label: tN('extPanel.bmImportFlat', sum.fresh), description: t('extPanel.bmImportFlatDesc') },
-  ]
-  const choice = await showChoice(head, options, t('extPanel.consentCancel'))
-  if (choice !== 'folders' && choice !== 'flat') return
+  const choice = await chooseFolderImport(head, sum, 'browser')
+  if (!choice) return
   const data = browserBookmarksToImportData(msg.items, { byFolder: choice === 'folders', existingCategories: ds.categories })
   importFromDataInternal(data, t('extPanel.bmImportSource'))
 }
