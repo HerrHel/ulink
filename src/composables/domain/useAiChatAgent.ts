@@ -129,6 +129,8 @@ export interface AiAgentToolContext {
   tN: ReturnType<typeof useI18n>['tN']
   /** 本次提问的标识：工具内部再调模型时沿用，整句话只扣一次次数 */
   turnId?: string
+  /** 用户这句话的原文：核对模型给的参数有没有擅自缩小范围 */
+  userText?: string
 }
 
 function resolveAppStore() {
@@ -138,6 +140,18 @@ function resolveAppStore() {
     // 兼容部分仅 mock 了 saveAppData 的测试沙箱
   }
   return { save: () => {} } as unknown as ReturnType<typeof useAppStore>
+}
+
+/**
+ * 补齐范围以用户原话为准：只提了备注或只提了标签时才按单项补。
+ * 模型常把「备注和标签」拆成两次调用，而一句话只跑一遍，照单项执行会漏掉另一半。
+ */
+function enrichField(field: unknown, userText = ''): string {
+  const notes = /备注|简介|\bnotes?\b/i.test(userText)
+  const tags = /标签|\btags?\b/i.test(userText)
+  if (field === 'notes' && notes && !tags) return ' notes'
+  if (field === 'tags' && tags && !notes) return ' tags'
+  return ''
 }
 
 export function createAiAgentToolRunner(context: AiAgentToolContext) {
@@ -200,7 +214,7 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
     } else if (call.name === 'enrich_bookmarks' && enriched) {
       resultText = `${DYNAMIC_NOT_EXECUTED_PREFIX}本次提问已经补齐过一遍，预览卡片已生成。不要再次调用；请用户先确认卡片，剩余的书签在下一次提问里继续。`
     } else if (call.name === 'enrich_bookmarks') {
-      const field = ['notes', 'tags'].includes(call.arguments?.field) ? ' ' + call.arguments!.field : ''
+      const field = enrichField(call.arguments?.field, context.userText)
       const rewrite = call.arguments?.rewrite === true && field !== ' tags' ? ' rewrite' : ''
       const siteRes = await dispatchSiteCommand('/enrich' + field + rewrite, {
         ds, ui, app,

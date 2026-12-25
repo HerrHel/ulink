@@ -286,8 +286,8 @@ describe('/enrich 指令', () => {
 })
 
 describe('大模型在对话里调用 enrich_bookmarks', () => {
-  const makeRunner = () => createAiAgentToolRunner({
-    ds, ui: useUIStore(), t: ((k: string) => k) as never, tN: ((k: string) => k) as never, turnId: 'turn-abc-12345',
+  const makeRunner = (userText?: string) => createAiAgentToolRunner({
+    ds, ui: useUIStore(), t: ((k: string) => k) as never, tN: ((k: string) => k) as never, turnId: 'turn-abc-12345', userText,
   })
   const call = (field?: string) => ({ name: 'enrich_bookmarks', arguments: field ? { field } : {} })
 
@@ -309,6 +309,21 @@ describe('大模型在对话里调用 enrich_bookmarks', () => {
 
     await makeRunner()(turn as never, new AbortController(), call())
     expect(h.ask.mock.calls.length).toBeGreaterThan(ENRICH_MAX_BATCHES)
+  })
+
+  it.each([
+    ['帮我把备注和标签都弄好，谢谢啦', 'notes', true, true],
+    ['把书签信息弄完整', 'tags', true, true],
+    ['备注太少了帮我想想办法', 'notes', true, false],
+    ['please sort out my missing tags somehow', 'tags', false, true],
+  ])('范围以原话为准：%s（模型只传 %s）', async (text, field, notes, tags) => {
+    seed([bm(1)])
+    h.ask.mockImplementation(answer(() => ({ d: '说明', t: ['前端'] })))
+    const turn = { steps: [], candidates: [], content: '' } as never as { actionCard?: { payload?: unknown } }
+    await makeRunner(text)(turn as never, new AbortController(), call(field))
+    const payload = JSON.stringify(turn.actionCard?.payload)
+    expect(payload.includes('说明')).toBe(notes)
+    expect(payload.includes('前端')).toBe(tags)
   })
 
   it('第一遍失败时允许重试', async () => {
