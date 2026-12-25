@@ -72,3 +72,17 @@ describe('SetPasswordModal — 遮罩关闭防误关', () => {
     w.unmount()
   })
 })
+
+describe('SetPasswordModal — 微软邮箱的垃圾邮件提醒', () => {
+  it.each([['a@outlook.com', true], ['a@qq.com', false]])('%s → 显示=%s', async (mail, shown) => {
+    const old = { ...authState }
+    // 冷却中打开会直接进入填验证码那一步
+    Object.assign(authState, { userEmail: mail, sendCooldownRemaining: () => 30 })
+    const w = mount(SetPasswordModal, { props: { open: false } })
+    await w.setProps({ open: true })
+    expect(w.find('#spPasswordCodeInput').exists()).toBe(true)
+    expect(w.find('.spam-tip').exists()).toBe(shown)
+    w.unmount()
+    Object.assign(authState, old)
+  })
+})

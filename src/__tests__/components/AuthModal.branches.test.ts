@@ -494,3 +494,17 @@ describe('AuthModal busy 守卫（#41）', () => {
     wrapper.unmount()
   })
 })
+
+describe('AuthModal 微软邮箱的垃圾邮件提醒', () => {
+  it.each([['a@hotmail.com', true], ['a@qq.com', false]])('%s → 显示=%s', async (mail, shown) => {
+    const wrapper = mount(AuthModal)
+    await openModal(wrapper)
+    await wrapper.find('#authEmailInput').setValue(mail)
+    expect(wrapper.find('.spam-tip').exists()).toBe(false)
+    await wrapper.findAll('button').find(b => b.text().includes('发送验证码'))?.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('#authCodeInput').exists()).toBe(true)
+    expect(wrapper.find('.spam-tip').exists()).toBe(shown)
+    wrapper.unmount()
+  })
+})

@@ -110,6 +110,8 @@ export const modalsEn = {
       loggingIn: 'Signing in…',
       codeSentTo: 'Verification code sent to',
       checkEmailHint: 'Check your inbox (including spam) and enter the 6-digit code',
+      spamTipTitle: 'No email yet? Check your Junk folder',
+      spamTipText: 'Outlook, Hotmail and other Microsoft mailboxes often put our codes there. Mark it as "Not junk" to help future codes reach your inbox.',
       loginSuccess: 'Signed in',
       backToEdit: 'Back to edit',
       sending: 'Sending…',

@@ -108,6 +108,8 @@ export const modalsZh = {
       loggingIn: '登录中...',
       codeSentTo: '验证码已发送至',
       checkEmailHint: '请查收邮件（含垃圾箱），输入 6 位验证码',
+      spamTipTitle: '没收到？先看看「垃圾邮件」文件夹',
+      spamTipText: 'Outlook、Hotmail 等微软邮箱常把验证码拦在那里。找到后点「这不是垃圾邮件」，下次更容易直接收到。',
       loginSuccess: '登录成功',
       backToEdit: '返回修改',
       sending: '发送中...',

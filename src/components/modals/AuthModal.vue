@@ -112,6 +112,7 @@
           </p>
           <p class="auth-email-display">{{ email }}</p>
           <p class="auth-hint-sub">{{ t('modal.auth.checkEmailHint') }}</p>
+          <SpamFolderTip :email="email" />
           <div class="form-group">
             <div class="code-boxes" @click="focusCodeInput">
               <input
@@ -167,6 +168,7 @@ import { useAuth } from '../../composables/domain/useAuth.js'
 import { useCloudSync } from '../../composables/domain/useCloudSync.js'
 import { prepareSession } from '../../composables/domain/prepareSession.js'
 import { promptAmbiguousStashes } from '../../composables/domain/useAccountStash.js'
+import SpamFolderTip from './SpamFolderTip.vue'
 import { I } from '../../config/icons.js'
 import { t, getLocale } from '../../i18n/index.js'
 import { toast } from '../../lib/toast.js'

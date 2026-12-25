@@ -24,6 +24,7 @@
           <p class="spm-sent-to">
             {{ t('modal.auth.codeSentTo') }} <strong class="spm-email">{{ auth.userEmail }}</strong>
           </p>
+          <SpamFolderTip :email="auth.userEmail" />
 
           <div class="form-group">
             <label class="form-label" for="spPasswordCodeInput">{{ t('settings.passwordCode') }}</label>
@@ -108,6 +109,7 @@ import { ref, computed, watch, nextTick } from 'vue'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 import { useAuth } from '../../composables/domain/useAuth.js'
 import { useUIStore } from '../../stores/ui.js'
+import SpamFolderTip from './SpamFolderTip.vue'
 import { I } from '../../config/icons.js'
 import { t } from '../../i18n/index.js'
 import { toast } from '../../lib/toast.js'
