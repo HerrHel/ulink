@@ -8,7 +8,7 @@ import { useUIStore } from '../stores/ui.js'
 import { flushSaveAppData, debouncedSaveAppData } from '../stores/app.js'
 import { useMentionStore } from '../stores/overlay.js'
 import { detectShareRoute } from './domain/useDataShare.js'
-import { loadData, saveToLocalStorage as persistSaveToLocalStorage } from '../stores/persist.js'
+import { loadData, saveBeforeUnload, holdBase, isSavingMain, onTabMerged } from '../stores/persist.js'
 
 // A4: 分享路由回调，App.vue 注册以接收 share group ID
 let _onShareRoute: ((gid: string) => void) | null = null
@@ -19,7 +19,7 @@ export { whenDataReady, isDataHydrated } from '../lib/dataReady.js'
 import { markDataReady, isDataHydrated } from '../lib/dataReady.js'
 import { onOtherInstanceSaved } from '../lib/crossInstance.js'
 import { initDataOwner, isWriteAllowed, requestReload, watchOwnerChanges } from '../lib/dataOwner.js'
-import { restoreDirty } from '../stores/dirtyPersist.js'
+import { restoreDirty, currentDirty } from '../stores/dirtyPersist.js'
 import { promptAmbiguousStashes } from './domain/useAccountStash.js'
 import { useSyncStore } from '../stores/sync.js'
 
@@ -38,6 +38,11 @@ import { captureNavState } from './interaction/navState.js'
 
 let _reloadRetryTimer: ReturnType<typeof setTimeout> | null = null
 const RELOAD_RETRY_MS = 800
+/**
+ * 本页保存时与别的标签页合并过。未登录时重新载入要带上对方的待同步标记，免得下次保存弄丢、
+ * 以后登录漏推；已登录时对方很快会自己入队上传，本页接管反而会把同一条误判成冲突。
+ */
+let _merged = false
 
 /**
  * 其他实例落盘后从 IDB 重新载入主页数据。
@@ -54,19 +59,26 @@ export async function reloadFromOtherInstance(): Promise<void> {
   const ds = useDataStore()
   const ui = useUIStore()
   if (ui.shareMode || ui.curSpace !== 'main') return
-  if (ds._saveTimer || useSyncStore().syncStatus === 'syncing') {
+  if (ds._saveTimer || isSavingMain() || useSyncStore().syncStatus === 'syncing') {
     _reloadRetryTimer = setTimeout(() => { void reloadFromOtherInstance() }, RELOAD_RETRY_MS)
     return
   }
+  const undoBase = holdBase()
   const loaded = await loadData('main')
   // await 期间可能切了空间或产生了新编辑：放弃本次，交给下一次通知 / 重试
-  if (ui.curSpace !== 'main' || ds._saveTimer) return
+  if (ui.curSpace !== 'main' || ds._saveTimer || isSavingMain()) {
+    undoBase()
+    if (ui.curSpace === 'main') _reloadRetryTimer = setTimeout(() => { void reloadFromOtherInstance() }, RELOAD_RETRY_MS)
+    return
+  }
   ds.categories = loaded.categories
   ds.bookmarks = loaded.bookmarks
   ds.customAttributes = loaded.customAttributes
   ds.siblingGroups = loaded.siblingGroups
   ds._syncMaps()
   ds._restoreDeletedGroupMemberships()
+  if (_merged && !useAuth().isLoggedIn) restoreDirty(ds, loaded)
+  _merged = false
 }
 
 export function useAppLifecycle() {
@@ -86,7 +98,7 @@ export function useAppLifecycle() {
     try { await initDataOwner() } catch (e) { console.warn('[LinkVault] data owner init failed:', e) }
     cleanups.push(watchOwnerChanges())
     try {
-      const loaded = await loadData()
+      const loaded = await loadData('main', true)
       ds.categories = loaded.categories
       ds.bookmarks = loaded.bookmarks
       ds.customAttributes = loaded.customAttributes
@@ -158,15 +170,17 @@ export function useAppLifecycle() {
     })
     cleanups.push(() => syncWatch())
 
+    const keepSnapshot = () => {
+      try {
+        saveBeforeUnload(ds._dataSnapshot(), useUIStore().curSpace, currentDirty(ds), !!ds._saveTimer)
+      } catch (_) { /* ignore */ }
+    }
     // E1-003：beforeunload 同步写 localStorage 兜底；visibility hidden 链式 await flush
     const flushAndSave = () => {
       // 同步 localStorage 快照（关页时浏览器可完成同步写，难等 IDB）
       // 必须按当前空间写对应 key：私密空间数据绝不能落到主页 linkvault_v2，
       // 否则主页 IDB 读取失败回退 LS 时会把私密内容回填进主页库（空间隔离破坏）。
-      try {
-        const snap = ds._dataSnapshot()
-        persistSaveToLocalStorage(snap, useUIStore().curSpace)
-      } catch (_) { /* ignore */ }
+      keepSnapshot()
       void flushSaveAppData()
     }
     const onSaveUI = () => ui.saveUIState()
@@ -174,10 +188,7 @@ export function useAppLifecycle() {
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         // 先同步 LS 兜底，再 await IDB flush（hidden 生命周期内尽量完成）
-        try {
-          const snap = ds._dataSnapshot()
-          persistSaveToLocalStorage(snap, useUIStore().curSpace)
-        } catch (_) { /* ignore */ }
+        keepSnapshot()
         void flushSaveAppData()
         // A4-005：切后台/杀进程前落盘 UI 偏好
         ui.saveUIState()
@@ -196,6 +207,7 @@ export function useAppLifecycle() {
 
     // 同浏览器其他实例（另一个标签页 / 扩展侧边栏）落盘后，本实例空闲时从 IDB 重新载入，
     // 避免两边各持旧内存快照、后保存的一方把对方刚写的内容整份覆盖（见 lib/crossInstance.ts）。
+    cleanups.push(onTabMerged(() => { _merged = true; void reloadFromOtherInstance() }))
     cleanups.push(onOtherInstanceSaved(() => { void reloadFromOtherInstance() }))
 
     initCardTags()

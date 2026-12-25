@@ -176,7 +176,7 @@ describe('#10 非 delete 死信记录（dead-letter upsert）', () => {
 // #12 enqueueSyncOps 返回 false 中止本轮
 // ───────────────────────────────────────────────────────────────
 describe('#12 enqueueSyncOps 返回 false → 中止本轮、保留游标', () => {
-  it('基线补推（_enqueueMissingToCloud）入队失败 → resync 返回 false、不推进 pull 游标', async () => {
+  it('基线补推（_enqueueMissingToCloud）入队失败 → resync 返回 false、不推送也不报成功', async () => {
     const ds = useDataStore()
     ds.addBookmark(makeBm({ id: 'bm-base' }) as any)
     ds._dirtyIds.clear()
@@ -191,8 +191,8 @@ describe('#12 enqueueSyncOps 返回 false → 中止本轮、保留游标', () =
     const ok = await useCloudSync().resyncAllToCloud()
 
     expect(ok).toBe(false)
-    expect(syncStore.lastSyncAt).toBe(1111) // 未继续 pullChanges → 游标不推进
-    expect(syncStore.syncStatus).not.toBe('success') // 不假绿报成功
+    // 先拉后补：拉取本身已完整成功并落盘，水位前进不会漏数据；失败的只是补推
+    expect(syncStore.syncStatus).toBe('error') // 不假绿报成功
   })
 
   it('去重墓碑（syncPull dupTombstoneOps）入队失败 → pull 中止、游标不推进', async () => {

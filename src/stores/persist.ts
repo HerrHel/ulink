@@ -35,6 +35,9 @@ import {
 } from '../lib/vaultCrypto.js'
 import type { AppData } from '../types.js'
 import type { Space } from './ui.js'
+import { INSTANCE_ID } from '../lib/crossInstance.js'
+import { idsOf, mergeMarks, mergeTabs } from './tabMerge.js'
+import { writeUnsaved, clearUnsaved, recoverUnsaved, metaOf, type SaveMeta } from './unsavedRescue.js'
 
 /** 数据空间 → 本地存储键映射。主页与私密空间物理隔离：各自独立 localStorage 与 IDB 键 */
 const _keys = {
@@ -84,6 +87,52 @@ export function _stamp(data: AppData) {
  * IDB 写入失败返回 false，localStorage 失败不阻塞
  */
 let _saveChain: Promise<boolean> = Promise.resolve(true)
+
+/** 主页数据：本实例最近一次读到 / 写成功的版本 */
+let _base: SaveMeta | null = null
+/** 与 _base 同一时刻的全部条目 id，用来分辨「对方新增」与「本页删除」 */
+let _baseIds = new Set<string>()
+const _verOf = (m: SaveMeta | null) => m ? `${m.at}:${m.seq}:${m.by ?? ''}` : ''
+
+/**
+ * 重新载入前调用；返回的函数在「读了但没采用」时恢复基准。
+ * 内存仍是旧内容却把基准推进到新版本，下次保存就会误以为没有落后而整份覆盖。
+ */
+export function holdBase(): () => void {
+  const base = _base, ids = _baseIds
+  return () => { _base = base; _baseIds = ids }
+}
+
+let _onMerged: (() => void) | null = null
+/** 本页保存时发现落后、已与库里合并：内存仍是旧的，需要重新载入 */
+export function onTabMerged(cb: () => void): () => void {
+  _onMerged = cb
+  return () => { if (_onMerged === cb) _onMerged = null }
+}
+/** 主页数据：还没写完的保存数，以及最近一次是否失败 */
+let _writing = 0
+let _lastFailed = false
+/** 主页数据还有保存没写完 */
+export const isSavingMain = (): boolean => _writing > 0
+/** 卸载前写下的未落库记录序号；0 = 没有 */
+let _unsavedSeq = 0
+
+/**
+ * 页面即将卸载 / 切后台：同步留一份快照。排队中的保存可能来不及写完，
+ * 有未落库的编辑（或调用方仍有防抖中的保存）时额外留下找回记录，下次启动由 loadData 并回。
+ */
+export function saveBeforeUnload(data: AppData, space: Space, pending: string, hasTimer: boolean): void {
+  if (space === 'vault' || _fenced('saveBeforeUnload')) return
+  if (!_writing && !_lastFailed && !hasTimer) {
+    saveToLocalStorage(data, space)
+    return
+  }
+  const stamped = _stamp(data)
+  _unsavedSeq = stamped._writeSeq
+  try { writeUnsaved(stamped, _base, pending, _keyOf(space, 'ls')) } catch (e) {
+    console.warn('[persist] 未落库编辑的快照写入失败:', (e as Error).message)
+  }
+}
 
 /**
  * 账号分仓写入围栏：本实例内存数据已不属于当前归属账号（别的实例/本实例已换仓）时
@@ -139,12 +188,29 @@ async function _saveDataCore(data: AppData, space: Space, pending?: string): Pro
   }
   const idbKey = _keyOf(space, 'idb')
   const lsKey = _keyOf(space, 'ls')
+  const meta: SaveMeta = metaOf({ ...stamped, _savedBy: INSTANCE_ID })
+  const ids = idsOf(stamped)
+  let merged = false
 
   // IDB 权威写入
   try {
     const plain = JSON.parse(raw)
     if (pending) plain._pendingSync = pending
-    const ok = await idbSet(idbKey, plain)
+    plain._savedBy = INSTANCE_ID
+    const ok = await idbSet(idbKey, plain, {
+      base: _verOf(_base),
+      next: _verOf(meta),
+      resolve: (current) => {
+        if (!_base || !current || _verOf(metaOf(current)) === _verOf(_base)) return plain
+        const marks = mergeMarks((current as { _pendingSync?: string })._pendingSync, pending)
+        const both = mergeTabs(plain, current, _baseIds)
+        raw = JSON.stringify(both)
+        pending = marks
+        merged = true
+        // 不署本页的名：内容已不只是本页那份，找回未写完的编辑时不能当成本页旧快照来覆盖
+        return { ...both, _pendingSync: marks, _savedBy: INSTANCE_ID + ':merged' }
+      },
+    })
     // idbSet 现在如实返回 false（见 storage.ts）；旧实现吞错致此处恒为 true，
     // 使 app.ts 的「存储不可用」toast 永不触发——隐私模式/配额满时数据丢失无提示。
     if (!ok) {
@@ -156,7 +222,21 @@ async function _saveDataCore(data: AppData, space: Space, pending?: string): Pro
     return false
   }
 
+  if (merged) {
+    // 内存还是旧的：基准保持不动，重新载入之前的每次保存都继续合并
+    const notify = _onMerged
+    if (notify) setTimeout(notify, 0)
+  } else {
+    _base = meta
+    _baseIds = ids
+  }
   if (pending) mirrorDirty(pending)
+  if (_unsavedSeq) {
+    // 这次写完的是切后台之前排队的旧快照：缓存里那份更新，留着
+    if (stamped._writeSeq < _unsavedSeq) return true
+    _unsavedSeq = 0
+    clearUnsaved()
+  }
   // localStorage 尽力同步（静默失败），复用已序列化的 raw 免去第二次 stringify
   try {
     localStorage.setItem(lsKey, raw)
@@ -176,6 +256,11 @@ export async function acknowledgeDirty(revision: string) {
 export function saveData(data: AppData, space: Space = 'main', pending?: string): Promise<boolean> {
   const op = () => _saveDataCore(data, space, pending)
   _saveChain = _saveChain.then(op, op)
+  if (space === 'main') {
+    _writing++
+    const settle = (ok: boolean) => { _writing--; _lastFailed = !ok }
+    void _saveChain.then(settle, () => settle(false))
+  }
   return _saveChain
 }
 
@@ -219,11 +304,18 @@ export async function saveToIDB(data: AppData, space: Space = 'main'): Promise<b
 
 /**
  * 加载数据：优先 IDB（权威），回退 localStorage
+ * recover：仅应用启动时传 true，并回上次卸载时还没写完的编辑
  */
-export async function loadData(space: Space = 'main'): Promise<AppData> {
+export async function loadData(space: Space = 'main', recover = false): Promise<AppData> {
   const idbData = await loadFromIDB(space)
   if (idbData) {
-    return idbData
+    if (!recover || space !== 'main' || !isWriteAllowed()) return idbData
+    // 上次刷新 / 关页时还没写完的编辑
+    const found = recoverUnsaved(idbData, _stored.meta, _stored.pending, _keyOf(space, 'ls'))
+    if (!found) return idbData
+    rememberDirty(found.data, found.pending)
+    if (await saveData(found.data, space, found.pending)) found.done()
+    return found.data
   }
 
   const lsData = loadFromLocalStorage(space)
@@ -274,6 +366,9 @@ export function loadFromLocalStorage(space: Space = 'main'): AppData {
   return cloneDeep(buildSeedDefaults())
 }
 
+/** loadFromIDB('main') 最近读到的版本与待同步标记，供 loadData 判断能否并回未落库的编辑 */
+let _stored: { meta: SaveMeta; pending?: string } = { meta: metaOf(null) }
+
 export async function loadFromIDB(space: Space = 'main'): Promise<AppData | null> {
   const idbKey = _keyOf(space, 'idb')
   try {
@@ -301,6 +396,8 @@ export async function loadFromIDB(space: Space = 'main'): Promise<AppData | null
         console.warn('[persist] IDB data structure invalid, falling back to localStorage')
         return null
       }
+      const meta = metaOf(idbData)
+      if (space === 'main') { _base = meta; _baseIds = idsOf(idbData) }
       if (!Array.isArray(idbData.categories)) idbData.categories = DEFAULTS.categories.slice()
       if (!Array.isArray(idbData.customAttributes)) idbData.customAttributes = []
       // 与 loadFromLocalStorage 一样跑 runMigrations：IDB 是权威源，用户从旧版本升级时
@@ -335,6 +432,7 @@ export async function loadFromIDB(space: Space = 'main'): Promise<AppData | null
       const pending = space === 'main' && typeof idbData._pendingSync === 'string' ? idbData._pendingSync : undefined
       if (pending) rememberDirty(parsed.data, pending)
       if (needsm || migrateVault) await saveData(parsed.data, space, pending)
+      if (space === 'main') _stored = { meta, pending }
       return parsed.data
     }
   } catch (e) {

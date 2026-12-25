@@ -13,9 +13,10 @@ import { FROM_REMOTE, type AnyRemoteRow } from './useSyncMapping.js'
 import { entityTypeToTable, SYNC_ENTITY_ORDER } from './syncMappingTables.js'
 import { _getUserId } from './useSyncHistory.js'
 import { getSyncRemotePort } from './syncRemotePort.js'
-import { enqueueSyncOps, syncOpsCount, type SyncOp } from '../../stores/storage.js'
+import { drainSyncOps, enqueueSyncOps, type SyncOp } from '../../stores/storage.js'
 import { _mergeIntoLocal, _deleteWithoutEcho, _permanentDeleteWithoutEcho } from './syncLocalMerge.js'
-import { _isPendingSync } from './syncPending.js'
+import { _isPendingSync, _setQueuedOps, markSyncBaseline } from './syncPending.js'
+import { countPendingSync } from './syncPush.js'
 import { _partitionRemoteDuplicates, _remoteTombstoneOps } from './syncDedup.js'
 import { recordSyncFailure, recordSyncSuccess, classifySyncError } from './syncCircuit.js'
 
@@ -153,8 +154,10 @@ export async function pullChanges(full = false): Promise<boolean> {
 
     // 队列未清空守卫：还有失败待重试的 op ⇒ 本地存在未成功上云的变更。此时对账删除
     // 会把「推送失败」误判成「远端已删」，整批灭掉用户数据。有积压就整轮不删除。
-    let pendingOps = 0
-    try { pendingOps = await syncOpsCount() } catch { pendingOps = 0 }
+    // 同一份队列也用来认出「还没上云的修改」：刷新后内存标记已丢，只有队列还记得。
+    const queuedOps = await drainSyncOps()
+    _setQueuedOps(queuedOps)
+    const pendingOps = queuedOps.length
     const queueBackedUp = pendingOps > 0
 
     // ── 离线重复创建的内容级去重（同 URL 书签 / 同名同分类组）──
@@ -408,11 +411,12 @@ export async function pullChanges(full = false): Promise<boolean> {
       if (await saveAppData() === false) throw new Error('同步数据未能保存到本机')
       needsSave.delete(ds)
     }
-    try { syncStore.setPendingCount(await syncOpsCount()) } catch { /* ignore */ }
+    try { syncStore.setPendingCount(await countPendingSync()) } catch { /* ignore */ }
 
     if (!stillCurrent()) return false
     // 长拉取期间已读页上的新写入由下一轮覆盖。
     syncStore.setLastSyncAt(startedAt)
+    markSyncBaseline(userId)
     syncStore.setSyncStatus('success')
     syncStore.setSyncErrorKind(null)
     recordSyncSuccess()

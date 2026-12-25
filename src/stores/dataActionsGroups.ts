@@ -4,6 +4,7 @@
  */
 import { cleanupGroupImagesOnDelete } from '../lib/imageStorage.js'
 import { _indexOfById } from '../lib/dataQuery.js'
+import { recordGroupBase, sameMembers } from '../lib/groupMembers.js'
 import { _denyWrite } from './dataShared.js'
 import { useUIStore } from './ui.js'
 import { useUndoStore } from './undo.js'
@@ -44,6 +45,12 @@ export const groupActions = {
       }
       if (appliedChanges.attributes) {
         appliedChanges.attributes = { ...appliedChanges.attributes, [ATTR_IS_GROUP]: true }
+      }
+      // 编辑器每次保存笔记都会带上一份新数组：内容没变就不算改动，否则会把旧名单一并推上云
+      const prevMembers = this.siblingGroups[idx].bookmarkIds || []
+      if (appliedChanges.bookmarkIds) {
+        if (sameMembers(appliedChanges.bookmarkIds, prevMembers)) delete appliedChanges.bookmarkIds
+        else recordGroupBase(useUIStore().curSpace, id, prevMembers, appliedChanges.bookmarkIds)
       }
       for (const key of Object.keys(appliedChanges)) {
         if ((appliedChanges as Record<string, unknown>)[key] !== (this.siblingGroups[idx] as Record<string, unknown>)[key]) {

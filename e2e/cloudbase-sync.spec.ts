@@ -12,6 +12,8 @@
  *  2. 删除不复活：A 删除 → B 同步后消失，B 刷新、再同步都不会把它推回云端
  *  3. 离线编辑：断网期间新建不丢，恢复联网后自动补推
  *  4. 冲突：B 离线改、A 抢先改并同步 → B 联网后出冲突横幅，选「保留本地」后云端以 B 为准
+ *  4b. 同上，但 B 改完先刷新页面再联网 → 仍出冲突横幅，两边都不被静默覆盖
+ *  4c. 移出组：A 把书签移出组 → B 同步后也移出，B 再改组不会把它带回来
  *  5. 云端故障：同步失败时数据留在本地队列，云端恢复后再同步即补齐
  */
 import { test, expect } from '@playwright/test'
@@ -149,6 +151,85 @@ test.describe('CloudBase 同步（仅 prod 构建）', () => {
 
     await syncNow(a.page)
     await expect(card(a.page, '冲突-乙离线改')).toBeVisible({ timeout: 15000 })
+  })
+
+  test('移出组：A 移出成员 → B 同步后也移出，B 再改这个组不会把它带回来', async ({ browser }) => {
+    const backend = createCloudBaseBackend()
+    const old = Date.now() - 60000
+    backend.seed('bookmarks', bookmarkRow('m_keep', '留下的书签', 'https://keep.example.com/', old))
+    backend.seed('bookmarks', bookmarkRow('m_out', '移出的书签', 'https://out.example.com/', old))
+    const inline = (id: string) => `<span class="group-inline-card" data-bm-id="${id}"></span>`
+    backend.seed('sibling_groups', {
+      id: 'g_e2e', user_id: backend.user.sub, name: '成员测试组', category_id: 'uncategorized', icon: '', order: 0,
+      is_expanded: false, attributes: { isGroup: true }, bookmark_ids: ['m_keep', 'm_out'],
+      notes: `<p>${inline('m_keep')}${inline('m_out')}</p>`, use_count: 0, is_public: false,
+      updated_at_num: old, pinned_at: null, deleted_at: null,
+    })
+    const members = () => backend.row('sibling_groups', 'g_e2e')?.bookmark_ids
+    const a = await newDevice(browser, backend)
+    const b = await newDevice(browser, backend)
+    devices.push(a, b)
+    const focused = (d: Device) => d.page.locator('.group-card-focus[data-group-id="g_e2e"]')
+    for (const d of devices) {
+      await d.page.locator('.group-card', { hasText: '成员测试组' }).locator('.group-card-icon').first().click()
+      await expect(focused(d).locator('[data-bm-id="m_out"]').first()).toBeVisible({ timeout: 15000 })
+    }
+    const removeFromGroup = async (d: Device, id: string) => {
+      await focused(d).locator(`.group-inline-card[data-bm-id="${id}"]`).first()
+        .dispatchEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 300, clientY: 300 })
+      await d.page.locator('#ctxMenu [data-action="delete"]').click()
+    }
+
+    await removeFromGroup(a, 'm_out')
+    await syncNow(a.page)
+    await expect.poll(members, { timeout: 15000 }).toEqual(['m_keep'])
+
+    await syncNow(b.page)
+    await expect(focused(b).locator('[data-bm-id="m_out"]')).toHaveCount(0, { timeout: 15000 })
+    await expect(focused(b).locator('[data-bm-id="m_keep"]').first()).toBeVisible()
+
+    // B 接着改这个组并推送：移出的成员不能跟着回到云端
+    await removeFromGroup(b, 'm_keep')
+    await syncNow(b.page)
+    await expect.poll(members, { timeout: 15000 }).toEqual([])
+    await syncNow(a.page)
+    await a.page.waitForTimeout(1500)
+    expect(members()).toEqual([])
+    // 只是移出组，书签本身还在
+    expect(liveTitles(backend)).toEqual(expect.arrayContaining(['留下的书签', '移出的书签']))
+  })
+
+  test('冲突：B 离线改完又刷新页面、A 抢先改 → B 联网仍出冲突横幅，两边都不丢', async ({ browser }) => {
+    const backend = createCloudBaseBackend()
+    backend.seed('bookmarks', bookmarkRow('cf2', '刷新原题', 'https://reload-conflict.example.com/', Date.now() - 60000))
+    const a = await newDevice(browser, backend)
+    const b = await newDevice(browser, backend)
+    devices.push(a, b)
+    await expect(card(a.page, '刷新原题')).toBeVisible({ timeout: 15000 })
+    await expect(card(b.page, '刷新原题')).toBeVisible({ timeout: 15000 })
+
+    // 只切断云端（页面本身仍能加载），等价于「网断了、刷新一下试试」
+    const cutCloud = (r: import('@playwright/test').Route) => r.abort()
+    const isCloud = (u: URL) => !['localhost', '127.0.0.1'].includes(u.hostname)
+    await b.context.route(isCloud, cutCloud)
+    await renameBookmark(b.page, '刷新原题', '刷新-乙改')
+    // 等本地落盘（IndexedDB 写完才会更新这份缓存）再刷新：这里测的是冲突识别，不是抢在保存前刷新
+    await expect.poll(() => b.page.evaluate(() => localStorage.getItem('linkvault_v2') ?? '')).toContain('刷新-乙改')
+    await b.page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(card(b.page, '刷新-乙改')).toBeVisible({ timeout: 15000 })
+
+    await renameBookmark(a.page, '刷新原题', '刷新-甲改')
+    await syncNow(a.page)
+    await expect.poll(() => backend.row('bookmarks', 'cf2')?.title, { timeout: 15000 }).toBe('刷新-甲改')
+
+    await b.context.unroute(isCloud, cutCloud)
+    await b.page.reload({ waitUntil: 'domcontentloaded' })
+    const row = b.page.getByTestId('lv-conflict-banner').locator('.conflict-item', { hasText: '刷新-乙改' })
+    await expect(row).toHaveCount(1, { timeout: 20000 })
+    expect(backend.row('bookmarks', 'cf2')?.title).toBe('刷新-甲改')
+
+    await row.getByTestId('lv-conflict-keep-local').click()
+    await expect.poll(() => backend.row('bookmarks', 'cf2')?.title, { timeout: 20000 }).toBe('刷新-乙改')
   })
 
   test('云端故障：同步失败时数据留在本地，云端恢复后再同步即补齐', async ({ browser }) => {

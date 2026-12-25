@@ -19,11 +19,10 @@ import { deriveKey, generateCanary, verifyCanary, encrypt, decryptForDisplay, is
 import { safeGetItem, safeSetItem, safeRemoveItem, safeJsonParse } from '../../lib/storageSafe.js'
 import { useBiometric } from './useBiometric.js'
 import { useSyncStore } from '../../stores/sync.js'
-import { clearAllSyncOps } from '../../stores/storage.js'
+import { drainSyncOps, removeSyncOps } from '../../stores/storage.js'
 import { _cancelPendingHist } from '../../stores/data.js'
 import { enqueueDirtyAsOps, pushFromQueue } from './syncPush.js'
 import { subscribeRealtime, unsubscribeRealtime } from './useSyncRealtime.js'
-import { pullChanges } from './syncPull.js'
 import { _clearAllPendingSync } from './syncPending.js'
 import { _getUserId } from './useSyncHistory.js'
 import { withLock } from '../../lib/withLock.js'
@@ -520,6 +519,22 @@ export function useE2E() {
       }),
     ])
     if (changed) ds._bumpSearchVersion()
+
+    // 锁定期间拉到的冲突，云端版本还是密文：不一起解开，用户选「使用云端」会把密文写进本地
+    const syncStore = useSyncStore()
+    for (const c of syncStore.conflicts.slice()) {
+      const remote = { ...(c.remote as Record<string, unknown>) }
+      let touched = false
+      for (const f of fieldsOf(c.type)) {
+        const v = remote[f]
+        if (typeof v !== 'string' || !isThreePartCipher(v)) continue
+        const plain = await decryptField(v)
+        if (plain && plain !== v) { remote[f] = plain; touched = true }
+      }
+      if (touched && syncStore.getConflict(c.id, c.type)) {
+        syncStore.addConflict({ id: c.id, type: c.type, local: c.local, remote })
+      }
+    }
   }
 
   /**
@@ -876,8 +891,8 @@ export function useE2E() {
     return changeMasterPassword(oldPw, newPw, cloud)
   }
 
-  // 重加密 push：unsubscribeRealtime + 暂停 autoSync + setReencrypting → 清旧队列防
-  // 旧密文 op 复活 → 标全部 dirty+newIds（强制整行 upsert）→ enqueueDirtyAsOps + pushFromQueue
+  // 重加密 push：unsubscribeRealtime + 暂停 autoSync + setReencrypting → 清掉队列里
+  // 会被重推的旧修改（防旧密文 op 复活） → 标全部 dirty+newIds（强制整行 upsert）→ enqueueDirtyAsOps + pushFromQueue
   // lockHeld：调用方已持有 linkvault-sync（changeMasterPassword 步骤 4~8），此处不得再
   // withLock（Web Locks 不可重入，会自锁死）。
   async function _reencryptCloudPush(opts: { lockHeld?: boolean } = {}): Promise<boolean> {
@@ -893,7 +908,18 @@ export function useE2E() {
 
     let result = false
     try {
-      await clearAllSyncOps()
+      // 只清本地仍有的条目的旧修改：它们随后整行重新入队。彻底删除与重复条目墓碑在本地
+      // 已无对应项，清掉就没有任何路径能补回来，云端那行会一直活着并在下次拉取时复活。
+      const live: Record<string, Set<string>> = {
+        bookmarks: new Set(ds.bookmarks.map(x => x.id)),
+        sibling_groups: new Set(ds.siblingGroups.map(x => x.id)),
+        categories: new Set(ds.categories.map(x => x.id)),
+        custom_attributes: new Set(ds.customAttributes.map(x => x.id)),
+      }
+      await removeSyncOps((await drainSyncOps())
+        .filter(o => o.action === 'upsert' && live[o.table]?.has(o.itemId))
+        .map(o => o.id)
+        .filter((id): id is number => typeof id === 'number'))
       _clearAllPendingSync()
       // 标全部 id dirty + newIds：强制走整行 upsert（syncPush L215 isNew||!changedFields），
       // 带 bumped updatedAt 覆盖远端旧密文行。不写 _changedFields → 避开 partial patch
@@ -915,7 +941,8 @@ export function useE2E() {
       // 无条件重生 Realtime 订阅：autoSync 只控制是否自动触发 sync，不决定是否订阅
       // Realtime。autoSync=false 的用户原本仍有订阅，unsubscribe 仅为防回声，结束必须恢复，
       // 否则该用户实时推送永久丢失直到 reload。
-      subscribeRealtime(pullChanges)
+      // 不传回调：沿用 useCloudSync 注册的定时同步（含熔断门与补推），传 pullChanges 会把它换成只拉不推
+      subscribeRealtime()
     }
     return result
   }

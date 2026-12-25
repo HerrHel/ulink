@@ -28,6 +28,10 @@ vi.mock('../../composables/domain/syncPush.js', () => ({
   enqueueDirtyAsOps: _push.enqueueSpy,
   pushFromQueue: _push.pushFromQueueSpy,
   reenqueueDeadDeletes: _push.reenqueueSpy,
+  reenqueueDeadUpserts: vi.fn(async () => 0),
+  countPendingSync: vi.fn(async () => 0),
+  isDeadUpsert: vi.fn(() => false),
+  forgetDeadUpsert: vi.fn(),
   _opNeedsUnlock: vi.fn(() => false),
 }))
 
@@ -220,7 +224,8 @@ describe('useCloudSync online/visibility 核心契约护栏', () => {
     syncStore.setAutoSync(true)
     initAndDispatch('visibilitychange', true)
     await vi.runAllTimersAsync()
-    expect(_pull.pullChangesSpy).toHaveBeenCalledTimes(1)
+    // 探活轮拉一次；恢复后自动重建同步，先拉后补再拉一次
+    expect(_pull.pullChangesSpy).toHaveBeenCalledTimes(2)
     expect(_push.pushFromQueueSpy).toHaveBeenCalledTimes(1)
   })
 

@@ -63,12 +63,31 @@ class LinkVaultDB extends Dexie {
 
 const db = new LinkVaultDB()
 
+/** 整份快照的写入守卫：库里的版本不是 base 时，由 resolve 决定实际写什么 */
+export interface WriteGuard {
+  base: string
+  next: string
+  resolve: (current: unknown) => unknown
+}
+
 // 写入失败必须返回 false（而非 try/catch 后默默 resolve）：persist.saveData 的失败判定、
 // app.ts 的「存储不可用」toast 都依赖本函数如实上报。旧实现 catch 后 console.warn 即 resolve，
 // 上层 `await idbSet` 永不进 catch → saveData 恒返回 true → 用户在隐私模式/配额满时存的书签没落库
 // 却无任何提示（commit 36f8b39e 在 app.ts 加的 toast 因底层吞错被架空）。改为返回 boolean。
-export async function idbSet(key: string, value: unknown): Promise<boolean> {
+export async function idbSet(key: string, value: unknown, guard?: WriteGuard): Promise<boolean> {
   try {
+    if (guard) {
+      // 核对与写入同一个事务：两个标签页同时保存也不会互相覆盖。
+      // 版本单独存一行，平时不必为核对把整份数据读出来
+      const verKey = key + ':ver'
+      await db.transaction('rw', db.data, async () => {
+        const ver = await db.data.get(verKey)
+        const next = ver?.value === guard.base ? value : guard.resolve((await db.data.get(key))?.value)
+        await db.data.put({ key, value: next, updatedAt: Date.now() })
+        await db.data.put({ key: verKey, value: guard.next, updatedAt: Date.now() })
+      })
+      return true
+    }
     await db.data.put({ key, value, updatedAt: Date.now() })
     return true
   } catch (e) {
@@ -167,6 +186,15 @@ export async function updateSyncOpRetry(id: number, retries: number): Promise<vo
     await db.syncOps.update(id, { retries })
   } catch (e) {
     console.warn('[IDB] updateSyncOpRetry error:', e)
+  }
+}
+
+/** 全部排队 op 的重试计数归零（重建同步队列用）：保留内容，只给它们重新上云的机会 */
+export async function resetSyncOpRetries(): Promise<void> {
+  try {
+    await db.syncOps.toCollection().modify({ retries: 0 })
+  } catch (e) {
+    console.warn('[IDB] resetSyncOpRetries error:', e)
   }
 }
 

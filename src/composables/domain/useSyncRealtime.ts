@@ -3,7 +3,9 @@
  * 依赖：通过 onPullChanges 回调与主同步模块解耦
  *
  * CloudBase PG 没有 postgres_changes 推送，这里以定时 pullChanges 代替：
- * 页面可见时每 60s 拉一次，切回前台立即补拉一次，后台停表省流量。
+ * 页面可见时每 60s 跑一轮回调，后台停表省流量。切回前台的立即同步由 useCloudSync 的
+ * visibilitychange 处理负责，这里只重新计时——两边都拉会让每次切回前台重复请求一遍，
+ * 还会绕开熔断、抢走恢复探活。
  * 合并走 syncMergeCore 既有幂等路径（与 pull 共用同一决策）。
  *
  * 2026-11-29（Supabase 退役 P3-c，docs/SUPABASE_RETIREMENT.md）：删除 Supabase Realtime
@@ -56,7 +58,6 @@ export function subscribeRealtime(onPullChanges?: () => Promise<boolean>) {
       if (document.hidden) {
         stopTimer()
       } else {
-        withLock('linkvault-sync', effectivePull).catch(() => {})
         startTimer()
       }
     }

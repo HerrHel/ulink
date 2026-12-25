@@ -111,7 +111,8 @@ export function recordSyncSuccess(): void {
   _inOutage = false
   _openCount = 0
   _halfOpenAt = 0
-  _recovered = wasOutage
+  // 一轮先拉后推会登记两次成功，第二次不能把第一次置上的恢复标志抹掉；只由 takeSyncRecovered 取走
+  _recovered = _recovered || wasOutage
 }
 
 /**

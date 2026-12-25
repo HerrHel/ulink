@@ -7,6 +7,7 @@ import { useE2EStore } from '../../stores/e2e.js'
 import { useVaultStore } from '../../stores/vault.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { useDataStore } from '../../stores/data.js'
+import { useSyncStore } from '../../stores/sync.js'
 import { useE2E } from '../../composables/domain/useE2E.js'
 import { useVault } from '../../composables/domain/useVault.js'
 import { setLocale } from '../../i18n/index.js'
@@ -234,6 +235,22 @@ describe('模块 4 审计修复专项回归套件 — 安全认证、E2E 与权�
     expect(ds.bookmarks[0].title).toBe('My Legacy Title')
     expect(ds._dirtyIds.has('bm-legacy')).toBe(true)
     expect(ds._changedFields.get('bm-legacy')?.has('title')).toBe(true)
+  })
+
+  it('锁定期间拉到的冲突：解锁时云端版本一并解密，且不产生待推标记', async () => {
+    const e2e = useE2E()
+    await e2e.setupMasterPassword('myPassword123', e2e.generateRecoveryKey())
+    const key = useE2EStore().cryptoKey as unknown as CryptoKey
+    const sync = useSyncStore()
+    sync.addConflict({
+      id: 'bm-c', type: 'bookmark', local: { id: 'bm-c', username: 'mine' },
+      remote: { id: 'bm-c', title: '标题', username: await encrypt('theirs', key), updatedAt: 5 },
+    })
+
+    await e2e.decryptStoreItems()
+
+    expect(sync.conflicts[0].remote).toEqual({ id: 'bm-c', title: '标题', username: 'theirs', updatedAt: 5 })
+    expect(useDataStore()._dirtyIds.has('bm-c')).toBe(false)
   })
 
   it('缺陷 8：changeMasterPassword 对 bookmarks 的 title/url 及 categories 的 name 重解密', async () => {
