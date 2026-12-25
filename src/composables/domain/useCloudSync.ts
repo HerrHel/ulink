@@ -33,7 +33,7 @@ import { getAuthDriver } from '../../lib/authDriver.js'
 import {
   enqueueDirtyAsOps, pushFromQueue, reenqueueDeadDeletes, reenqueueDeadUpserts, isDeadUpsert, countPendingSync,
 } from './syncPush.js'
-import { pullChanges, PULL_SINCE_SAFETY_MS } from './syncPull.js'
+import { pullChanges } from './syncPull.js'
 import { mergeGroupMembers } from './syncLocalMerge.js'
 import { _clearAllPendingSync, _markPendingSync, _setQueuedOps } from './syncPending.js'
 import { seedNewAccount } from './useAccountStash.js'
@@ -119,7 +119,7 @@ export function useCloudSync() {
         .map(o => o.itemId))
       if (gids.size) {
         const r = await getSyncRemotePort().selectSince(
-          'sibling_groups', userId, Math.max(0, syncStore.lastSyncAt - PULL_SINCE_SAFETY_MS))
+          'sibling_groups', userId, syncStore.pullSince())
         if (!current()) return false
         if (r.error) {
           // 核对不了就不推；完整拉取一次以登记错误与熔断，成功则已合并完毕
@@ -370,9 +370,8 @@ export function useCloudSync() {
         if (!shouldPush(table, item.id, item.deletedAt, item.updatedAt || 0)) continue
         allOps.push({
           action: 'upsert', table, itemId: item.id,
-          // #13: 基线补推行必须用当前时间作 updated_at_num。旧实现直接展开
-          // item.updatedAt（可能是几周前的历史时间戳），推上云后落在另一台设备
-          // selectSince 的 gt(updated_at_num, since) 窗口之外，整批历史数据一条都拉不到。
+          // #13: 基线补推行必须用当前时间作 updated_at_num。尚未更新的旧版客户端按它增量
+          // 拉取，直接展开 item.updatedAt（可能是几周前的历史时间戳）会让那些设备一条都拉不到。
           // 只覆盖「推云的行」副本，绝不回写 ds 里的 item.updatedAt（用户真实时间戳不改动）。
           // 显式标成整行：与队列里同一项的局部修改合并时，_mergeOps 据此取整行，
           // 否则会退化成对云端不存在的行做局部更新，永远匹配不到。

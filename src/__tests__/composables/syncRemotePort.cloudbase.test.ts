@@ -265,7 +265,7 @@ describe('createCloudBaseSyncPort — delete / 查询过滤', () => {
     ])
   })
 
-  it('selectSoftDeleted 按 deleted_at IS NOT NULL + updated_at_num 过滤', async () => {
+  it('selectSoftDeleted 按 deleted_at IS NOT NULL + 云端写入时间过滤', async () => {
     const { client, calls } = makeFakeDb(() => ({ data: [], error: null }))
     const port = createCloudBaseSyncPort(client)
 
@@ -274,7 +274,15 @@ describe('createCloudBaseSyncPort — delete / 查询过滤', () => {
     const eqFilters = calls[0].filters.filter((f) => f.method === 'eq')
     expect(eqFilters).toContainEqual({ method: 'eq', args: ['user_id', 'u1'] })
     expect(calls[0].filters).toContainEqual({ method: 'not', args: ['deleted_at', 'is', null] })
-    expect(calls[0].filters).toContainEqual({ method: 'gt', args: ['updated_at_num', 100] })
+    expect(calls[0].filters).toContainEqual({ method: 'gt', args: ['updated_at', new Date(100).toISOString()] })
+  })
+
+  it('since=0 不加时间过滤：写入时间为空的行也要拉到', async () => {
+    const { client, calls } = makeFakeDb(() => ({ data: [], error: null }))
+    const port = createCloudBaseSyncPort(client)
+    await port.selectSince('bookmarks', 'u1', 0)
+    await port.selectSoftDeleted('bookmarks', 'u1', 0)
+    for (const c of calls) expect(c.filters.some((f) => f.method === 'gt')).toBe(false)
   })
 })
 

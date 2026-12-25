@@ -83,7 +83,7 @@ Store 按"数据 / UI / 覆盖层 / 同步 / 安全"分多块，`app.ts` 为 Fac
 - **`stores/auth.ts`** — 认证状态（user/session/OTP）；驱动经 `src/lib/authDriver.ts` 对接 CloudBase，类型为其自有的 `AuthUser` / `AuthSession`
 - **`stores/e2e.ts`** — E2E 加密开关与解锁状态
 - **`stores/vault.ts`** — 主密码/生物识别安全状态（与 E2E 加密协作）
-- **`stores/sync.ts`** — 云端同步状态（status/lastSyncAt/conflicts/realtime subscription）
+- **`stores/sync.ts`** — 云端同步状态（status/lastSyncAt/conflicts/realtime subscription）；增量拉取起点 `pullSince()` 按云端触发器写的 `updated_at`（服务器时间）推进，**不要改回 `updated_at_num`**（用户编辑时刻，离线后晚上传的修改会漏拉），后者只用于判断新旧与冲突
 
 **架构迁移注意**：原 `composables/bridge.ts` 是模块级服务定位器（ToastAPI/ContextMenuAPI/ActionSheetAPI 等通过组件 onMounted 注册、composable 消费），现已全部迁移至上述 Pinia Store，bridge.ts 文件已彻底删除（commit 34a2fef9 移除服务定位器、055779e0 删空壳）。**新代码一律用对应的 Pinia Store，不要向 bridge 注册任何 API。**
 

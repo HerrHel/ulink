@@ -53,6 +53,11 @@ async function resolveUpdateCount(
   return typeof c.count === 'number' ? c.count : null
 }
 
+/** 只取 since（服务器时间，毫秒）之后写入的行；0 = 不过滤，写入时间为空的行也要拉到 */
+function writtenAfter<Q extends { gt(column: string, value: unknown): Q }>(q: Q, since: number): Q {
+  return since > 0 ? q.gt('updated_at', new Date(since).toISOString()) : q
+}
+
 export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePort {
   return {
     async upsert(table, row) {
@@ -101,8 +106,8 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
     async selectSince(table, userId, since) {
       return fetchAllPages<unknown>((from, to) =>
         runPageQuery<unknown>(
-          db.from(table).select('*').eq('user_id', userId).gt('updated_at_num', since) as unknown as PageableQuery,
-          ['updated_at_num', 'id'],
+          writtenAfter(db.from(table).select('*').eq('user_id', userId), since) as unknown as PageableQuery,
+          ['updated_at', 'id'],
           from,
           to,
           toPortError,
@@ -113,13 +118,11 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
     async selectSoftDeleted(table, userId, since) {
       return fetchAllPages<{ id: string; updated_at_num?: number }>((from, to) =>
         runPageQuery<{ id: string; updated_at_num?: number }>(
-          db
-            .from(table)
-            .select('id, updated_at_num')
-            .eq('user_id', userId)
-            .not('deleted_at', 'is', null)
-            .gt('updated_at_num', since) as unknown as PageableQuery,
-          ['updated_at_num', 'id'],
+          writtenAfter(
+            db.from(table).select('id, updated_at_num').eq('user_id', userId).not('deleted_at', 'is', null),
+            since,
+          ) as unknown as PageableQuery,
+          ['updated_at', 'id'],
           from,
           to,
           toPortError,

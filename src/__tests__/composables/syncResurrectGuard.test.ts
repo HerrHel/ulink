@@ -13,8 +13,8 @@
  *     每次 initialSync 反复入队注定失败的 op。
  *  3. pullChanges(full) 墓碑重申：云端存活但 updated_at_num 早于本地墓碑 → 重推
  *     墓碑收敛历史分叉；远端更新（正规恢复/revive）不受影响。
- *  4. 增量 pull 游标安全余量：since = lastSyncAt - PULL_SINCE_SAFETY_MS（设备间
- *     时钟偏差不再漏收他端新写入的墓碑）。
+ *  4. 增量 pull 起点 = 云端写入时间 - PULL_OVERLAP_MS，不用本机时钟（设备间
+ *     时钟偏差不再漏收他端新写入的墓碑；完整场景见 syncServerCursor.test.ts）。
  *  5. bumpBookmarkUseCount：静默计数（不标脏/不刷 updatedAt），点开书签不再生成
  *     同步 op。
  *
@@ -67,13 +67,13 @@ vi.mock('../../stores/storage.js', async (importOriginal) => {
 })
 
 import { useDataStore } from '../../stores/data.js'
-import { useSyncStore } from '../../stores/sync.js'
+import { PULL_OVERLAP_MS, useSyncStore } from '../../stores/sync.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { clearAllSyncOps, syncOpsCount } from '../../stores/storage.js'
 import {
   useCloudSync, setSyncRemotePort, createMemorySyncPort, __resetInitialSync,
 } from '../../composables/domain/useCloudSync.js'
-import { pullChanges, PULL_SINCE_SAFETY_MS } from '../../composables/domain/syncPull.js'
+import { pullChanges } from '../../composables/domain/syncPull.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 
 function makeBm(partial: Record<string, unknown> = {}) {
@@ -328,20 +328,22 @@ describe('增量 pull 游标时钟偏移安全余量', () => {
     return { port: wrapped, seen }
   }
 
-  it('增量 pull：since = lastSyncAt - PULL_SINCE_SAFETY_MS（时钟偏差不漏墓碑）', async () => {
+  it('增量 pull：since = 云端写入时间 - PULL_OVERLAP_MS，与本机时钟无关', async () => {
     const { port, seen } = capturingPort()
     setSyncRemotePort(port)
-    const lastSync = Date.now()
-    useSyncStore().setLastSyncAt(lastSync)
+    const writtenAt = Date.parse('2026-01-02T03:04:05Z')
+    useSyncStore().advancePull([{ updated_at: '2026-01-02T03:04:05+00:00' }], 0, 0)
+    vi.spyOn(performance, 'now').mockReturnValue(0)
+    useSyncStore().setLastSyncAt(Date.now())
 
     await pullChanges(false)
 
     expect(seen.length).toBeGreaterThan(0)
-    const expected = lastSync - PULL_SINCE_SAFETY_MS
+    const expected = writtenAt - PULL_OVERLAP_MS
     for (const s of seen) expect(s).toBe(expected)
   })
 
-  it('lastSyncAt 小于余量 → since 收敛到 0（不产生负游标）', async () => {
+  it('还没见过云端写入时间 → since 为 0（不产生负游标）', async () => {
     const { port, seen } = capturingPort()
     setSyncRemotePort(port)
     useSyncStore().setLastSyncAt(1000)

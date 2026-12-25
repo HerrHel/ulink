@@ -14,6 +14,7 @@
  *  4. 冲突：B 离线改、A 抢先改并同步 → B 联网后出冲突横幅，选「保留本地」后云端以 B 为准
  *  4b. 同上，但 B 改完先刷新页面再联网 → 仍出冲突横幅，两边都不被静默覆盖
  *  4c. 移出组：A 把书签移出组 → B 同步后也移出，B 再改组不会把它带回来
+ *  4d. 他端离线几小时后才上传 → 一直开着的 A 不刷新、不全量同步也能拉到
  *  5. 云端故障：同步失败时数据留在本地队列，云端恢复后再同步即补齐
  */
 import { test, expect } from '@playwright/test'
@@ -230,6 +231,36 @@ test.describe('CloudBase 同步（仅 prod 构建）', () => {
 
     await row.getByTestId('lv-conflict-keep-local').click()
     await expect.poll(() => backend.row('bookmarks', 'cf2')?.title, { timeout: 20000 }).toBe('刷新-乙改')
+  })
+
+  test('离线几小时后才上传：一直开着的设备不刷新也能拉到修改、新增和删除', async ({ browser }) => {
+    const backend = createCloudBaseBackend()
+    const hoursAgo = (h: number) => Date.now() - h * 3600_000
+    backend.seed('bookmarks', bookmarkRow('late_edit', '离线前标题', 'https://late-edit.example.com/', hoursAgo(9)))
+    backend.seed('bookmarks', bookmarkRow('late_del', '离线时删掉', 'https://late-del.example.com/', hoursAgo(9)))
+    const a = await newDevice(browser, backend)
+    devices.push(a)
+    await expect(card(a.page, '离线前标题')).toBeVisible({ timeout: 15000 })
+
+    // 首次同步的最后一步是核对云端 id；等它发出，之后的内容请求才都是增量
+    const reads = (from = 0) => backend.requests.slice(from).filter((r) => r.method === 'GET' && r.table === 'bookmarks')
+    await expect.poll(() => reads().some((r) => r.query.includes('select=id&')), { timeout: 15000 }).toBe(true)
+
+    // 他端此刻才上传：编辑时间是 3 小时前，写入时间由云端盖章
+    backend.seed('bookmarks', bookmarkRow('late_edit', '离线时改名', 'https://late-edit.example.com/', hoursAgo(3)))
+    backend.seed('bookmarks', bookmarkRow('late_new', '离线时新增', 'https://late-new.example.com/', hoursAgo(3)))
+    backend.seed('bookmarks', { ...bookmarkRow('late_del', '离线时删掉', 'https://late-del.example.com/', hoursAgo(3)), deleted_at: new Date(hoursAgo(3)).toISOString() })
+    const before = backend.requests.length
+    await a.context.setOffline(true)
+    await a.context.setOffline(false) // online 事件走常规增量拉取
+
+    await expect(card(a.page, '离线时改名')).toBeVisible({ timeout: 15000 })
+    await expect(card(a.page, '离线时新增')).toBeVisible()
+    await expect(card(a.page, '离线时删掉')).toHaveCount(0)
+    // 确实是增量请求，不是全量兜底
+    const pulls = reads(before).filter((r) => !r.query.includes('select=id&'))
+    expect(pulls.length).toBeGreaterThan(0)
+    for (const r of pulls) expect(r.query).toContain('updated_at=gt.')
   })
 
   test('云端故障：同步失败时数据留在本地，云端恢复后再同步即补齐', async ({ browser }) => {

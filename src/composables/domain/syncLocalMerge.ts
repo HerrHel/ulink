@@ -175,8 +175,8 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
     allowFullAbsentDelete?: boolean
     /**
      * 受保护 ID：即使未出现在本次 selectSince 结果里也不得对账删除。
-     * 来源 = selectAllIds 全量 ID 查询（权威）。selectSince 靠 updated_at_num
-     * 增量过滤，远端行 updated_at_num 为 0/null 时会漏收，若只用 sinceRows 做
+     * 来源 = selectAllIds 全量 ID 查询（权威）。selectSince 是
+     * 分页读取，读取期间云端变动可能漏行，若只用 sinceRows 做
      * full-absent-delete 基准就会把「拉不下但确实存在」的行误删。
      */
     protectedIds?: ReadonlySet<string>

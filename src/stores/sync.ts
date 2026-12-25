@@ -18,11 +18,24 @@ export interface SyncConflict {
   remote: unknown
 }
 
+/**
+ * 增量拉取的重叠窗口。写入时间是云端事务**开始**的时刻，提交略晚于它；回拉这一段，
+ * 上一轮拉取时还没提交完的写入就不会漏。merge 对重复的行幂等跳过。
+ */
+export const PULL_OVERLAP_MS = 2 * 60 * 1000
+
 export const useSyncStore = defineStore('sync', () => {
   // ── 主同步状态 ──
   const syncStatus = ref<'idle' | 'syncing' | 'success' | 'error'>('idle')
   const ownerBlocked = ref(false)
   const lastSyncAt = ref(0)
+  // ── 增量拉取进度（服务器时间，毫秒；0 = 还没拉过，从头拉）──
+  // 行上的 updated_at 由云端触发器在每次写入时盖章。不能用 updated_at_num（用户编辑时刻）：
+  // 离线几小时后才上传的修改会落在窗口之外，一直开着的设备永远拉不到。
+  // 见过的最大写入时间 + 此后本机单调计时走过的时长 = 服务器此刻时间的下限，不依赖设备时钟；
+  // 睡眠时计时可能停走，只会估得偏早（多拉一点），不会漏。
+  let pullCursor = 0
+  let serverClock: { at: number; mono: number } | null = null
   const syncError = ref<string | null>(null)
   // 错误归因（classifySyncError 产出）：quota 触顶时 UI 必须把「云端满了、本地
   // 数据安全」与泛「同步失败」区分开，否则用户会误以为本地丢数据。
@@ -56,6 +69,20 @@ export const useSyncStore = defineStore('sync', () => {
   function setSyncError(v: string | null) { syncError.value = v }
   function setSyncErrorKind(v: SyncErrorKind | null) { syncErrorKind.value = v }
   function setLastSyncAt(v: number) { lastSyncAt.value = v }
+  /** 本轮增量拉取的起点；0 表示全部拉取 */
+  function pullSince() { return Math.max(0, pullCursor - PULL_OVERLAP_MS) }
+  /** 整轮拉取成功后推进：startedMono = 本轮发起时的 performance.now()，receivedMono = 收到数据时的 */
+  function advancePull(rows: ReadonlyArray<{ updated_at?: unknown }>, startedMono: number, receivedMono: number) {
+    let at = serverClock ? serverClock.at + receivedMono - serverClock.mono : 0
+    for (const r of rows) {
+      const t = typeof r.updated_at === 'string' ? Date.parse(r.updated_at) : 0
+      if (t > at) at = t
+    }
+    if (!at) return
+    serverClock = { at, mono: receivedMono }
+    // 起点按发起时刻算：发起之后才写入的行这一轮可能没读到
+    pullCursor = Math.max(pullCursor, at - (receivedMono - startedMono))
+  }
   // L16：setAutoSync/clearConflicts/dismissConflictBanner 供设置页与测试；
   // autoSync 默认 true，UI 暂无开关时仍保留 API 以便后续 Settings 接线与单测。
   function setAutoSync(v: boolean) { autoSync.value = v }
@@ -67,6 +94,8 @@ export const useSyncStore = defineStore('sync', () => {
 
   function resetSyncState() {
     lastSyncAt.value = 0
+    pullCursor = 0
+    serverClock = null
     syncStatus.value = 'idle'
     syncError.value = null
     syncErrorKind.value = null
@@ -139,7 +168,7 @@ export const useSyncStore = defineStore('sync', () => {
     isReencrypting: readonly(isReencrypting),
 
     // 可写 actions
-    setSyncStatus, setSyncError, setSyncErrorKind, setLastSyncAt, setAutoSync,
+    setSyncStatus, setSyncError, setSyncErrorKind, setLastSyncAt, pullSince, advancePull, setAutoSync,
     setPendingCount, setPendingLockedCount, setRealtimeStatus, setReencrypting,
     resetSyncState,
     addConflict, removeConflict, getConflict, clearConflicts,

@@ -308,7 +308,7 @@ export async function reenqueueDeadUpserts(force = false): Promise<number> {
     if (!item) { forgetDeadUpsert(d.table, d.itemId); continue }
     ops.push({
       action: 'upsert', table: d.table as SyncOp['table'], itemId: d.itemId,
-      // 用当前时间作 updated_at_num（同基线补推）：否则他端增量拉取会因时间过旧而漏掉
+      // 用当前时间作 updated_at_num（同基线补推）：尚未更新的旧版客户端按它增量拉取，过旧会漏掉
       data: { ...toRaw(item), _userId: userId, _isNew: false, _changedFields: null, updatedAt: now },
       ts: now,
     })
@@ -751,9 +751,9 @@ export async function pushFromQueue(): Promise<boolean> {
     // 部分跳过（isLocked 但有非敏感 op 仍成功推送）：跳过的那批留队列，计数如实反映。
     syncStore.setPendingLockedCount(lockedItemKeys.size)
     if (tasks.length > 0) {
-      // 注意：不能在此推进 lastSyncAt —— 它是 pull 的增量游标（syncPull 的 since）。
+      // 注意：不能在此推进拉取进度（lastSyncAt 与增量起点 pullSince）。
       // 若某轮 pull 失败、随后的 push 成功把游标推到现在，失败期间未拉到的远端变更
-      // 将永久落在 gt 过滤之外（只有 fullSync 能救）。lastSyncAt 只由 pull 成功推进。
+      // 将永久落在 gt 过滤之外（只有 fullSync 能救）。两者只由 pull 成功推进。
       syncStore.setSyncErrorKind(null)
       recordSyncSuccess()
     }
