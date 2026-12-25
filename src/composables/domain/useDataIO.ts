@@ -13,7 +13,7 @@ import { t, tN } from '../../i18n/index.js'
 import { downloadFile, dateStamp } from '../../lib/download.js'
 import { esc as escHtml } from '../../utils.js'
 
-import { CAT_UNCATEGORIZED } from '../../config/constants.js'
+import { ATTR_IS_GROUP, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { AppDataSchema, BookmarkSchema, SiblingGroupSchema, CategorySchema, CustomAttributeSchema } from '../../schemas.js'
 import { clearSearchCache } from '../../lib/search.js'
 import { markOrganizePending } from '../../lib/retentionPrompts.js'
@@ -26,12 +26,12 @@ import { useUndoStore } from '../../stores/undo.js'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../../lib/storageSafe.js'
 import { __testPendingSync } from './syncPending.js'
 import { normalizeSyncUrl } from './syncDedup.js' // 缺陷11：导入与同步共用同一 URL 内容键
-import { newBookmarkId } from '../../lib/newId.js'
+import { newBookmarkId, newId } from '../../lib/newId.js'
 import { cloneDeep } from '../../lib/clone.js'
 import type { AppData, Bookmark } from '../../types.js'
 import { chooseFolderImport, summarizeAgainstStore } from './folderImportChoice.js'
 import { createFolderCategories } from '../../lib/browserBookmarkImport.js'
-import { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseBookmarkHTMLWithFolders, parseCSV, resolveCsvColumns, validateImportData, CSV_CATEGORY_PREFIX } from '../../lib/importParse.js'
+import { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseBookmarkHTMLWithFolders, parseCSV, resolveCsvColumns, validateImportData, importedTagName, CSV_CATEGORY_PREFIX, IMPORT_TAG_PREFIX } from '../../lib/importParse.js'
 export { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseCSV, resolveCsvColumns, validateImportData }
 import type { ParsedBookmarkHTML } from '../../lib/importParse.js'
 export type { CsvColumns } from '../../lib/importParse.js'
@@ -325,12 +325,12 @@ export function importData(file: File) {
           // Raindrop.io 格式：{ items: [...] }
           const bookmarks = parseRaindropJSON(data)
           if (!bookmarks.length) { toast(t('msg.raindropInvalid'), false); return }
-          importFromDataInternal({ categories: [], bookmarks, customAttributes: [], siblingGroups: [] }, 'Raindrop.io')
+          importFromDataInternal({ categories: [], bookmarks, customAttributes: _materializeImportTags(bookmarks), siblingGroups: [] }, 'Raindrop.io')
         } else if (Array.isArray(data) && data[0]?.link) {
           // Raindrop.io 直接数组格式：[{ title, link, ... }]
           const bookmarks = parseRaindropJSON(data)
           if (!bookmarks.length) { toast(t('msg.raindropInvalid'), false); return }
-          importFromDataInternal({ categories: [], bookmarks, customAttributes: [], siblingGroups: [] }, 'Raindrop.io')
+          importFromDataInternal({ categories: [], bookmarks, customAttributes: _materializeImportTags(bookmarks), siblingGroups: [] }, 'Raindrop.io')
         } else {
           toast(t('msg.jsonFormatUnrecognized'), false)
         }
@@ -343,7 +343,7 @@ export function importData(file: File) {
         if (!bookmarks.length) { toast(t('msg.csvInvalid'), false); return }
         // 分类列还原：优先复用同名现有分类，缺失时按同名创建（id 为解析阶段的稳定合成 id）
         const categories = _materializeCsvCategories(bookmarks)
-        importFromDataInternal({ categories, bookmarks, customAttributes: [], siblingGroups: [] }, 'CSV')
+        importFromDataInternal({ categories, bookmarks, customAttributes: _materializeImportTags(bookmarks), siblingGroups: [] }, 'CSV')
       } else {
         toast(t('msg.unsupportedFormat'), false)
       }
@@ -369,7 +369,7 @@ async function _importHtmlBookmarks({ bookmarks, folders }: ParsedBookmarkHTML):
       categories = resolver.categories
     }
   }
-  importFromDataInternal({ categories, bookmarks, customAttributes: [], siblingGroups: [] }, t('settings.exportHtml'))
+  importFromDataInternal({ categories, bookmarks, customAttributes: _materializeImportTags(bookmarks), siblingGroups: [] }, t('settings.exportHtml'))
 }
 
 // ── 导入内部逻辑（合并模式，不覆盖已有数据）──
@@ -403,6 +403,42 @@ export function _materializeCsvCategories(bookmarks: AppData['bookmarks']): AppD
       seen.add(b.categoryId)
       created.push({ id: b.categoryId, name, icon: 'star', color: '', order: ds.categories.length + created.length })
     }
+  }
+  return created
+}
+
+/**
+ * 导入标签落地：解析阶段只把标签写成书签上的 `tag_<名>`，没有对应的标签定义就不会显示。
+ * - 本地已有同名标签（不分大小写）→ 改写为现有标签；没有 → 返回待创建的标签定义；
+ * - 网址本地已有的书签会被跳过，不为它们建标签，免得留下没人用的空标签。
+ */
+export function _materializeImportTags(bookmarks: AppData['bookmarks']): AppData['customAttributes'] {
+  const ds = useDataStore()
+  const byName = new Map<string, string>()
+  for (const a of ds.customAttributes) {
+    if (!a.deletedAt && a.name && a.id !== ATTR_IS_GROUP) byName.set(a.name.trim().toLowerCase(), a.id)
+  }
+  const existingUrls = new Set<string>()
+  for (const b of ds.bookmarks) {
+    if (!b.deletedAt && b.url) existingUrls.add(normalizeSyncUrl(b.url))
+  }
+  const created: AppData['customAttributes'] = []
+  for (const b of bookmarks) {
+    if (!b.attributes || existingUrls.has(normalizeSyncUrl(b.url))) continue
+    const next: Record<string, boolean> = {}
+    for (const [key, on] of Object.entries(b.attributes)) {
+      if (!key.startsWith(IMPORT_TAG_PREFIX)) { next[key] = on; continue }
+      const name = importedTagName(key)
+      let id = byName.get(name.toLowerCase())
+      if (!id) {
+        // 同 id 的标签删过一次时换新 id，否则会撞上已删的那条、标签仍不显示
+        id = ds.attributeMap[key] ? newId('attr', created.length) : key
+        byName.set(name.toLowerCase(), id)
+        created.push({ id, name, type: 'boolean' })
+      }
+      next[id] = on
+    }
+    b.attributes = next
   }
   return created
 }

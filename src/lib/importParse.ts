@@ -23,6 +23,24 @@ export interface CsvColumns {
 /** CSV 分类列合成的稳定 id 前缀（导入时由 useDataIO 转为真实分类） */
 export const CSV_CATEGORY_PREFIX = 'csvcat:'
 
+/** 导入标签的属性 id 前缀，后接规范化的标签名（空格折成下划线、小写） */
+export const IMPORT_TAG_PREFIX = 'tag_'
+
+/** 标签属性 id → 文件里的原始写法：id 会丢掉大小写与空格，建标签时要用原名显示 */
+const importTagNames = new Map<string, string>()
+
+/** 标签名 → 属性 id，顺带记下原名供 importedTagName 取回 */
+function tagAttrId(tag: string): string {
+  const id = IMPORT_TAG_PREFIX + tag.replace(/\s+/g, '_').toLowerCase()
+  importTagNames.set(id, tag.replace(/\s+/g, ' ').trim())
+  return id
+}
+
+/** 导入标签的显示名；没有记录时退回去掉前缀的 id */
+export function importedTagName(id: string): string {
+  return importTagNames.get(id) || id.slice(IMPORT_TAG_PREFIX.length)
+}
+
 /**
  * CSV 表头列定位：alias → kind 表驱动。
  * 原实现每个字段一次线性 findIndex（4 次扫描 + 重复别名判定），
@@ -126,7 +144,7 @@ export function parseCSV(text: string): Bookmark[] {
     if (tags) {
       for (const t of tags.split(/[;|,]/)) {
         const tag = t.trim()
-        if (tag) attributes['tag_' + tag.replace(/\s+/g, '_').toLowerCase()] = true
+        if (tag) attributes[tagAttrId(tag)] = true
       }
     }
     bookmarks.push({
@@ -170,7 +188,7 @@ export function parseRaindropJSON(data: unknown): Bookmark[] {
       // 元素可能非 string（Raindrop 偶有 number/对象 tags），.replace 会抛
       // TypeError 被外层 importData catch 吞掉致整批导入失败、后续合法项全丢。
       // 先 filter 出 string 元素再 map，单条坏数据不影响其它项。
-      ? Object.fromEntries((r.tags as unknown[]).filter((t): t is string => typeof t === 'string').map((t) => ['tag_' + t.replace(/\s+/g, '_').toLowerCase(), true]))
+      ? Object.fromEntries((r.tags as unknown[]).filter((t): t is string => typeof t === 'string' && !!t.trim()).map((t) => [tagAttrId(t), true]))
       : {},
     createdAt: (() => {
       const ms = r.created ? new Date(r.created as string).getTime() : NaN
@@ -281,7 +299,7 @@ export function parseBookmarkHTMLWithFolders(html: string): ParsedBookmarkHTML {
           if (tagsRaw.trim()) {
             for (const rawTag of tagsRaw.split(',')) {
               const tag = rawTag.trim()
-              if (tag) attributes['tag_' + tag.replace(/\s+/g, '_').toLowerCase()] = true
+              if (tag) attributes[tagAttrId(tag)] = true
             }
           }
           const bm: Bookmark = {
