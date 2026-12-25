@@ -55,9 +55,10 @@
 /* ---- Cross-group drag visual feedback ---- */
 .group-card.drag-over{
   box-shadow:0 0 0 2px var(--accent),0 8px 24px rgba(0,0,0,0.12)!important;
-  transform:scale(1.02);
-  transition:box-shadow 0.15s,transform 0.15s;
+  transition:box-shadow 0.1s;
 }
+/* 拖动时落点高亮要立刻跟上，不用平时悬停的 0.3 秒过渡 */
+.is-dragging-card .card,.is-dragging-card .group-card{transition-duration:0.1s}
 .group-card.drag-over .group-card-accent{
   opacity:1;height:4px
 }
@@ -117,6 +118,16 @@
   border-radius:var(--radius-lg);
   flex-shrink:0;
 }
+
+/* ---- 拖影（由系统贴着光标画；左上留白，避开光标与上方的提示文字）---- */
+.drag-chip{position:fixed;left:0;top:-200px;padding:10px 0 0 12px;pointer-events:none}
+.drag-chip>div{
+  display:flex;align-items:center;gap:8px;max-width:220px;padding:7px 12px;
+  background:var(--surface);border:1px solid var(--accent);border-radius:var(--radius-base);
+  color:var(--text);font-size:var(--fs-sm);font-weight:500;line-height:1.3;
+}
+.drag-chip img{width:18px;height:18px;flex-shrink:0;object-fit:contain;border-radius:4px}
+.drag-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ---- 拖拽插入光标指示器 ---- */
 .drag-cursor{

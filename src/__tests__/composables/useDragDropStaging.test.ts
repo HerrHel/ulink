@@ -113,6 +113,27 @@ describe('useDragDropStaging — 暂存区拖出与拖拽交互完整闭环', ()
     _onDragEnd()
   })
 
+  it('拖影：带标题的小卡片，截取后即移除；加密标题不外露', async () => {
+    const drag = async (id: string) => {
+      const el = document.createElement('div')
+      el.className = 'card'
+      el.dataset.id = id
+      document.body.appendChild(el)
+      const e = createDragEvent('dragstart', {}, el)
+      _onDragStart(e)
+      const [chip] = vi.mocked(e.dataTransfer!.setDragImage).mock.calls[0]
+      expect(chip.isConnected).toBe(true)
+      const text = chip.textContent
+      await new Promise((r) => setTimeout(r, 5))
+      expect(document.querySelector('.drag-chip')).toBeNull()
+      return text
+    }
+    const seg = (bytes: number) => btoa('x'.repeat(bytes)) // 盐 32 字节、向量 12 字节、密文
+    mocks.bookmarkMap = { b1: { id: 'b1', title: '<b>标题</b>' }, b2: { id: 'b2', title: `${seg(32)}.${seg(12)}.${seg(18)}` } }
+    expect(await drag('b1')).toBe('<b>标题</b>')
+    expect(await drag('b2')).toBe('…')
+  })
+
   it('1. 暂存卡片拖入主网格书签卡片：两卡互换位置，并从暂存区剔除', () => {
     const stagedBm = { id: 'bm_staged', order: 10, parentId: null }
     const targetBm = { id: 'bm_target', order: 20, parentId: null }

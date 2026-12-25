@@ -30,13 +30,21 @@ interface InsertPos {
 }
 
 // ── 拖拽辅助 ──
-let _blankImg: HTMLImageElement | null = null
-/** 透明拖影：须提前加载好，临时创建的图片还没解码，浏览器会忽略它 */
-function blankImage(): HTMLImageElement {
-  if (!_blankImg) { _blankImg = new Image(); _blankImg.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' }
-  return _blankImg
+/**
+ * 拖影：图标 + 标题的小卡片，由系统贴着光标画，不经过网页主线程，页面再忙也不掉队。
+ * 浏览器在 dragstart 结束时截取它，之后即可移除。
+ */
+function setDragImage(e: DragEvent, el: Element, payload: DragPayload) {
+  const id = payload.id.replace(/^group:/, '')
+  const title = payload.id === id ? displayText(_findBm(id)?.title) : displayText(_findGroup(id)?.name)
+  const chip = _overlay('drag-chip')
+  const inner = chip.appendChild(document.createElement('div'))
+  const icon = el.querySelector('img')
+  if (icon?.complete && icon.naturalWidth) inner.appendChild(icon.cloneNode() as HTMLImageElement).className = ''
+  inner.appendChild(document.createElement('span')).textContent = title || '…'
+  e.dataTransfer!.setDragImage(chip, 0, 0)
+  setTimeout(() => chip.remove())
 }
-function setDragImage(e: DragEvent) { e.dataTransfer!.setDragImage(blankImage(), 0, 0); }
 function dragPayload(e: DragEvent): DragPayload | null { try { return JSON.parse(e.dataTransfer!.getData(PAYLOAD_KEY)); } catch (_) { return null; } }
 
 // ── DOM 元素交换 ──
@@ -150,7 +158,7 @@ function _initDrag(e: DragEvent, el: Element, payload: DragPayload, addDragImage
   e.dataTransfer!.clearData?.()
   e.dataTransfer!.setData(PAYLOAD_KEY, JSON.stringify(payload))
   e.dataTransfer!.effectAllowed = 'all'
-  if (addDragImage) setDragImage(e)
+  if (addDragImage) setDragImage(e, el, payload)
   el.classList.add('dragging')
   if (payload.type !== 'detail' && payload.srcGid !== DRAG_SRC_DETAIL && payload.type !== 'cat') {
     document.body.classList.add('is-dragging-card')
@@ -767,7 +775,6 @@ export function useDragDrop() {
   }
 
   onMounted(() => {
-    blankImage()
     document.addEventListener('dragstart', _onDragStart)
     document.addEventListener('dragend', _onDragEnd)
     window.addEventListener('dragend', _onDragEnd)
