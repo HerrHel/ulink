@@ -107,6 +107,8 @@ export function manualChunks(id: string): string | undefined {
     return 'core-shared'
   }
   // 同步编排与推拉链都在首屏静态依赖里：合成一个包，既不并进 app 主分包，也不拆出多个首屏请求
+  // 组笔记卡片对齐：同步合并与组操作共用，跟着同步包走，不单独占一个首屏请求
+  if (norm.endsWith('/src/lib/groupCards.ts')) return 'sync-core'
   if (/\/src\/composables\/domain\/(?:sync(?:Push|Pull|Dedup|Circuit)|useCloudSync|useSyncRealtime)\.ts$/.test(norm)) return 'sync-core'
   return undefined
 }

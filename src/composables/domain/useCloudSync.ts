@@ -35,6 +35,8 @@ import {
 } from './syncPush.js'
 import { pullChanges } from './syncPull.js'
 import { mergeGroupMembers } from './syncLocalMerge.js'
+import { useE2ECipher } from './e2eCipher.js'
+import type { RemoteGroupRow } from './useSyncMapping.js'
 import { _clearAllPendingSync, _markPendingSync, _setQueuedOps } from './syncPending.js'
 import { seedNewAccount } from './useAccountStash.js'
 import { setGroupPublic, fetchPublicGroup } from './syncShare.js'
@@ -107,7 +109,7 @@ export function useCloudSync() {
 
   /**
    * 编辑后的即时推送（前面没有拉取）。待推内容涉及已有的组时，先花一次读取并入他端刚做的
-   * 成员增减，否则本机的旧名单会把它们整份盖掉。只改书签时不多发请求。须在同步锁内调用。
+   * 成员增减，否则本机的旧名单、旧笔记里的卡片会把它们整份盖掉。只改书签时不多发请求。须在同步锁内调用。
    */
   async function pushWithMemberCheck(): Promise<boolean> {
     const userId = _getUserId()
@@ -128,9 +130,13 @@ export function useCloudSync() {
           _setQueuedOps(ops)
           const ds = useDataStore()
           let changed = false
-          for (const row of (r.data ?? []) as Array<{ id: string; bookmark_ids?: unknown; deleted_at?: unknown }>) {
-            if (gids.has(row.id) && !row.deleted_at && mergeGroupMembers(ds, row.id, row.bookmark_ids)) changed = true
+          const e2e = useE2ECipher()
+          for (const row of (r.data ?? []) as RemoteGroupRow[]) {
+            if (!gids.has(row.id) || row.deleted_at) continue
+            const notes = row.notes ? await e2e.decryptField(row.notes) : ''
+            if (mergeGroupMembers(ds, row.id, row.bookmark_ids, notes)) changed = true
           }
+          if (!current()) return false
           if (changed) await saveAppData()
         }
       }

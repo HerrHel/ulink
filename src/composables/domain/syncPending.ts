@@ -12,29 +12,36 @@ const _pendingSyncIds = new Set<string>()
  * 每次拉取合并前按队列实况整体替换（不并入 _pendingSyncIds：多标签页共用队列，
  * 别的标签页推完不会来清本页的标记，并进去就再也放不掉）。
  */
-let _queued = new Map<string, { deleting: boolean; versions: Set<number>; members: boolean }>()
+let _queued = new Map<string, { deleting: boolean; versions: Set<number>; members: boolean; notes: boolean }>()
 
 export function _setQueuedOps(ops: Iterable<{ action: string; table: string; itemId: string; data?: Record<string, unknown> | null }>): void {
   _queued = new Map()
   for (const op of ops) {
-    const q = _queued.get(op.itemId) ?? { deleting: false, versions: new Set<number>(), members: false }
+    const q = _queued.get(op.itemId) ?? { deleting: false, versions: new Set<number>(), members: false, notes: false }
     // 按入队顺序遍历，以最后一条为准
     q.deleting = op.action === 'delete'
     const v = Number(op.data?.updatedAt)
     if (v) q.versions.add(v)
-    if (op.table === 'sibling_groups' && carriesMembers(op.data)) q.members = true
+    if (op.table === 'sibling_groups') {
+      if (carriesField(op.data, 'bookmarkIds')) q.members = true
+      if (carriesField(op.data, 'notes')) q.notes = true
+    }
     _queued.set(op.itemId, q)
   }
 }
 
-/** 该 op 是否会写组成员名单（整行，或局部更新里含 bookmarkIds） */
-export function carriesMembers(data?: Record<string, unknown> | null): boolean {
+/** 该 op 是否会写某个字段（整行，或局部更新里含它） */
+export function carriesField(data: Record<string, unknown> | null | undefined, field: string): boolean {
   const fields = data?._changedFields
-  return !!data && (!!data._isNew || !Array.isArray(fields) || fields.includes('bookmarkIds'))
+  return !!data && (!!data._isNew || !Array.isArray(fields) || fields.includes(field))
 }
 
 export function _isQueuedMembers(id: string): boolean {
   return !!_queued.get(id)?.members
+}
+
+export function _isQueuedNotes(id: string): boolean {
+  return !!_queued.get(id)?.notes
 }
 
 /** 队列里最后一步是彻底删除：云端那行只是还没删到，不能重新插回本地 */

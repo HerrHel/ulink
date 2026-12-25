@@ -719,6 +719,68 @@ describe('第 4 条：把成员移出组', () => {
     expect(remoteIds()).toEqual(['a', 'b', 'n'])
   })
 
+  describe('笔记里的书签卡片跟着名单走', () => {
+    const card = (id: string) => `<span class="group-inline-card" data-bm-id="${id}">t-${id}</span>`
+    const cardsIn = (html: unknown) => [...String(html ?? '').matchAll(/data-bm-id="([^"]+)"/g)].map(m => m[1])
+    const remoteCards = () => cardsIn(cloud.tables.sibling_groups.get('g')?.notes)
+
+    beforeEach(async () => {
+      remoteSet(['a', 'b', 'm'], Date.now(), `<p>${card('a')}${card('b')}${card('m')}</p>`)
+      await pullChanges(false)
+      expect(cardsIn(ds.groupMap.g.notes)).toEqual(['a', 'b', 'm'])
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    it.each(['即时推送', '定时同步'])('他端移出后本机没刷新就改笔记：卡片不会被带回去（%s）', async (via) => {
+      remoteSet(['a', 'b'], Date.now(), `<p>${card('a')}${card('b')}</p>`)
+      await vi.advanceTimersByTimeAsync(1000)
+      ds.updateGroup('g', { notes: `<p>${card('a')}${card('b')}${card('m')}</p><p>新写的</p>`, bookmarkIds: ['a', 'b', 'm'] })
+      if (via === '即时推送') await autoPush()
+      else { await enqueueDirtyAsOps(); await pullChanges(false); await pushFromQueue() }
+      expect(remoteCards()).toEqual(['a', 'b'])
+      expect(cloud.tables.sibling_groups.get('g')?.notes).toContain('新写的')
+      expect(remoteIds()).toEqual(['a', 'b'])
+      expect(cardsIn(ds.groupMap.g.notes)).toEqual(['a', 'b'])
+    })
+
+    it('他端加入后本机没刷新就改笔记：新加的卡片不会被抹掉', async () => {
+      remoteSet(['a', 'b', 'm', 'n'], Date.now(), `<p>${card('a')}${card('b')}${card('m')}${card('n')}</p>`)
+      await vi.advanceTimersByTimeAsync(1000)
+      ds.updateGroup('g', { notes: `<p>${card('a')}${card('b')}${card('m')}</p><p>新写的</p>` })
+      await autoPush()
+      expect(remoteCards().sort()).toEqual(['a', 'b', 'm', 'n'])
+      expect(remoteIds()).toEqual(['a', 'b', 'm', 'n'])
+      expect(cardsIn(ds.groupMap.g.notes).sort()).toEqual(['a', 'b', 'm', 'n'])
+    })
+
+    it('本机只改了名单：采用他端刚改的笔记', async () => {
+      remoteSet(['a', 'b'], Date.now(), `<p>${card('a')}${card('b')}他端写的</p>`)
+      await vi.advanceTimersByTimeAsync(1000)
+      setIds(['a', 'b', 'm', 'n'])
+      await autoPush()
+      expect(cloud.tables.sibling_groups.get('g')?.notes).toContain('他端写的')
+      expect(ds.groupMap.g.notes).toContain('他端写的')
+      expect(remoteCards()).toEqual(['a', 'b'])
+      expect(remoteIds()).toEqual(['a', 'b', 'n'])
+    })
+
+    it('卡片还在但名单里已没有（旧版留下的占位）：能移除', async () => {
+      const { removeBmFromGroup } = await import('../../composables/domain/useGroup.js')
+      ds.groupMap.g.bookmarkIds = ['a', 'b']
+      removeBmFromGroup('m', 'g')
+      expect(cardsIn(ds.groupMap.g.notes)).toEqual(['a', 'b'])
+      expect(localIds()).toEqual(['a', 'b'])
+    })
+
+    it('编辑器没打开时移出：笔记里的卡片一并去掉', async () => {
+      const { removeFromSrcGroup } = await import('../../composables/domain/useGroup.js')
+      expect(removeFromSrcGroup('g', 'm')).toBe(true)
+      await autoPush()
+      expect(remoteCards()).toEqual(['a', 'b'])
+      expect(remoteIds()).toEqual(['a', 'b'])
+    })
+  })
+
   it('只改书签时不多发读取请求', async () => {
     cloud.calls.length = 0
     ds.updateBookmark('x', { title: '新标题' })

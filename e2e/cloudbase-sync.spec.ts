@@ -14,6 +14,7 @@
  *  4. 冲突：B 离线改、A 抢先改并同步 → B 联网后出冲突横幅，选「保留本地」后云端以 B 为准
  *  4b. 同上，但 B 改完先刷新页面再联网 → 仍出冲突横幅，两边都不被静默覆盖
  *  4c. 移出组：A 把书签移出组 → B 同步后也移出，B 再改组不会把它带回来
+ *  4c2. A 移出后，B 没刷新就在组里打字 → 卡片不会变成 A 上移不掉的占位
  *  4d. 他端离线几小时后才上传 → 一直开着的 A 不刷新、不全量同步也能拉到
  *  5. 云端故障：同步失败时数据留在本地队列，云端恢复后再同步即补齐
  */
@@ -231,6 +232,62 @@ test.describe('CloudBase 同步（仅 prod 构建）', () => {
 
     await row.getByTestId('lv-conflict-keep-local').click()
     await expect.poll(() => backend.row('bookmarks', 'cf2')?.title, { timeout: 20000 }).toBe('刷新-乙改')
+  })
+
+  test('移出组：A 移出后 B 没刷新就在组里打字，A 上不会冒出移不掉的卡片', async ({ browser }) => {
+    const backend = createCloudBaseBackend()
+    const old = Date.now() - 60000
+    for (const id of ['m_keep', 'm_out', 'm_new']) backend.seed('bookmarks', bookmarkRow(id, `书签${id}`, `https://${id.replace('_', '-')}.example.com/`, old))
+    const inline = (id: string) => `<span class="group-inline-card" data-bm-id="${id}"></span>`
+    const group = (ids: string[], at: number) => ({
+      id: 'g_e2e', user_id: backend.user.sub, name: '成员测试组', category_id: 'uncategorized', icon: '', order: 0,
+      is_expanded: false, attributes: { isGroup: true }, bookmark_ids: ids,
+      notes: `<p>${ids.map(inline).join('')}</p><p>正文</p>`, use_count: 0, is_public: false,
+      updated_at_num: at, pinned_at: null, deleted_at: null,
+    })
+    backend.seed('sibling_groups', group(['m_keep', 'm_out'], old))
+    const cloud = () => backend.row('sibling_groups', 'g_e2e')!
+    const a = await newDevice(browser, backend)
+    const b = await newDevice(browser, backend)
+    devices.push(a, b)
+    const focused = (d: Device) => d.page.locator('.group-card-focus[data-group-id="g_e2e"]')
+    const inCard = (d: Device, id: string) => focused(d).locator(`.group-tiptap [data-bm-id="${id}"]`)
+    for (const d of devices) {
+      await d.page.locator('.group-card', { hasText: '成员测试组' }).locator('.group-card-icon').first().click()
+      await expect(inCard(d, 'm_out')).toBeVisible({ timeout: 15000 })
+    }
+    const remove = async (d: Device, id: string) => {
+      await inCard(d, id).dispatchEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 300, clientY: 300 })
+      await d.page.locator('#ctxMenu [data-action="delete"]').click()
+    }
+    const type = async (d: Device, text: string) => {
+      await focused(d).locator('.group-tiptap p', { hasText: '正文' }).click()
+      await d.page.keyboard.press('End')
+      await d.page.keyboard.type(text)
+    }
+
+    await remove(a, 'm_out')
+    await expect.poll(() => cloud().bookmark_ids, { timeout: 15000 }).toEqual(['m_keep'])
+    // B 没刷新、没手动同步，直接打字，靠自动推送
+    await type(b, '乙写的')
+    await expect.poll(() => String(cloud().notes), { timeout: 15000 }).toContain('乙写的')
+    expect(String(cloud().notes)).not.toContain('m_out')
+    await expect(inCard(b, 'm_out')).toHaveCount(0)
+    // 光标没被打断：接着打的字还在原处
+    await b.page.keyboard.type('继续')
+    await expect(focused(b).locator('.group-tiptap')).toContainText('正文乙写的继续')
+    await expect.poll(() => String(cloud().notes), { timeout: 15000 }).toContain('乙写的继续')
+    await syncNow(a.page)
+    await expect(focused(a).locator('.group-tiptap')).toContainText('乙写的继续', { timeout: 15000 })
+    await expect(inCard(a, 'm_out')).toHaveCount(0)
+
+    // 他端刚加入的卡片，也不会被 B 手里的旧笔记抹掉
+    backend.seed('sibling_groups', { ...group(['m_keep', 'm_new'], Date.now()), notes: String(cloud().notes) + `<p>${inline('m_new')}</p>` })
+    await type(b, '再写')
+    await expect.poll(() => String(cloud().notes), { timeout: 15000 }).toContain('再写')
+    expect(String(cloud().notes)).toContain('m_new')
+    expect(cloud().bookmark_ids).toEqual(['m_keep', 'm_new'])
+    await expect(inCard(b, 'm_new')).toBeVisible()
   })
 
   test('离线几小时后才上传：一直开着的设备不刷新也能拉到修改、新增和删除', async ({ browser }) => {

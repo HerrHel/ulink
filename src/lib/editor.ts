@@ -5,6 +5,7 @@
  * 通过 _editors 注册表访问由 GroupEditor.vue 创建的编辑器实例。
  */
 import type { Editor } from '@tiptap/core'
+import type { CardPatch } from './groupCards.js'
 // ── 纯类型 import：触发 TipTap v3 extension 对 ChainedCommands 的类型 augmentation ──
 // 用 `import type {}` 而非副作用 import：编译后被擦除，避免把 tiptap/prosemirror 拉进首屏包
 import type {} from '@tiptap/extension-bold'
@@ -34,6 +35,8 @@ interface IEditorManager {
   insertImage(gid: string, src: string, alt?: string, width?: number, height?: number): boolean
   /** 远端/程序化写回 notes：不触发 onUpdate→syncToStore 标脏回推 */
   silentSetContent(gid: string, html: string): boolean
+  /** 他端移出 / 加入成员：只动对应卡片，保留光标与撤销栈，不标脏。返回新 HTML；编辑器没开返回 null */
+  patchCards(gid: string, patch: CardPatch): string | null
 }
 
 const editorManager: IEditorManager = {
@@ -100,6 +103,37 @@ const editorManager: IEditorManager = {
     } catch (e: unknown) {
       console.warn('[Editor] silentSetContent error:', e instanceof Error ? e.message : e)
       return false
+    } finally {
+      _silentContentDepth--
+    }
+  },
+
+  patchCards: function (gid: string, { remove, add = [] }: CardPatch): string | null {
+    const ed = _editors[gid]
+    if (!ed) return null
+    _silentContentDepth++
+    try {
+      ed.commands.command(({ tr }) => {
+        const at: number[] = []
+        tr.doc.descendants((node, pos) => {
+          if (node.type.name === 'inlineCard' && remove.includes(node.attrs['data-bm-id'])) at.push(pos)
+        })
+        for (const p of at.reverse()) tr.delete(p, p + 1)
+        tr.setMeta('addToHistory', false)
+        return true
+      })
+      const html = add.filter(h => !ed.getHTML().includes(/data-bm-id="[^"]*"/.exec(h)?.[0] ?? h)).join('')
+      if (html) {
+        const { doc } = ed.state
+        // 末段是段落就接在它后面，否则另起一段
+        const inside = doc.lastChild?.type.name === 'paragraph'
+        ed.chain().setMeta('addToHistory', false)
+          .insertContentAt(doc.content.size - (inside ? 1 : 0), inside ? html : `<p>${html}</p>`, { updateSelection: false }).run()
+      }
+      return ed.getHTML()
+    } catch (e: unknown) {
+      console.warn('[Editor] patchCards error:', e instanceof Error ? e.message : e)
+      return null
     } finally {
       _silentContentDepth--
     }

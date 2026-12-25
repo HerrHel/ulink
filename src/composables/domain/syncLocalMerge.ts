@@ -9,14 +9,15 @@ import { isConflictVersionResolved } from '../../lib/syncResolvedConflicts.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { decideRemoteApply, sanitizeRemoteTimestamp } from './syncMergeCore.js'
 import {
-  _isPendingSync, _isQueuedDelete, _isQueuedMembers, _isQueuedVersion, hasSyncBaseline, isDeadDelete, isDeadUpsert,
+  _isPendingSync, _isQueuedDelete, _isQueuedMembers, _isQueuedNotes, _isQueuedVersion, hasSyncBaseline, isDeadDelete, isDeadUpsert,
 } from './syncPending.js'
 import { _getUserId } from './useSyncHistory.js'
 import { getGroupBase, mergeMembers, sameMembers, settleGroupBase } from '../../lib/groupMembers.js'
+import { isPlainNotes, patchCards, pickCards } from '../../lib/groupCards.js'
 import { entityTypeToTable } from './syncMappingTables.js'
 import { cloneDeep } from '../../lib/clone.js'
 import { EditorManager } from '../../lib/editor.js'
-import type { EntityType } from '../../types.js'
+import type { EntityType, SiblingGroup } from '../../types.js'
 
 // UI-only 字段：不参与云端同步（展开/收起、聚焦、编辑态等纯本地状态）
 const NON_SYNC_FIELDS = new Set(['isExpanded'])
@@ -120,44 +121,87 @@ export function _permanentDeleteWithoutEcho(
   try { useSyncStore().removeConflict(id, type) } catch { /* ignore */ }
 }
 
+/** 远端 notes 写回时静默同步开着的编辑器，防止它携带旧内容并在 onUpdate 时覆盖新内容 */
+function syncEditorNotes(id: string, notes: string) {
+  const ed = EditorManager.get(id)
+  if (!ed || typeof ed.getHTML !== 'function') return
+  try {
+    if (ed.getHTML() !== notes) EditorManager.silentSetContent(id, notes)
+  } catch (e) {
+    console.warn('[sync] sync editor notes failed:', e)
+  }
+}
+
 /**
- * 把云端的组成员名单三方合并进本机，返回本机名单是否变化。不标脏：本机的增减已在
- * 待推的 op / 脏标记里，pushFromQueue 推送时取的是最新名单。
+ * 把云端的组成员增减三方合并进本机（名单 + 笔记里的卡片），返回本机是否变化。不标脏：本机的
+ * 增减已在待推的 op / 脏标记里，pushFromQueue 推送时取的是最新的名单与笔记。
  */
-export function mergeGroupMembers(ds: DataStore, id: string, remoteIds: unknown): boolean {
+export function mergeGroupMembers(ds: DataStore, id: string, remoteIds: unknown, remoteNotes?: unknown): boolean {
   const g = ds.groupMap[id]
   if (!g || !Array.isArray(remoteIds)) return false
   const local = g.bookmarkIds || []
+  const fields = ds._changedFields.get(id)
+  const unsynced = (field: string, queued: boolean) => (ds._dirtyIds.has(id) && (!fields || fields.has(field)))
+    || queued || isDeadUpsert('sibling_groups', id, g.updatedAt || 0)
   let base = getGroupBase(id)
   if (!base) {
     // 没有基准却带着名单的待推改动（升级前入队的旧记录等）：无从判断增减，保持本机名单
-    const fields = ds._changedFields.get(id)
-    if ((ds._dirtyIds.has(id) && (!fields || fields.has('bookmarkIds')))
-      || _isQueuedMembers(id) || isDeadUpsert('sibling_groups', id, g.updatedAt || 0)) return false
+    if (unsynced('bookmarkIds', _isQueuedMembers(id))) return false
     base = local
   }
-  const merged = mergeMembers(base, local, remoteIds as string[])
-  settleGroupBase(id, remoteIds as string[], merged)
-  if (sameMembers(merged, local)) return false
+  const cloud = remoteIds as string[]
+  const merged = mergeMembers(base, local, cloud)
+  settleGroupBase(id, cloud, merged)
+
+  const notes = g.notes
+  if (isPlainNotes(notes)) {
+    if (!unsynced('notes', _isQueuedNotes(id)) && isPlainNotes(remoteNotes)) {
+      // 本机没改过笔记：采用云端那份，只补上本机自己的成员增减
+      g.notes = patchCards(remoteNotes, {
+        remove: without(cloud, merged), add: pickCards(notes, without(merged, cloud)),
+      })
+      if (g.notes !== notes) syncEditorNotes(id, g.notes)
+    } else {
+      // 本机正在改：正文保留本机的，只让他端移出 / 加入的卡片跟着走，不打断光标
+      const patch = { remove: without(local, merged), add: pickCards(remoteNotes, without(merged, local)) }
+      if (patch.remove.length || patch.add.length) {
+        g.notes = EditorManager.patchCards(id, patch) ?? patchCards(notes, patch)
+      }
+    }
+  }
+  if (sameMembers(merged, local)) return g.notes !== notes
   g.bookmarkIds = merged
   return true
 }
 
+const without = (a: readonly string[], b: readonly string[]) => a.filter(x => !b.includes(x))
+
 /**
- * 采用云端版本时的成员名单。通常以云端为准（他端移出的不能并回来）；仍留有基准说明本机的
- * 成员增减没上过云（推送失败被移出队列、又遇首轮同步按时间取新），合并进去并标脏补推。
+ * 采用云端版本时的成员与笔记（其余字段已写入 l）。通常以云端为准（他端移出的不能并回来）；仍留有
+ * 基准说明本机的成员增减没上过云（推送失败被移出队列、又遇首轮同步按时间取新），合并进去并标脏补推。
  */
-function adoptRemoteMembers(ds: DataStore, id: string, local: string[], remote: string[]): string[] {
-  const base = getGroupBase(id)
-  const next = base
-    ? mergeMembers(base, local.filter(b => ds.bookmarkMap[b] && !ds.bookmarkMap[b].deletedAt), remote)
-    : [...remote]
-  settleGroupBase(id, remote, next)
-  if (!sameMembers(next, remote)) {
+function adoptRemoteGroup(ds: DataStore, l: SiblingGroup, r: Partial<SiblingGroup>, local: string[], localNotes: string | undefined) {
+  const id = l.id
+  let changed = false
+  if (Array.isArray(r.bookmarkIds)) {
+    const remote = r.bookmarkIds
+    const base = getGroupBase(id)
+    const next = base
+      ? mergeMembers(base, local.filter(b => ds.bookmarkMap[b] && !ds.bookmarkMap[b].deletedAt), remote)
+      : [...remote]
+    settleGroupBase(id, remote, next)
+    l.bookmarkIds = next
+    changed = !sameMembers(next, remote)
+    if (changed && isPlainNotes(r.notes)) {
+      l.notes = patchCards(r.notes, { remove: without(remote, next), add: pickCards(localNotes, without(next, remote)) })
+    }
+  }
+  if (typeof r.notes === 'string') syncEditorNotes(id, l.notes || '')
+  if (changed) {
     ds._trackChange(id, 'bookmarkIds')
+    if (l.notes !== r.notes) ds._trackChange(id, 'notes')
     ds._markDirty(id)
   }
-  return next
 }
 
 /** 智能合并：远端 → 本地（decision → store 副作用）
@@ -249,6 +293,7 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
           const l = lItem as Record<string, unknown>
           const r = rItem as Record<string, unknown>
           const prevBookmarkIds = Array.isArray(l.bookmarkIds) ? (l.bookmarkIds as string[]).slice() : []
+          const prevNotes = l.notes as string | undefined
           for (const k of Object.keys(r)) if (!NON_SYNC_FIELDS.has(k)) l[k] = r[k]
           delete (l as { deletedAt?: unknown }).deletedAt
           // 时钟偏差保护：规整远端时间戳，且确保本地 updatedAt 不倒退
@@ -258,24 +303,7 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
           if (type === 'bookmark' && l.id && (l as Record<string, unknown>).parentId === l.id) {
             ;(l as Record<string, unknown>).parentId = null
           }
-          if (type === 'group' && Array.isArray(r.bookmarkIds)) {
-            l.bookmarkIds = adoptRemoteMembers(ds, rItem.id, prevBookmarkIds, r.bookmarkIds as string[])
-          }
-          // 远端 notes 合并时静默同步编辑器内容，防止开着的编辑器携带旧内容并在 onUpdate 时覆盖远端新内容
-          if (type === 'group' && typeof r.notes === 'string') {
-            const ed = EditorManager.get(rItem.id)
-            if (ed && typeof ed.getHTML === 'function') {
-              try {
-                if (ed.getHTML() !== r.notes) {
-                  EditorManager.silentSetContent(rItem.id, r.notes)
-                  ds._dirtyIds.delete(rItem.id)
-                  ds._changedFields.delete(rItem.id)
-                }
-              } catch (e) {
-                console.warn('[sync] sync editor notes failed in revive-assign:', e)
-              }
-            }
-          }
+          if (type === 'group') adoptRemoteGroup(ds, l as SiblingGroup, r as Partial<SiblingGroup>, prevBookmarkIds, prevNotes)
           onWrite?.()
         }
         break
@@ -284,6 +312,7 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
           const l = lItem as Record<string, unknown>
           const r = rItem as Record<string, unknown>
           const prevBookmarkIds = Array.isArray(l.bookmarkIds) ? (l.bookmarkIds as string[]).slice() : []
+          const prevNotes = l.notes as string | undefined
           for (const k of Object.keys(r)) if (!NON_SYNC_FIELDS.has(k)) l[k] = r[k]
           // 时钟偏差保护：规整远端时间戳，且确保本地 updatedAt 不倒退
           const safeRemoteUpdatedAt = sanitizeRemoteTimestamp(r.updatedAt as number | undefined)
@@ -292,32 +321,15 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
           if (type === 'bookmark' && l.id && (l as Record<string, unknown>).parentId === l.id) {
             ;(l as Record<string, unknown>).parentId = null
           }
-          if (type === 'group' && Array.isArray(r.bookmarkIds)) {
-            l.bookmarkIds = adoptRemoteMembers(ds, rItem.id, prevBookmarkIds, r.bookmarkIds as string[])
-          }
-          // 远端 notes 合并时静默同步编辑器内容，防止开着的编辑器携带旧内容并在 onUpdate 时覆盖远端新内容
-          if (type === 'group' && typeof r.notes === 'string') {
-            const ed = EditorManager.get(rItem.id)
-            if (ed && typeof ed.getHTML === 'function') {
-              try {
-                if (ed.getHTML() !== r.notes) {
-                  EditorManager.silentSetContent(rItem.id, r.notes)
-                  ds._dirtyIds.delete(rItem.id)
-                  ds._changedFields.delete(rItem.id)
-                }
-              } catch (e) {
-                console.warn('[sync] sync editor notes failed in assign:', e)
-              }
-            }
-          }
+          if (type === 'group') adoptRemoteGroup(ds, l as SiblingGroup, r as Partial<SiblingGroup>, prevBookmarkIds, prevNotes)
           onWrite?.()
         }
         break
       case 'skip':
-        // 本机有未上云的改动且较新：其余字段保留本机，成员名单仍要并入他端的增减
+        // 本机有未上云的改动且较新：其余字段保留本机，成员与卡片仍要并入他端的增减
         if (type === 'group' && lItem && !rItem.deletedAt
           && (ds._dirtyIds.has(rItem.id) || _isPendingSync(rItem.id))
-          && mergeGroupMembers(ds, rItem.id, (rItem as { bookmarkIds?: unknown }).bookmarkIds)) onWrite?.()
+          && mergeGroupMembers(ds, rItem.id, (rItem as Partial<SiblingGroup>).bookmarkIds, (rItem as Partial<SiblingGroup>).notes)) onWrite?.()
         break
       case 'full-absent-delete':
         break
