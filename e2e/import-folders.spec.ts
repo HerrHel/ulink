@@ -34,6 +34,19 @@ async function pickFile(page: Page) {
   const dialog = page.locator('.modal-mask.open')
   await expect(dialog).toContainText('文件里有 15 条书签', { timeout: 10000 })
   await expect(dialog).toContainText('2 个文件夹（菜谱收集、旅行计划）')
+  // 说明在标题下方另起一行，且没有被按钮裁掉（电脑与手机宽度都查）
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 720 })
+    if (process.env.LV_SHOT) await page.screenshot({ path: `${process.env.LV_SHOT}-${width}.png` })
+    const ok = await dialog.locator('.choice-option').evaluateAll((els) => els.every((el) => {
+      const label = el.querySelector('.choice-option-label')!.getBoundingClientRect()
+      const desc = el.querySelector('.choice-option-desc')!.getBoundingClientRect()
+      const box = el.getBoundingClientRect()
+      return desc.top >= label.bottom && desc.right <= box.right && desc.bottom <= box.bottom && el.scrollWidth <= el.clientWidth
+    }))
+    expect(ok, `${width}px 宽时选项文字显示完整`).toBe(true)
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
   return dialog
 }
 

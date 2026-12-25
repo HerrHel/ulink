@@ -78,8 +78,12 @@ const { onMaskMouseDown, onMaskClick } = useMaskClose(() => store.resolveChoice(
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  gap: 4px;
   padding: 12px 16px;
+  border: 1px solid var(--border);
   text-align: left;
+  /* .btn 默认不换行，说明文字长时会被裁掉 */
+  white-space: normal;
   transition: all 0.2s ease;
 }
 
@@ -93,6 +97,14 @@ const { onMaskMouseDown, onMaskClick } = useMaskClose(() => store.resolveChoice(
   outline-offset: 2px;
 }
 
+.choice-option-label,
+.choice-option-desc {
+  /* 盖过 .btn>span 的 display:contents，否则标题与说明会并成一行 */
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .choice-option-label {
   font-weight: 500;
   color: var(--text);
@@ -100,8 +112,9 @@ const { onMaskMouseDown, onMaskClick } = useMaskClose(() => store.resolveChoice(
 
 .choice-option-desc {
   font-size:var(--fs-xs);
+  font-weight: 400;
+  line-height: 1.5;
   color: var(--text-secondary);
-  margin-top: 4px;
 }
 
 .choice-foot {
