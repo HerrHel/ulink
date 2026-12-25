@@ -29,6 +29,7 @@ export interface SyncRemotePort {
     patch: Record<string, unknown>,
   ): Promise<SyncPortResult>
   delete(table: SyncTable, id: string, userId: string): Promise<SyncPortResult>
+  /** since：服务器写入时间（毫秒），只返回其后写入的行；0 = 全部 */
   selectSince(table: SyncTable, userId: string, since: number): Promise<SyncPortResult<unknown[]>>
   selectSoftDeleted(
     table: SyncTable,

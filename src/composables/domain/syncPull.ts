@@ -20,17 +20,6 @@ import { countPendingSync } from './syncPush.js'
 import { _partitionRemoteDuplicates, _remoteTombstoneOps } from './syncDedup.js'
 import { recordSyncFailure, recordSyncSuccess, classifySyncError } from './syncCircuit.js'
 
-/**
- * 增量 pull 游标安全余量。
- *
- * lastSyncAt 与远端行 updated_at_num 都来自**各设备自己的本地时钟**：设备间时钟
- * 偏差会让「他端刚写入的软删墓碑」时间戳 ≤ 本机 lastSyncAt，被 selectSince 的
- * `gt updated_at_num > since` 过滤掉，本机永远拉不到这条删除（随后本地存活快照
- * 一旦上推就是复活）。回拉一个重叠窗口，merge 对非更新的行幂等 skip，多拉的行
- * 无副作用。取 10 分钟：远大于常见 NTP 偏差，又不会显著放大常规 pull 的 payload。
- */
-export const PULL_SINCE_SAFETY_MS = 10 * 60 * 1000
-
 // 写盘失败后重拉可能得到相同的内存内容，仍须重试持久化再推进水位。
 const needsSave = new WeakSet<object>()
 
@@ -50,9 +39,9 @@ export async function pullChanges(full = false): Promise<boolean> {
   syncStore.setSyncErrorKind(null)
 
   try {
-    // 时钟偏移安全余量只作用于增量游标；full（since=0）本身无偏移问题
     const startedAt = Date.now()
-    const since = full ? 0 : Math.max(0, (syncStore.lastSyncAt || 0) - PULL_SINCE_SAFETY_MS)
+    const startedMono = performance.now()
+    const since = full ? 0 : syncStore.pullSince()
     const port = getSyncRemotePort()
 
     // 三批查询并行发出。软删批次与（full 时的）全量 ID 对账必须在 _mergeIntoLocal
@@ -65,6 +54,7 @@ export async function pullChanges(full = false): Promise<boolean> {
         ? Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectAllIds(entityTypeToTable[type], userId)))
         : Promise.resolve(null),
     ])
+    const receivedMono = performance.now()
     for (const r of sinceResults) {
       if (r.error) throw new Error(r.error.message)
     }
@@ -351,8 +341,8 @@ export async function pullChanges(full = false): Promise<boolean> {
 
     // R-RESURRECT 反向对账（仅 full）：「云端存活但 updated_at_num 早于本地墓碑」
     // 是他端旧存活快照复活后的残留分叉（032 触发器落地前的历史数据 / 时钟偏差放行
-    // 的更晚编辑被人工撤销等）——复活行携带旧 updated_at_num，删除端增量 pull 走
-    // gt 过滤永远看不到它，需要把本地墓碑重推上云收敛。正规复活（远端时间更新）
+    // 的更晚编辑被人工撤销等）——复活行携带旧 updated_at_num，合并时会被
+    // 判为更旧而跳过，需要把本地墓碑重推上云收敛。正规复活（远端时间更新）
     // 走 revive-assign 分支已把本地复活，不会进入本分支；dirty/pending 项交给常规
     // 推送链路，不重复入队。
     if (full) {
@@ -416,6 +406,7 @@ export async function pullChanges(full = false): Promise<boolean> {
     if (!stillCurrent()) return false
     // 长拉取期间已读页上的新写入由下一轮覆盖。
     syncStore.setLastSyncAt(startedAt)
+    syncStore.advancePull(sinceResults.flatMap(r => (r.data ?? []) as Array<{ updated_at?: unknown }>), startedMono, receivedMono)
     markSyncBaseline(userId)
     syncStore.setSyncStatus('success')
     syncStore.setSyncErrorKind(null)

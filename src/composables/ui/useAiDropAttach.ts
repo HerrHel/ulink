@@ -83,7 +83,7 @@ export function useAiDropAttach() {
     e.preventDefault()
     e.stopPropagation()
     if (!e.dataTransfer) return
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+    if (!e.dataTransfer.types?.includes(PAYLOAD_KEY) && e.dataTransfer.files?.length > 0) {
       void attachFilesToAi(e.dataTransfer.files)
       return
     }

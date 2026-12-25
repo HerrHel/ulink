@@ -67,6 +67,9 @@ const CORS = {
   'access-control-expose-headers': 'content-range, content-location, location',
 }
 
+/** 线上 updated_at 由默认值 / 触发器在每次写入时盖服务器时间，客户端按它增量拉取 */
+const stamp = () => ({ updated_at: new Date().toISOString() })
+
 const key = (userId: unknown, id: unknown) => `${String(userId)}|${String(id)}`
 
 export function createCloudBaseBackend(user: CbUser = CB_USER, extraUsers: CbUser[] = []): CbBackend {
@@ -87,7 +90,7 @@ export function createCloudBaseBackend(user: CbUser = CB_USER, extraUsers: CbUse
     down: false,
     row: (table, id) => t(table).get(key(user.sub, id)),
     seed(table, row) {
-      t(table).set(key(row.user_id ?? user.sub, row.id), { user_id: user.sub, deleted_at: null, ...row })
+      t(table).set(key(row.user_id ?? user.sub, row.id), { user_id: user.sub, deleted_at: null, ...stamp(), ...row })
     },
     live: (table) => [...t(table).values()].filter((r) => r.user_id === user.sub && r.deleted_at == null),
     dump: () => JSON.stringify({
@@ -262,11 +265,11 @@ function handleRdb(backend: CbBackend, route: Route, table: string, url: URL, de
           old.deleted_at != null &&
           Number(incoming.updated_at_num ?? 0) <= Number(old.updated_at_num ?? 0)
         ) continue
-        const next = { ...old, ...incoming }
+        const next = { ...old, ...incoming, ...stamp() }
         store.set(k, next)
         written.push(next)
       } else {
-        const next = { deleted_at: null, ...incoming }
+        const next = { deleted_at: null, ...stamp(), ...incoming }
         store.set(k, next)
         written.push(next)
       }
@@ -287,7 +290,7 @@ function handleRdb(backend: CbBackend, route: Route, table: string, url: URL, de
         written.push(old)
         continue
       }
-      const next = { ...old, ...patch }
+      const next = { ...old, ...patch, ...stamp() }
       store.set(key(old.user_id, old.id), next)
       written.push(next)
     }

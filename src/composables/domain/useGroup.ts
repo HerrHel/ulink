@@ -8,6 +8,7 @@ import { useE2EStore } from '../../stores/e2e.js';
 import { toast, toastWithUndo, showConfirm } from '../../lib/toast.js';
 import { t } from '../../i18n/index.js';
 import { EditorManager } from '../../lib/editor.js';
+import { hasCard, patchCards } from '../../lib/groupCards.js';
 import { pushNavState } from '../interaction/navState.js';
 import { previewIconUrl, clearIcon } from '../ui/useIconPreview.js';
 import { inlineCardHTML, groupRefCardHTML } from '../useInlineCard.js';
@@ -237,23 +238,39 @@ export function addToGroupDirect(bmId: string, tGid: string) {
   toast(t('msg.addedToGroup'));
 }
 
+/** 笔记里有没有这张卡片：名单里没有、卡片还在的，也要能移除 */
+function cardInGroup(gid: string, bmId: string): boolean {
+  const html = EditorManager.get(gid) ? EditorManager.getContentHTML(gid) : useDataStore().groupMap[gid]?.notes;
+  return hasCard(html ?? undefined, bmId);
+}
+
+/** 去掉笔记里的书签卡片；编辑器没打开时直接改笔记，否则会留下移不掉的占位 */
+function dropCard(gid: string, bmId: string) {
+  const ds = useDataStore();
+  if (EditorManager.get(gid)) EditorManager.deleteNode(gid, 'data-bm-id', bmId);
+  else if (cardInGroup(gid, bmId)) ds.updateGroup(gid, { notes: patchCards(ds.groupMap[gid].notes!, { remove: [bmId] }) });
+}
+
 export function removeBmFromGroup(bmId: string, tGid: string) {
   const ds = useDataStore();
   const sg = ds.groupMap[tGid];
   if (!sg) return;
   const idx = sg.bookmarkIds.indexOf(bmId);
-  if (idx < 0) return;
+  if (idx < 0 && !cardInGroup(tGid, bmId)) return;
   const bm = ds.bookmarkMap[bmId];
   // DATA-9：删除前快照完整 bookmarkIds；updateGroup 不可变替换后闭包 sg 仍是旧引用（仍含 bmId），
   // undo 再 splice 会双 id。恢复时直接写回快照即可。
   const idsBefore = sg.bookmarkIds.slice();
+  const notesBefore = sg.notes;
   const newIds = idsBefore.filter((_, i) => i !== idx);
   ds.updateGroup(tGid, { bookmarkIds: newIds });
-  const ed = EditorManager.get(tGid);
-  if (ed) EditorManager.deleteNode(tGid, 'data-bm-id', bmId);
+  dropCard(tGid, bmId);
+  // 编辑器没打开、直接改了笔记：撤销时要把笔记一起写回
+  const restoreNotes = !EditorManager.get(tGid) && ds.groupMap[tGid].notes !== notesBefore;
   saveGroupBody(tGid); saveAppData();
   toastWithUndo(t('msg.removedFromGroup'), function () {
     ds.updateGroup(tGid, { bookmarkIds: idsBefore.slice() });
+    if (restoreNotes && !EditorManager.get(tGid)) ds.updateGroup(tGid, { notes: notesBefore });
     const currentEd = EditorManager.get(tGid);
     // 编辑器内若已无该卡片再插入，避免重复 inlineCard
     if (currentEd && bm) {
@@ -465,11 +482,11 @@ export function removeFromSrcGroup(srcGid: string, bmId: string): boolean {
   const lookupId = isRef ? bmId.slice(4) : bmId
   if (!isRef) {
     const idx = sg.bookmarkIds.indexOf(bmId)
-    if (idx < 0) return false
+    if (idx < 0 && !cardInGroup(srcGid, bmId)) return false
     ds.updateGroup(srcGid, { bookmarkIds: sg.bookmarkIds.filter((_, i) => i !== idx) })
   }
-  const ed = EditorManager.get(srcGid)
-  if (ed) EditorManager.deleteNode(srcGid, isRef ? 'data-ref-gid' : 'data-bm-id', lookupId)
+  if (!isRef) dropCard(srcGid, bmId)
+  else if (EditorManager.get(srcGid)) EditorManager.deleteNode(srcGid, 'data-ref-gid', lookupId)
   saveGroupBody(srcGid)
   saveAppData()
   return true

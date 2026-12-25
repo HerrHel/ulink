@@ -18,7 +18,7 @@ import { toRemoteRow, camelToSnake } from './useSyncMapping.js'
 import { _saveHistory, _getUserId } from './useSyncHistory.js'
 import { getSyncRemotePort, type SyncPortResult } from './syncRemotePort.js'
 import { _markPendingSync, _clearPendingSync, rememberDeadDelete, forgetDeadDelete, listDeadDeletes,
-  rememberDeadUpsert, forgetDeadUpsert, isDeadUpsert, listDeadUpserts, hasSyncBaseline, carriesMembers,
+  rememberDeadUpsert, forgetDeadUpsert, isDeadUpsert, listDeadUpserts, hasSyncBaseline, carriesField,
 } from './syncPending.js'
 // 死信修改记录放在 syncPending（首屏共享包）：合并与冲突模块要用，直接引本文件会把整条推送链拉进首屏
 export { rememberDeadUpsert, forgetDeadUpsert, isDeadUpsert, clearAllDeadUpserts, __resetDeadUpserts, type DeadUpsertEntry } from './syncPending.js'
@@ -176,6 +176,7 @@ export function _mergeOps(ops: SyncOp[]): SyncOp[] {
 }
 
 import { settleGroupBase } from '../../lib/groupMembers.js'
+import { isPlainNotes } from '../../lib/groupCards.js'
 
 const opKey = (o: { table: string; itemId: string }) => `${o.table}:${o.itemId}`
 
@@ -308,7 +309,7 @@ export async function reenqueueDeadUpserts(force = false): Promise<number> {
     if (!item) { forgetDeadUpsert(d.table, d.itemId); continue }
     ops.push({
       action: 'upsert', table: d.table as SyncOp['table'], itemId: d.itemId,
-      // 用当前时间作 updated_at_num（同基线补推）：否则他端增量拉取会因时间过旧而漏掉
+      // 用当前时间作 updated_at_num（同基线补推）：尚未更新的旧版客户端按它增量拉取，过旧会漏掉
       data: { ...toRaw(item), _userId: userId, _isNew: false, _changedFields: null, updatedAt: now },
       ts: now,
     })
@@ -417,11 +418,12 @@ export async function pushFromQueue(): Promise<boolean> {
 
   try {
     const ds = useDataStore()
-    // 组成员取推送这一刻的名单：入队后可能已并入他端的增减，旧快照会把它们撤销
+    // 组成员与笔记里的卡片取推送这一刻的：入队后可能已并入他端的增减，旧快照会把它们撤销
     for (const op of ops) {
-      if (op.table !== 'sibling_groups' || op.action !== 'upsert' || !op.data || !carriesMembers(op.data)) continue
-      const live = ds.groupMap[op.itemId]?.bookmarkIds
-      if (live) op.data.bookmarkIds = [...live]
+      if (op.table !== 'sibling_groups' || op.action !== 'upsert' || !op.data) continue
+      const live = ds.groupMap[op.itemId]
+      if (live?.bookmarkIds && carriesField(op.data, 'bookmarkIds')) op.data.bookmarkIds = [...live.bookmarkIds]
+      if (isPlainNotes(live?.notes) && carriesField(op.data, 'notes')) op.data.notes = live.notes
     }
     const lockedItemKeys = new Set<string>()
     if (isLocked) {
@@ -703,7 +705,7 @@ export async function pushFromQueue(): Promise<boolean> {
         // #10: 推送成功即清除该 id 的非 delete 死信（分叉已愈合）
         if (r.op.action === 'delete') forgetDeadDelete(r.op.table, r.op.itemId)
         else forgetDeadUpsert(r.op.table, r.op.itemId)
-        const pushedIds = r.op.table === 'sibling_groups' && carriesMembers(r.op.data) ? r.op.data?.bookmarkIds : null
+        const pushedIds = r.op.table === 'sibling_groups' && carriesField(r.op.data, 'bookmarkIds') ? r.op.data?.bookmarkIds : null
         if (Array.isArray(pushedIds)) {
           settleGroupBase(r.op.itemId, pushedIds as string[], ds.groupMap[r.op.itemId]?.bookmarkIds || (pushedIds as string[]))
         }
@@ -751,9 +753,9 @@ export async function pushFromQueue(): Promise<boolean> {
     // 部分跳过（isLocked 但有非敏感 op 仍成功推送）：跳过的那批留队列，计数如实反映。
     syncStore.setPendingLockedCount(lockedItemKeys.size)
     if (tasks.length > 0) {
-      // 注意：不能在此推进 lastSyncAt —— 它是 pull 的增量游标（syncPull 的 since）。
+      // 注意：不能在此推进拉取进度（lastSyncAt 与增量起点 pullSince）。
       // 若某轮 pull 失败、随后的 push 成功把游标推到现在，失败期间未拉到的远端变更
-      // 将永久落在 gt 过滤之外（只有 fullSync 能救）。lastSyncAt 只由 pull 成功推进。
+      // 将永久落在 gt 过滤之外（只有 fullSync 能救）。两者只由 pull 成功推进。
       syncStore.setSyncErrorKind(null)
       recordSyncSuccess()
     }
