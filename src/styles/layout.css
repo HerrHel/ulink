@@ -85,8 +85,6 @@
 .card-grid.virtual-scroll .card-list-inner>.card:not(.card-expanded):not(.group-expanded){
   animation:none;
 }
-/* 小宫格名字一行或两行都占两行高，保证每行等高、滚动位置可算 */
-.mini-grid-view.virtual-scroll .tile-name{min-height:2.7em}
 
 /* ==================== SHARE MODE SHOWCASE LAYOUT ==================== */
 .share-mode-layout{

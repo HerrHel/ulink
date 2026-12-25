@@ -1,4 +1,4 @@
-import { ref, computed, onMounted, onUnmounted, watch, shallowRef, type Ref } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch, shallowRef, type Ref } from 'vue'
 
 interface VirtualScrollOptions<T> {
   /** 是否启用；关闭时不测量、不监听带来的重算 */
@@ -7,6 +7,8 @@ interface VirtualScrollOptions<T> {
   listRef: Ref<HTMLElement | null>
   /** 该条目是否比普通行高（列表里展开的卡片） */
   isTall: (item: T) => boolean
+  /** 各行高度是否随内容变化（小宫格名字占一行或两行）；为真时逐行记录实际高度 */
+  varyRows: Ref<boolean>
   /** 首次测量前的估算行距（卡片高 + 间距） */
   rowHeight?: number
   /** 首次测量前的估算视口高度 */
@@ -25,11 +27,11 @@ interface VirtualScrollOptions<T> {
  * 占位块必须是卡片容器的兄弟元素：改祖先的 padding 会让浏览器停用滚动锚定。
  *
  * 行距与列数从 DOM 实测：普通行等高，量一行即可；高卡片所在的行单独记下多出的高度，
- * 还没渲染过的按最近量到的估算。
+ * 还没渲染过的按最近量到的估算。小宫格逐行记录，没渲染过的行先按普通行算，偏差由滚动锚定吸收。
  */
 export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<T[]>, options: VirtualScrollOptions<T>) {
   const {
-    enabled, listRef, isTall,
+    enabled, listRef, isTall, varyRows,
     rowHeight = 90, containerHeight = 800, overscan = 700,
     scrollRootSelector = '#panelContent',
   } = options
@@ -39,7 +41,7 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
   const viewHeight = ref(containerHeight)
   const columns = ref(1)
   const stride = ref(rowHeight)
-  /** 高卡片 id → 比普通行多出的高度；空键存最近一次的值作估算 */
+  /** 高卡片（小宫格为每行首个条目）id → 与普通行的高度差；空键存最近一次的值作估算 */
   const extras = shallowRef(new Map([['', 124]]))
 
   let scrollEl: HTMLElement | null = null
@@ -48,6 +50,8 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
   // 也避免在 ResizeObserver 回调里同步改布局触发「loop」告警
   let rafId = 0
   let needMeasure = false
+  /** 小宫格的列数与宽度：变化后换行全变，已记录的行高作废 */
+  let varyKey = ''
 
   /** 高行 [行号, 多出高度]，按行号升序，每行只记一次 */
   const tallRows = computed(() => {
@@ -55,8 +59,11 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
     if (!enabled.value) return out
     items.value.forEach((it, i) => {
       const row = Math.floor(i / columns.value)
-      if (out[out.length - 1]?.[0] === row || !isTall(it)) return
-      out.push([row, extras.value.get(it.data.id) ?? extras.value.get('')!])
+      if (out[out.length - 1]?.[0] === row) return
+      const extra = varyRows.value
+        ? i % columns.value === 0 && extras.value.get(it.data.id)
+        : isTall(it) && (extras.value.get(it.data.id) ?? extras.value.get(''))
+      if (extra) out.push([row, extra])
     })
     return out
   })
@@ -105,17 +112,25 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
     // 用计算样式取高度：保留小数，且不受悬停 / 入场动画的 transform 影响
     const outer = (card: Element) => parseFloat(getComputedStyle(card).height) + gap
     const cards = Array.from(el.children) as HTMLElement[]
-    const tall = cards.filter(card => card.matches('.card-expanded,.group-expanded'))
+    const vary = varyRows.value
+    const key = vary ? `${columns.value}|${el.offsetWidth}` : ''
+    const reset = key !== varyKey
+    varyKey = key
+    const tall = cards.filter((card, i) => (vary
+      ? card.offsetTop !== cards[i - 1]?.offsetTop
+      : card.matches('.card-expanded,.group-expanded')))
     // 与高卡片同一行的普通卡片会被拉高，不能拿来量普通行
     const tallTops = new Set(tall.map(card => card.offsetTop))
-    const plain = cards.find(card => !tallTops.has(card.offsetTop))
+    // 小宫格以首次量到的行为基准，之后不变，其余行都记与它的差
+    const plain = vary ? reset && cards[0] : cards.find(card => !tallTops.has(card.offsetTop))
     if (plain) stride.value = outer(plain) || stride.value
-    const next = new Map(extras.value)
+    const next = reset ? new Map([['', 124]]) : new Map(extras.value)
     for (const card of tall) {
       const extra = outer(card) - stride.value
-      next.set(card.dataset.id || card.dataset.groupId || '', extra).set('', extra)
+      next.set(card.dataset.id || card.dataset.groupId || '', extra)
+      if (!vary) next.set('', extra)
     }
-    if ([...next].some(([id, h]) => extras.value.get(id) !== h)) extras.value = next
+    if (reset || [...next].some(([id, h]) => extras.value.get(id) !== h)) extras.value = next
   }
 
   function schedule() {
@@ -147,7 +162,9 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
     if (typeof ResizeObserver !== 'undefined') ro = new ResizeObserver(onResize)
     rebind()
   })
-  watch([enabled, listRef], rebind, { flush: 'post' })
+  watch([enabled, listRef, varyRows], rebind, { flush: 'post' })
+  // 逐行高度必须在该行渲染期间量到，不能等它滚出后再补
+  watch([startIndex, endIndex, items], () => { if (varyRows.value) measure() }, { flush: 'post' })
 
   onUnmounted(() => {
     scrollEl?.removeEventListener('scroll', schedule)
@@ -162,8 +179,12 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
     measure()
     const last = Math.max(0, items.value.length - 1)
     // 不加 listTop：该行正好停在列表原本的起始位置，不会被顶部浮层盖住
-    scrollEl.scrollTop = rowTop(Math.floor(Math.max(0, Math.min(index, last)) / columns.value))
-    scrollTop.value = scrollEl.scrollTop
+    const top = rowTop(Math.floor(Math.max(0, Math.min(index, last)) / columns.value))
+    // 按目标位置开窗；刚切换布局时占位块还是旧高度，真实滚动会被截断，等渲染后再补一次
+    const apply = () => { if (scrollEl) scrollEl.scrollTop = top }
+    scrollTop.value = top
+    apply()
+    void nextTick(apply)
   }
 
   return { visibleItems, totalHeight, padTop, padBottom, startIndex, endIndex, columns, scrollToIndex }

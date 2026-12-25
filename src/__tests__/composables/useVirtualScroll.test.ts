@@ -18,7 +18,7 @@ const GAP = 8
 const STRIDE = PLAIN + GAP
 const EXTRA = TALL - PLAIN
 
-const layout = { cols: 1, listTop: 0, visible: true }
+const layout = { cols: 1, listTop: 0, visible: true, rowHeight: null as null | ((id: number) => number) }
 let rafId = 0
 const rafQueue = new Map<number, () => void>()
 let resizeCb: (() => void) | null = null
@@ -51,7 +51,7 @@ async function scrollTo(y: number) {
 
 let unmount: (() => void) | null = null
 
-async function setup(opts: { n?: number; tall?: string[]; enabled?: boolean } = {}) {
+async function setup(opts: { n?: number; tall?: string[]; enabled?: boolean; vary?: boolean } = {}) {
   const items = ref(makeItems(opts.n ?? 500))
   const tall = ref<string[]>(opts.tall ?? [])
   const enabled = ref(opts.enabled ?? true)
@@ -63,6 +63,7 @@ async function setup(opts: { n?: number; tall?: string[]; enabled?: boolean } = 
         enabled,
         listRef,
         isTall: it => tall.value.includes(it.data.id),
+        varyRows: ref(!!opts.vary),
         overscan: 180,
       })
       return () => h('div', { class: 'grid' }, [
@@ -77,7 +78,7 @@ async function setup(opts: { n?: number; tall?: string[]; enabled?: boolean } = 
 }
 
 beforeEach(() => {
-  Object.assign(layout, { cols: 1, listTop: 0, visible: true })
+  Object.assign(layout, { cols: 1, listTop: 0, visible: true, rowHeight: null })
   rafId = 0
   rafQueue.clear()
   observed = new Set()
@@ -102,6 +103,7 @@ beforeEach(() => {
     }
     // 同一行里有高卡片时，普通卡片被拉到一样高
     const mates = Array.from(el.parentElement!.children).filter(c => rowOf(c) === rowOf(el))
+    if (layout.rowHeight) return { height: layout.rowHeight(Math.min(...mates.map(c => Number((c as HTMLElement).dataset.id!.slice(1))))) + 'px' } as CSSStyleDeclaration
     return { height: (mates.some(c => c.classList.contains('card-expanded')) ? TALL : PLAIN) + 'px' } as CSSStyleDeclaration
   })
 })
@@ -206,6 +208,35 @@ describe('useVirtualScroll 高卡片', () => {
     expect(ids()[0]).toBe('b20')
     await scrollTo(20 * STRIDE + 180 + TALL + GAP)
     expect(ids()[0]).toBe('b21')
+  })
+})
+
+describe('useVirtualScroll 行高随内容变化（小宫格）', () => {
+  // 每三行有一行名字占两行
+  const height = (row: number) => (row % 3 === 1 ? 116 : 100)
+  const exactTop = (row: number) => Array.from({ length: row }, (_, r) => height(r) + GAP).reduce((a, b) => a + b, 0)
+
+  it('逐行滚过之后，上占位等于各行真实高度之和', async () => {
+    layout.cols = 4
+    layout.rowHeight = first => height(first / 4)
+    const { vs } = await setup({ n: 800, vary: true })
+    for (let y = 0; y <= 6000; y += 300) {
+      await scrollTo(y)
+      expect(vs.padTop.value).toBe(exactTop(vs.startIndex.value / 4))
+    }
+    expect(vs.startIndex.value).toBeGreaterThan(100)
+  })
+
+  it('列数变化后丢弃旧行高重新记录', async () => {
+    layout.cols = 4
+    layout.rowHeight = first => height(first / 4)
+    const { vs } = await setup({ n: 800, vary: true })
+    layout.cols = 2
+    layout.rowHeight = () => 100
+    resizeCb!()
+    flushRaf()
+    await nextTick()
+    expect(vs.totalHeight.value).toBe(400 * (100 + GAP))
   })
 })
 

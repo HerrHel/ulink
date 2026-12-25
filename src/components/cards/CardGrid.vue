@@ -66,9 +66,10 @@ const virtualThreshold = computed(() => (ui.layoutMode === 'mini-grid' ? 600 : 1
 const useVirtual = computed(() => combinedList.value.length > virtualThreshold.value && !ui.batchMode && !ui.focusedGroupId)
 // 小宫格图标启动器：BookmarkCard / GroupCard 注入后改渲染瓦片
 provideTileLayout(computed(() => ui.layoutMode === 'mini-grid' && !ui.focusedGroupId))
-// 各布局的卡片都是固定高度，只有列表里展开的卡片更高
+// 大宫格与列表的卡片是固定高度（列表里展开的除外）；小宫格行高随名字行数变化
 const isTall = (item: CardItem) => ui.layoutMode === 'list' && ui.expandedIds.includes(item.data.id)
-const { visibleItems, padTop, padBottom, scrollToIndex } = useVirtualScroll(combinedList, { enabled: useVirtual, listRef, isTall })
+const varyRows = computed(() => ui.layoutMode === 'mini-grid')
+const { visibleItems, padTop, padBottom, scrollToIndex } = useVirtualScroll(combinedList, { enabled: useVirtual, listRef, isTall, varyRows })
 
 // 键盘跨屏导航（listCardKeyboard 数据索引级替代 DOM 可见项导航）：
 // 虚拟滚动只渲染可见片段，DOM 导航会在屏幕边缘断裂；此处基于 combinedList 全量索引

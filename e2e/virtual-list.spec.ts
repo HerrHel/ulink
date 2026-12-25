@@ -112,6 +112,81 @@ for (const width of [1280, 1000]) {
   })
 }
 
+for (const [device, viewport] of [['电脑', { width: 1280, height: 720 }], ['手机宽度', { width: 390, height: 844 }]] as const) {
+  test(`${device}小宫格：虚拟滚动前后每个图标的位置与尺寸相同`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.route(/^https?:\/\/(?!localhost)/, r => r.abort())
+    await page.goto('/app', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('#cardGrid .card').first()).toBeVisible({ timeout: 15000 })
+    /** 放 n 个书签：名字长短混排，有的行全是一行名字、有的行含两行名字 */
+    const fill = (n: number) => page.evaluate(async (count) => {
+      const [dataUrl, uiUrl] = ['/src/stores/data.ts', '/src/stores/ui.ts']
+      const { useDataStore } = await import(/* @vite-ignore */ dataUrl)
+      const { useUIStore } = await import(/* @vite-ignore */ uiUrl)
+      const ds = useDataStore()
+      const ui = useUIStore()
+      const base = ds.bookmarks[0]
+      ds.siblingGroups = []
+      Object.assign(ui, { layoutMode: 'mini-grid', sortMode: 'order', sortDir: 'asc' })
+      ds.bookmarks = Array.from({ length: count }, (_, i) => ({
+        ...base, id: 't' + i, parentId: null, pinnedAt: undefined, order: i, icon: '', url: `https://t${i}.example.com/`,
+        title: i % 23 === 7 ? `名字特别长需要换行显示的站点 ${i}` : `站 ${i}`,
+      }))
+    }, n)
+    const tiles = () => page.evaluate(() => {
+      const origin = document.querySelector('#cardGrid')!.getBoundingClientRect()
+      return Object.fromEntries([...document.querySelectorAll<HTMLElement>('#cardGrid .card-tile')].map(c => {
+        const r = c.getBoundingClientRect()
+        return [c.dataset.id!, [r.left - origin.left, r.top - origin.top, r.width, r.height]]
+      }))
+    })
+
+    await fill(600)
+    await expect(page.locator('#cardGrid .card-tile')).toHaveCount(600)
+    await expect(page.locator('#cardGrid.virtual-scroll')).toHaveCount(0)
+    await page.waitForTimeout(800) // 入场动画结束
+    const plain = await tiles()
+    expect(new Set(Object.values(plain).map(r => Math.round(r[3]))).size).toBe(2)
+
+    await fill(640)
+    await expect(page.locator('#cardGrid.virtual-scroll')).toBeVisible()
+    const max = await page.evaluate(() => document.querySelector('#panelContent')!.scrollHeight)
+    const down = Array.from({ length: Math.ceil(max / 500) }, (_, i) => i * 500)
+    let compared = 0
+    const off: string[] = []
+    for (const y of [...down, ...[...down].reverse()]) {
+      await scrollPanel(page, y)
+      const now = await tiles()
+      for (const [id, box] of Object.entries(now)) {
+        if (!plain[id]) continue
+        compared++
+        if (box.some((v, k) => Math.abs(v - plain[id][k]) >= 1)) off.push(`${id} @${y}`)
+      }
+    }
+    expect(off).toEqual([])
+    expect(compared).toBeGreaterThan(600)
+
+    // 直接跳到没渲染过的位置再往回滚，画面里的图标不跳动
+    await fill(600)
+    await fill(1500)
+    await scrollPanel(page, 8000)
+    const drift = await page.evaluate(async () => {
+      const panel = document.querySelector('#panelContent')!
+      const frame = () => new Promise(r => requestAnimationFrame(r))
+      let worst = 0
+      for (let i = 0; i < 12; i++) {
+        const mid = [...document.querySelectorAll('#cardGrid .card')].find(c => c.getBoundingClientRect().top > 300)!
+        const before = mid.getBoundingClientRect().top
+        panel.scrollTop -= 200
+        for (let k = 0; k < 3; k++) await frame()
+        worst = Math.max(worst, Math.abs(mid.getBoundingClientRect().top - before - 200))
+      }
+      return worst
+    })
+    expect(drift).toBeLessThanOrEqual(1)
+  })
+}
+
 test('滚动时已显示的卡片不跳动，AI 引用能定位到未渲染的卡片', async ({ page }) => {
   await importMany(page)
   // 每次滚动 300px，仍在画面里的卡片应恰好上移 300px
@@ -170,6 +245,37 @@ test('列表：等高等距，键盘跨屏准确，展开的卡片完整撑开',
   await guide.locator('.list-expand-btn').click()
   await expect.poll(async () => (await guide.boundingBox())!.height).toBeGreaterThan(150)
   expect((await expectTidy(page, 8)).heights.length).toBe(2)
+})
+
+test('刚切换布局、行高还没重新量完时按 End，焦点仍落在最后一张卡', async ({ page }) => {
+  await importMany(page)
+  // 列表 → 大宫格 → 列表：来回切在同一帧内就按键，不给测量留时间
+  const missed = await page.evaluate(async () => {
+    const uiUrl = '/src/stores/ui.ts'
+    const { useUIStore } = await import(/* @vite-ignore */ uiUrl)
+    const ui = useUIStore()
+    const frame = () => new Promise(r => requestAnimationFrame(r))
+    let miss = 0
+    for (let i = 0; i < 6; i++) {
+      ui.layoutMode = 'grid'
+      for (let k = 0; k < 5; k++) await frame()
+      ui.layoutMode = 'list'
+      await Promise.resolve()
+      await new Promise(r => queueMicrotask(() => queueMicrotask(() => r(null))))
+      const first = document.querySelector<HTMLElement>('#cardGrid .card')!
+      first.focus()
+      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+      for (let k = 0; k < 6; k++) await frame()
+      const cards = [...document.querySelectorAll('#cardGrid .card')]
+      const el = document.activeElement!
+      const r = el.getBoundingClientRect()
+      if (el !== cards[cards.length - 1] || r.bottom > innerHeight || r.top < 0) miss++
+      document.querySelector('#panelContent')!.scrollTop = 0
+      for (let k = 0; k < 5; k++) await frame()
+    }
+    return miss
+  })
+  expect(missed).toBe(0)
 })
 
 test.describe('手机', () => {
