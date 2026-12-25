@@ -140,7 +140,7 @@ export async function dispatchSiteCommand(
   const enrichOpts = context?.hasAttachments && !query.startsWith('/') ? null : parseEnrichIntent(query)
   if (enrichOpts) {
     const { runEnrich } = await import('./siteCommands/enrich.js')
-    return runEnrich({ query, ds, ui, app, signal: context?.signal, onProgress: context?.onProgress }, enrichOpts)
+    return runEnrich({ query, ds, ui, app, signal: context?.signal, onProgress: context?.onProgress, turnId: context?.turnId }, enrichOpts)
   }
 
   // ── 10. 上下文感知：批量移动选中的书签 ──

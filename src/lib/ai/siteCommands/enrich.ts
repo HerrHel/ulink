@@ -13,7 +13,7 @@ import { t, tN } from '../../../i18n/index.js'
 import type { SiteCommandBlockCtx, SiteCommandResult } from './types.js'
 
 export async function runEnrich(ctx: SiteCommandBlockCtx, opts: EnrichIntent): Promise<SiteCommandResult> {
-  const plan = await planBatchEnrich(ctx.ds, opts, { signal: ctx.signal, onProgress: ctx.onProgress })
+  const plan = await planBatchEnrich(ctx.ds, opts, { signal: ctx.signal, onProgress: ctx.onProgress, turnId: ctx.turnId })
   const base = { handled: true, action: 'enrich_bookmarks' }
   if (plan.total === 0) return { ...base, reply: t('aiCmd.enrichNone') }
 

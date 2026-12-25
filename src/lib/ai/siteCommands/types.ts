@@ -34,6 +34,8 @@ export interface SiteCommandBlockCtx {
   signal?: AbortSignal
   /** 进度回调（已完成条数，总条数） */
   onProgress?: (done: number, total: number) => void
+  /** 所属提问的标识（大模型调用工具时传入）：同一次提问的请求只扣一次次数 */
+  turnId?: string
 }
 
 /** 返回 null 表示未命中该块，继续下一块；返回 SiteCommandResult 即短路 */

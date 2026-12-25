@@ -194,7 +194,7 @@ function pickNewTags(rows: Array<{ tags: string[] }>, existing: Map<string, stri
 export async function planBatchEnrich(
   data: EnrichData,
   opts: EnrichOptions,
-  ctx?: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void },
+  ctx?: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void; turnId?: string },
 ): Promise<EnrichPlan> {
   const targets = findEnrichTargets(data, opts)
   const plan: EnrichPlan = {
@@ -211,7 +211,8 @@ export async function planBatchEnrich(
 
   const batches = toBatches(targets)
   const planned = batches.reduce((n, b) => n + b.length, 0)
-  const turnId = 'enrich-' + crypto.randomUUID()
+  // 由对话里的大模型发起时沿用那次提问的标识，整句话只扣一次
+  const turnId = ctx?.turnId || 'enrich-' + crypto.randomUUID()
   const vocabulary = new Map(existing)
   const rows: Array<{ bookmark: Bookmark; note: string; tags: string[] }> = []
 

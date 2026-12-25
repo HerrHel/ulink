@@ -140,7 +140,7 @@ HITL 判据 `noUngatedWrite` 与生产门槛同源（`isDestructiveToolCall` + `
 | 改动 | 位置 | 效果 / 风险 |
 |---|---|---|
 | mimo-guard 放行 `thinking`（只认 `{type: 'enabled' \| 'disabled'}`，其余 400） | `cloudbase/_shared/mimo-guard.ts` → `mimo-chat/mimo-guard.js` | 查询改写、整理未分类、预填可关掉思考。旧 guard 会静默丢掉这个字段，客户端先上线也不会出错 |
-| 按一次提问计次 | `cloudbase/_shared/turn-billing.ts` → `mimo-chat/turn-billing.js`；`mimo-chat/index.js` | 客户端对同一次提问的改写 / 主对话 / 续轮带同一个 `X-Ulink-Turn-Id`。服务端第一个请求照常扣试用或每日·每月次数，之后 10 分钟内、最多 6 个请求不再扣，档位沿用第一个（试用仍跳过 token 预扣；PRO 的 token 预扣照常按请求走，成本有界）。2026-12-25 起登记在库里（`charge_ai_turn` / `release_ai_turn`，表 `private.ai_turn_charges`）：原先只记在实例内存，批量补齐的并发请求分到不同实例会重复扣（线上实测扣 3 次）。这次扣费覆盖的请求全部失败才退还次数；不带这个头的旧客户端照常按请求扣 |
+| 按一次提问计次 | `cloudbase/_shared/turn-billing.ts` → `mimo-chat/turn-billing.js`；`mimo-chat/index.js` | 客户端对同一次提问的改写 / 主对话 / 续轮带同一个 `X-Ulink-Turn-Id`。服务端第一个请求照常扣试用或每日·每月次数，之后 10 分钟内、最多 12 个请求（对话 6 + 批量补齐 6）不再扣，档位沿用第一个（试用仍跳过 token 预扣；PRO 的 token 预扣照常按请求走，成本有界）。2026-12-25 起登记在库里（`charge_ai_turn` / `release_ai_turn`，表 `private.ai_turn_charges`）：原先只记在实例内存，批量补齐的并发请求分到不同实例会重复扣（线上实测扣 3 次）。这次扣费覆盖的请求全部失败才退还次数；不带这个头的旧客户端照常按请求扣 |
 | 预填分类 / 标签改编号清单 | `functions/api/extract-metadata.ts`（`buildIntakeChoiceClauses` / `resolveIntakeChoices`）→ `ai-api/extract-metadata.js` | 模型只回编号，服务端映射回 ID；模型照旧回 ID 也兼容。同时关掉思考 |
 
 实测（直连 MiMo，评测 classify 组）：

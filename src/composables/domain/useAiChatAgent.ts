@@ -127,6 +127,8 @@ export interface AiAgentToolContext {
   ui: ReturnType<typeof useUIStore>
   t: ReturnType<typeof useI18n>['t']
   tN: ReturnType<typeof useI18n>['tN']
+  /** 本次提问的标识：工具内部再调模型时沿用，整句话只扣一次次数 */
+  turnId?: string
 }
 
 function resolveAppStore() {
@@ -159,6 +161,8 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
 
   // Agent 工具执行器：首轮与续轮工具链共用同一分发（单一分发点，防多轮复刻同类分支）
   const app = resolveAppStore()
+  // 执行器每次提问新建一个：一句话只补齐一遍，续轮再调会白跑一遍并盖掉已有的预览卡片
+  let enriched = false
   return async function runAgentToolCall(
     assistantTurn: ChatTurn,
     controller: AbortController,
@@ -193,15 +197,19 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
       if (siteRes.actionCard) assistantTurn.actionCard = siteRes.actionCard
       if (!assistantTurn.content) assistantTurn.content = siteRes.reply
       resultText = siteRes.reply
+    } else if (call.name === 'enrich_bookmarks' && enriched) {
+      resultText = `${DYNAMIC_NOT_EXECUTED_PREFIX}本次提问已经补齐过一遍，预览卡片已生成。不要再次调用；请用户先确认卡片，剩余的书签在下一次提问里继续。`
     } else if (call.name === 'enrich_bookmarks') {
       const field = ['notes', 'tags'].includes(call.arguments?.field) ? ' ' + call.arguments!.field : ''
       const rewrite = call.arguments?.rewrite === true && field !== ' tags' ? ' rewrite' : ''
       const siteRes = await dispatchSiteCommand('/enrich' + field + rewrite, {
         ds, ui, app,
         signal: controller.signal,
+        turnId: context.turnId,
         onProgress: (done, total) => { assistantTurn._progressText = t('ai.enrichProgress', { done, total }) },
       })
       assistantTurn._progressText = undefined
+      enriched = siteRes.success !== false
       if (siteRes.actionCard) assistantTurn.actionCard = siteRes.actionCard
       if (!assistantTurn.content) assistantTurn.content = siteRes.reply
       resultText = siteRes.success === false ? DYNAMIC_NOT_EXECUTED_PREFIX + siteRes.reply : siteRes.reply

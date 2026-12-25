@@ -18,9 +18,9 @@ describe('sanitizeTurnId', () => {
 })
 
 describe('一次扣费覆盖的请求数', () => {
-  it('批量补齐的批数不超过库内上限，否则一次补齐会扣两次', () => {
-    const sql = readFileSync(resolve('cloudbase/migrations/20261225000001_ai_turn_charges.sql'), 'utf8')
+  it('对话最多 6 个请求加上批量补齐的批数不超过库内上限，否则一句话会扣两次', () => {
+    const sql = readFileSync(resolve('cloudbase/migrations/20261225000002_ai_turn_cap_12.sql'), 'utf8')
     expect(sql).toContain(`used < ${MAX_REQUESTS_PER_TURN} `)
-    expect(ENRICH_MAX_BATCHES).toBeLessThanOrEqual(MAX_REQUESTS_PER_TURN)
+    expect(6 + ENRICH_MAX_BATCHES).toBeLessThanOrEqual(MAX_REQUESTS_PER_TURN)
   })
 })

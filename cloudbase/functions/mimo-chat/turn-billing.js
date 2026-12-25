@@ -25,7 +25,7 @@ __export(turn_billing_exports, {
   sanitizeTurnId: () => sanitizeTurnId
 });
 module.exports = __toCommonJS(turn_billing_exports);
-var MAX_REQUESTS_PER_TURN = 6;
+var MAX_REQUESTS_PER_TURN = 12;
 var TURN_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 function sanitizeTurnId(raw) {
   const s = Array.isArray(raw) ? raw[0] : raw;

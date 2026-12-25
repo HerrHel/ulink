@@ -20,7 +20,10 @@ import { createEnrichDraftDiff } from '../../lib/ai/enrichApply.js'
 import { parseEnrichIntent } from '../../lib/ai/siteIntents.js'
 import { dispatchSiteCommand } from '../../lib/ai/siteCommander.js'
 import { popUndoAction, clearUndoStack, getUndoStackDepth } from '../../lib/ai/siteUndoStack.js'
+import { createAiAgentToolRunner } from '../../composables/domain/useAiChatAgent.js'
+import { inferToolExecStatus } from '../../lib/ai/toolResult.js'
 import { useDataStore } from '../../stores/data.js'
+import { useUIStore } from '../../stores/ui.js'
 import { setLocale } from '../../i18n/index.js'
 import type { Bookmark } from '../../types.js'
 
@@ -279,5 +282,42 @@ describe('/enrich 指令', () => {
     const r = await dispatchSiteCommand('/enrich', { ds, app, ui: {} as never })
     expect(r).toMatchObject({ success: false })
     expect(r.reply).toContain('网络断开')
+  })
+})
+
+describe('大模型在对话里调用 enrich_bookmarks', () => {
+  const makeRunner = () => createAiAgentToolRunner({
+    ds, ui: useUIStore(), t: ((k: string) => k) as never, tN: ((k: string) => k) as never, turnId: 'turn-abc-12345',
+  })
+  const call = (field?: string) => ({ name: 'enrich_bookmarks', arguments: field ? { field } : {} })
+
+  it('沿用那次提问的标识；一句话只跑一遍，再调被拦且不盖掉预览卡片；下一次提问可以继续', async () => {
+    seed(Array.from({ length: 304 }, (_, i) => bm(i)))
+    h.ask.mockImplementation(answer(() => ({ d: '说明' })))
+    const runner = makeRunner()
+    const turn = { steps: [], candidates: [], content: '' } as never as { actionCard?: unknown }
+    await runner(turn as never, new AbortController(), call())
+    expect(h.ask).toHaveBeenCalledTimes(ENRICH_MAX_BATCHES)
+    expect(new Set(h.ask.mock.calls.map((c) => c[1].turnId))).toEqual(new Set(['turn-abc-12345']))
+    const card = turn.actionCard
+    expect(card).toBeTruthy()
+
+    const again = await runner(turn as never, new AbortController(), call('tags'))
+    expect(h.ask).toHaveBeenCalledTimes(ENRICH_MAX_BATCHES)
+    expect(turn.actionCard).toBe(card)
+    expect(inferToolExecStatus({ name: 'enrich_bookmarks', resultText: again })).toBe('not_executed')
+
+    await makeRunner()(turn as never, new AbortController(), call())
+    expect(h.ask.mock.calls.length).toBeGreaterThan(ENRICH_MAX_BATCHES)
+  })
+
+  it('第一遍失败时允许重试', async () => {
+    seed([bm(1)])
+    h.ask.mockRejectedValueOnce(new Error('网络错误')).mockImplementation(answer(() => ({ d: '说明' })))
+    const runner = makeRunner()
+    const turn = { steps: [], candidates: [], content: '' } as never as { actionCard?: unknown }
+    expect(await runner(turn as never, new AbortController(), call())).toMatch(/^未执行：/)
+    await runner(turn as never, new AbortController(), call())
+    expect(turn.actionCard).toBeTruthy()
   })
 })

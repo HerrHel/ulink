@@ -44,6 +44,8 @@ export interface SiteCommanderContext {
   signal?: AbortSignal
   /** 长任务进度（已完成条数，总条数） */
   onProgress?: (done: number, total: number) => void
+  /** 所属提问的标识：同一次提问的 AI 请求只扣一次次数 */
+  turnId?: string
   /** 这次提问带了附件卡片 / 文件 */
   hasAttachments?: boolean
 }

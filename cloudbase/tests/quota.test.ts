@@ -107,10 +107,10 @@ describe('按一次提问计次 charge_ai_turn / release_ai_turn', () => {
   const used = async (uid: string) => (await su<{ used: number }>(db, 'SELECT used FROM ai_trial_usage WHERE user_id = $1', [uid]))[0]?.used ?? 0
   const daily = async (uid: string) => Number((await su<{ n: string }>(db, `SELECT coalesce(sum(count), 0) AS n FROM private.rate_limit_counters WHERE key LIKE 'feature:ai.requests.%:' || $1 || ':%'`, [uid]))[0].n)
 
-  it('同一提问 6 个请求只扣 1 次，第 7 个重新扣；换提问、换用户、不带标识都各自扣', async () => {
+  it('同一提问 12 个请求只扣 1 次，第 13 个重新扣；换提问、换用户、不带标识都各自扣', async () => {
     await makeUser(db, 'c1')
     await makeUser(db, 'c2')
-    for (let i = 0; i < 6; i++) expect(await charge('c1', 'turn-0001')).toMatchObject({ ok: true, tier: 'trial', covered: i > 0 })
+    for (let i = 0; i < 12; i++) expect(await charge('c1', 'turn-0001')).toMatchObject({ ok: true, tier: 'trial', covered: i > 0 })
     expect(await used('c1')).toBe(1)
     expect((await charge('c1', 'turn-0001')).covered).toBe(false)
     await charge('c1', 'turn-0002')
