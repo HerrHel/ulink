@@ -133,10 +133,8 @@ describe('useUndo.restoreSnapshot G1-003 silent 守门', () => {
 
     // 修复后：syncToStore→updateGroup 在 onUpdate 短路内未执行，updateGroup spy 未被调
     expect(updateGroupSpy).not.toHaveBeenCalled()
-    // _changedFields 不含 restoreSnapshot 写的 notes/bookmarkIds（机器恢复态不进字段脏追踪）
-    const changed = ds._changedFields.get('g1')
-    expect(changed?.has('notes')).toBeFalsy()
-    expect(changed?.has('bookmarkIds')).toBeFalsy()
+    // 只登记恢复的两项：不登记会整行推送，用本机旧的组名、分类盖掉他端刚改的（同步第二轮审查）
+    expect([...ds._changedFields.get('g1')!].sort()).toEqual(['bookmarkIds', 'notes'])
     // _saveLocalHistory 是 debounced（_histDebounceTimers），restore 路径不应布置 timer
     // （只能间接证：updateGroup 未被调即不会布置；上面 spy 已断言）
   })
@@ -161,8 +159,7 @@ describe('useUndo.restoreSnapshot G1-003 silent 守门', () => {
 
     // 修复后断言：updateGroup spy 未被调（plain setContent 修复前会被调，本测 fail）
     expect(updateGroupSpy).not.toHaveBeenCalled()
-    const changed = ds._changedFields.get('g1')
-    expect(changed?.has('notes')).toBeFalsy()
+    expect([...ds._changedFields.get('g1')!].sort()).toEqual(['bookmarkIds', 'notes'])
   })
 
   it('修复后：未挂载 editor 时（组不可见）restoreSnapshot 仅写 store 数组，silentSetContent 返回 false 无副作用', async () => {

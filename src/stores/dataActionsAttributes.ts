@@ -5,6 +5,7 @@
  */
 import { useUIStore } from './ui.js'
 import { _indexOfById } from '../lib/dataQuery.js'
+import { sameValue } from '../lib/fieldBase.js'
 import { _denyWrite, DAM_KEY } from './dataShared.js'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../lib/storageSafe.js'
 import { ATTR_IS_GROUP } from '../config/constants.js'
@@ -18,7 +19,9 @@ export const attributeActions = {
     if (_denyWrite()) return
     const idx = _indexOfById(this.customAttributes, this._attrMap, id)
     if (idx < 0) return
-    for (const key of Object.keys(changes)) this._trackChange(id, key)
+    for (const key of Object.keys(changes)) {
+      if (!sameValue(key, (changes as Record<string, unknown>)[key], (this.customAttributes[idx] as Record<string, unknown>)[key])) this._trackChange(id, key)
+    }
     this.customAttributes[idx] = { ...this.customAttributes[idx], ...changes, updatedAt: Date.now() }
     this._attrMap[id] = this.customAttributes[idx]
     this._markDirty(id)
@@ -73,8 +76,8 @@ export const attributeActions = {
         members.push({ entityId: b.id, kind: 'bookmark' })
         const next = { ...b, attributes: { ...b.attributes }, updatedAt: now }
         delete next.attributes[id]
-        this._bmMap[b.id] = next
         this._trackChange(b.id, 'attributes')
+        this._bmMap[b.id] = next
         this._markDirty(b.id)
         return next
       }
@@ -85,8 +88,8 @@ export const attributeActions = {
         members.push({ entityId: g.id, kind: 'group' })
         const next = { ...g, attributes: { ...g.attributes }, updatedAt: now }
         delete next.attributes[id]
-        this._grpMap[g.id] = next
         this._trackChange(g.id, 'attributes')
+        this._grpMap[g.id] = next
         this._markDirty(g.id)
         return next
       }
@@ -120,8 +123,8 @@ export const attributeActions = {
             const next = { ...b, attributes: { ...b.attributes, [id]: true }, updatedAt: now }
             const idx = _indexOfById(this.bookmarks, this._bmMap, m.entityId)
             if (idx >= 0) this.bookmarks[idx] = next
-            this._bmMap[m.entityId] = next
             this._trackChange(m.entityId, 'attributes')
+            this._bmMap[m.entityId] = next
             this._markDirty(m.entityId)
           } else {
             remaining.push(m) // 成员仍软删或已永久删前的中间态：留缓存待其 restore 回填
@@ -132,8 +135,8 @@ export const attributeActions = {
             const next = { ...g, attributes: { ...g.attributes, [id]: true }, updatedAt: now }
             const idx = _indexOfById(this.siblingGroups, this._grpMap, m.entityId)
             if (idx >= 0) this.siblingGroups[idx] = next
-            this._grpMap[m.entityId] = next
             this._trackChange(m.entityId, 'attributes')
+            this._grpMap[m.entityId] = next
             this._markDirty(m.entityId)
           } else {
             remaining.push(m)
@@ -172,6 +175,7 @@ export const attributeActions = {
         if (kind === 'bookmark') {
           const b = this._bmMap[entityId]
           if (!b) { removed++; continue }
+          this._trackChange(entityId, 'attributes')
           const next = { ...b, attributes: { ...b.attributes, [attrId]: true }, updatedAt: Date.now() }
           const idx = _indexOfById(this.bookmarks, this._bmMap, entityId)
           if (idx >= 0) this.bookmarks[idx] = next
@@ -179,12 +183,12 @@ export const attributeActions = {
         } else {
           const g = this._grpMap[entityId]
           if (!g) { removed++; continue }
+          this._trackChange(entityId, 'attributes')
           const next = { ...g, attributes: { ...g.attributes, [attrId]: true }, updatedAt: Date.now() }
           const idx = _indexOfById(this.siblingGroups, this._grpMap, entityId)
           if (idx >= 0) this.siblingGroups[idx] = next
           this._grpMap[entityId] = next
         }
-        this._trackChange(entityId, 'attributes')
         this._markDirty(entityId)
         touched = true
         removed++
@@ -222,8 +226,8 @@ export const attributeActions = {
       if (b.attributes && id in b.attributes) {
         const next = { ...b, attributes: { ...b.attributes }, updatedAt: now }
         delete next.attributes[id]
-        this._bmMap[b.id] = next
         this._trackChange(b.id, 'attributes')
+        this._bmMap[b.id] = next
         this._markDirty(b.id)
         return next
       }
@@ -233,8 +237,8 @@ export const attributeActions = {
       if (g.attributes && id in g.attributes) {
         const next = { ...g, attributes: { ...g.attributes }, updatedAt: now }
         delete next.attributes[id]
-        this._grpMap[g.id] = next
         this._trackChange(g.id, 'attributes')
+        this._grpMap[g.id] = next
         this._markDirty(g.id)
         return next
       }
@@ -287,7 +291,7 @@ export const attributeActions = {
       if (existing.name === '组') {
         existing.name = isEn ? 'Note' : '笔记'
         existing.updatedAt = Date.now()
-        this._trackChange(ATTR_IS_GROUP, 'name')
+        this._trackChange(ATTR_IS_GROUP, 'name', '组')
         this._markDirty(ATTR_IS_GROUP)
         changed = true
       }
@@ -298,13 +302,13 @@ export const attributeActions = {
       if (!g.attributes) {
         this.siblingGroups[i] = { ...g, attributes: { [ATTR_IS_GROUP]: true }, updatedAt: Date.now() }
         this._grpMap[g.id] = this.siblingGroups[i]
-        this._trackChange(g.id, 'attributes')
+        this._trackChange(g.id, 'attributes', g.attributes)
         this._markDirty(g.id)
         changed = true
       } else if (!g.attributes[ATTR_IS_GROUP]) {
         this.siblingGroups[i] = { ...g, attributes: { ...g.attributes, [ATTR_IS_GROUP]: true }, updatedAt: Date.now() }
         this._grpMap[g.id] = this.siblingGroups[i]
-        this._trackChange(g.id, 'attributes')
+        this._trackChange(g.id, 'attributes', g.attributes)
         this._markDirty(g.id)
         changed = true
       }

@@ -56,6 +56,8 @@ npm run release:manifest  # 发布清单：列出要发的迁移 / 函数 / 站�
 
 **按账号分仓（`src/lib/dataOwner.ts`，2026-11-26）**：本地数据带归属账号 `lv_data_owner`（登出/会话过期都不清）。入队/推送/拉取统一过同步总闸 `isSyncAllowedFor(uid)`，持久化写入过围栏 `isWriteAllowed()`；登录账号 ≠ 归属时整体换仓（主数据、私密空间、推送队列、账号相关 localStorage 收进 IDB `lv_acct_stash:<uid>`）后整页重载，从不删数据。**新增随账号走的本地键必须登记进 `ACCOUNT_SCOPED_KEYS`**，否则换号会串号。待同步标记落盘于 `lv_sync_dirty_v1`（`stores/dirtyPersist.ts`）。
 
+**同步按字段合并（2026-12-25）**：`_trackChange(id, 字段, 改动前的行)` 首次改某字段时记下旧值指纹（`lib/fieldBase.ts`，随待同步标记落盘、随队列走），合并时只有一端改过的字段各取其新，同一字段两端都改才报冲突；排序 / 图标 / 置顶静默以本机为准，组成员三方合并。推送前先拉涉及的表核对，拉取失败就不推。**新增修改数据的入口必须先 `_trackChange` 再改值**，只标脏不记字段会整行推送，盖掉他端修改。
+
 ### Composables（`src/composables/`）
 
 - `domain/` — 业务逻辑：useBookmark、useGroup、useBatch、useCloudSync、useAuth、useE2E、useVault、useBiometric、useSpaceMove 等（sync 子逻辑拆为 syncPush/syncPull/syncMergeCore/syncLocalMerge/syncMapping*/syncPending/syncRemotePort/syncShare 等）

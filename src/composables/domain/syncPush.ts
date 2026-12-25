@@ -234,6 +234,7 @@ export async function enqueueDirtyAsOps(): Promise<void> {
           // 该项还有没上云的死信修改时推整行：只推本次字段，成功后会清掉死信记录，先前那批字段就丢了
           _changedFields: changedFields.has(item.id) && !isDeadUpsert(table, item.id, Number.MAX_SAFE_INTEGER)
             ? [...changedFields.get(item.id)!] : null,
+          _base: changedFields.get(item.id)?.base,
         },
         ts: item.updatedAt || Date.now(),
       })
@@ -420,7 +421,12 @@ export async function pushFromQueue(): Promise<boolean> {
     const ds = useDataStore()
     // 组成员与笔记里的卡片取推送这一刻的：入队后可能已并入他端的增减，旧快照会把它们撤销
     for (const op of ops) {
-      if (op.table !== 'sibling_groups' || op.action !== 'upsert' || !op.data) continue
+      if (op.action !== 'upsert' || !op.data) continue
+      // 并入过他端的修改后，修改时间不能退回入队时的：旧版客户端按它判断新旧
+      if (op.data._changedFields && !op.data._isNew) {
+        op.data.updatedAt = Math.max(Number(op.data.updatedAt) || 0, _localItem(op.table, op.itemId)?.updatedAt || 0)
+      }
+      if (op.table !== 'sibling_groups') continue
       const live = ds.groupMap[op.itemId]
       if (live?.bookmarkIds && carriesField(op.data, 'bookmarkIds')) op.data.bookmarkIds = [...live.bookmarkIds]
       if (isPlainNotes(live?.notes) && carriesField(op.data, 'notes')) op.data.notes = live.notes
@@ -538,6 +544,7 @@ export async function pushFromQueue(): Promise<boolean> {
       const changedFields = data._changedFields as string[] | null
       const isNew = data._isNew as boolean || false
       delete data._changedFields
+      delete data._base
       delete data._userId
       delete data._isNew
 

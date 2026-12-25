@@ -7,13 +7,15 @@ import { useDataStore } from '../../stores/data.js'
 import { useSyncStore } from '../../stores/sync.js'
 import { isConflictVersionResolved } from '../../lib/syncResolvedConflicts.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
-import { decideRemoteApply, sanitizeRemoteTimestamp } from './syncMergeCore.js'
+import { decideRemoteApply, isRemoteNewer, sanitizeRemoteTimestamp } from './syncMergeCore.js'
 import {
-  _isPendingSync, _isQueuedDelete, _isQueuedMembers, _isQueuedNotes, _isQueuedVersion, hasSyncBaseline, isDeadDelete, isDeadUpsert,
+  _isPendingSync, _isQueuedDelete, _isQueuedMembers, _isQueuedNotes, _isQueuedVersion, _queuedChange, hasSyncBaseline, isDeadDelete, isDeadUpsert,
 } from './syncPending.js'
 import { _getUserId } from './useSyncHistory.js'
-import { getGroupBase, mergeMembers, sameMembers, settleGroupBase } from '../../lib/groupMembers.js'
+import { getGroupBase, mergeMembers, sameMembers, settleGroupBase, withoutGroupBase } from '../../lib/groupMembers.js'
 import { isPlainNotes, patchCards, pickCards } from '../../lib/groupCards.js'
+import { fieldHash, sameField, sameValue } from '../../lib/fieldBase.js'
+import { isThreePartCipher } from '../../crypto.js'
 import { entityTypeToTable } from './syncMappingTables.js'
 import { cloneDeep } from '../../lib/clone.js'
 import { EditorManager } from '../../lib/editor.js'
@@ -69,13 +71,16 @@ export function _deleteWithoutEcho(
   ds: DataStore,
   type: EntityType,
   id: string,
+  /** 他端删除的时间。不沿用会记成此刻，随后他端的恢复若因时钟偏差显得更早，就会被判为旧数据 */
+  deletedVersion?: number,
 ) {
   // bookmark 父被删前先记录存活后代，软删父后将后代解孤儿（与远端 permanentDelete 对齐）
   const descendantIds = type === 'bookmark' ? _collectLiveDescendants(ds, id) : []
   const affectedIds = new Set([id, ...descendantIds])
   const dirtyBefore = new Set(ds._dirtyIds)
   const changedBefore = new Set(ds._changedFields.keys())
-  _deleteEntity(ds, type, id)
+  // 组名单里的剔除只是这次删除的附带结果，不是本机移出成员：记了基准，他端恢复后就并不回来
+  withoutGroupBase(() => _deleteEntity(ds, type, id))
   // 解孤儿：软删父后存活后代 parentId 置 null 变顶层可见，updateBookmark 维护 _childrenIdx。
   // 绕过 updateBookmark 会留脏 _childrenIdx（父仍驻留数组或后续恢复时索引错位）。
   for (const cid of descendantIds) {
@@ -90,6 +95,9 @@ export function _deleteWithoutEcho(
   for (const did of ds._dirtyIds) if (!dirtyBefore.has(did)) ds._dirtyIds.delete(did)
   for (const cid of ds._changedFields.keys()) if (!changedBefore.has(cid)) ds._changedFields.delete(cid)
   for (const did of affectedIds) ds._newIds.delete(did)
+  const maps = { bookmark: ds._bmMap, group: ds._grpMap, category: ds._catMap, attribute: ds._attrMap }
+  const item = maps[type][id] as { deletedAt?: number; updatedAt?: number } | undefined
+  if (item?.deletedAt && deletedVersion) item.updatedAt = Math.min(item.updatedAt || deletedVersion, deletedVersion)
 }
 
 const _permanentDeleteHandlers: Record<EntityType, (ds: DataStore, id: string) => void> = {
@@ -112,7 +120,7 @@ export function _permanentDeleteWithoutEcho(
   const changedBefore = new Set(ds._changedFields.keys())
   const deletedBefore = new Set(ds._deletedIds.keys())
 
-  _permanentDeleteHandlers[type]?.(ds, id)
+  withoutGroupBase(() => _permanentDeleteHandlers[type]?.(ds, id))
 
   for (const did of ds._dirtyIds) if (!dirtyBefore.has(did) || affectedIds.has(did)) ds._dirtyIds.delete(did)
   for (const cid of ds._changedFields.keys()) if (!changedBefore.has(cid) || affectedIds.has(cid)) ds._changedFields.delete(cid)
@@ -135,8 +143,9 @@ function syncEditorNotes(id: string, notes: string) {
 /**
  * 把云端的组成员增减三方合并进本机（名单 + 笔记里的卡片），返回本机是否变化。不标脏：本机的
  * 增减已在待推的 op / 脏标记里，pushFromQueue 推送时取的是最新的名单与笔记。
+ * textMine：本机是否改过笔记正文（卡片增减不算）；不传则按待推标记推断。
  */
-export function mergeGroupMembers(ds: DataStore, id: string, remoteIds: unknown, remoteNotes?: unknown): boolean {
+export function mergeGroupMembers(ds: DataStore, id: string, remoteIds: unknown, remoteNotes?: unknown, textMine?: boolean): boolean {
   const g = ds.groupMap[id]
   if (!g || !Array.isArray(remoteIds)) return false
   const local = g.bookmarkIds || []
@@ -154,10 +163,14 @@ export function mergeGroupMembers(ds: DataStore, id: string, remoteIds: unknown,
   settleGroupBase(id, cloud, merged)
 
   const notes = g.notes
-  if (isPlainNotes(notes)) {
-    if (!unsynced('notes', _isQueuedNotes(id)) && isPlainNotes(remoteNotes)) {
+  // 明确知道正文没改过时，云端清空也要跟着清空
+  const adoptText = textMine === undefined
+    ? isPlainNotes(notes) && !unsynced('notes', _isQueuedNotes(id)) && isPlainNotes(remoteNotes)
+    : !textMine && [notes || '', remoteNotes].every(n => n === '' || isPlainNotes(n))
+  if (adoptText || isPlainNotes(notes)) {
+    if (adoptText) {
       // 本机没改过笔记：采用云端那份，只补上本机自己的成员增减
-      g.notes = patchCards(remoteNotes, {
+      g.notes = patchCards(remoteNotes as string, {
         remove: without(cloud, merged), add: pickCards(notes, without(merged, cloud)),
       })
       if (g.notes !== notes) syncEditorNotes(id, g.notes)
@@ -165,7 +178,7 @@ export function mergeGroupMembers(ds: DataStore, id: string, remoteIds: unknown,
       // 本机正在改：正文保留本机的，只让他端移出 / 加入的卡片跟着走，不打断光标
       const patch = { remove: without(local, merged), add: pickCards(remoteNotes, without(merged, local)) }
       if (patch.remove.length || patch.add.length) {
-        g.notes = EditorManager.patchCards(id, patch) ?? patchCards(notes, patch)
+        g.notes = EditorManager.patchCards(id, patch) ?? patchCards(notes || '', patch)
       }
     }
   }
@@ -199,9 +212,109 @@ function adoptRemoteGroup(ds: DataStore, l: SiblingGroup, r: Partial<SiblingGrou
   if (typeof r.notes === 'string') syncEditorNotes(id, l.notes || '')
   if (changed) {
     ds._trackChange(id, 'bookmarkIds')
-    if (l.notes !== r.notes) ds._trackChange(id, 'notes')
+    if (l.notes !== r.notes) ds._trackChange(id, 'notes', r.notes)
     ds._markDirty(id)
   }
+}
+
+// ── 逐字段合并 ──
+
+type Row = Record<string, unknown> & { id: string; updatedAt?: number; deletedAt?: number }
+
+/** 不逐字段比较：标识与时间另行处理；展开状态、使用次数各端自己记 */
+const META = new Set(['id', 'updatedAt', 'createdAt', 'deletedAt', 'isExpanded', 'useCount'])
+/** 两端都改了也不值得打断用户：以本机为准 */
+const QUIET = new Set(['order', 'icon', 'pinnedAt'])
+
+interface Unsynced { fields: Set<string>; base: Record<string, string>; sent: Array<Record<string, unknown>> }
+
+/** 本机这一项还没上云的改动：null = 没有；'whole' = 有，但分不清改了哪些字段 */
+function unsyncedOf(ds: DataStore, type: EntityType, l: Row): Unsynced | 'whole' | null {
+  const q = _queuedChange(l.id)
+  const dirty = ds._dirtyIds.has(l.id)
+  if (isDeadUpsert(entityTypeToTable[type], l.id, l.updatedAt || 0)) return 'whole'
+  if (!q && !dirty) return _isPendingSync(l.id) ? 'whole' : null
+  const tracked = ds._changedFields.get(l.id)
+  if ((q && !q.fields) || (dirty && (!tracked || ds._newIds.has(l.id)))) return 'whole'
+  const base = { ...tracked?.base }
+  // 已入队的字段以队列里的基准为准：入队后再改，记下的「改动前」是本机自己那一版
+  for (const f of q?.fields ?? []) {
+    if (q!.base[f] === undefined) delete base[f]
+    else base[f] = q!.base[f]
+  }
+  return { fields: new Set([...(q?.fields ?? []), ...(tracked ?? [])]), base, sent: q?.sent ?? [] }
+}
+
+/** 云端行里参与合并的字段（取消置顶在云端行里可能表现为没有这个键） */
+const syncKeys = (type: EntityType, r: Row) =>
+  [...new Set([...Object.keys(r), ...(type === 'bookmark' || type === 'group' ? ['pinnedAt'] : [])])].filter(k => !META.has(k))
+
+/** 锁定时云端账号等仍是密文，不能拿来与本机明文比较，更不能盖过去 */
+const isLockedValue = (k: string, v: unknown) => k !== 'password' && typeof v === 'string' && isThreePartCipher(v)
+
+/**
+ * 本机与云端各有改动：没有同时改到同一项就各取所需，否则返回 'conflict' 由用户决定
+ * （此时其余字段照样并入，用户选「保留本地」不会丢掉他端改的别的内容）。不标脏，本机的改动本就在待推里。
+ */
+function mergeUnsynced(ds: DataStore, type: EntityType, l: Row, r: Row, un: Unsynced): 'conflict' | boolean {
+  const { fields, base, sent } = un
+  const newer = isRemoteNewer(r, l)
+  const keys = syncKeys(type, r)
+  const loud = (k: string) => !META.has(k) && !QUIET.has(k)
+  let changed = false
+
+  if (!!l.deletedAt !== !!r.deletedAt) {
+    if (r.deletedAt && !fields.has('deletedAt')) {
+      // 他端删了、本机还在改：只动过顺序之类就跟着删，改过内容则问用户
+      if ([...fields].some(loud)) return 'conflict'
+      _deleteWithoutEcho(ds, type, l.id, r.updatedAt)
+      return true
+    }
+    if (l.deletedAt && !fields.has('deletedAt')) {
+      delete l.deletedAt
+      changed = true
+    } else if (l.deletedAt && keys.some(k => loud(k) && k !== 'bookmarkIds' && !fields.has(k) && !isLockedValue(k, r[k]) && !sameField(k, l[k], r[k]))) {
+      // 本机删了、他端又改过内容
+      return 'conflict'
+    }
+  }
+
+  // 只是挪动卡片时笔记也会记成改过，正文没变就不算
+  const notesMine = fields.has('notes') && (base.notes === undefined || base.notes !== fieldHash('notes', l.notes))
+  const clash = keys.some(k => loud(k) && k !== 'bookmarkIds' && fields.has(k)
+    && !(type === 'group' && k === 'notes' && !notesMine)
+    && !isLockedValue(k, r[k])
+    && !sameField(k, l[k], r[k])
+    && (base[k] === undefined ? newer : base[k] !== fieldHash(k, r[k]))
+    && !sent.some(d => sameField(k, d[k], r[k])))
+
+  for (const k of keys) {
+    if (fields.has(k) || (type === 'group' && (k === 'bookmarkIds' || k === 'notes'))) continue
+    if (sameValue(k, l[k], r[k]) || (isLockedValue(k, r[k]) && !newer)) continue
+    l[k] = r[k]
+    changed = true
+  }
+  if (type === 'group' && mergeGroupMembers(ds, l.id, r.bookmarkIds, r.notes, notesMine)) changed = true
+  if (clash) return 'conflict'
+
+  // 恢复他端删掉的条目必须晚于那次删除，否则云端会当成旧副本拦下
+  const at = r.deletedAt && !l.deletedAt ? (r.updatedAt || 0) + 1 : sanitizeRemoteTimestamp(r.updatedAt)
+  if (at > (l.updatedAt || 0)) { l.updatedAt = at; changed = true }
+  return changed
+}
+
+/** 本机没有待上云的改动，云端内容却不同（局部更新后的混合结果、他端时钟偏慢）：以云端为准 */
+function adoptSettled(ds: DataStore, type: EntityType, l: Row, r: Row): boolean {
+  const diff = syncKeys(type, r).filter(k => l[k] !== r[k] && !isLockedValue(k, r[k]) && !sameValue(k, l[k], r[k]))
+  if (!diff.length) return false
+  const prevIds = ((l.bookmarkIds as string[] | undefined) || []).slice()
+  const prevNotes = l.notes as string | undefined
+  for (const k of diff) l[k] = r[k]
+  l.updatedAt = Math.max(l.updatedAt || 0, sanitizeRemoteTimestamp(r.updatedAt))
+  if (type === 'group' && (diff.includes('bookmarkIds') || diff.includes('notes'))) {
+    adoptRemoteGroup(ds, l as unknown as SiblingGroup, r as Partial<SiblingGroup>, prevIds, prevNotes)
+  }
+  return true
 }
 
 /** 智能合并：远端 → 本地（decision → store 副作用）
@@ -224,6 +337,8 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
      * full-absent-delete 基准就会把「拉不下但确实存在」的行误删。
      */
     protectedIds?: ReadonlySet<string>
+    /** 上次拉取之后才写进云端的行：即使修改时间更早（他端时钟慢），也是更新的内容 */
+    freshIds?: ReadonlySet<string>
   },
 ) {
   const allowFullAbsentDelete = opts?.allowFullAbsentDelete !== false
@@ -234,6 +349,12 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
   // 刷新后 lastSyncAt 归 0，但本机同步过该账号：仍要判冲突，否则两边总有一份被静默覆盖
   const syncedAt = syncStore.lastSyncAt || (hasSyncBaseline(_getUserId()) ? 1 : 0)
 
+  const raiseConflict = (l: T, r: T) => {
+    if (syncStore.getConflict(r.id, type)) return
+    syncStore.addConflict({ id: r.id, type, local: cloneDeep(l), remote: cloneDeep(r) })
+    syncStore.resetConflictBanner()
+  }
+
   for (const rItem of remote) {
     // 本地已彻底删除、但 DELETE 因重试上限进了死信（尚未成功上云）：
     // 忽略远端仍存活的行，否则 fullSync/增量 pull 会把它重新插回本机（删除复活）。
@@ -243,6 +364,13 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
     if (!localMap.has(rItem.id)
       && (_isQueuedDelete(rItem.id) || ds._deletedIds.get(rItem.id) === entityTypeToTable[type])) continue
     const lItem = localMap.get(rItem.id) ?? null
+    const unsynced = lItem && syncedAt > 0 ? unsyncedOf(ds, type, lItem as Row) : null
+    if (unsynced && unsynced !== 'whole') {
+      const res = mergeUnsynced(ds, type, lItem as Row, rItem as Row, unsynced)
+      if (res === 'conflict') { raiseConflict(lItem!, rItem); onWrite?.() }
+      else if (res) onWrite?.()
+      continue
+    }
     const decision = decideRemoteApply({
       localItem: lItem,
       remoteItem: rItem,
@@ -271,21 +399,10 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
         // 用户已在**同一远端版本**上裁决过（保留本地/采用云端）就不再重复弹：
         // 否则 resolveConflict 触发的 debouncedSync 会立刻把横幅又挂回来。
         // 远端版本严格更新时（updatedAt 前进）仍然照常判定冲突。
-        if (
-          lItem
-          && !syncStore.getConflict(rItem.id, type)
-          && !isConflictVersionResolved(type, rItem.id, Number(rItem.updatedAt) || 0)
-        ) {
-          syncStore.addConflict({
-            id: rItem.id, type,
-            local: cloneDeep(lItem),
-            remote: cloneDeep(rItem),
-          })
-          syncStore.resetConflictBanner()
-        }
+        if (lItem && !isConflictVersionResolved(type, rItem.id, Number(rItem.updatedAt) || 0)) raiseConflict(lItem, rItem)
         break
       case 'soft-delete':
-        _deleteWithoutEcho(ds, type, rItem.id)
+        _deleteWithoutEcho(ds, type, rItem.id, rItem.updatedAt)
         onWrite?.()
         break
       case 'revive-assign':
@@ -330,6 +447,9 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
         if (type === 'group' && lItem && !rItem.deletedAt
           && (ds._dirtyIds.has(rItem.id) || _isPendingSync(rItem.id))
           && mergeGroupMembers(ds, rItem.id, (rItem as Partial<SiblingGroup>).bookmarkIds, (rItem as Partial<SiblingGroup>).notes)) onWrite?.()
+        else if (lItem && syncedAt > 0 && !unsynced && !lItem.deletedAt === !rItem.deletedAt
+          && (opts?.freshIds?.has(rItem.id) || (rItem.updatedAt || 0) === (lItem.updatedAt || 0))
+          && adoptSettled(ds, type, lItem as Row, rItem as Row)) onWrite?.()
         break
       case 'full-absent-delete':
         break

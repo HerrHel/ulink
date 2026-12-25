@@ -187,6 +187,10 @@ async function doSave(): Promise<void> {
           return
         }
         storedPassword = { encrypted: true, salt: parts[0], iv: parts[1], data: parts[2] }
+        // 密码没改就沿用原密文（理由同 useBookmark.saveBm）
+        const old = ds.bookmarkMap[props.childId]?.password
+        if (old && typeof old === 'object'
+          && await decryptPasswordWithKey(old, e2eStore.cryptoKey as CryptoKey) === form.password) storedPassword = old
       } catch {
         toast(t('modal.childBm.encryptFailHint'), false)
         return

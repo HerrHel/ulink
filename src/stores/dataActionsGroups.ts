@@ -4,6 +4,7 @@
  */
 import { cleanupGroupImagesOnDelete } from '../lib/imageStorage.js'
 import { _indexOfById } from '../lib/dataQuery.js'
+import { sameValue } from '../lib/fieldBase.js'
 import { recordGroupBase, sameMembers } from '../lib/groupMembers.js'
 import { _denyWrite } from './dataShared.js'
 import { useUIStore } from './ui.js'
@@ -53,7 +54,7 @@ export const groupActions = {
         else recordGroupBase(useUIStore().curSpace, id, prevMembers, appliedChanges.bookmarkIds)
       }
       for (const key of Object.keys(appliedChanges)) {
-        if ((appliedChanges as Record<string, unknown>)[key] !== (this.siblingGroups[idx] as Record<string, unknown>)[key]) {
+        if (!sameValue(key, (appliedChanges as Record<string, unknown>)[key], (this.siblingGroups[idx] as Record<string, unknown>)[key])) {
           this._trackChange(id, key)
         }
       }

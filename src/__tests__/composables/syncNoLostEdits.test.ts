@@ -316,7 +316,12 @@ describe('第 7 条：拉取失败不报成功', () => {
     expect(await sync.fullSync()).toBe(false)
     expect(useSyncStore().syncStatus).toBe('error')
     expect(useSyncStore().syncError).toContain('500 pull')
-    if (hasEdit) expect(cloud.title()).toBe('新标题')
+    if (hasEdit) {
+      // 不知道他端有没有改过就不推（推了会静默盖掉）；修改留在队列，拉取成功后上云
+      expect(cloud.title()).toBe('t-x')
+      expect(await sync.fullSync()).toBe(true)
+      expect(cloud.title()).toBe('新标题')
+    }
   })
 })
 
@@ -781,11 +786,11 @@ describe('第 4 条：把成员移出组', () => {
     })
   })
 
-  it('只改书签时不多发读取请求', async () => {
+  it('只改书签时只核对书签一张表', async () => {
     cloud.calls.length = 0
     ds.updateBookmark('x', { title: '新标题' })
     await autoPush()
     expect(cloud.title()).toBe('新标题')
-    expect(cloud.count('since')).toBe(0)
+    expect(cloud.count('since')).toBe(1)
   })
 })

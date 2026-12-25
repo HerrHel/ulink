@@ -22,6 +22,7 @@ import { useSyncStore } from '../../stores/sync.js'
 import { drainSyncOps, removeSyncOps } from '../../stores/storage.js'
 import { _cancelPendingHist } from '../../stores/data.js'
 import { enqueueDirtyAsOps, pushFromQueue } from './syncPush.js'
+import { pullChanges } from './syncPull.js'
 import { subscribeRealtime, unsubscribeRealtime } from './useSyncRealtime.js'
 import { _clearAllPendingSync } from './syncPending.js'
 import { _getUserId } from './useSyncHistory.js'
@@ -440,7 +441,8 @@ export function useE2E() {
     if (_getUserId()) {
       // 缺陷6：enqueueDirtyAsOps 现为 async，等 IDB 入队完成再触发 push
       await enqueueDirtyAsOps()
-      void withLock('linkvault-sync', pushFromQueue)
+      // 先拉后推：锁定期间他端可能改过同一条
+      void withLock('linkvault-sync', async () => (await pullChanges()) && pushFromQueue())
     }
     return true
   }
@@ -566,7 +568,7 @@ export function useE2E() {
         cur.password = { encrypted: true, salt, iv, data }
         cur.updatedAt = Math.max(Number(cur.updatedAt || 0), Date.now())
         ds._markDirty(bm.id)
-        ds._trackChange(bm.id, 'password')
+        ds._trackChange(bm.id, 'password', before)
         sealed++
       }))
     }

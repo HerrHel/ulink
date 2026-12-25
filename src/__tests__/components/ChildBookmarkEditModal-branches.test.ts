@@ -314,7 +314,8 @@ describe('ChildBookmarkEditModal 正文分支契约', () => {
       // 重试 doSave 此时已解锁走 encrypt 分支，updateBookmark 被调且 password 是加密对象
       expect(updateSpy).toHaveBeenCalledTimes(1)
       const changes = updateSpy.mock.calls[0][1]
-      expect(changes.password).toEqual({ encrypted: true, salt: 'es', iv: 'ei', data: 'ed' })
+      // 解锁触发的重新载入已把原密码填回表单：密码没变就沿用原密文，不产生新的随机密文
+      expect(changes.password).toEqual(mkEncryptedPw('cipher'))
       expect(encryptMock).toHaveBeenCalled()
       updateSpy.mockRestore()
       w.unmount()

@@ -8,6 +8,7 @@ import { safeGetItem, safeSetItem, safeJsonParse } from '../lib/storageSafe.js'
 import { localHistoryKey, removeLocalHistory } from './storage.js'
 import { _indexOfById } from '../lib/dataQuery.js'
 import { cloneDeep } from '../lib/clone.js'
+import { fieldHash, type TrackedFields } from '../lib/fieldBase.js'
 import { _denyWrite, _histDebounceTimers, _histDebounceData, _HISTORY_DEBOUNCE_MS } from './dataShared.js'
 import { ATTR_IS_GROUP, CAT_ALL, CAT_UNCATEGORIZED } from '../config/constants.js'
 import type { DataStoreThis } from './dataShared.js'
@@ -38,6 +39,7 @@ export const coreActions = {
       if (hasCats && b.categoryId && b.categoryId !== CAT_UNCATEGORIZED && b.categoryId !== CAT_ALL && (!catMap[b.categoryId] || catMap[b.categoryId].deletedAt)) {
         // 2026-11-14 审计 #25：这类「清洗孤儿引用」是真实改写，必须入脏并 bump
         // 时间戳，否则内存改了但 IDB/云端还是旧引用；指纹校验随后才不会早退。
+        this._trackChange(b.id, 'categoryId', b.categoryId)
         b.categoryId = CAT_UNCATEGORIZED
         b.updatedAt = Date.now()
         this._markDirty(b.id)
@@ -45,6 +47,7 @@ export const coreActions = {
       if (b.parentId) {
         const parent = bmMap[b.parentId]
         if (b.parentId === b.id || !parent) {
+          this._trackChange(b.id, 'parentId', b.parentId)
           b.parentId = null
           b.updatedAt = Date.now()
           this._markDirty(b.id)
@@ -62,6 +65,7 @@ export const coreActions = {
             ancestorId = bmMap[ancestorId]?.parentId || null
           }
           if (hasCycle) {
+            this._trackChange(b.id, 'parentId', b.parentId)
             b.parentId = null
             b.updatedAt = Date.now()
             this._markDirty(b.id)
@@ -74,6 +78,7 @@ export const coreActions = {
     }
     for (const g of this.siblingGroups) {
       if (hasCats && g.categoryId && g.categoryId !== CAT_UNCATEGORIZED && g.categoryId !== CAT_ALL && (!catMap[g.categoryId] || catMap[g.categoryId].deletedAt)) {
+        this._trackChange(g.id, 'categoryId', g.categoryId)
         g.categoryId = CAT_UNCATEGORIZED
         g.updatedAt = Date.now()
         this._markDirty(g.id)
@@ -107,14 +112,23 @@ export const coreActions = {
     this._newIds.clear()
     return ids
   },
-  drainChangedFields(this: DataStoreThis): Map<string, Set<string>> {
+  drainChangedFields(this: DataStoreThis): Map<string, TrackedFields> {
     const fields = new Map(this._changedFields)
     this._changedFields.clear()
     return fields
   },
-  _trackChange(this: DataStoreThis, id: string, field: string) {
+  /** 记下改过的字段及其改动前的指纹（见 lib/fieldBase.ts）。须在改动前调用；已经改完的传 prev */
+  _trackChange(this: DataStoreThis, id: string, field: string, ...prev: [unknown?]) {
     let fields = this._changedFields.get(id)
     if (!fields) { fields = new Set(); this._changedFields.set(id, fields) }
+    if (!fields.has(field) && !this._newIds.has(id)) {
+      // 分类与属性可能同 id，分不清是哪一个时不记（合并时退回按时间判断）
+      const hits = [this._bmMap[id], this._grpMap[id], this._catMap[id], this._attrMap[id]].filter(Boolean)
+      if (prev.length || hits.length === 1) {
+        const old = prev.length ? prev[0] : (hits[0] as unknown as Record<string, unknown>)[field]
+        ;(fields.base ??= {})[field] = fieldHash(field, old)
+      }
+    }
     fields.add(field)
     this._searchIndexDirty = true
   },

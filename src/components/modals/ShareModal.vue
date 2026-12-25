@@ -376,41 +376,49 @@ function collectAllCategoryBookmarks(categoryId: string): { groupIds: string[]; 
   return { groupIds, bookmarkIds: Array.from(bmIds) }
 }
 
+/** 只刷新修改时间：整行推送会用本机的旧内容盖掉他端刚改的 */
+function touch(id: string) {
+  dataStore._trackChange?.(id, 'updatedAt')
+  dataStore._markDirty(id)
+}
+
 function syncSharedEntities() {
   const now = Date.now()
   if (isGroup.value) {
     const g = groupItem.value
     if (g) {
-      dataStore._markDirty(g.id)
+      touch(g.id)
       g.updatedAt = Math.max(Number(g.updatedAt || 0), now)
       const bmIds = collectAllGroupBookmarks(g.id)
       for (const bid of bmIds) {
         const b = dataStore.bookmarkMap[bid]
         if (b) {
-          dataStore._markDirty(bid)
+          touch(bid)
           b.updatedAt = Math.max(Number(b.updatedAt || 0), now)
           if (g.categoryId && (!b.categoryId || b.categoryId !== g.categoryId)) {
+            dataStore._trackChange?.(bid, 'categoryId')
             b.categoryId = g.categoryId
           }
         }
       }
     }
   } else if (targetId.value) {
-    dataStore._markDirty(targetId.value)
+    touch(targetId.value)
     const { groupIds, bookmarkIds } = collectAllCategoryBookmarks(targetId.value)
     for (const gid of groupIds) {
       const g = dataStore.groupMap[gid]
       if (g) {
-        dataStore._markDirty(gid)
+        touch(gid)
         g.updatedAt = Math.max(Number(g.updatedAt || 0), now)
       }
     }
     for (const bid of bookmarkIds) {
       const b = dataStore.bookmarkMap[bid]
       if (b) {
-        dataStore._markDirty(bid)
+        touch(bid)
         b.updatedAt = Math.max(Number(b.updatedAt || 0), now)
         if (!b.categoryId) {
+          dataStore._trackChange?.(bid, 'categoryId')
           b.categoryId = targetId.value
         }
       }

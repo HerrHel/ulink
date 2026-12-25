@@ -6,6 +6,7 @@
  * 统一归入此 Store，消除 singleton composable 模式带来的测试状态泄漏。
  */
 import { clearResolvedConflicts } from '../lib/syncResolvedConflicts.js'
+import { safeGetItem, safeSetItem } from '../lib/storageSafe.js'
 import { ref, readonly } from 'vue'
 import { defineStore } from 'pinia'
 // 仅类型引入（运行时零依赖，不产生 store↔composable 循环）
@@ -23,6 +24,9 @@ export interface SyncConflict {
  * 上一轮拉取时还没提交完的写入就不会漏。merge 对重复的行幂等跳过。
  */
 export const PULL_OVERLAP_MS = 2 * 60 * 1000
+
+/** 拉取进度落盘：刷新后仍从头拉，只用来认出「上次拉取之后才写进云端」的行。随账号换仓 */
+const CURSOR_KEY = 'lv_sync_cursor'
 
 export const useSyncStore = defineStore('sync', () => {
   // ── 主同步状态 ──
@@ -71,6 +75,8 @@ export const useSyncStore = defineStore('sync', () => {
   function setLastSyncAt(v: number) { lastSyncAt.value = v }
   /** 本轮增量拉取的起点；0 表示全部拉取 */
   function pullSince() { return Math.max(0, pullCursor - PULL_OVERLAP_MS) }
+  /** 此后写进云端的行，本机都还没见过；0 = 不知道 */
+  function freshSince() { return Math.max(0, (pullCursor || Number(safeGetItem(CURSOR_KEY)) || 0) - PULL_OVERLAP_MS) }
   /** 整轮拉取成功后推进：startedMono = 本轮发起时的 performance.now()，receivedMono = 收到数据时的 */
   function advancePull(rows: ReadonlyArray<{ updated_at?: unknown }>, startedMono: number, receivedMono: number) {
     let at = serverClock ? serverClock.at + receivedMono - serverClock.mono : 0
@@ -82,6 +88,7 @@ export const useSyncStore = defineStore('sync', () => {
     serverClock = { at, mono: receivedMono }
     // 起点按发起时刻算：发起之后才写入的行这一轮可能没读到
     pullCursor = Math.max(pullCursor, at - (receivedMono - startedMono))
+    safeSetItem(CURSOR_KEY, String(Math.floor(pullCursor)))
   }
   // L16：setAutoSync/clearConflicts/dismissConflictBanner 供设置页与测试；
   // autoSync 默认 true，UI 暂无开关时仍保留 API 以便后续 Settings 接线与单测。
@@ -168,7 +175,7 @@ export const useSyncStore = defineStore('sync', () => {
     isReencrypting: readonly(isReencrypting),
 
     // 可写 actions
-    setSyncStatus, setSyncError, setSyncErrorKind, setLastSyncAt, pullSince, advancePull, setAutoSync,
+    setSyncStatus, setSyncError, setSyncErrorKind, setLastSyncAt, pullSince, freshSince, advancePull, setAutoSync,
     setPendingCount, setPendingLockedCount, setRealtimeStatus, setReencrypting,
     resetSyncState,
     addConflict, removeConflict, getConflict, clearConflicts,

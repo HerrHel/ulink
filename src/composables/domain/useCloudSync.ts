@@ -34,9 +34,10 @@ import {
   enqueueDirtyAsOps, pushFromQueue, reenqueueDeadDeletes, reenqueueDeadUpserts, isDeadUpsert, countPendingSync,
 } from './syncPush.js'
 import { pullChanges } from './syncPull.js'
-import { mergeGroupMembers } from './syncLocalMerge.js'
+import { _mergeIntoLocal } from './syncLocalMerge.js'
 import { useE2ECipher } from './e2eCipher.js'
-import type { RemoteGroupRow } from './useSyncMapping.js'
+import { FROM_REMOTE, type AnyRemoteRow } from './useSyncMapping.js'
+import { entityTypeToTable, SYNC_ENTITY_ORDER } from './syncMappingTables.js'
 import { _clearAllPendingSync, _markPendingSync, _setQueuedOps } from './syncPending.js'
 import { seedNewAccount } from './useAccountStash.js'
 import { setGroupPublic, fetchPublicGroup } from './syncShare.js'
@@ -108,36 +109,43 @@ export function useCloudSync() {
   }
 
   /**
-   * 编辑后的即时推送（前面没有拉取）。待推内容涉及已有的组时，先花一次读取并入他端刚做的
-   * 成员增减，否则本机的旧名单、旧笔记里的卡片会把它们整份盖掉。只改书签时不多发请求。须在同步锁内调用。
+   * 编辑后的即时推送（前面没有拉取）。先读一次待推条目所在的表，并入他端刚做的修改：改的不是同一项
+   * 就各取所需，同一项都改了则转冲突，不会静默盖掉。只推新建或彻底删除时不多发请求。须在同步锁内调用。
    */
-  async function pushWithMemberCheck(): Promise<boolean> {
+  async function pushWithRemoteCheck(): Promise<boolean> {
     const userId = _getUserId()
     const current = () => useUIStore().curSpace === 'main' && _getUserId() === userId && isSyncAllowedFor(userId)
     if (userId && syncStore.lastSyncAt && navigator.onLine && current()) {
       const ops = await drainSyncOps()
-      const gids = new Set(ops
-        .filter(o => o.table === 'sibling_groups' && o.action === 'upsert' && !o.data?._isNew)
-        .map(o => o.itemId))
-      if (gids.size) {
-        const r = await getSyncRemotePort().selectSince(
-          'sibling_groups', userId, syncStore.pullSince())
+      const types = SYNC_ENTITY_ORDER.map(type => ({
+        type,
+        ids: new Set(ops.filter(o => o.table === entityTypeToTable[type] && o.action === 'upsert' && !o.data?._isNew).map(o => o.itemId)),
+      })).filter(x => x.ids.size)
+      const port = getSyncRemotePort()
+      const since = syncStore.pullSince()
+      const results = await Promise.all(types.map(x => port.selectSince(entityTypeToTable[x.type], userId, since)))
+      if (!current()) return false
+      if (results.some(r => r.error)) {
+        // 核对不了就不推；完整拉取一次以登记错误与熔断，成功则已合并完毕
+        if (!(await pullChanges())) return false
+      } else {
+        const e2e = useE2ECipher()
+        const rows = await Promise.all(types.map(async ({ type, ids }, i) => {
+          const items = (results[i].data as Array<{ id: string }> ?? []).filter(r => ids.has(r.id))
+            .map(r => FROM_REMOTE[type](r as AnyRemoteRow)).filter(r => !!r)
+          return Promise.all(items.map(r => e2e.decryptItem(type, r as { id: string } & Record<string, unknown>)))
+        }))
         if (!current()) return false
-        if (r.error) {
-          // 核对不了就不推；完整拉取一次以登记错误与熔断，成功则已合并完毕
-          if (!(await pullChanges())) return false
-        } else {
-          _setQueuedOps(ops)
-          const ds = useDataStore()
-          let changed = false
-          const e2e = useE2ECipher()
-          for (const row of (r.data ?? []) as RemoteGroupRow[]) {
-            if (!gids.has(row.id) || row.deleted_at) continue
-            const notes = row.notes ? await e2e.decryptField(row.notes) : ''
-            if (mergeGroupMembers(ds, row.id, row.bookmark_ids, notes)) changed = true
-          }
-          if (!current()) return false
-          if (changed) await saveAppData()
+        _setQueuedOps(ops)
+        const ds = useDataStore()
+        const local = { category: ds.categories, bookmark: ds.bookmarks, group: ds.siblingGroups, attribute: ds.customAttributes }
+        let changed = false
+        types.forEach(({ type, ids }, i) => {
+          _mergeIntoLocal<{ id: string }>(local[type], rows[i], type, false, () => { changed = true }, { freshIds: ids })
+        })
+        if (changed) {
+          ds._syncMaps()
+          await saveAppData()
         }
       }
     }
@@ -155,7 +163,7 @@ export function useCloudSync() {
       _syncTimer = null
       // 熔断 open 期间跳过推送：本地队列照常积压，探活到期后由事件触发补推
       if (!canAttemptSync()) return
-      void withLock('linkvault-sync', pushWithMemberCheck)
+      void withLock('linkvault-sync', pushWithRemoteCheck)
     }, 3000)
   }
 
@@ -168,7 +176,7 @@ export function useCloudSync() {
       _syncTimer = null
     }
     if (!canAttemptSync()) return false
-    return withLock('linkvault-sync', pushWithMemberCheck)
+    return withLock('linkvault-sync', pushWithRemoteCheck)
   }
 
   /**
@@ -233,12 +241,9 @@ export function useCloudSync() {
       await reenqueueDeadDeletes(true)
       await reenqueueDeadUpserts(true)
       const pulled = await pullChanges(true)
+      // 拉取失败就不推：不知道他端有没有改同一条，推上去会静默盖掉。队列保留，等下一轮。
       // 私密空间下不同步，pull 直接返回 false，不算拉取失败
-      const pullFailed = !pulled && useUIStore().curSpace === 'main'
-      // pullChanges 成功会覆盖 sync 状态；若 pull 失败，先把错误暂存，push 成功后再恢复，
-      // 避免「pull 失败被 push 的 success 覆盖」而让用户误以为同步正常。
-      const pullErr = pulled ? null : syncStore.syncError
-      const pullErrKind = pulled ? null : syncStore.syncErrorKind
+      if (!pulled && useUIStore().curSpace === 'main') return false
       // full=true：手动全量同步才跑全量 ID 对账（selectAllIds × 4 + full-absent-delete +
       // reconcileDelete），兜底远端物理删除。freq 降频（81e926a3）把对账入口整个改成
       // `if(full)`，但生产无任何调用方传 true——不在此补上，对账就是不可达死代码。
@@ -246,13 +251,8 @@ export function useCloudSync() {
       // lastSyncAt>0 + 非 dirty + 非 pending，fresh(未首登)状态不会误删本地。
       const pushed = await pushFromQueue()
       if (!pushed) return pushed
-      if (pullFailed) {
-        syncStore.setSyncStatus('error')
-        syncStore.setSyncError(pullErr)
-        syncStore.setSyncErrorKind(pullErrKind)
-      }
       triggerAiSync(true)
-      return !pullFailed
+      return true
     })
   }
 
@@ -611,8 +611,7 @@ export function useCloudSync() {
       await enqueuePromise
       await reenqueueDeadDeletes()
       await reenqueueDeadUpserts()
-      await pullChanges()
-      await pushFromQueue()
+      if (await pullChanges()) await pushFromQueue()
     }))
     triggerAiSync(false)
   }
@@ -625,8 +624,7 @@ export function useCloudSync() {
       void guardedBackgroundSync(() => withLock('linkvault-sync', async () => {
         await reenqueueDeadDeletes()
         if (syncStore.autoSync) await reenqueueDeadUpserts()
-        await pullChanges()
-        if (syncStore.autoSync) {
+        if ((await pullChanges()) && syncStore.autoSync) {
           await enqueueDirtyAsOps()
           await pushFromQueue()
         }
@@ -637,8 +635,7 @@ export function useCloudSync() {
     void guardedBackgroundSync(() => withLock('linkvault-sync', async () => {
       await reenqueueDeadDeletes()
       if (syncStore.autoSync) await reenqueueDeadUpserts()
-      await pullChanges()
-      if (syncStore.autoSync) {
+      if ((await pullChanges()) && syncStore.autoSync) {
         // #11: 与上面的重连分支同口径，await 入队完成再 push，避免读空队列
         await enqueueDirtyAsOps()
         await pushFromQueue()

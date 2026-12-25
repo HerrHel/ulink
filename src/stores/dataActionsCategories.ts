@@ -5,6 +5,7 @@
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../config/constants.js'
 import { useUIStore } from './ui.js'
 import { _indexOfById } from '../lib/dataQuery.js'
+import { sameValue } from '../lib/fieldBase.js'
 import { _denyWrite } from './dataShared.js'
 import type { DataStoreThis } from './dataShared.js'
 import type { Category } from '../types.js'
@@ -15,7 +16,9 @@ export const categoryActions = {
     if (_denyWrite()) return
     const idx = _indexOfById(this.categories, this._catMap, id)
     if (idx < 0) return
-    for (const key of Object.keys(changes)) this._trackChange(id, key)
+    for (const key of Object.keys(changes)) {
+      if (!sameValue(key, (changes as Record<string, unknown>)[key], (this.categories[idx] as Record<string, unknown>)[key])) this._trackChange(id, key)
+    }
     this.categories[idx] = { ...this.categories[idx], ...changes, updatedAt: Date.now() }
     this._catMap[id] = this.categories[idx]
     this._markDirty(id)

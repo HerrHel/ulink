@@ -9,6 +9,7 @@ import { localHistoryKey } from './storage.js'
 import * as persist from './persist.js'
 import { shadowData, shadowHasAny } from './shareShadow.js'
 import type { Bookmark, SiblingGroup, Category, CustomAttribute, AppData, EncryptedPassword, TableName } from '../types.js'
+import type { TrackedFields } from '../lib/fieldBase.js'
 import type { Space } from './ui.js'
 
 export const DGM_KEY = 'lv_delGroupMems'
@@ -143,7 +144,7 @@ export interface DataState {
   _dirtyIds: Set<string>
   _deletedIds: Map<string, TableName>
   _newIds: Set<string>
-  _changedFields: Map<string, Set<string>>
+  _changedFields: Map<string, TrackedFields>
   _deletedGroupMemberships: Map<string, string[]> // bookmarkId → groupIds it belonged to before deletion
   /** A2-002：软删属性时快照「实体 id → 曾有该 attr 键」，restoreAttribute 回写 */
   _deletedAttrMemberships: Map<string, Array<{ entityId: string; kind: 'bookmark' | 'group' }>>
@@ -212,7 +213,7 @@ export interface DataStoreThis {
   _dirtyIds: Set<string>
   _deletedIds: Map<string, TableName>
   _newIds: Set<string>
-  _changedFields: Map<string, Set<string>>
+  _changedFields: Map<string, TrackedFields>
   _deletedGroupMemberships: Map<string, string[]>
   _deletedAttrMemberships: Map<string, Array<{ entityId: string; kind: 'bookmark' | 'group' }>>
   _searchVersion: number
@@ -246,8 +247,8 @@ export interface DataStoreThis {
   drainDirtyIds(): Set<string>
   drainDeletedIds(): Map<string, TableName>
   drainNewIds(): Set<string>
-  drainChangedFields(): Map<string, Set<string>>
-  _trackChange(id: string, field: string): void
+  drainChangedFields(): Map<string, TrackedFields>
+  _trackChange(id: string, field: string, prev?: unknown): void
   _saveLocalHistory(id: string, data: Record<string, unknown>): void
   _restoreItem(table: TableName, id: string): void
   _restoreFrom<T extends { id: string; deletedAt?: number; updatedAt?: number }>(arr: T[], map: Record<string, T>, id: string): void

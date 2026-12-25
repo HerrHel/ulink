@@ -26,9 +26,16 @@ export function sameMembers(a: readonly string[], b: readonly string[]): boolean
   return a.length === b.length && a.every((id, i) => id === b[i])
 }
 
+let _paused = false
+/** 执行由云端触发的本机改动：其中的成员增减不是用户做的，不记基准 */
+export function withoutGroupBase(fn: () => void): void {
+  _paused = true
+  try { fn() } finally { _paused = false }
+}
+
 /** 本机改动成员前调用；已有基准时不覆盖（连续多次改动共用第一份）。私密空间不同步，不记 */
 export function recordGroupBase(space: string, id: string, prev: readonly string[], next: readonly string[]): void {
-  if (space !== 'main' || sameMembers(prev, next)) return
+  if (_paused || space !== 'main' || sameMembers(prev, next)) return
   const bases = read()
   if (Array.isArray(bases[id])) return
   bases[id] = [...prev]

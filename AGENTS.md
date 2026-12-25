@@ -92,6 +92,7 @@ Store 按"数据 / UI / 覆盖层 / 同步 / 安全"分多块，`app.ts` 为 Fac
 - **`stores/persist.ts`**：IDB 权威 + localStorage 缓存，saveData/loadFromStorage/getStorageInfo
 - **`lib/dataOwner.ts`**：本地数据归属账号 + 按账号分仓（跨账号串号修复）。同步总闸 `isSyncAllowedFor`（syncPush/syncPull/_enqueueMissingToCloud 入口）、写入围栏 `isWriteAllowed`（persist/app.save）、`ensureOwnerFor` 换仓（journal 崩溃恢复）、换仓后本机无旧数据的账号留一次性标记 `lv_seed_pending`，首次同步确认云端四表与墓园全空才补初始书签（`seedNewAccount`）、`ACCOUNT_SCOPED_KEYS` 随账号走的本地键清单（新增账号相关键必须登记）；不明归属分仓由 `composables/domain/useAccountStash.ts` 询问合并/保持分开
 - **`stores/dirtyPersist.ts`**：主页待同步标记落盘（`lv_sync_dirty_v1`），未登录离线修改刷新后仍能补推
+- **同步按字段合并（2026-12-25）**：`_trackChange(id, 字段, 改动前的行)` 首次改某字段时记下旧值指纹（`lib/fieldBase.ts`，随待同步标记落盘、随队列走），合并时只有一端改过的字段各取其新，同一字段两端都改才报冲突；排序 / 图标 / 置顶静默以本机为准，组成员三方合并。推送前先拉涉及的表核对，拉取失败就不推。**新增修改数据的入口必须先 `_trackChange` 再改值**，只标脏不记字段会整行推送，盖掉他端修改
 - **`stores/storage.ts`**：Dexie IndexedDB 封装，突破 localStorage 5MB 限制
 - **`stores/migrations.ts`**：旧格式兼容，在加载时自动执行
 

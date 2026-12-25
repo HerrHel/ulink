@@ -12,6 +12,7 @@
  *  2. 删除不复活：A 删除 → B 同步后消失，B 刷新、再同步都不会把它推回云端
  *  3. 离线编辑：断网期间新建不丢，恢复联网后自动补推
  *  4. 冲突：B 离线改、A 抢先改并同步 → B 联网后出冲突横幅，选「保留本地」后云端以 B 为准
+ *  4a. 两端改同一条的不同内容 → 自动合并，不弹横幅，两边都看到两处修改
  *  4b. 同上，但 B 改完先刷新页面再联网 → 仍出冲突横幅，两边都不被静默覆盖
  *  4c. 移出组：A 把书签移出组 → B 同步后也移出，B 再改组不会把它带回来
  *  4c2. A 移出后，B 没刷新就在组里打字 → 卡片不会变成 A 上移不掉的占位
@@ -153,6 +154,29 @@ test.describe('CloudBase 同步（仅 prod 构建）', () => {
 
     await syncNow(a.page)
     await expect(card(a.page, '冲突-乙离线改')).toBeVisible({ timeout: 15000 })
+  })
+
+  test('两端各改一项：B 离线改标题、A 改备注 → 自动合并，两边都看到两处修改', async ({ browser }) => {
+    const backend = createCloudBaseBackend()
+    backend.seed('bookmarks', bookmarkRow('mg1', '合并原题', 'https://merge.example.com/', Date.now() - 60000))
+    const a = await newDevice(browser, backend)
+    const b = await newDevice(browser, backend)
+    devices.push(a, b)
+    await expect(card(a.page, '合并原题')).toBeVisible({ timeout: 15000 })
+    await expect(card(b.page, '合并原题')).toBeVisible({ timeout: 15000 })
+
+    await b.context.setOffline(true)
+    await renameBookmark(b.page, '合并原题', '乙改的标题')
+    // 甲在另一台设备上改了备注（内容直接落在云端）
+    backend.seed('bookmarks', { ...backend.row('bookmarks', 'mg1')!, notes: '甲改的备注', updated_at_num: Date.now() })
+    await b.context.setOffline(false)
+
+    await expect.poll(() => backend.row('bookmarks', 'mg1')?.title, { timeout: 20000 }).toBe('乙改的标题')
+    expect(backend.row('bookmarks', 'mg1')?.notes).toBe('甲改的备注')
+    await expect(card(b.page, '乙改的标题')).toContainText('甲改的备注', { timeout: 15000 })
+    await expect(b.page.getByTestId('lv-conflict-banner')).toBeHidden()
+    await syncNow(a.page)
+    await expect(card(a.page, '乙改的标题')).toContainText('甲改的备注', { timeout: 15000 })
   })
 
   test('移出组：A 移出成员 → B 同步后也移出，B 再改这个组不会把它带回来', async ({ browser }) => {

@@ -33,6 +33,20 @@ export function pickCards(html: unknown, ids: readonly string[]): string[] {
   return ids.flatMap(id => all.find(c => c.getAttribute(ATTR) === id)?.outerHTML ?? [])
 }
 
+/**
+ * 去掉书签卡片后的正文，用来判断「文字有没有改过」：卡片增减由成员合并负责，
+ * 卡片里的标题图标随各端本地数据渲染，都不算改正文。
+ */
+export function noteText(html: string): string {
+  // 书签备注是纯文本，原样比；组笔记是 HTML，插入 / 移除卡片会留下空格与空段落，一并抹平
+  if (!html.startsWith('<')) return html
+  const body = parse(html)
+  for (const c of cards(body)) c.remove()
+  for (const c of body.querySelectorAll('.group-inline-card')) c.innerHTML = ''
+  return body.innerHTML.replace(/(?:&nbsp;|\s)+/g, ' ').replace(/<p> /g, '<p>').replace(/ <\/p>/g, '</p>')
+    .replace(/<p><\/p>/g, '')
+}
+
 export function patchCards(html: string, { remove, add = [] }: CardPatch): string {
   if (!remove.length && !add.length) return html
   const body = parse(html)

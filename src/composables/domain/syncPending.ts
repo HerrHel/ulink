@@ -12,16 +12,38 @@ const _pendingSyncIds = new Set<string>()
  * 每次拉取合并前按队列实况整体替换（不并入 _pendingSyncIds：多标签页共用队列，
  * 别的标签页推完不会来清本页的标记，并进去就再也放不掉）。
  */
-let _queued = new Map<string, { deleting: boolean; versions: Set<number>; members: boolean; notes: boolean }>()
+interface QueuedChange {
+  deleting: boolean
+  versions: Set<number>
+  members: boolean
+  notes: boolean
+  /** 改过的字段；null = 整行写入，分不清改了什么 */
+  fields: Set<string> | null
+  /** 各字段首次改动前的指纹（lib/fieldBase.ts） */
+  base: Record<string, string>
+  /** 队列里要写的值：云端已是其中之一，说明是本机写进去的、只是还没出队 */
+  sent: Array<Record<string, unknown>>
+}
+let _queued = new Map<string, QueuedChange>()
 
 export function _setQueuedOps(ops: Iterable<{ action: string; table: string; itemId: string; data?: Record<string, unknown> | null }>): void {
   _queued = new Map()
   for (const op of ops) {
-    const q = _queued.get(op.itemId) ?? { deleting: false, versions: new Set<number>(), members: false, notes: false }
+    const q = _queued.get(op.itemId) ?? {
+      deleting: false, versions: new Set<number>(), members: false, notes: false, fields: new Set<string>(), base: {}, sent: [],
+    }
     // 按入队顺序遍历，以最后一条为准
     q.deleting = op.action === 'delete'
     const v = Number(op.data?.updatedAt)
     if (v) q.versions.add(v)
+    if (op.data) {
+      const changed = op.data._changedFields
+      if (op.data._isNew || !Array.isArray(changed)) q.fields = null
+      else for (const f of changed) q.fields?.add(f)
+      // 先入队的更早，才是与云端一致的基准
+      q.base = { ...(op.data._base as Record<string, string> | undefined), ...q.base }
+      q.sent.push(op.data)
+    }
     if (op.table === 'sibling_groups') {
       if (carriesField(op.data, 'bookmarkIds')) q.members = true
       if (carriesField(op.data, 'notes')) q.notes = true
@@ -34,6 +56,10 @@ export function _setQueuedOps(ops: Iterable<{ action: string; table: string; ite
 export function carriesField(data: Record<string, unknown> | null | undefined, field: string): boolean {
   const fields = data?._changedFields
   return !!data && (!!data._isNew || !Array.isArray(fields) || fields.includes(field))
+}
+
+export function _queuedChange(id: string): QueuedChange | undefined {
+  return _queued.get(id)
 }
 
 export function _isQueuedMembers(id: string): boolean {

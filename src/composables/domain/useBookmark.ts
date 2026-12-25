@@ -377,6 +377,10 @@ export async function saveBm() {
             return
           }
           storedPassword = { encrypted: true, salt: parts[0], iv: parts[1], data: parts[2] }
+          // 密码没改就沿用原密文：每次加密结果都不同，会被当成改过密码而与他端误报冲突
+          const old = bmForm.id ? ds.bookmarkMap[bmForm.id]?.password : ''
+          if (old && typeof old === 'object'
+            && await decryptPasswordWithKey(old, e2eStore.cryptoKey as CryptoKey) === bmForm.password) storedPassword = old
         } catch {
           toast(t('modal.childBm.encryptFailHint'), false)
           return

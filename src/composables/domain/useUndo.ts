@@ -96,7 +96,7 @@ export function restoreSnapshot(gid: string, snap: UndoSnapshot) {
       const bm = ds.bookmarkMap[bid]
       return !!(bm && !bm.deletedAt)
     })
-    // L4：不走 updateGroup（会 _saveLocalHistory/_trackChange 把机器恢复态写进版本历史与字段脏追踪）；
+    // L4：不走 updateGroup（会 _saveLocalHistory 把机器恢复态写进版本历史）；
     // 直接写 notes/bookmarkIds + dirty，云同步仍能推送，HistoryPanel 不掺假版本。
     // 经 groupMap 取当前数组引用再按 id 定位，避免对 siblingGroups 再扫一遍 findIndex。
     const current = ds.groupMap[gid]
@@ -104,6 +104,9 @@ export function restoreSnapshot(gid: string, snap: UndoSnapshot) {
       const idx = _indexOfById(ds.siblingGroups, ds._grpMap, gid)
       if (idx >= 0) {
         recordGroupBase(useUIStore().curSpace, gid, current.bookmarkIds || [], filteredIds)
+        // 只推这两项：整行推送会用本机的旧名称、旧分类盖掉他端刚改的
+        ds._trackChange(gid, 'notes')
+        ds._trackChange(gid, 'bookmarkIds')
         ds.siblingGroups[idx] = {
           ...ds.siblingGroups[idx],
           notes: snap.notes,

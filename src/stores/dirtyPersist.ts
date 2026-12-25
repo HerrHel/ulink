@@ -12,6 +12,7 @@ import { safeGetItem, safeSetItem, safeJsonParse } from '../lib/storageSafe.js'
 import { isWriteAllowed } from '../lib/dataOwner.js'
 import { newId } from '../lib/newId.js'
 import type { TableName } from '../types.js'
+import type { TrackedFields } from '../lib/fieldBase.js'
 
 export const K_SYNC_DIRTY = 'lv_sync_dirty_v1'
 
@@ -20,14 +21,15 @@ export interface DirtyShape {
   dirty: string[]
   added: string[]
   deleted: Array<[string, TableName]>
-  fields: Array<[string, string[]]>
+  /** 改过的字段，及各字段改动前的指纹（lib/fieldBase.ts） */
+  fields: Array<[string, string[], Record<string, string>?]>
 }
 
 interface DirtyHolder {
   _dirtyIds: Set<string>
   _newIds: Set<string>
   _deletedIds: Map<string, TableName>
-  _changedFields: Map<string, Set<string>>
+  _changedFields: Map<string, TrackedFields>
 }
 
 // 只在主页快照内保留 ID 与字段名。WeakMap 避免元数据进入导出、云同步及私密空间。
@@ -49,7 +51,7 @@ function serializeDirty(ds: DirtyHolder, revision?: string) {
     dirty: [...ds._dirtyIds],
     added: [...ds._newIds],
     deleted: [...ds._deletedIds],
-    fields: [...ds._changedFields].map(([id, f]) => [id, [...f]]),
+    fields: [...ds._changedFields].map(([id, f]) => [id, [...f], f.base]),
   }
   return JSON.stringify(shape)
 }
@@ -86,8 +88,10 @@ export function restoreDirty(ds: DirtyHolder, data?: object): void {
   }
   for (const pair of s.fields || []) {
     if (!Array.isArray(pair) || typeof pair[0] !== 'string' || !Array.isArray(pair[1])) continue
-    const set = ds._changedFields.get(pair[0]) ?? new Set<string>()
+    const set: TrackedFields = ds._changedFields.get(pair[0]) ?? new Set<string>()
     for (const f of pair[1]) if (typeof f === 'string') set.add(f)
+    // 落盘的那份更早，才是与云端一致的基准
+    if (pair[2] && typeof pair[2] === 'object') set.base = { ...set.base, ...pair[2] }
     ds._changedFields.set(pair[0], set)
   }
 }

@@ -6,6 +6,7 @@
 import { toRaw } from 'vue'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../lib/storageSafe.js'
 import { _indexOfById } from '../lib/dataQuery.js'
+import { sameValue } from '../lib/fieldBase.js'
 import { useUIStore } from './ui.js'
 import { recordGroupBase } from '../lib/groupMembers.js'
 import { _denyWrite, DGM_KEY } from './dataShared.js'
@@ -407,9 +408,9 @@ export const bookmarkActions = {
         // 会把未改动的 username 等字段一并放进 changes，无条件 track 会使锁定态下
         // 仅改分类/标题的书签被 _opNeedsUnlock 误判为「触及敏感字段」，同步徽章误显
         // 「N 项等待解锁后同步」。值未变的字段不 track：partial push 也不推送，云端
-        // 值本相同，无副作用。对象/数组字段每次 spread 恒为新引用（attributes 等），
-        // 行为与修复前一致。
-        if ((changes as Record<string, unknown>)[key] !== (prev as Record<string, unknown>)[key]) {
+        // 值本相同，无副作用。对象字段（attributes 等）每次 spread 恒为新引用，按内容比，
+        // 否则没动过的属性会被当成改动，与他端的真改动误报冲突。
+        if (!sameValue(key, (changes as Record<string, unknown>)[key], (prev as Record<string, unknown>)[key])) {
           this._trackChange(id, key)
         }
       }
@@ -499,6 +500,7 @@ export const bookmarkActions = {
         groupIds.push(g.id)
         const next = g.bookmarkIds.filter((_, i) => i !== bi)
         recordGroupBase(useUIStore().curSpace, g.id, g.bookmarkIds, next)
+        this._trackChange(g.id, 'bookmarkIds')
         this.siblingGroups[gi] = { ...g, bookmarkIds: next }
         this._grpMap[g.id] = this.siblingGroups[gi]
         this._markDirty(g.id)
@@ -531,7 +533,7 @@ export const bookmarkActions = {
         } else {
           bm.parentId = null
         }
-        this._trackChange(id, 'parentId')
+        this._trackChange(id, 'parentId', bm.parentId)
       }
     }
     // 若被恢复的书签自身是父书签，则为其重建 _childrenIdx（使未删子书签即时可见）
@@ -547,6 +549,7 @@ export const bookmarkActions = {
         if (gIdx >= 0 && this.siblingGroups[gIdx].bookmarkIds.indexOf(id) === -1) {
           const g = this.siblingGroups[gIdx]
           recordGroupBase(useUIStore().curSpace, gid, g.bookmarkIds, [...g.bookmarkIds, id])
+          this._trackChange(gid, 'bookmarkIds')
           this.siblingGroups[gIdx] = { ...g, bookmarkIds: [...g.bookmarkIds, id] }
           this._grpMap[gid] = this.siblingGroups[gIdx]
           this._markDirty(g.id)
@@ -587,15 +590,15 @@ export const bookmarkActions = {
       if (cIdx >= 0) {
         const next = { ...this.bookmarks[cIdx], parentId: null, updatedAt: now }
         this.bookmarks[cIdx] = next
-        this._bmMap[cid] = next
         this._trackChange(cid, 'parentId')
+        this._bmMap[cid] = next
         this._markDirty(cid)
       } else {
         const cbm = this._bmMap[cid]
         if (cbm) {
+          this._trackChange(cid, 'parentId')
           cbm.parentId = null
           cbm.updatedAt = now
-          this._trackChange(cid, 'parentId')
           this._markDirty(cid)
         }
       }

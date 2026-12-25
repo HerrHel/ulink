@@ -42,6 +42,7 @@ export async function pullChanges(full = false): Promise<boolean> {
     const startedAt = Date.now()
     const startedMono = performance.now()
     const since = full ? 0 : syncStore.pullSince()
+    const freshFrom = syncStore.freshSince()
     const port = getSyncRemotePort()
 
     // 三批查询并行发出。软删批次与（full 时的）全量 ID 对账必须在 _mergeIntoLocal
@@ -74,9 +75,15 @@ export async function pullChanges(full = false): Promise<boolean> {
     const remotes: Record<EntityType, RemoteRow[]> = {
       category: [], bookmark: [], group: [], attribute: [],
     }
+    const freshByType: Record<EntityType, Set<string>> = {
+      category: new Set(), bookmark: new Set(), group: new Set(), attribute: new Set(),
+    }
     for (let i = 0; i < SYNC_ENTITY_ORDER.length; i++) {
       const type = SYNC_ENTITY_ORDER[i]
-      const rows = (sinceResults[i].data ?? []) as RemoteRow[]
+      const rows = (sinceResults[i].data ?? []) as Array<RemoteRow & { updated_at?: string }>
+      if (freshFrom) {
+        for (const r of rows) if (r.updated_at && Date.parse(r.updated_at) > freshFrom) freshByType[type].add(r.id)
+      }
       remotes[type] = rows.map(r => FROM_REMOTE[type](r as AnyRemoteRow)).filter(Boolean) as RemoteRow[]
     }
 
@@ -250,8 +257,9 @@ export async function pullChanges(full = false): Promise<boolean> {
           ? {
             allowFullAbsentDelete: allowReconcile[type] && !queueBackedUp,
             protectedIds: remoteAllIds?.[type],
+            freshIds: freshByType[type],
           }
-          : undefined,
+          : { freshIds: freshByType[type] },
       )
     }
 
@@ -287,7 +295,7 @@ export async function pullChanges(full = false): Promise<boolean> {
         // 与 reconcileDelete(122)/merge(115)/Realtime(52) 一致守门：本地 dirty/pending
         // 的 in-flight 编辑项不被远端软删批次静默覆盖（其 upsert 推上去会 revive）
         if (id && isLocalAlive[type](id) && !ds._dirtyIds.has(id) && !_isPendingSync(id)) {
-          _deleteWithoutEcho(ds, type, id)
+          _deleteWithoutEcho(ds, type, id, row.updated_at_num)
           localChanged = true
         }
       }

@@ -87,6 +87,9 @@ export function manualChunks(id: string): string | undefined {
     norm.endsWith('/src/lib/ai/urlGuard.ts') ||
     norm.endsWith('/src/lib/bookmarkDefaults.ts') ||
     norm.endsWith('/src/lib/newId.ts') ||
+    // 组笔记卡片对齐与字段指纹：数据层和同步共用，放进同步包会与数据分包互相引用
+    norm.endsWith('/src/lib/groupCards.ts') ||
+    norm.endsWith('/src/lib/fieldBase.ts') ||
     // 同步的纯映射表与在途 id 记录：首屏同步与懒加载面板共用，单独成包各占一个首屏请求
     norm.endsWith('/src/composables/domain/syncMappingTables.ts') ||
     norm.endsWith('/src/composables/domain/syncPending.ts') ||
@@ -107,8 +110,6 @@ export function manualChunks(id: string): string | undefined {
     return 'core-shared'
   }
   // 同步编排与推拉链都在首屏静态依赖里：合成一个包，既不并进 app 主分包，也不拆出多个首屏请求
-  // 组笔记卡片对齐：同步合并与组操作共用，跟着同步包走，不单独占一个首屏请求
-  if (norm.endsWith('/src/lib/groupCards.ts')) return 'sync-core'
-  if (/\/src\/composables\/domain\/(?:sync(?:Push|Pull|Dedup|Circuit)|useCloudSync|useSyncRealtime)\.ts$/.test(norm)) return 'sync-core'
+  if (/\/src\/composables\/domain\/(?:sync(?:Push|Pull|Dedup|Circuit|LocalMerge|MergeCore|PortCore|RemotePort(?:\.cloudbase)?)|useCloudSync|useSync(?:Realtime|Mapping|History))\.ts$/.test(norm)) return 'sync-core'
   return undefined
 }
