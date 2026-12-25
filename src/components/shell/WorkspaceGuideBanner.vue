@@ -89,10 +89,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { I } from '../../config/icons.js'
 import { useI18n } from '../../i18n/index.js'
 import { isDesktopEdge } from '../../lib/browserEnv.js'
+import { quickSaveUrl } from '../../composables/domain/quickSave.js'
 import { useDataStore } from '../../stores/data.js'
 import type { WorkspacePrompt } from '../../lib/retentionPrompts.js'
 
@@ -129,9 +130,6 @@ const lastSavedTitle = computed(() => {
   return bm && !bm.deletedAt ? bm.title : ''
 })
 
-/** 不进首屏；输入框一露面就在空闲时取好（约 2KB），弱网点「存下」也不用现等 */
-const loadQuickSave = () => import('../../composables/domain/quickSave.js')
-watch(canSave, (v) => { if (v) setTimeout(() => { loadQuickSave().catch(() => { /* 点「存下」时会再试 */ }) }, 1000) }, { immediate: true })
 
 async function submit() {
   if (saving.value) return
@@ -143,7 +141,7 @@ async function submit() {
   }
   saving.value = true
   try {
-    const res = await (await loadQuickSave()).quickSaveUrl(text)
+    const res = await quickSaveUrl(text)
     if (res.status === 'saved') {
       lastSavedId.value = res.id
       if (url.value.trim() === text) url.value = ''

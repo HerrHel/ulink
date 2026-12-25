@@ -37,7 +37,7 @@ test('手机引导里直接粘贴 B 站分享文字，一步存下并接着引�
 })
 
 test('弱网：标题识别数据没下载完也能马上存下', async ({ page }) => {
-  await page.route(/smartPrefill|bookmarkAssist/, () => { /* 一直不回应 */ })
+  await page.route(/smartPrefill|bookmarkAssist|quickSave-/, () => { /* 一直不回应 */ })
   await page.goto('/app', { waitUntil: 'domcontentloaded' })
   await page.getByTestId('lv-retention-url').fill('zhihu.com', { timeout: 15000 })
   await page.getByTestId('lv-retention-add').click()
