@@ -47,7 +47,7 @@ function hostOf(url?: string): string {
 }
 
 /** 可外发的条目描述：密文/全空返回 null（不送审） */
-function describe(item: LlmClassifyItem): string | null {
+export function describeForLlm(item: LlmClassifyItem): string | null {
   const title = item.title && !isThreePartCipher(item.title) ? item.title.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_LEN) : ''
   const host = item.url && !isThreePartCipher(item.url) ? hostOf(item.url) : ''
   if (!title && !host) return null
@@ -108,7 +108,7 @@ export function buildLlmClassifyMessages(
   let used = 0
   for (const it of items) {
     if (sendable.length >= LLM_CLASSIFY_MAX_ITEMS) break
-    const text = describe(it)
+    const text = describeForLlm(it)
     if (!text) continue
     const line = text.length + String(sendable.length + 1).length + 3
     if (used + line > LLM_CLASSIFY_ITEMS_CHAR_BUDGET) break
@@ -206,7 +206,7 @@ export async function classifyWithLlm(
   const { messages, sendable, byName } = buildLlmClassifyMessages(items, categories, opts?.isZh !== false)
   if (!sendable.length) return { assignments, sentCount: 0 }
   const sentIds = new Set(sendable.map((s) => s.id))
-  const unsentIds = items.filter((it) => !sentIds.has(it.id) && describe(it)).map((it) => it.id)
+  const unsentIds = items.filter((it) => !sentIds.has(it.id) && describeForLlm(it)).map((it) => it.id)
 
   const controller = new AbortController()
   const onAbort = () => controller.abort()

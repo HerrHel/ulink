@@ -30,12 +30,17 @@ export interface DraftDiffItem {
     categoryName?: string
     parentId?: string | null
     parentTitle?: string
+    /** 补齐项：这条原来就有备注，应用会替换掉（只记有无，原文不进会话记录） */
+    hasNotes?: boolean
   }
   after?: {
     categoryId?: string
     categoryName?: string
     parentId?: string | null
     parentTitle?: string
+    /** 补齐项（id 前缀 diff-enrich-）要写入的备注与标签名 */
+    notes?: string
+    tags?: string[]
   }
   selected: boolean
   /** remove 项的合并目标（保留项）：应用时先把备注/属性/组引用并入该条，再软删本条 */
@@ -275,12 +280,19 @@ export async function applyDraftDiff(
   const revertGroupCatMap = new Map<string, string>()
   // 收件箱清零建议的新分类：勾选的项里用到才建（同名只建一次），撤销时删掉本次建的空分类
   const newCats = createNewCategoryResolver(ds)
+  // 补齐备注与标签的写入逻辑用到才加载
+  const enricher = selectedItems.some((i) => i.id.startsWith('diff-enrich-'))
+    ? (await import('./enrichApply.js')).createEnrichApplier(ds)
+    : null
 
   for (const item of selectedItems) {
-    // 提取真实的实体 ID（去掉 `diff-move-` / `diff-gmove-` / `diff-nest-` / `diff-dup-` 前缀）
-    const entityId = item.id.replace(/^diff-(move|gmove|nest|dup)-/, '')
+    // 提取真实的实体 ID（去掉 `diff-move-` / `diff-gmove-` / `diff-nest-` / `diff-dup-` / `diff-enrich-` 前缀）
+    const entityId = item.id.replace(/^diff-(move|gmove|nest|dup|enrich)-/, '')
 
-    if (item.changeType === 'modify' && item.itemType === 'group') {
+    if (item.id.startsWith('diff-enrich-')) {
+      const bm = ds.bookmarkMap[entityId]
+      if (bm && !bm.deletedAt && item.after && enricher?.apply(bm, item.after, !!item.before?.hasNotes)) appliedCount++
+    } else if (item.changeType === 'modify' && item.itemType === 'group') {
       const g = ds.groupMap?.[entityId] ?? (ds.siblingGroups || []).find((x) => x.id === entityId)
       const targetCatId = newCats.resolve(item.after?.categoryId)
       if (g && !g.deletedAt && targetCatId) {
@@ -416,8 +428,10 @@ export async function applyDraftDiff(
         }
         // 6. 删掉本次新建（或恢复）且已经空了的分类
         newCats.revert()
+        // 7. 还原补齐的备注与标签
+        enricher?.revert()
         app.save()
-        return tN('ai.undoDraftDiffRevert', revertMap.length + revertGroupCatMap.size)
+        return tN('ai.undoDraftDiffRevert', revertMap.length + revertGroupCatMap.size + (enricher?.count() ?? 0))
       },
     })
   }

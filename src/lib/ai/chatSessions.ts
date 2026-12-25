@@ -89,6 +89,8 @@ export interface ChatTurn {
   steps?: ChatTurnStep[]
   actionCard?: ChatActionCard
   _traceOpen?: boolean
+  /** 长任务进行中的进度文案，结束即清 */
+  _progressText?: string
   reasoning?: string
   reasoningTimeMs?: number
   isThinking?: boolean
@@ -344,7 +346,13 @@ export function pruneSessionForCloud(session: AiChatSession): CloudAiSessionPayl
         ...(s.done !== undefined ? { done: s.done } : {}),
       }))
     }
-    if (t.actionCard) out.actionCard = redactDeep(t.actionCard)
+    if (t.actionCard) {
+      // 已应用的草稿只作回看，条目多时截短，免得占满单会话上限把更早的对话挤掉
+      const diff = t.actionCard.completed ? (t.actionCard.payload as { diffPayload?: { items?: unknown[] } } | undefined)?.diffPayload : undefined
+      out.actionCard = redactDeep(diff?.items && diff.items.length > 50
+        ? { ...t.actionCard, payload: { diffPayload: { ...diff, items: diff.items.slice(0, 50) } } }
+        : t.actionCard)
+    }
     if (typeof t.reasoningTimeMs === 'number' && t.reasoningTimeMs > 0) {
       out.reasoningTimeMs = t.reasoningTimeMs
     }

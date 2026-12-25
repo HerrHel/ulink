@@ -193,6 +193,18 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
       if (siteRes.actionCard) assistantTurn.actionCard = siteRes.actionCard
       if (!assistantTurn.content) assistantTurn.content = siteRes.reply
       resultText = siteRes.reply
+    } else if (call.name === 'enrich_bookmarks') {
+      const field = ['notes', 'tags'].includes(call.arguments?.field) ? ' ' + call.arguments!.field : ''
+      const rewrite = call.arguments?.rewrite === true && field !== ' tags' ? ' rewrite' : ''
+      const siteRes = await dispatchSiteCommand('/enrich' + field + rewrite, {
+        ds, ui, app,
+        signal: controller.signal,
+        onProgress: (done, total) => { assistantTurn._progressText = t('ai.enrichProgress', { done, total }) },
+      })
+      assistantTurn._progressText = undefined
+      if (siteRes.actionCard) assistantTurn.actionCard = siteRes.actionCard
+      if (!assistantTurn.content) assistantTurn.content = siteRes.reply
+      resultText = siteRes.success === false ? DYNAMIC_NOT_EXECUTED_PREFIX + siteRes.reply : siteRes.reply
     } else if (call.name === 'create_workspace') {
       const topic = call.arguments?.topic || t('ai.wsTopicDefault')
       assistantTurn.actionCard = {

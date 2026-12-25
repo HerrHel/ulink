@@ -15,6 +15,7 @@ export type ToolExecStatus = 'executed' | 'proposed' | 'not_executed' | 'failed'
 export const PROPOSE_ONLY_TOOLS = new Set([
   'audit_vault',
   'inbox_zero',
+  'enrich_bookmarks',
   'create_workspace',
   'plan_task_dag',
   'preview_draft_diff',

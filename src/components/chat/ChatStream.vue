@@ -56,7 +56,7 @@
                 <span class="thinking-dot dot-1"></span>
                 <span class="thinking-dot dot-2"></span>
                 <span class="thinking-dot dot-3"></span>
-                <span class="thinking-label">{{ loadingText }}</span>
+                <span class="thinking-label">{{ turn._progressText || loadingText }}</span>
               </div>
 
               <!-- 回复内容、思考过程与候选卡片 -->

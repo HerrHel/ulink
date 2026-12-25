@@ -2,8 +2,8 @@
  * tools.ts — ULink Agent 工业级标准 Function Calling / Tool Calling 规范体系
  *
  * 遵循 OpenAI Tool Calling 标准格式（type: 'function', function: { name, description, parameters }）
- * 支持的大模型自主调用（顺序与 ULINK_AGENT_TOOLS 数组一致，共 15 个）：
- * audit_vault 全库体检 / inbox_zero 收件箱清零 / create_workspace 主题工作台 / merge_duplicates 查重合并 /
+ * 支持的大模型自主调用（顺序与 ULINK_AGENT_TOOLS 数组一致，共 16 个）：
+ * audit_vault 全库体检 / inbox_zero 收件箱清零 / enrich_bookmarks 批量补齐备注标签 / create_workspace 主题工作台 / merge_duplicates 查重合并 /
  * heal_deadlinks 死链自愈 / export_data 导出备份（HITL）/ plan_task_dag 多步规划 / preview_draft_diff 演练草稿 /
  * read_webpage 读网页 / batch_tag_bookmarks 批量打标 / manage_categories / manage_tags / manage_bookmarks /
  * manage_workspaces / manage_settings（主题 / 布局 / 导航 / 清空回收站）。
@@ -66,6 +66,20 @@ export const ULINK_AGENT_TOOLS: AgentToolDefinition[] = [
       parameters: {
         type: 'object',
         properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'enrich_bookmarks',
+      description: '全库批量补备注 / 标签，出预览卡片待确认。',
+      parameters: {
+        type: 'object',
+        properties: {
+          field: { type: 'string', enum: ['notes', 'tags'] },
+          rewrite: { type: 'boolean' },
+        },
       },
     },
   },

@@ -82,7 +82,10 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
   // 提交分支（拆在 ./aiChatSubmit/）：每个分支返回 'stop' | 'continue'
   //   stop     = 已中止或已自行收尾，handleAiSubmit 直接 return（跳过卡片 / 预判挂载，finally 照常）
   //   continue = 交给 handleAiSubmit 统一挂载工作台卡片与预判胶囊
-  const { runSiteCommandBranch, runVideoBranch } = createQuickBranches({ ds, ui, t, app })
+  const { runSiteCommandBranch, runVideoBranch } = createQuickBranches({
+    ds, ui, t, app,
+    persistIfCurrent: (id) => { if (chatTurns.value.some((x) => x.id === id)) persistCurrentSession() },
+  })
   const { runMimoBranch } = createMimoBranch({
     ds, ui, t, tN, isZh, chatTurns, sessions, currentSessionId, persistCurrentSession, onTurnsChanged,
   })
@@ -303,6 +306,7 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
       promptWithCards,
       turnId,
       resolvedCards,
+      hasFiles: attachedFiles.length > 0,
       unifiedMedia,
       assistantTurn,
       controller,

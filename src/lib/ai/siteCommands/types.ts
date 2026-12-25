@@ -20,6 +20,8 @@ export interface SiteCommandResult {
   steps?: ChatTurnStep[]
   actionCard?: ChatActionCard
   suggestedReplies?: string[]
+  /** 用户按了停止，仍把已完成的部分展示出来（只有草稿类结果可以这样做） */
+  keepOnAbort?: boolean
 }
 
 /** 指令块处理器上下文（由 dispatchSiteCommand 组装注入） */
@@ -30,6 +32,8 @@ export interface SiteCommandBlockCtx {
   app: ReturnType<typeof useAppStore>
   /** 中止信号（来自 dispatchSiteCommand 的 SiteCommanderContext）：HITL 确认后校验「停止生成」 */
   signal?: AbortSignal
+  /** 进度回调（已完成条数，总条数） */
+  onProgress?: (done: number, total: number) => void
 }
 
 /** 返回 null 表示未命中该块，继续下一块；返回 SiteCommandResult 即短路 */

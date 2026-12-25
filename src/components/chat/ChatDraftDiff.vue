@@ -7,7 +7,7 @@
     }"
   >
     <div class="diff-card-header">
-      <span class="diff-card-badge">{{ t('ai.draftDiffBadge') }}</span>
+      <span v-if="!isEnrichCard" class="diff-card-badge">{{ t('ai.draftDiffBadge') }}</span>
       <h4 class="diff-card-title">{{ card.title }}</h4>
     </div>
 
@@ -16,7 +16,7 @@
     </div>
 
     <!-- 统计指示条 -->
-    <div v-if="diffPayload?.stats" class="diff-card-stats">
+    <div v-if="diffPayload?.stats && !isEnrichCard" class="diff-card-stats">
       <span v-if="diffPayload.stats.toModify > 0" class="diff-stat-chip is-modify">
         ~ {{ t('ai.diffChangeModify') }} ({{ diffPayload.stats.toModify }})
       </span>
@@ -74,7 +74,15 @@
           </div>
 
           <!-- 差异演练指示 (Before ➜ After) -->
-          <div class="diff-transition-chip">
+          <div v-if="isEnrich(item)" class="diff-enrich">
+            <!-- 会替换已有备注的项：确认前把原备注一并列出 -->
+            <span v-if="item.before?.hasNotes && !card.completed && currentNote(item.id)" class="diff-crumb before">{{ currentNote(item.id) }}</span>
+            <span v-if="item.after?.notes" class="diff-enrich-note">{{ item.after.notes }}</span>
+            <span v-if="item.after?.tags?.length" class="diff-enrich-tags">
+              <span v-for="tag in item.after.tags" :key="tag" class="diff-crumb after"># {{ tag }}</span>
+            </span>
+          </div>
+          <div v-else class="diff-transition-chip">
             <template v-if="item.changeType === 'modify'">
               <span class="diff-crumb before">{{ displayText(item.before?.categoryName) || t('cat.uncategorized') }}</span>
               <span class="diff-arrow">➜</span>
@@ -123,9 +131,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from '../../i18n/index.js'
-import { displayText } from '../../utils.js'
+import { displayText, stripTags } from '../../utils.js'
+import { useDataStore } from '../../stores/data.js'
 import type { ChatActionCard } from '../../lib/ai/chatSessions.js'
-import type { DraftDiffPayload, DiffChangeType } from '../../lib/ai/draftDiff.js'
+import type { DraftDiffPayload, DraftDiffItem, DiffChangeType } from '../../lib/ai/draftDiff.js'
 
 /**
  * 完成提示接管焦点（审计 #19）：out-in 交接期间旧按钮被卸载，焦点会抛回
@@ -160,6 +169,16 @@ const isAllSelected = computed(() => {
   if (!diffPayload.value || diffPayload.value.items.length === 0) return false
   return selectedCount.value === diffPayload.value.items.length
 })
+
+const isEnrich = (item: DraftDiffItem) => item.id.startsWith('diff-enrich-')
+/** 补齐卡片没有归类 / 合并之分，不显示变更类型统计 */
+const isEnrichCard = computed(() => props.card.actionName === 'apply_enrich_diff')
+
+/** 原备注现查，不写进会话记录 */
+function currentNote(itemId: string): string {
+  const bm = useDataStore().bookmarkMap[itemId.replace(/^diff-enrich-/, '')]
+  return stripTags(displayText(bm?.notes)).trim().slice(0, 80)
+}
 
 function getTypeSymbol(type: DiffChangeType): string {
   switch (type) {
@@ -374,6 +393,25 @@ function formatDomain(url: string): string {
   align-items: center;
   gap: 4px;
   font-size: 11px;
+}
+
+.diff-enrich {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.diff-enrich-note {
+  color: var(--text-primary, #1e293b);
+}
+
+.diff-enrich-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .diff-crumb {

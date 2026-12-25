@@ -214,6 +214,56 @@ export function parseInboxIntent(query: string): boolean {
   )
 }
 
+// ── 9.3 批量补齐备注与标签 (/enrich, 补齐备注和标签) ──
+const ENRICH_VERB = /补齐|补全|补充|补上|补|填充|填上|填|完善|生成|打上|打|加上|添加|加|写上|写/g
+const ENRICH_REWRITE = /重新写|重新生成|重写|整理|优化/g
+const ENRICH_OBJECT = /备注|标签|简介/g
+const ENRICH_FILLER =
+  /麻烦|帮我|帮忙|请|你|一键|批量|一次性|全部|所有|都|继续|接着|剩下|把|给|将|我的|我|全库|书签|网站|没有|没|缺失|缺少|缺|空白|空着|空|杂乱|乱|的|里面|里|和|与|跟|以及|及|还|再|一下|吧|了|上|[\s、，,。.！!]/g
+/** 说的是整个库才算；「帮我打标签」这类没说范围的交回大模型问清楚 */
+const ENRICH_SCOPE = /一键|批量|一次性|全部|所有|都|全库|剩下|继续|接着|书签|网站|没有|缺|空|补齐|补全|重写|整理/
+
+export interface EnrichIntent { notes: boolean; tags: boolean; rewrite: boolean }
+
+export function parseEnrichIntent(query: string): EnrichIntent | null {
+  const q = query.trim()
+  const slash = q.match(/^\/enrich(?:\s+(notes|tags|备注|标签))?(?:\s+(rewrite|重写))?$/i)
+  if (slash) {
+    const field = slash[1]?.toLowerCase()
+    const tagsOnly = field === 'tags' || field === '标签'
+    const notesOnly = field === 'notes' || field === '备注'
+    return { notes: !tagsOnly, tags: !notesOnly, rewrite: !!slash[2] && !tagsOnly }
+  }
+  const en = q.match(
+    /^(?:please\s+)?(?:continue\s+)?(?:fill(?:ing)?(?:\s+in)?|add(?:ing)?|complet(?:e|ing)|generat(?:e|ing)|(rewrit(?:e|ing)))\s+(all\s+)?(?:the\s+|my\s+)?(missing\s+)?(notes\s+and\s+tags|tags\s+and\s+notes|notes|tags)(\s+(?:for|to|on)\s+(?:all\s+)?(?:my\s+|the\s+)?bookmarks)?[.!]?$/i,
+  )
+  if (en) {
+    const what = en[4]!.toLowerCase()
+    const both = what.includes('and')
+    const rewrite = !!en[1]
+    if (!both && !rewrite && !en[2] && !en[3] && !en[5]) return null
+    if (rewrite && what === 'tags') return null
+    return { notes: both || what === 'notes', tags: both || what === 'tags', rewrite }
+  }
+  // 中文按封闭词表判断：去掉认识的词后还有剩余，说明有别的要求，交给大模型
+  if (!/[补填完生打加添写整优重]/.test(q) || !ENRICH_SCOPE.test(q)) return null
+  // 「给没有标签的书签…」里的标签是限定条件，另有宾语时不算要补的内容
+  const core = q.replace(/(?:没有?|缺少?|空)(?:备注|标签|简介)的/g, '')
+  const objects = core.match(ENRICH_OBJECT) || q.match(ENRICH_OBJECT)
+  if (!objects) return null
+  const rewrite = ENRICH_REWRITE.test(core)
+  ENRICH_REWRITE.lastIndex = 0
+  const hasVerb = core.replace(ENRICH_OBJECT, '').match(ENRICH_VERB)
+  if (!rewrite && !hasVerb) return null
+  const rest = q.replace(ENRICH_OBJECT, '').replace(ENRICH_REWRITE, '').replace(ENRICH_VERB, '').replace(ENRICH_FILLER, '')
+  if (rest) return null
+  const notes = objects.some((o) => o !== '标签')
+  const tags = objects.includes('标签')
+  // 「整理标签」是合并改名，不是补齐
+  if (rewrite && !notes) return null
+  return { notes, tags, rewrite }
+}
+
 // ── 10. 上下文感知：批量移动选中的书签 ──
 export function parseBatchMoveIntent(query: string): { targetName: string } | null {
   const batchMoveMatch = query.match(

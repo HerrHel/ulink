@@ -35,6 +35,8 @@ export interface SubmitRun {
   promptWithCards: string
   turnId: string
   resolvedCards: ResolvedCardContext[]
+  /** 本次提问附加了文件 */
+  hasFiles: boolean
   unifiedMedia: UnifiedMediaPayload
   assistantTurn: ChatTurn
   controller: AbortController

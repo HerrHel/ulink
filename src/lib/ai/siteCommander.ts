@@ -10,7 +10,7 @@
  *
  * 拆分说明（只拆分、不改行为，拆分已完成）：undo 事务栈在 siteUndoStack.ts，命令执行在
  * siteActions.ts，HITL 确认与行动卡片构造在 siteHitl.ts，意图解析（正则/参数提取）在
- * siteIntents.ts；18 个编号意图块的处理器在 siteCommands/ 目录（与意图编号一一对应，统一
+ * siteIntents.ts；19 个编号意图块的处理器在 siteCommands/ 目录（与意图编号一一对应，统一
  * SiteCommandBlock 契约：返回 null = 未命中继续 fall-through，返回 SiteCommandResult 即短路），
  * SiteCommandResult 定义移至 siteCommands/types.ts 并在此 re-export；本文件保留
  * dispatchSiteCommand 纯编排（构造 ctx → 按序短路调用全部 block → 尾部 fallback，
@@ -32,6 +32,7 @@ import { exportBlock } from './siteCommands/export.js'
 import { statsBlock } from './siteCommands/stats.js'
 import { healthBlock } from './siteCommands/health.js'
 import { inboxBlock } from './siteCommands/inbox.js'
+import { parseEnrichIntent } from './siteIntents.js'
 import { batchMoveBlock } from './siteCommands/batchMove.js'
 import { moveBlock } from './siteCommands/move.js'
 import { currentCatBlock } from './siteCommands/currentCat.js'
@@ -133,6 +134,14 @@ export async function dispatchSiteCommand(
   // ── 9.2 收件箱清零与智能归拢 (/inbox, 智能归类) ──
   const inboxResult = await inboxBlock({ query, ds, ui, app })
   if (inboxResult !== null) return inboxResult
+
+  // ── 9.3 批量补齐备注与标签 (/enrich, 补齐备注和标签) ──
+  // 带着附件说「补齐备注」指的是附件，交给大模型
+  const enrichOpts = context?.hasAttachments && !query.startsWith('/') ? null : parseEnrichIntent(query)
+  if (enrichOpts) {
+    const { runEnrich } = await import('./siteCommands/enrich.js')
+    return runEnrich({ query, ds, ui, app, signal: context?.signal, onProgress: context?.onProgress }, enrichOpts)
+  }
 
   // ── 10. 上下文感知：批量移动选中的书签 ──
   const batchMoveResult = await batchMoveBlock({ query, ds, ui, app })

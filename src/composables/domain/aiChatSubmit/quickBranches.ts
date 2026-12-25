@@ -13,15 +13,24 @@ import { formatFoundCount } from './turnOutcome.js'
 import type { BranchOutcome, SubmitRun } from './types.js'
 
 export interface QuickBranchDeps extends Pick<AiChatEnv, 'ds' | 'ui' | 't'> {
+  /** 停止后补写已完成部分时落盘用；会话已切走则不写 */
+  persistIfCurrent: (turnId: string) => void
   app: ReturnType<typeof useAppStore>
 }
 
-export function createQuickBranches({ ds, ui, t, app }: QuickBranchDeps) {
+export function createQuickBranches({ ds, ui, t, app, persistIfCurrent }: QuickBranchDeps) {
   /** 站内指令 / In-App Agent CLI（传 abort 信号：停止生成后不再执行命令副作用） */
   async function runSiteCommandBranch(run: SubmitRun): Promise<BranchOutcome> {
     const { raw, assistantTurn, controller } = run
-    const siteCmd = await dispatchSiteCommand(raw, { ds, ui, app, signal: controller.signal })
-    if (controller.signal.aborted) return 'stop'
+    const siteCmd = await dispatchSiteCommand(raw, {
+      ds, ui, app,
+      signal: controller.signal,
+      onProgress: (done, total) => { assistantTurn._progressText = t('ai.enrichProgress', { done, total }) },
+      hasAttachments: run.resolvedCards.length > 0 || run.hasFiles,
+    })
+    assistantTurn._progressText = undefined
+    const stopped = controller.signal.aborted
+    if (stopped && !siteCmd.keepOnAbort) return 'stop'
     if (!siteCmd.handled) return 'continue'
     assistantTurn.loading = false
     assistantTurn.content = siteCmd.reply
@@ -30,6 +39,8 @@ export function createQuickBranches({ ds, ui, t, app }: QuickBranchDeps) {
     if (siteCmd.actionCard) {
       assistantTurn.suggestedReplies = presetReplies('action')
     }
+    if (siteCmd.suggestedReplies) assistantTurn.suggestedReplies = siteCmd.suggestedReplies
+    if (stopped) persistIfCurrent(assistantTurn.id)
     return 'stop'
   }
 

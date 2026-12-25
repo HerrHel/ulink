@@ -12,11 +12,12 @@ export interface SlashCommandItem {
   descKey: string
 }
 
-/** AI 侧边栏斜杠指令快捷联想（与语言包 slash* 键一一对应，共 15 项） */
+/** AI 侧边栏斜杠指令快捷联想（与语言包 slash* 键一一对应，共 16 项） */
 export const SLASH_COMMAND_KEYS: SlashCommandItem[] = [
   { cmd: '/help', titleKey: 'ai.slashHelpTitle', descKey: 'ai.slashHelpDesc' },
   { cmd: '/health', titleKey: 'ai.slashHealthTitle', descKey: 'ai.slashHealthDesc' },
   { cmd: '/inbox', titleKey: 'ai.slashInboxTitle', descKey: 'ai.slashInboxDesc' },
+  { cmd: '/enrich', titleKey: 'ai.slashEnrichTitle', descKey: 'ai.slashEnrichDesc' },
   { cmd: '/pack', titleKey: 'ai.slashPackTitle', descKey: 'ai.slashPackDesc' },
   { cmd: '/theme', titleKey: 'ai.slashThemeTitle', descKey: 'ai.slashThemeDesc' },
   { cmd: '/view', titleKey: 'ai.slashViewTitle', descKey: 'ai.slashViewDesc' },

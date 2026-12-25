@@ -42,6 +42,10 @@ export interface SiteCommanderContext {
   app?: ReturnType<typeof useAppStore>
   /** 中止信号：「停止生成」后不再执行命令副作用（确认弹窗/网络等待之后的写操作） */
   signal?: AbortSignal
+  /** 长任务进度（已完成条数，总条数） */
+  onProgress?: (done: number, total: number) => void
+  /** 这次提问带了附件卡片 / 文件 */
+  hasAttachments?: boolean
 }
 
 /**

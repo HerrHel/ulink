@@ -508,3 +508,81 @@ test.describe('流式生成时手动上翻不抢控制权（真实浏览器滚�
     expect(Math.abs(topAfterStream - topAfterUserScroll)).toBeLessThanOrEqual(2)
   })
 })
+
+test.describe('批量补齐备注和标签（mock）', () => {
+  /** 导入 120 个没有备注的书签；前 2 个自带标签 */
+  const csv = 'title,url,tags\n' + Array.from({ length: 120 }, (_, i) =>
+    `补齐站${i},https://enrich${i}.example.com/deep/path,${i < 2 ? '旧标签' : ''}`).join('\n')
+
+  async function setup(page: Page, onBatch: (n: number) => Promise<void> | void) {
+    const cb = await installCloudBaseSession(page)
+    const bodies: string[] = []
+    const turnIds = new Set<string>()
+    await page.route((u) => /\/(functions\/v1\/)?mimo-chat$/.test(u.pathname), async (route: Route) => {
+      const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+      const body = route.request().postDataJSON() as { messages: Array<{ content: string }> }
+      bodies.push(body.messages[1].content)
+      turnIds.add(route.request().headers()['x-ulink-turn-id'])
+      await onBatch(bodies.length)
+      const n = (body.messages[1].content.match(/^\d+\. /gm) || []).length
+      const rows = Array.from({ length: n }, (_, i) => (i === 5 ? { i: 6, d: '', t: [] } : { i: i + 1, d: `用途说明${i + 1}`, t: ['新标签'] }))
+      await route.fulfill({ headers: cors, json: { choices: [{ message: { content: JSON.stringify(rows) } }] } }).catch(() => {})
+    })
+    await gotoAppSignedIn(page, cb)
+    await page.locator('#importFile').setInputFiles({ name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
+    await expectPersisted(page, 'enrich119.example.com')
+    await page.keyboard.press('Escape')
+    await openAiPanel(page)
+    return { bodies, turnIds }
+  }
+  const saved = (page: Page) => page.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem('linkvault_v2') || '{}')
+    const names = Object.fromEntries(d.customAttributes.filter((a: { deletedAt?: number }) => !a.deletedAt).map((a: { id: string; name: string }) => [a.id, a.name]))
+    return d.bookmarks.filter((b: { url: string }) => b.url.includes('enrich')).map((b: { title: string; notes: string; attributes: Record<string, boolean> }) => ({
+      title: b.title, notes: b.notes, tags: Object.keys(b.attributes).map((k) => names[k]).filter(Boolean),
+    })) as Array<{ title: string; notes: string; tags: string[] }>
+  })
+
+  test('导入标签可见 → 一句话出预览 → 取消一项 → 应用 → 撤销', async ({ page }) => {
+    test.setTimeout(90000)
+    const { bodies, turnIds } = await setup(page, () => {})
+    expect((await saved(page)).find((b) => b.title === '补齐站0')!.tags).toEqual(['旧标签'])
+
+    await page.locator('.chat-textarea').fill('帮我把所有书签的备注和标签都补齐')
+    await page.locator('.chat-send-btn').click()
+    const card = page.locator('.chat-draft-diff-card')
+    await expect(card).toBeVisible({ timeout: 15000 })
+    expect(turnIds.size).toBe(1)
+    expect(bodies.join()).not.toContain('deep/path')
+    expect((await saved(page)).every((b) => !b.notes)).toBe(true)
+    await expect(card).not.toContainText('归类迁移')
+    if (process.env.LV_SHOT) { await card.scrollIntoViewIfNeeded(); await page.screenshot({ path: process.env.LV_SHOT }) }
+
+    const row = card.locator('.diff-item-row', { hasText: '补齐站3' }).first()
+    const skipped = (await row.locator('.diff-item-name').textContent())!.trim()
+    await row.locator('input').uncheck()
+    await card.locator('.diff-apply-btn').click()
+    await expect(card.locator('.diff-completed-notice')).toBeVisible()
+    await expect.poll(async () => (await saved(page)).filter((b) => b.notes).length).toBeGreaterThan(100)
+    const after = await saved(page)
+    expect(after.find((b) => b.title === skipped)).toMatchObject({ notes: '', tags: [] })
+    expect(after.find((b) => b.title === '补齐站0')!.tags).toEqual(['旧标签'])
+    expect(after.filter((b) => b.tags.includes('新标签')).length).toBeGreaterThan(100)
+
+    await page.locator('.chat-textarea').fill('/undo')
+    await page.locator('.chat-send-btn').click()
+    await expect.poll(async () => (await saved(page)).filter((b) => b.notes || b.tags.includes('新标签')).length).toBe(0)
+  })
+
+  test('中途停止：保留已完成的部分', async ({ page }) => {
+    test.setTimeout(90000)
+    await setup(page, (n) => (n === 1 ? undefined : new Promise((r) => setTimeout(r, 20000))))
+    await page.locator('.chat-textarea').fill('补齐备注和标签')
+    await page.locator('.chat-send-btn').click()
+    await expect(page.locator('.thinking-label')).toContainText('已完成 50 /', { timeout: 15000 })
+    await page.getByRole('button', { name: '停止生成' }).click()
+    await expect(page.locator('.chat-draft-diff-card')).toBeVisible({ timeout: 5000 })
+    await expect(page.locator('.chat-flow-text').last()).toContainText('已按你的要求停下')
+  })
+})
