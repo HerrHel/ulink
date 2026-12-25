@@ -30,7 +30,13 @@ interface InsertPos {
 }
 
 // ── 拖拽辅助 ──
-function setDragImage(e: DragEvent) { const img = new Image(); img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'; e.dataTransfer!.setDragImage(img, 0, 0); }
+let _blankImg: HTMLImageElement | null = null
+/** 透明拖影：须提前加载好，临时创建的图片还没解码，浏览器会忽略它 */
+function blankImage(): HTMLImageElement {
+  if (!_blankImg) { _blankImg = new Image(); _blankImg.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' }
+  return _blankImg
+}
+function setDragImage(e: DragEvent) { e.dataTransfer!.setDragImage(blankImage(), 0, 0); }
 function dragPayload(e: DragEvent): DragPayload | null { try { return JSON.parse(e.dataTransfer!.getData(PAYLOAD_KEY)); } catch (_) { return null; } }
 
 // ── DOM 元素交换 ──
@@ -51,60 +57,87 @@ let _catDragId: string | null = null
 let _detailDragIdx: number | null = null
 let _currentDragPayload: DragPayload | null = null
 
-// 拖拽插入光标指示器
+// 拖拽插入光标指示器与悬浮提示。dragover 触发得比屏幕刷新密得多（高回报率鼠标每帧可达数次），
+// 而量插入位置会强制排版：每帧只画最后一次；元素常驻、位置走 transform，避免反复增删节点引起重排。
 let _dragCursor: HTMLDivElement | null = null
 let _dragHint: HTMLDivElement | null = null
-let _lastInsertPos: InsertPos | null = null // { gid, pos } — dragover 时缓存的插入位置
-function _getDragCursor(): HTMLDivElement {
-  if (!_dragCursor) {
-    _dragCursor = document.createElement('div')
-    _dragCursor.className = 'drag-cursor'
-    document.body.appendChild(_dragCursor)
-  }
-  return _dragCursor
+let _lastInsertPos: InsertPos | null = null // dragover 时量出的插入位置，组内重排落下时沿用
+let _frame = 0
+let _nextPaint: (() => void) | null = null
+
+/** 首次立即画（不增加延迟），同一帧内的后续更新合并到下一帧 */
+function _paintDrag(paint: () => void) {
+  if (_frame) { _nextPaint = paint; return }
+  paint()
+  _frame = requestAnimationFrame(() => {
+    _frame = 0
+    const next = _nextPaint
+    _nextPaint = null
+    if (next) _paintDrag(next)
+  })
 }
-function _showDragCursor(x: number, y: number) {
-  const c = _getDragCursor()
-  c.style.left = x + 'px'
-  c.style.top = y + 'px'
-  c.classList.add('visible')
-}
-function _hideDragCursor() {
-  if (_dragCursor) { _dragCursor.remove(); _dragCursor = null; }
-}
-// ── 拖拽悬浮提示（文案逻辑见 lib/dragHint.ts）──
-function _showDragHint(text: string, x: number, y: number) {
-  if (!_dragHint) {
-    _dragHint = document.createElement('div')
-    _dragHint.className = 'drag-hint'
-    document.body.appendChild(_dragHint)
-  }
-  _dragHint.textContent = text
-  _dragHint.style.left = (x + 12) + 'px'
-  _dragHint.style.top = (y - 24) + 'px'
-}
-function _hideDragHint() {
-  if (_dragHint) { _dragHint.remove(); _dragHint = null }
+function _cancelPaint() {
+  if (_frame) cancelAnimationFrame(_frame)
+  _frame = 0
+  _nextPaint = null
 }
 
-function _updateDragCursorForGroupBody(body: Element, clientX: number, clientY: number) {
-  const gid = (body as HTMLElement).dataset.gid
-  if (!gid) { _hideDragCursor(); _lastInsertPos = null; return }
-  const ed = EditorManager.get(gid)
-  if (!ed) { _hideDragCursor(); _lastInsertPos = null; return }
-  try {
-    const coords = ed.view.posAtCoords({ left: clientX, top: clientY })
-    if (coords) {
-      _lastInsertPos = { gid, pos: coords.pos }
-      const cursorCoords = ed.view.coordsAtPos(coords.pos)
-      if (cursorCoords) {
-        _showDragCursor(cursorCoords.left, (cursorCoords.top + cursorCoords.bottom) / 2 - 10)
-        return
-      }
-    }
-  } catch (_) { /* posAtCoords 失败时清除插入位置 */ }
+function _overlay(cls: string): HTMLDivElement {
+  const el = document.createElement('div')
+  el.className = cls
+  document.body.appendChild(el)
+  return el
+}
+function _showDragCursor(x: number, y: number) {
+  _dragCursor ??= _overlay('drag-cursor')
+  _dragCursor.style.transform = `translate3d(${x - 1}px,${y}px,0)`
+  _dragCursor.classList.add('visible')
+}
+function _hideDragCursor() { _dragCursor?.classList.remove('visible') }
+
+// ── 拖拽悬浮提示（文案逻辑见 lib/dragHint.ts）──
+function _showDragHint(text: string, x: number, y: number) {
+  _dragHint ??= _overlay('drag-hint')
+  if (_dragHint.textContent !== text) _dragHint.textContent = text
+  _dragHint.style.transform = `translate3d(${x + 12}px,${y - 24}px,0)`
+  _dragHint.hidden = false
+}
+function _hideDragHint() { if (_dragHint) _dragHint.hidden = true }
+
+/** 拖拽结束：连同元素一起清掉 */
+function _removeOverlays() {
+  _cancelPaint()
+  _dragCursor?.remove(); _dragCursor = null
+  _dragHint?.remove(); _dragHint = null
+}
+
+/** 量出插入位置（会触发排版，须在写样式之前调用） */
+function _measureInsert(body: Element, clientX: number, clientY: number): { x: number; y: number } | null {
   _lastInsertPos = null
-  _hideDragCursor()
+  const gid = (body as HTMLElement).dataset.gid
+  const ed = gid && EditorManager.get(gid)
+  if (!gid || !ed) return null
+  try {
+    const at = ed.view.posAtCoords({ left: clientX, top: clientY })
+    if (at) _lastInsertPos = { gid, pos: at.pos }
+    const c = at && ed.view.coordsAtPos(at.pos)
+    return c ? { x: c.left, y: (c.top + c.bottom) / 2 - 10 } : null
+  } catch (_) {
+    return null
+  }
+}
+
+/** 更新提示文案与插入光标；body 为空表示此处没有插入光标 */
+function _paintFeedback(e: DragEvent, target: Element | null, body: Element | null) {
+  const { clientX, clientY } = e
+  _paintDrag(() => {
+    const at = body && _measureInsert(body, clientX, clientY)
+    const text = target && _currentDragPayload ? getDragHintText(target, _currentDragPayload) : ''
+    if (at) _showDragCursor(at.x, at.y)
+    else _hideDragCursor()
+    if (text) _showDragHint(text, clientX, clientY)
+    else _hideDragHint()
+  })
 }
 
 // Helpers: O(1) lookup via store getter
@@ -113,6 +146,8 @@ function _findGroup(id: string): SiblingGroup | undefined { return useDataStore(
 
 function _initDrag(e: DragEvent, el: Element, payload: DragPayload, addDragImage = true) {
   _currentDragPayload = payload
+  // 从图标上开始拖时，浏览器已自带图片的链接与 HTML：清掉，免得被当成外部内容
+  e.dataTransfer!.clearData?.()
   e.dataTransfer!.setData(PAYLOAD_KEY, JSON.stringify(payload))
   e.dataTransfer!.effectAllowed = 'all'
   if (addDragImage) setDragImage(e)
@@ -181,19 +216,11 @@ function _onDragStart(e: DragEvent) {
 
 function _onDragEnd() { clearDragState(); }
 
-function _updateDragHint(e: DragEvent, target: Element | null) {
-  if (!target || !_currentDragPayload) { _hideDragHint(); return }
-  const text = getDragHintText(target, _currentDragPayload)
-  if (text) _showDragHint(text, e.clientX, e.clientY)
-  else _hideDragHint()
-}
-
 function _onDragOver(e: DragEvent) {
   let target = (e.target as HTMLElement).closest('.card, .group-body, .group-card-head, .detail-card-wrap, .rail-item, #detailPanel, #btnToggleDetail, #cardGrid, #stagingDock, #edgeStagingSidebar, .edge-staging-drop-zone, #aiWorkspace, .ai-workspace, .ai-capsule-input-container');
   if (!target && _currentDragPayload?.srcGid === DRAG_SRC_DETAIL) {
     target = (e.target as HTMLElement).closest('#panelContent, .panel-main-inner, .panel-main, #aiWorkspace, .ai-workspace');
   }
-  _updateDragHint(e, target)
   // 分类拖拽：可落入 AI 工作台或 rail-item（重排）
   if (_currentDragPayload?.type === 'cat') {
     const aiTarget = (target as HTMLElement)?.closest?.('#detailPanel, #btnToggleDetail, #aiWorkspace, .ai-workspace, .ai-capsule-input-container');
@@ -204,7 +231,7 @@ function _onDragOver(e: DragEvent) {
         _dragOverEl = aiTarget;
         aiTarget.classList.add('chat-drop-active');
       }
-      _hideDragCursor();
+      _paintFeedback(e, target, null);
       return;
     }
     if (target && target.classList.contains('rail-item')) {
@@ -223,14 +250,13 @@ function _onDragOver(e: DragEvent) {
     } else {
       if (_dragOverEl) { _dragOverEl.classList.remove('drag-over', 'detail-drag-over', 'rail-drag-over', 'chat-drop-active'); _dragOverEl = null }
     }
-    _hideDragCursor()
+    _paintFeedback(e, target, null)
     return
   }
   if (target && target.classList.contains('group-card') && _currentDragPayload && _currentDragPayload.type === 'bm' && _currentDragPayload.srcGid === (target as HTMLElement).dataset.groupId) {
     e.preventDefault();
     const gBody = target.querySelector('.group-body');
-    if (gBody) _updateDragCursorForGroupBody(gBody, e.clientX, e.clientY);
-    else _hideDragCursor();
+    _paintFeedback(e, target, gBody);
     return;
   }
   // 禁止拖拽组到自身（group-body / group-card / group-card-head 均不高亮，与 drop 端的 srcGid===gid 守卫对齐）
@@ -242,7 +268,7 @@ function _onDragOver(e: DragEvent) {
       : null
     if (tgtGid && srcGid === tgtGid) {
       if (_dragOverEl) { _dragOverEl.classList.remove('drag-over', 'detail-drag-over', 'rail-drag-over', 'chat-drop-active'); _dragOverEl = null }
-      _hideDragCursor()
+      _paintFeedback(e, target, null)
       return
     }
   }
@@ -261,19 +287,15 @@ function _onDragOver(e: DragEvent) {
   // 审计 R24：type:'detail' 卡拖到 .group-body 时画 ProseMirror 插入光标 + 提示"嵌入为内联卡片"，
   // 但 drop 端 handleBodyDrop:308 `if (p.type !== 'bm') return` 早退不真插入——视觉安区泄漏误导用户。
   // dragover 期间对 type:'detail' 跳过 group-body 光标绘制（与 drop 端拒绝对齐）。
-  if (gBody && _currentDragPayload?.type === 'bm') {
-    _updateDragCursorForGroupBody(gBody, e.clientX, e.clientY)
-  } else {
-    _hideDragCursor()
-  }
+  _paintFeedback(e, target, gBody && _currentDragPayload?.type === 'bm' ? gBody : null)
 }
 
 function _onDrop(e: DragEvent) {
   // 复用 dragover 期间缓存的目标元素，避免重复 closest() 落点计算（P1）
   const target = _dragOverEl || (e.target as HTMLElement);
   if (_dragOverEl) { _dragOverEl.classList.remove('drag-over', 'detail-drag-over', 'rail-drag-over', 'chat-drop-active'); _dragOverEl = null; }
-  _hideDragCursor();
-  _hideDragHint();
+  _nextPaint?.(); // 还有没画的一次：落点以最后的位置为准
+  _removeOverlays();
   const p = dragPayload(e);
   if (!p) { clearDragState(); return; }
 
@@ -366,7 +388,7 @@ function clearDragState() {
   try { useUIStore().isDraggingCard = false } catch (_) { /* store 未就绪 */ }
   if (_dragOverEl) { _dragOverEl.classList.remove('drag-over', 'detail-drag-over', 'rail-drag-over', 'chat-drop-active'); _dragOverEl = null; }
   _catDragId = null; _detailDragIdx = null; _currentDragPayload = null; _lastInsertPos = null;
-  _hideDragCursor(); _hideDragHint();
+  _removeOverlays();
 }
 
 function handleBodyDrop(e: DragEvent, body: Element, p: DragPayload) {
@@ -745,6 +767,7 @@ export function useDragDrop() {
   }
 
   onMounted(() => {
+    blankImage()
     document.addEventListener('dragstart', _onDragStart)
     document.addEventListener('dragend', _onDragEnd)
     window.addEventListener('dragend', _onDragEnd)

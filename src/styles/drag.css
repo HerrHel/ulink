@@ -1,6 +1,8 @@
 /* ==================== DRAG ==================== */
 .card.dragging,.group-inline-card.dragging,.group-ref-card.dragging{opacity:0.45;transform:scale(0.96)}
 .card.drag-over{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-glow)}
+/* 从图标上按下也是拖整张卡片：不让浏览器单独拖图片（它会带上图片文件，落进笔记变成一张大图） */
+.card-logo img,.group-inline-card img,.group-ref-card img,.detail-card-wrap img{-webkit-user-drag:none}
 /* 列表模式下拖拽目标更明显 */
 .list-view .card.drag-over,
 .list-view .group-card.drag-over{
@@ -118,7 +120,7 @@
 
 /* ---- 拖拽插入光标指示器 ---- */
 .drag-cursor{
-  position:fixed;
+  position:fixed;left:0;top:0;
   width:2px;
   height:1.4em;
   background:var(--accent);
@@ -126,8 +128,7 @@
   pointer-events:none;
   z-index:calc(var(--z-drag) + 1);
   opacity:0;
-  transform:translateX(-1px);
-  transition:opacity 0.15s;
+  will-change:transform;
   box-shadow:0 0 4px var(--accent-glow);
 }
 .drag-cursor.visible{
@@ -138,8 +139,9 @@
   0%,100%{opacity:1}
   50%{opacity:0.3}
 }
+.drag-hint[hidden]{display:none}
 .drag-hint{
-  position:fixed;padding:4px 10px;border-radius:var(--radius-sm);
+  position:fixed;left:0;top:0;will-change:transform;padding:4px 10px;border-radius:var(--radius-sm);
   background:var(--accent);color:var(--text-on-accent);font-size:var(--fs-2xs);
   font-weight:500;white-space:nowrap;pointer-events:none;
   z-index:calc(var(--z-drag) + 2);line-height:1.4;

@@ -59,6 +59,7 @@ describe('纯函数', () => {
   it('isFileDrag：只认含 Files 的拖动，站内卡片拖动不算', () => {
     expect(isFileDrag({ types: ['Files'] } as unknown as DataTransfer)).toBe(true)
     expect(isFileDrag({ types: ['application/x-linkvault'] } as unknown as DataTransfer)).toBe(false)
+    expect(isFileDrag({ types: ['application/x-linkvault', 'Files'] } as unknown as DataTransfer)).toBe(false)
     expect(isFileDrag(null)).toBe(false)
   })
 

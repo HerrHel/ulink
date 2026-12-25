@@ -7,6 +7,7 @@
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import { useUIStore } from '../../stores/ui.js'
+import { PAYLOAD_KEY } from '../../config/constants.js'
 import { isMobile } from '../../utils.js'
 import { attachFilesToAi } from '../../lib/ai/attachFiles.js'
 import { useChatAutoScroll } from './useChatAutoScroll.js'
@@ -44,7 +45,7 @@ export function useChatPanelDom(deps: ChatPanelDomDeps) {
   async function onPanelDrop(e?: DragEvent) {
     isDragOverPanel.value = false
     const files = e?.dataTransfer?.files
-    if (files && files.length > 0) await attachFilesToAi(files)
+    if (files && files.length > 0 && !e?.dataTransfer?.types?.includes(PAYLOAD_KEY)) await attachFilesToAi(files)
   }
 
   watch(

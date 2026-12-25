@@ -7,7 +7,7 @@
  * - 笔记编辑器：图片由编辑器自己插入，其余可导入文件仍走导入；
  * - 分享只读页：拒收，避免浏览器直接打开文件、离开网站。
  *
- * 站内卡片拖动（带 PAYLOAD_KEY）不含 Files 类型，不会进入这里的分支。
+ * 站内卡片拖动（带 PAYLOAD_KEY）不进入这里的分支：从图标上拖起时浏览器可能附带图片文件，不算外部文件。
  *
  * 从网页拖进来的链接（text/uri-list，2026-12-10，扩展侧边栏里尤其常用）：
  * - 主界面：显示「松开以保存这个链接」，松手后打开预填好的保存弹窗（已收藏则打开编辑）；
@@ -19,6 +19,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { useUIStore } from '../../stores/ui.js'
 import { toast, showConfirm } from '../../lib/toast.js'
 import { t } from '../../i18n/index.js'
+import { PAYLOAD_KEY } from '../../config/constants.js'
 import { isLinkDrag, readDroppedLink } from '../../lib/linkDrop.js'
 import { openSaveForPage } from '../useExtPanel.js'
 
@@ -29,11 +30,12 @@ export const EDITOR_DROP_ZONE = '.ProseMirror'
 
 export type FileDropMode = 'ai-zone' | 'editor' | 'ai' | 'import' | 'reject'
 
-/** 是否为从系统拖入的文件（站内卡片拖动不含 Files） */
+/** 是否为从系统拖入的文件（站内卡片拖动除外） */
 export function isFileDrag(dt: DataTransfer | null | undefined): boolean {
   const types = dt?.types
   if (!types) return false
-  return Array.from(types).includes('Files')
+  const list = Array.from(types)
+  return list.includes('Files') && !list.includes(PAYLOAD_KEY)
 }
 
 /** 可导入的书签文件：浏览器导出的 HTML、与链 / Raindrop 的 JSON、CSV */

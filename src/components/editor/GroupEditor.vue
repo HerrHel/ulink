@@ -34,6 +34,7 @@ import { useE2EStore } from '../../stores/e2e.js'
 import { debouncedSaveAppDataNotes } from '../../stores/app.js'
 import { EditorManager, isSilentSetContent } from '../../lib/editor.js'
 import { useMfbStore } from '../../stores/overlay.js'
+import { PAYLOAD_KEY } from '../../config/constants.js'
 import { pushUndo } from '../../composables/domain/useUndo.js'
 import { isImageFile, uploadAndInsertImages } from '../../composables/domain/useImageUpload.js'
 // 自定义图片扩展：不可选中（打字不误删）+ hover 手柄拖拽改大小，行为对齐 Word 嵌入型
@@ -248,6 +249,8 @@ onMounted(() => {
       // 会被 Image 扩展误解析成图片节点（多出大图标）。项目内拖拽（书签/组）由
       // useDragDrop 的 document 层 drop 处理插入 inlineCardHTML，冒泡不受影响。
       handleDrop: (_view, event) => {
+        // 站内卡片一律由 useDragDrop 插入：从图标上拖起时浏览器会附带图标的图片文件，不能当外部图片上传
+        if (event.dataTransfer?.types.includes(PAYLOAD_KEY)) return true
         const files = Array.from(event.dataTransfer?.files || [])
         const imgs = files.filter(isImageFile)
         if (imgs.length) {
@@ -264,7 +267,11 @@ onMounted(() => {
     },
     onUpdate: ({ editor: ed }) => {
       // G1-003：远端 silentSetContent 期间勿 pushUndo/syncToStore（避免 _markDirty 回推）
-      if (isSilentSetContent()) return
+      if (isSilentSetContent()) {
+        // 他端带来的卡片也要记下：否则在这里删掉它时会被当成「从未嵌入正文」而留在名单里
+        for (const id of extractDocBmIds(ed)) initialDocBmIds.add(id)
+        return
+      }
       pushUndo(props.groupId)
       syncToStore(ed)
     },
