@@ -6,6 +6,7 @@ vi.mock('../../stores/app.js', () => ({ saveAppData: vi.fn(), debouncedSaveAppDa
 vi.mock('../../lib/dataReady.js', async (orig) => ({ ...(await orig<object>()), isDataHydrated: vi.fn(() => true) }))
 vi.mock('../../lib/ai/aiEnabled.js', async (orig) => ({ ...(await orig<object>()), isAiEnabled: () => true }))
 
+import * as bookmarkModule from '../../composables/domain/useBookmark.js'
 import { quickSaveUrl } from '../../composables/domain/quickSave.js'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
@@ -68,6 +69,29 @@ describe('quickSaveUrl', () => {
     done({ success: true, title: '网页标题' })
     await new Promise((r) => setTimeout(r, 0))
     expect(saved(b.id).title).toBe('我起的名')
+  })
+
+  it('弱网：站点知识表迟迟没到，先用域名存下，到了再补名字；期间改过名则不动', async () => {
+    let arrive = (_: unknown) => {}
+    const spy = vi.spyOn(bookmarkModule, 'loadBookmarkAssist')
+    vi.useFakeTimers()
+    try {
+      for (const renamed of [false, true]) {
+        const gate = new Promise((r) => { arrive = r })
+        spy.mockReturnValue(gate as never)
+        const p = quickSaveUrl(renamed ? 'slow2.example.com' : 'slow1.example.com')
+        await vi.advanceTimersByTimeAsync(1300)
+        const { id } = await p as { id: string }
+        expect(saved(id).title).toMatch(/^slow\d\.example\.com$/)
+        if (renamed) useDataStore().updateBookmark(id, { title: '我起的名' })
+        arrive({ ...assist, getSmartPrefill: () => ({ title: '站点名' }) })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(saved(id).title).toBe(renamed ? '我起的名' : '站点名')
+      }
+    } finally {
+      vi.useRealTimers()
+      spy.mockRestore()
+    }
   })
 
   it('内网地址不发去读网页；关掉智能填充时不预填也不读', async () => {

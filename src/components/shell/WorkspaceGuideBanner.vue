@@ -80,17 +80,16 @@
         :aria-label="t('retention.urlLabel')"
         :aria-invalid="!!error"
         aria-describedby="wsGuideError"
-        @focus.once="loadQuickSave().catch(() => {})"
         @input="error = ''"
       >
-      <button type="submit" class="btn btn-primary btn-sm" data-testid="lv-retention-add" :aria-busy="saving">{{ t('retention.saveUrl') }}</button>
+      <button type="submit" class="btn btn-primary btn-sm" data-testid="lv-retention-add" :aria-busy="saving">{{ t(saving ? 'retention.savingUrl' : 'retention.saveUrl') }}</button>
       <p id="wsGuideError" class="ws-guide-error" aria-live="polite">{{ error }}</p>
     </form>
   </aside>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { I } from '../../config/icons.js'
 import { useI18n } from '../../i18n/index.js'
 import { isDesktopEdge } from '../../lib/browserEnv.js'
@@ -130,8 +129,9 @@ const lastSavedTitle = computed(() => {
   return bm && !bm.deletedAt ? bm.title : ''
 })
 
-/** 保存逻辑带着站点知识表，点进输入框才下载 */
+/** 不进首屏；输入框一露面就在空闲时取好（约 2KB），弱网点「存下」也不用现等 */
 const loadQuickSave = () => import('../../composables/domain/quickSave.js')
+watch(canSave, (v) => { if (v) setTimeout(() => { loadQuickSave().catch(() => { /* 点「存下」时会再试 */ }) }, 1000) }, { immediate: true })
 
 async function submit() {
   if (saving.value) return

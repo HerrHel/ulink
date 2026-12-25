@@ -154,6 +154,7 @@ export const shareAppZh = {
     urlPlaceholder: '粘贴网址，例如 bilibili.com',
     urlPlaceholderTouch: '粘贴网址或 App 分享文字',
     saveUrl: '存下',
+    savingUrl: '正在存…',
     urlEmpty: '先粘贴一个网址',
     urlInvalid: '没认出网址，请粘贴完整的链接',
     urlDuplicate: '「{title}」已经在列表里了，换一个试试',

@@ -185,6 +185,7 @@ export const shareAppEn = {
     urlPlaceholder: 'Paste a link, e.g. youtube.com',
     urlPlaceholderTouch: 'Paste a link or shared text',
     saveUrl: 'Save',
+    savingUrl: 'Saving…',
     urlEmpty: 'Paste a link first',
     urlInvalid: 'That doesn’t look like a link. Paste the full address',
     urlDuplicate: '“{title}” is already in your list. Try another one',

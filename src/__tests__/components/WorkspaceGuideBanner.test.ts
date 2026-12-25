@@ -122,6 +122,7 @@ describe('WorkspaceGuideBanner', () => {
     await w.find('form').trigger('submit')
     await w.find('form').trigger('submit')
     await vi.waitFor(() => expect(quickSaveUrl).toHaveBeenCalledTimes(1))
+    expect(w.find('[data-testid="lv-retention-add"]').text()).toBe('正在存…')
     done({ status: 'saved', id: 'x' })
     w.unmount()
   })

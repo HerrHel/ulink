@@ -36,6 +36,14 @@ test('手机引导里直接粘贴 B 站分享文字，一步存下并接着引�
   await expect(banner).toContainText('已存好 1 个')
 })
 
+test('弱网：标题识别数据没下载完也能马上存下', async ({ page }) => {
+  await page.route(/smartPrefill|bookmarkAssist/, () => { /* 一直不回应 */ })
+  await page.goto('/app', { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('lv-retention-url').fill('zhihu.com', { timeout: 15000 })
+  await page.getByTestId('lv-retention-add').click()
+  await expect(page.getByTestId('lv-retention-banner')).toContainText('已存好：zhihu.com', { timeout: 6000 })
+})
+
 test('只有网址、读不到标题时请用户自己写，不填平台通用名', async ({ page }) => {
   await page.goto('/app', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId('lv-card-grid')).toBeAttached({ timeout: 15000 })

@@ -41,16 +41,26 @@ async function knownTitle(url: string): Promise<string> {
   }
 }
 
-/** 存下之后再读网页真实标题；读不到就保持原样 */
-async function refineTitle(id: string, url: string, savedTitle: string): Promise<void> {
+/** 站点知识表约 48KB，弱网要等好几秒：超过这个时间就先用域名存下，名字随后补上 */
+const TITLE_WAIT_MS = 1200
+
+/** 存下之后补标题：先是迟到的站点名，再是网页真实标题；用户自己改过名就不再动 */
+async function refineTitle(saved: Bookmark, lateTitle: Promise<string> | null, readPage: boolean): Promise<void> {
   const ds = useDataStore()
-  try {
-    const assist = await loadBookmarkAssist()
-    const res = await assist.fetchUrlMetadataAsync(url, ds.categories, ds.customAttributes, { noAi: true })
-    const bm = ds.bookmarkMap[id]
-    if (!res.success || !res.title || !bm || bm.deletedAt || bm.title !== savedTitle || bm.url !== url) return
-    ds.updateBookmark(id, { title: res.title })
+  let last = saved.title
+  const apply = (title: string | undefined) => {
+    const bm = ds.bookmarkMap[saved.id]
+    if (!title || title === last || !bm || bm.deletedAt || bm.title !== last || bm.url !== saved.url) return
+    ds.updateBookmark(saved.id, { title })
+    last = title
     debouncedSaveAppData()
+  }
+  try {
+    if (lateTitle) apply(await lateTitle)
+    if (!readPage) return
+    const assist = await loadBookmarkAssist()
+    const res = await assist.fetchUrlMetadataAsync(saved.url, ds.categories, ds.customAttributes, { noAi: true })
+    if (res.success) apply(res.title)
   } catch { /* 锦上添花，失败不打扰 */ }
 }
 
@@ -65,7 +75,10 @@ export async function quickSaveUrl(input: string): Promise<QuickSaveResult> {
     return { status: 'failed' }
   }
 
-  const title = shared?.title || await knownTitle(url)
+  const known = shared?.title ? null : knownTitle(url)
+  const quick = known
+    ? await Promise.race([known, new Promise<null>((r) => { setTimeout(() => r(null), TITLE_WAIT_MS) })])
+    : shared!.title
   const ds = useDataStore()
   // 查重放在等待之后：中间没有别的异步，不会重复写入
   const { exact } = findDuplicateBookmarks(url)
@@ -75,7 +88,7 @@ export async function quickSaveUrl(input: string): Promise<QuickSaveResult> {
   const cat = ui.curCat === CAT_ALL ? undefined : ds.categoryMap[ui.curCat]
   const bm: Bookmark = {
     ...bookmarkDefaults(ds.nextBookmarkOrder()),
-    title: title || domain(url),
+    title: quick || domain(url),
     url,
     username: '',
     password: '',
@@ -94,8 +107,8 @@ export async function quickSaveUrl(input: string): Promise<QuickSaveResult> {
   })
 
   // 读网页的接口只对登录用户开放；分享文字里的标题通常比网页标题准
-  if (!shared?.title && ui.smartFillEnabled && isAiEnabled() && useAuthStore().isLoggedIn && !isPrivateUrl(url)) {
-    void refineTitle(bm.id, url, bm.title)
-  }
+  const readPage = !!known && ui.smartFillEnabled && isAiEnabled() && useAuthStore().isLoggedIn && !isPrivateUrl(url)
+  const late = quick === null ? known : null
+  if (late || readPage) void refineTitle(bm, late, readPage)
   return { status: 'saved', id: bm.id }
 }
