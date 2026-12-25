@@ -119,6 +119,16 @@ describe('importData 导入带文件夹的 HTML', () => {
     expect(live()).toHaveLength(3)
   })
 
+  it('CSV 的分类列写「全部」：同样落到未分类（迁移步骤兜底）', async () => {
+    ds.categories = [{ id: 'all', name: '全部', icon: 'star', color: '', order: 0 }, ...ds.categories] as Category[]
+    ds._syncMaps()
+    importData(new File(['title,url,category\nx,https://x.example/,全部\nw,https://w.example/,工作'], 'b.csv', { type: 'text/csv' }))
+    await vi.waitFor(() => expect(h.toast).toHaveBeenCalled())
+    expect(byTitle('x').categoryId).toBe(CAT_UNCATEGORIZED)
+    expect(byTitle('w').categoryId).toBe('cat-work')
+    expect(live()).toHaveLength(3)
+  })
+
   it('都放进未分类：不建分类', async () => {
     h.choice.mockResolvedValue('flat')
     await run(html)
