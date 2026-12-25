@@ -56,6 +56,7 @@ export const ACCOUNT_SCOPED_KEYS: readonly string[] = [
   MAIN_KEY, VAULT_KEY,
   // 同步状态
   'lv_sync_dead_deletes', 'lv_sync_dead_upserts', 'lv_sync_dirty_v1', 'lv_sync_baseline', 'lv_sync_group_base',
+  'lv_unsaved_v1',
   'lv_delGroupMems', 'lv_delAttrMems',
   // 加密 / 私密空间（校验值与生物识别包裹的是该账号的主密码）
   'lv_e2e_canary', 'lv_e2e_biometric', 'lv_vault_canary', 'lv_vault_biometric',

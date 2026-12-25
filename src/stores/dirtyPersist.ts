@@ -15,7 +15,7 @@ import type { TableName } from '../types.js'
 
 export const K_SYNC_DIRTY = 'lv_sync_dirty_v1'
 
-interface DirtyShape {
+export interface DirtyShape {
   revision?: string
   dirty: string[]
   added: string[]
@@ -39,6 +39,9 @@ export function snapshotDirty(ds: DirtyHolder): string {
   revisions.set(ds, revision)
   return serializeDirty(ds, revision)
 }
+
+/** 当前标记原样序列化，不换版本号：换了会让随后的入队确认对不上，造成重复补推 */
+export const currentDirty = (ds: DirtyHolder): string => serializeDirty(ds, revisions.get(ds))
 
 function serializeDirty(ds: DirtyHolder, revision?: string) {
   const shape: DirtyShape = {
