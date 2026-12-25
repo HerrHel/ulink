@@ -98,13 +98,55 @@ export function _isPendingSync(id: string): boolean {
 }
 
 export function _markPendingSync(ids: Iterable<string>): void {
-  for (const id of ids) _pendingSyncIds.add(id)
+  for (const id of ids) { _pendingSyncIds.add(id); _inQueue.delete(id) }
 }
+
+/** 已确认写进队列的 pending。队列由各标签页共用：别的标签页替本页推完出队时，本页的 pending 要跟着放掉 */
+const _inQueue = new Map<string, object>()
+export function _confirmQueued(ids: Iterable<string>): void {
+  const token = {}
+  for (const id of ids) _inQueue.set(id, token)
+}
+
+/** 读队列并更新快照；读取失败时抛错（当成空队列会用云端旧值盖掉没上云的修改） */
+export async function _refreshQueued<T extends { itemId: string; action: string; table: string; data?: Record<string, unknown> | null }>(
+  drain: () => Promise<T[] & { failed?: boolean }>,
+): Promise<T[]> {
+  const before = [..._inQueue]
+  const ops = await drain()
+  if (ops.failed) throw new Error('本机同步队列读取失败')
+  _setQueuedOps(ops)
+  for (const [id, token] of before) {
+    if (_queued.has(id) || _inQueue.get(id) !== token) continue
+    _pendingSyncIds.delete(id)
+    _inQueue.delete(id)
+  }
+  return ops
+}
+
+// ── 本机最近写进云端的值 ──
+// 推送时会带上比入队快照更新的笔记，之后的编辑记下的「改动前」就与云端对不上，
+// 会把自己刚写的内容当成他端修改。这里记住写过什么，云端仍是它就不算他端改动。
+const _written = new Map<string, Record<string, string>>()
+export function _noteWritten(id: string, values: Record<string, string>): void {
+  _written.set(id, { ..._written.get(id), ...values })
+}
+/** 云端现值是否就是本机写的；一旦不是（他端改过），该项记录作废 */
+export function _isOwnWrite(id: string, field: string, hash: string): boolean {
+  const w = _written.get(id)
+  if (!w || w[field] === undefined) return false
+  if (w[field] === hash) return true
+  delete w[field]
+  return false
+}
+export const _writtenHash = (id: string, field: string): string | undefined => _written.get(id)?.[field]
+export const _writtenFields = (id: string): string[] => Object.keys(_written.get(id) ?? {})
 
 export function _clearPendingSync(ids: Iterable<string>): void {
   for (const id of ids) {
     _pendingSyncIds.delete(id)
     _queued.delete(id)
+    _inQueue.delete(id)
   }
 }
 
@@ -116,6 +158,8 @@ export function _clearPendingSync(ids: Iterable<string>): void {
 export function _clearAllPendingSync(): void {
   _pendingSyncIds.clear()
   _queued.clear()
+  _inQueue.clear()
+  _written.clear()
 }
 
 /** 测试专用：模拟已 drain 待推送；beforeEach 需 clear */

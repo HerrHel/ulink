@@ -29,9 +29,24 @@ export const sameField = (field: string, a: unknown, b: unknown): boolean =>
 export const sameValue = (field: string, a: unknown, b: unknown): boolean =>
   field === 'notes' ? (a || '') === (b || '') : sameField(field, a, b)
 
-/** 53 位指纹（cyrb53），只用于判断是否变过 */
+/** 标签三方合并：把本机相对 base（fieldHash 的结果）的增减作用到云端那份上；base 不可用时返回 null */
+export function mergeAttributes(base: string | undefined, local: unknown, remote: unknown): Record<string, boolean> | null {
+  if (base === undefined || (base && base[0] !== '[')) return null
+  const was = new Map<string, unknown>(base ? JSON.parse(base) : [])
+  const now = (local || {}) as Record<string, boolean>
+  const out = { ...(remote as Record<string, boolean> | undefined) }
+  for (const k of new Set([...was.keys(), ...Object.keys(now)])) {
+    if (!!now[k] === !!was.get(k)) continue
+    if (now[k]) out[k] = true
+    else delete out[k]
+  }
+  return out
+}
+
+/** 53 位指纹（cyrb53），只用于判断是否变过。标签直接留原样（只有标签 id），好把两端的增减合到一起 */
 export function fieldHash(field: string, v: unknown): string {
   const s = fieldKey(field, v)
+  if (field === 'attributes') return s
   let a = 0xdeadbeef, b = 0x41c6ce57
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i)

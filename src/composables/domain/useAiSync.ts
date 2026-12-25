@@ -103,6 +103,9 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
       aiCloudLimit.value = maxSessions
       const remoteSessions = Array.isArray(pullRaw.sessions) ? pullRaw.sessions : []
 
+      // 拉取期间可能又有新改动（继续提问、删会话）：以此刻的标记为准
+      state = readAiSyncState()
+
       // 1) 合并会话
       const localSessions = loadSessions()
       const localHadNonEmpty = localSessions.some((s) => s.turns.length > 0)
@@ -150,6 +153,29 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
       let nextDirtyIds = merged.remainingDirtyIds
       let nextTombstones = merged.remainingTombstones
       let nextProfileDirty = profileShouldPush
+      let sentProfileAt = loadProfile().updatedAt
+
+      // 推送期间同样会有新改动：收尾写回标记时要把它们并进来，否则那条消息 / 删除就不会再上传
+      const before = new Map(merged.mergedSessions.map((s) => [s.id, s]))
+      const writeState = (lastSyncedAt: number) => {
+        const cur = readAiSyncState()
+        const live = loadSessions()
+        const edited = live.filter((s) => {
+          const b = before.get(s.id)
+          return cur.dirtySessionIds.includes(s.id) && (!b || s.updatedAt !== b.updatedAt
+            || s.titleUpdatedAt !== b.titleUpdatedAt || s.turns.length !== b.turns.length)
+        }).map((s) => s.id)
+        const deleted = cur.deletedSessions.filter((t) => !state.deletedSessions.some((x) => x.id === t.id && x.deletedAt >= t.deletedAt))
+        const gone = new Set(deleted.map((t) => t.id))
+        writeAiSyncState({
+          cursor: nextCursor,
+          dirtySessionIds: [...nextDirtyIds.filter((id) => !gone.has(id)), ...edited],
+          deletedSessions: [...nextTombstones.filter((t) => !gone.has(t.id) && !edited.includes(t.id)), ...deleted],
+          profileDirty: nextProfileDirty || (cur.profileDirty && loadProfile().updatedAt !== sentProfileAt),
+          maxSessions: aiCloudLimit.value,
+          lastSyncedAt,
+        })
+      }
 
       // 3) 推送本地增量与墓碑
       if (merged.sessionsToPush.length > 0 || profilePayload) {
@@ -159,14 +185,7 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
         })
         if (pushErr || !pushRaw || pushRaw.error || !pushRaw.ok) {
           // 保留未推成功的脏标记，cursor 只推进到已安全合入的 pull 游标
-          writeAiSyncState({
-            cursor: nextCursor,
-            dirtySessionIds: nextDirtyIds,
-            deletedSessions: nextTombstones,
-            profileDirty: nextProfileDirty,
-            maxSessions,
-            lastSyncedAt: Date.now(),
-          })
+          writeState(Date.now())
           aiSyncStatus.value = 'error'
           return false
         }
@@ -190,6 +209,7 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
               emitAiProfileReloaded()
             }
             const retryPayload = buildProfileSyncPayload(reMerged.merged)
+            sentProfileAt = loadProfile().updatedAt
             const { data: retryPush } = await dbRpc<PushResponse>('ai_sync_push', {
               p_sessions: [],
               p_profile: retryPayload,
@@ -205,15 +225,7 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
       }
 
       const syncedAt = Date.now()
-      state = {
-        cursor: nextCursor,
-        dirtySessionIds: nextDirtyIds,
-        deletedSessions: nextTombstones,
-        profileDirty: nextProfileDirty,
-        maxSessions: aiCloudLimit.value,
-        lastSyncedAt: syncedAt,
-      }
-      writeAiSyncState(state)
+      writeState(syncedAt)
       lastAiSyncAt.value = syncedAt
       aiSyncStatus.value = 'idle'
       return true

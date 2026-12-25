@@ -12,13 +12,14 @@ import {
   enqueueSyncOps, drainSyncOps, removeSyncOps, updateSyncOpRetry, syncOpsCount,
   type SyncOp,
 } from '../../stores/storage.js'
-import type { EntityType } from '../../types.js'
+import type { EntityType, SiblingGroup } from '../../types.js'
+import { fieldHash } from '../../lib/fieldBase.js'
 import { toRemoteRow, camelToSnake } from './useSyncMapping.js'
 // EntityType used by _opNeedsUnlock callers / ENCRYPT_FIELDS path
 import { _saveHistory, _getUserId } from './useSyncHistory.js'
 import { getSyncRemotePort, type SyncPortResult } from './syncRemotePort.js'
 import { _markPendingSync, _clearPendingSync, rememberDeadDelete, forgetDeadDelete, listDeadDeletes,
-  rememberDeadUpsert, forgetDeadUpsert, isDeadUpsert, listDeadUpserts, hasSyncBaseline, carriesField,
+  rememberDeadUpsert, forgetDeadUpsert, isDeadUpsert, listDeadUpserts, hasSyncBaseline, carriesField, _confirmQueued, _noteWritten, _writtenHash,
 } from './syncPending.js'
 // 死信修改记录放在 syncPending（首屏共享包）：合并与冲突模块要用，直接引本文件会把整条推送链拉进首屏
 export { rememberDeadUpsert, forgetDeadUpsert, isDeadUpsert, clearAllDeadUpserts, __resetDeadUpserts, type DeadUpsertEntry } from './syncPending.js'
@@ -257,10 +258,19 @@ export async function enqueueDirtyAsOps(): Promise<void> {
       for (const id of dirty) ds._markDirty(id)
       for (const id of _newIds) ds._newIds.add(id)
       for (const [id, table] of deleted) ds._deletedIds.set(id, table)
-      for (const [id, fields] of changedFields) ds._changedFields.set(id, fields)
+      for (const id of dirty) {
+        const fields = changedFields.get(id)
+        // 整行待推的仍按整行推；入队期间又改过的字段并进来，不能被回填冲掉
+        if (!fields) { ds._changedFields.delete(id); continue }
+        const later = ds._changedFields.get(id)
+        for (const f of later ?? []) fields.add(f)
+        if (later?.base) fields.base = { ...later.base, ...fields.base }
+        ds._changedFields.set(id, fields)
+      }
       _clearPendingSync(new Set(ops.map(o => o.itemId)))
       console.error('[sync] enqueueSyncOps 失败：本地变更未入队，已保留 dirty 标记等待重试')
     }
+    else _confirmQueued(ops.map(o => o.itemId))
     // 入队成功 → 落盘标记随之清空；失败 → 回填后的标记重新落盘
     if (ok && revision) {
       try { await acknowledgeDirty(revision) }
@@ -322,6 +332,7 @@ export async function reenqueueDeadUpserts(force = false): Promise<number> {
     console.warn('[sync] 死信修改补推入队失败，留待下次重试')
     return 0
   }
+  _confirmQueued(ops.map(o => o.itemId))
   return ops.length
 }
 
@@ -384,32 +395,17 @@ export async function pushFromQueue(): Promise<boolean> {
 
   const rawOps = await drainSyncOps()
   if (!stillCurrent()) return false
+  if (rawOps.failed) return false
   if (!rawOps.length) return true
 
   // 未解决冲突的实体暂停推送：否则本地存活快照会把远端刚写入的墓碑覆盖掉（删除复活）。
-  // 冲突 op 原样放回队列（retries 归零可接受：它不是失败，只是在等用户决策）。
-  let pushableRawOps = rawOps
+  // 它们原地留在队列里（读队列不出队）：重新入队会排到用户刚做的新修改后面，把新修改盖掉。
   const conflictIds = new Set(syncStore.conflicts.map(c => c.id))
-  if (conflictIds.size > 0) {
-    const blocked = rawOps.filter(o => conflictIds.has(o.itemId))
-    if (blocked.length > 0) {
-      pushableRawOps = rawOps.filter(o => !conflictIds.has(o.itemId))
-      const requeued = await enqueueSyncOps(blocked.map(({ id: _id, retries: _retries, ...rest }) => rest))
-      if (!requeued) {
-        syncStore.setSyncStatus('error')
-        syncStore.setSyncError('冲突项回队失败，已暂停同步')
-        return false
-      }
-      // 入队成功后移除旧 raw 行（drain 非破坏性）：否则同一 op 会双份留在 IDB。
-      // 入队失败则保留旧行，下次推送仍在队列里。
-      const blockedRawIds = blocked.map(o => o.id).filter((id): id is number => typeof id === 'number')
-      if (blockedRawIds.length) await removeSyncOps(blockedRawIds)
-      if (!pushableRawOps.length) {
-        syncStore.setSyncStatus('idle')
-        await refreshPendingCount()
-        return true
-      }
-    }
+  const pushableRawOps = rawOps.filter(o => !conflictIds.has(o.itemId))
+  if (!pushableRawOps.length) {
+    syncStore.setSyncStatus('idle')
+    await refreshPendingCount()
+    return true
   }
 
   const ops = _mergeOps(pushableRawOps)
@@ -426,10 +422,22 @@ export async function pushFromQueue(): Promise<boolean> {
       if (op.data._changedFields && !op.data._isNew) {
         op.data.updatedAt = Math.max(Number(op.data.updatedAt) || 0, _localItem(op.table, op.itemId)?.updatedAt || 0)
       }
-      if (op.table !== 'sibling_groups') continue
-      const live = ds.groupMap[op.itemId]
-      if (live?.bookmarkIds && carriesField(op.data, 'bookmarkIds')) op.data.bookmarkIds = [...live.bookmarkIds]
-      if (isPlainNotes(live?.notes) && carriesField(op.data, 'notes')) op.data.notes = live.notes
+      const group = op.table === 'sibling_groups'
+      const live = group ? ds.groupMap[op.itemId] : op.table === 'bookmarks' ? ds.bookmarkMap[op.itemId] : undefined
+      // 标签同理：合并时可能已并入他端加的标签
+      if (live?.attributes && carriesField(op.data, 'attributes')) op.data.attributes = { ...live.attributes }
+      if (group) {
+        const g = live as SiblingGroup | undefined
+        if (g?.bookmarkIds && carriesField(op.data, 'bookmarkIds')) op.data.bookmarkIds = [...g.bookmarkIds]
+        if (isPlainNotes(g?.notes) && carriesField(op.data, 'notes')) op.data.notes = g.notes
+      }
+      if (live) {
+        const written: Record<string, string> = {}
+        for (const f of ['attributes', ...(group ? ['notes'] : [])]) {
+          if (carriesField(op.data, f)) written[f] = fieldHash(f, op.data[f])
+        }
+        _noteWritten(op.itemId, written)
+      }
     }
     const lockedItemKeys = new Set<string>()
     if (isLocked) {
@@ -712,6 +720,12 @@ export async function pushFromQueue(): Promise<boolean> {
         // #10: 推送成功即清除该 id 的非 delete 死信（分叉已愈合）
         if (r.op.action === 'delete') forgetDeadDelete(r.op.table, r.op.itemId)
         else forgetDeadUpsert(r.op.table, r.op.itemId)
+        // 入队后又改、但这次已一并带上去的内容：改动基准换成刚写进云端的这一版
+        const base = ds._changedFields.get(r.op.itemId)?.base
+        for (const f of ['attributes', 'notes']) {
+          const sent = _writtenHash(r.op.itemId, f)
+          if (base?.[f] !== undefined && sent !== undefined && carriesField(r.op.data, f)) base[f] = sent
+        }
         const pushedIds = r.op.table === 'sibling_groups' && carriesField(r.op.data, 'bookmarkIds') ? r.op.data?.bookmarkIds : null
         if (Array.isArray(pushedIds)) {
           settleGroupBase(r.op.itemId, pushedIds as string[], ds.groupMap[r.op.itemId]?.bookmarkIds || (pushedIds as string[]))

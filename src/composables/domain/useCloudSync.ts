@@ -38,7 +38,7 @@ import { _mergeIntoLocal } from './syncLocalMerge.js'
 import { useE2ECipher } from './e2eCipher.js'
 import { FROM_REMOTE, type AnyRemoteRow } from './useSyncMapping.js'
 import { entityTypeToTable, SYNC_ENTITY_ORDER } from './syncMappingTables.js'
-import { _clearAllPendingSync, _markPendingSync, _setQueuedOps } from './syncPending.js'
+import { _clearAllPendingSync, _confirmQueued, _markPendingSync, _refreshQueued } from './syncPending.js'
 import { seedNewAccount } from './useAccountStash.js'
 import { setGroupPublic, fetchPublicGroup } from './syncShare.js'
 import { __resetSyncCircuit, canAttemptSync, takeSyncRecovered, getSyncCircuitSnapshot, recordSyncSuccess } from './syncCircuit.js'
@@ -46,6 +46,7 @@ import { withLock } from '../../lib/withLock.js'
 import { saveAppData, flushSaveAppData } from '../../stores/app.js'
 import { _permanentDeleteWithoutEcho } from './syncLocalMerge.js'
 import type { EntityType } from '../../types.js'
+import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 
 export { setSyncRemotePort, createMemorySyncPort, getSyncRemotePort } from './syncRemotePort.js'
 export { _isPendingSync, __testPendingSync } from './syncPending.js'
@@ -135,9 +136,14 @@ export function useCloudSync() {
             .map(r => FROM_REMOTE[type](r as AnyRemoteRow)).filter(r => !!r)
           return Promise.all(items.map(r => e2e.decryptItem(type, r as { id: string } & Record<string, unknown>)))
         }))
-        if (!current()) return false
-        _setQueuedOps(ops)
         const ds = useDataStore()
+        const unknown = (id: string | null | undefined, map: Record<string, unknown>) => !!id && id !== CAT_ALL && id !== CAT_UNCATEGORIZED && !map[id]
+        const unseen = (rows.flat() as Array<{ categoryId?: string; parentId?: string | null; bookmarkIds?: string[] }>).some(r =>
+          unknown(r.categoryId, ds.categoryMap) || unknown(r.parentId, ds.bookmarkMap) || r.bookmarkIds?.some(id => unknown(id, ds.bookmarkMap)))
+        // 他端把它移进了本机还没见过的分类 / 父书签：只并这几行会被当成失效引用清掉，先完整拉取
+        if (unseen) return (await pullChanges()) ? pushFromQueue() : false
+        try { await _refreshQueued(drainSyncOps) } catch { return false }
+        if (!current()) return false
         const local = { category: ds.categories, bookmark: ds.bookmarks, group: ds.siblingGroups, attribute: ds.customAttributes }
         let changed = false
         types.forEach(({ type, ids }, i) => {
@@ -437,7 +443,9 @@ export function useCloudSync() {
       await resetSyncOpRetries()
       // pending 标记按队列实际内容重建：多余的会让远端更新一直合不进来，缺少的会被远端静默覆盖
       _clearAllPendingSync()
-      _markPendingSync((await drainSyncOps()).map(o => o.itemId))
+      const queuedIds = (await drainSyncOps()).map(o => o.itemId)
+      _markPendingSync(queuedIds)
+      _confirmQueued(queuedIds)
       await reenqueueDeadDeletes(true)
       await reenqueueDeadUpserts(true)
       // 拉取失败时本地可能落后云端，不补推也不报成功；队列原样保留，由定时同步继续

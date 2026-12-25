@@ -252,7 +252,9 @@ describe('storage.ts — drainSyncOps', () => {
     pushOp({ id: 1, action: 'upsert', table: 'bookmarks', itemId: 'b1', data: { id: 'b1' }, ts: 1, retries: 0 })
     fakeDB.errors.orderByToArray = new Error('IDB corrupt')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(await drainSyncOps()).toEqual([])
+    const ops = await drainSyncOps()
+    expect(ops).toHaveLength(0)
+    expect(ops.failed).toBe(true) // 与「队列本来就空」区分开
     expect(warn).toHaveBeenCalledWith('[IDB] drainSyncOps error:', expect.any(Error))
   })
 })

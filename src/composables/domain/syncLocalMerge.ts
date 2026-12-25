@@ -9,12 +9,12 @@ import { isConflictVersionResolved } from '../../lib/syncResolvedConflicts.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { decideRemoteApply, isRemoteNewer, sanitizeRemoteTimestamp } from './syncMergeCore.js'
 import {
-  _isPendingSync, _isQueuedDelete, _isQueuedMembers, _isQueuedNotes, _isQueuedVersion, _queuedChange, hasSyncBaseline, isDeadDelete, isDeadUpsert,
+  _isPendingSync, _isQueuedDelete, _isQueuedMembers, _isQueuedNotes, _isQueuedVersion, _queuedChange, _isOwnWrite, _writtenFields, hasSyncBaseline, isDeadDelete, isDeadUpsert,
 } from './syncPending.js'
 import { _getUserId } from './useSyncHistory.js'
 import { getGroupBase, mergeMembers, sameMembers, settleGroupBase, withoutGroupBase } from '../../lib/groupMembers.js'
 import { isPlainNotes, patchCards, pickCards } from '../../lib/groupCards.js'
-import { fieldHash, sameField, sameValue } from '../../lib/fieldBase.js'
+import { fieldHash, mergeAttributes, sameField, sameValue } from '../../lib/fieldBase.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { entityTypeToTable } from './syncMappingTables.js'
 import { cloneDeep } from '../../lib/clone.js'
@@ -261,6 +261,8 @@ function mergeUnsynced(ds: DataStore, type: EntityType, l: Row, r: Row, un: Unsy
   const newer = isRemoteNewer(r, l)
   const keys = syncKeys(type, r)
   const loud = (k: string) => !META.has(k) && !QUIET.has(k)
+  /** 云端这一项就是本机写进去的，不是他端改的 */
+  const own = (k: string) => _isOwnWrite(l.id, k, fieldHash(k, r[k])) || sent.some(d => sameField(k, d[k], r[k]))
   let changed = false
 
   if (!!l.deletedAt !== !!r.deletedAt) {
@@ -281,12 +283,15 @@ function mergeUnsynced(ds: DataStore, type: EntityType, l: Row, r: Row, un: Unsy
 
   // 只是挪动卡片时笔记也会记成改过，正文没变就不算
   const notesMine = fields.has('notes') && (base.notes === undefined || base.notes !== fieldHash('notes', l.notes))
-  const clash = keys.some(k => loud(k) && k !== 'bookmarkIds' && fields.has(k)
+  // 标签按各自的增减合并：两端加了不同标签都留下
+  const tags = fields.has('attributes') && !own('attributes') ? mergeAttributes(base.attributes, l.attributes, r.attributes) : null
+  const clash = keys.some(k => loud(k) && !(k === 'attributes' && tags) && k !== 'bookmarkIds' && fields.has(k)
     && !(type === 'group' && k === 'notes' && !notesMine)
     && !isLockedValue(k, r[k])
     && !sameField(k, l[k], r[k])
     && (base[k] === undefined ? newer : base[k] !== fieldHash(k, r[k]))
-    && !sent.some(d => sameField(k, d[k], r[k])))
+    && !own(k))
+  if (tags && !sameField('attributes', tags, l.attributes)) { l.attributes = tags; changed = true }
 
   for (const k of keys) {
     if (fields.has(k) || (type === 'group' && (k === 'bookmarkIds' || k === 'notes'))) continue
@@ -350,7 +355,9 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
   const syncedAt = syncStore.lastSyncAt || (hasSyncBaseline(_getUserId()) ? 1 : 0)
 
   const raiseConflict = (l: T, r: T) => {
-    if (syncStore.getConflict(r.id, type)) return
+    // 横幅挂着时他端又改了：换成最新一版，否则选「使用云端」会退回旧版。没变就不重复提示
+    const shown = syncStore.getConflict(r.id, type)?.remote as Row | undefined
+    if (shown && !!shown.deletedAt === !!r.deletedAt && syncKeys(type, r as Row).every(k => sameValue(k, shown[k], (r as Row)[k]))) return
     syncStore.addConflict({ id: r.id, type, local: cloneDeep(l), remote: cloneDeep(r) })
     syncStore.resetConflictBanner()
   }
@@ -364,11 +371,17 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
     if (!localMap.has(rItem.id)
       && (_isQueuedDelete(rItem.id) || ds._deletedIds.get(rItem.id) === entityTypeToTable[type])) continue
     const lItem = localMap.get(rItem.id) ?? null
+    // 云端已被他端改过的，本机「写过什么」的记录随之作废
+    for (const f of _writtenFields(rItem.id)) _isOwnWrite(rItem.id, f, fieldHash(f, (rItem as Row)[f]))
     const unsynced = lItem && syncedAt > 0 ? unsyncedOf(ds, type, lItem as Row) : null
     if (unsynced && unsynced !== 'whole') {
       const res = mergeUnsynced(ds, type, lItem as Row, rItem as Row, unsynced)
       if (res === 'conflict') { raiseConflict(lItem!, rItem); onWrite?.() }
-      else if (res) onWrite?.()
+      else {
+        // 他端改成了一致的内容，不再需要用户决定
+        if (syncStore.getConflict(rItem.id, type)) syncStore.removeConflict(rItem.id, type)
+        if (res) onWrite?.()
+      }
       continue
     }
     const decision = decideRemoteApply({

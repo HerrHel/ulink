@@ -15,7 +15,7 @@ import { _getUserId } from './useSyncHistory.js'
 import { getSyncRemotePort } from './syncRemotePort.js'
 import { drainSyncOps, enqueueSyncOps, type SyncOp } from '../../stores/storage.js'
 import { _mergeIntoLocal, _deleteWithoutEcho, _permanentDeleteWithoutEcho } from './syncLocalMerge.js'
-import { _isPendingSync, _setQueuedOps, markSyncBaseline } from './syncPending.js'
+import { _isPendingSync, _refreshQueued, markSyncBaseline } from './syncPending.js'
 import { countPendingSync } from './syncPush.js'
 import { _partitionRemoteDuplicates, _remoteTombstoneOps } from './syncDedup.js'
 import { recordSyncFailure, recordSyncSuccess, classifySyncError } from './syncCircuit.js'
@@ -70,6 +70,17 @@ export async function pullChanges(full = false): Promise<boolean> {
 
     const ds = useDataStore()
     const e2e = useE2ECipher()
+
+    // 四张表是分开读的：他端恰好在分类读完之后新建分类并移入书签，这里就认不得它，
+    // 随后的清理会把书签打回「未分类」并推上云。遇到没见过的分类就补读一次。
+    const catIdx = SYNC_ENTITY_ORDER.indexOf('category')
+    const knownCats = new Set((sinceResults[catIdx].data ?? []).map(r => (r as { id: string }).id))
+    if (sinceResults.some((r, i) => i !== catIdx && ((r.data ?? []) as Array<{ category_id?: string | null }>).some(({ category_id: c }) =>
+      c && c !== CAT_ALL && c !== CAT_UNCATEGORIZED && !knownCats.has(c) && !ds.categoryMap[c]))) {
+      const again = await port.selectSince('categories', userId, since)
+      if (again.error) throw new Error(again.error.message)
+      sinceResults[catIdx] = again
+    }
 
     type RemoteRow = { id: string; updatedAt?: number; deletedAt?: number }
     const remotes: Record<EntityType, RemoteRow[]> = {
@@ -152,8 +163,7 @@ export async function pullChanges(full = false): Promise<boolean> {
     // 队列未清空守卫：还有失败待重试的 op ⇒ 本地存在未成功上云的变更。此时对账删除
     // 会把「推送失败」误判成「远端已删」，整批灭掉用户数据。有积压就整轮不删除。
     // 同一份队列也用来认出「还没上云的修改」：刷新后内存标记已丢，只有队列还记得。
-    const queuedOps = await drainSyncOps()
-    _setQueuedOps(queuedOps)
+    const queuedOps = await _refreshQueued(drainSyncOps)
     const pendingOps = queuedOps.length
     const queueBackedUp = pendingOps > 0
 

@@ -426,6 +426,40 @@ describe('useAiSync — 云端拉推闭环、开关拦截与清空云端', () =>
     expect(loadSessions()).toHaveLength(1)
   })
 
+  it.each(['ai_sync_pull', 'ai_sync_push'])('%s 还没返回时又有新改动：不会因为这一轮收尾而漏传', async (during) => {
+    ;(useAuthStore() as unknown as { user: unknown }).user = { id: 'u-sync-1' }
+    localStorage.setItem(K_DATA_OWNER, 'u-sync-1')
+    __resetDataOwnerForTest()
+    getInstanceOwner()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const turn = (id: string) => ({ id, role: 'user' as const, content: id, timestamp: 1 })
+      const talk = createNewSession(); updateSession(talk.id, [turn('t1')])
+      const gone = createNewSession(); updateSession(gone.id, [turn('g1')])
+      const calls: Array<{ fn: string; args: { p_sessions?: Array<{ id: string; turns: unknown[]; deletedAt?: number }>; p_profile?: unknown } }> = []
+      let once = true
+      dbRpcMock.mockImplementation(async (fn: string, args: never) => {
+        calls.push({ fn, args })
+        if (fn === during && once) {
+          once = false
+          vi.setSystemTime(Date.now() + 1000)
+          updateSession(talk.id, [turn('t1'), turn('t2')])
+          deleteSessionById(gone.id)
+          addManualEntry('回答要简短')
+        }
+        return { data: fn === 'ai_sync_pull' ? { cursor: 1, sessions: [], profile: null } : { ok: true, cursor: 2 }, error: null }
+      })
+      expect(await syncAiData()).toBe(true)
+      vi.setSystemTime(Date.now() + 60_000)
+      expect(await syncAiData()).toBe(true)
+      const sent = calls.filter(c => c.fn === 'ai_sync_push').flatMap(c => c.args.p_sessions ?? [])
+      expect(sent.filter(s => s.id === talk.id).slice(-1)[0].turns).toHaveLength(2)
+      expect(sent.some(s => s.id === gone.id && s.deletedAt)).toBe(true)
+      expect(calls.some(c => c.fn === 'ai_sync_push' && c.args.p_profile)).toBe(true)
+      expect(readAiSyncState()).toMatchObject({ dirtySessionIds: [], deletedSessions: [], profileDirty: false })
+    } finally { vi.useRealTimers() }
+  })
+
   it('未注册同步回调时通过 CustomEvent 通知生命周期懒加载调度，且 useAiChatSessions 响应远端刷新', () => {
     const onEvt = vi.fn()
     window.addEventListener(AI_SYNC_SCHEDULE_EVENT, onEvt)

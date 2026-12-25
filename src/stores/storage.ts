@@ -149,12 +149,13 @@ export async function enqueueSyncOps(ops: Array<Omit<SyncOp, 'id' | 'retries'>>)
   }
 }
 
-export async function drainSyncOps(): Promise<SyncOp[]> {
+/** 读队列（不出队）。读失败时带 failed 标记：调用方不能当成「没有待推的修改」 */
+export async function drainSyncOps(): Promise<SyncOp[] & { failed?: boolean }> {
   try {
     return await db.syncOps.orderBy('id').toArray()
   } catch (e) {
     console.warn('[IDB] drainSyncOps error:', e)
-    return []
+    return Object.assign([], { failed: true })
   }
 }
 
