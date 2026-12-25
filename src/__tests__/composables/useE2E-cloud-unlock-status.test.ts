@@ -94,6 +94,8 @@ vi.mock('../../composables/domain/syncPending.js', () => ({
 }))
 vi.mock('../../stores/storage.js', () => ({
   clearAllSyncOps: vi.fn().mockResolvedValue(undefined),
+  drainSyncOps: vi.fn(async () => []),
+  removeSyncOps: vi.fn(async () => {}),
   enqueueSyncOps: vi.fn(),
   syncOpsCount: vi.fn().mockResolvedValue(0),
 }))

@@ -6,7 +6,7 @@
  * - 未登录（无 userId）→ 早退：不置 connected、不建定时器
  * - 重复 subscribe → 不叠加定时器
  * - 未传回调时沿用上一次的回调（漏传不让轮询静默停掉）
- * - 页面切到后台停表；切回前台立即补拉一次并重新计时
+ * - 页面切到后台停表；切回前台重新计时（立即同步由 useCloudSync 负责，这里不重复拉）
  *
  * 2026-11-29（Supabase 退役 P3-c，docs/SUPABASE_RETIREMENT.md）：源模块删除了 Supabase Realtime
  * channel / 代际守门 / 指数退避重连，本文件对应删除那些用例与 fake supabase channel 桩，
@@ -112,7 +112,7 @@ describe('subscribeRealtime — CloudBase 60s 轮询', () => {
     expect(first).toHaveBeenCalledTimes(1)
   })
 
-  it('切到后台停表；切回前台立即补拉一次并重新计时', async () => {
+  it('切到后台停表；切回前台只重新计时，不与 useCloudSync 重复拉取', async () => {
     vi.useFakeTimers()
     await withAuth()
     const { subscribeRealtime } = await import('../../composables/domain/useSyncRealtime.js')
@@ -125,9 +125,9 @@ describe('subscribeRealtime — CloudBase 60s 轮询', () => {
 
     setHidden(false)
     await vi.advanceTimersByTimeAsync(0)
-    expect(pull).toHaveBeenCalledTimes(1) // 回前台立即补拉
+    expect(pull).not.toHaveBeenCalled()
 
     await vi.advanceTimersByTimeAsync(POLL_MS)
-    expect(pull).toHaveBeenCalledTimes(2) // 重新计时后按间隔继续
+    expect(pull).toHaveBeenCalledTimes(1) // 重新计时后按间隔继续
   })
 })

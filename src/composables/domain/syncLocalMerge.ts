@@ -8,7 +8,11 @@ import { useSyncStore } from '../../stores/sync.js'
 import { isConflictVersionResolved } from '../../lib/syncResolvedConflicts.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { decideRemoteApply, sanitizeRemoteTimestamp } from './syncMergeCore.js'
-import { _isPendingSync, isDeadDelete } from './syncPending.js'
+import {
+  _isPendingSync, _isQueuedDelete, _isQueuedMembers, _isQueuedVersion, hasSyncBaseline, isDeadDelete, isDeadUpsert,
+} from './syncPending.js'
+import { _getUserId } from './useSyncHistory.js'
+import { getGroupBase, mergeMembers, sameMembers, settleGroupBase } from '../../lib/groupMembers.js'
 import { entityTypeToTable } from './syncMappingTables.js'
 import { cloneDeep } from '../../lib/clone.js'
 import { EditorManager } from '../../lib/editor.js'
@@ -116,6 +120,46 @@ export function _permanentDeleteWithoutEcho(
   try { useSyncStore().removeConflict(id, type) } catch { /* ignore */ }
 }
 
+/**
+ * 把云端的组成员名单三方合并进本机，返回本机名单是否变化。不标脏：本机的增减已在
+ * 待推的 op / 脏标记里，pushFromQueue 推送时取的是最新名单。
+ */
+export function mergeGroupMembers(ds: DataStore, id: string, remoteIds: unknown): boolean {
+  const g = ds.groupMap[id]
+  if (!g || !Array.isArray(remoteIds)) return false
+  const local = g.bookmarkIds || []
+  let base = getGroupBase(id)
+  if (!base) {
+    // 没有基准却带着名单的待推改动（升级前入队的旧记录等）：无从判断增减，保持本机名单
+    const fields = ds._changedFields.get(id)
+    if ((ds._dirtyIds.has(id) && (!fields || fields.has('bookmarkIds')))
+      || _isQueuedMembers(id) || isDeadUpsert('sibling_groups', id, g.updatedAt || 0)) return false
+    base = local
+  }
+  const merged = mergeMembers(base, local, remoteIds as string[])
+  settleGroupBase(id, remoteIds as string[], merged)
+  if (sameMembers(merged, local)) return false
+  g.bookmarkIds = merged
+  return true
+}
+
+/**
+ * 采用云端版本时的成员名单。通常以云端为准（他端移出的不能并回来）；仍留有基准说明本机的
+ * 成员增减没上过云（推送失败被移出队列、又遇首轮同步按时间取新），合并进去并标脏补推。
+ */
+function adoptRemoteMembers(ds: DataStore, id: string, local: string[], remote: string[]): string[] {
+  const base = getGroupBase(id)
+  const next = base
+    ? mergeMembers(base, local.filter(b => ds.bookmarkMap[b] && !ds.bookmarkMap[b].deletedAt), remote)
+    : [...remote]
+  settleGroupBase(id, remote, next)
+  if (!sameMembers(next, remote)) {
+    ds._trackChange(id, 'bookmarkIds')
+    ds._markDirty(id)
+  }
+  return next
+}
+
 /** 智能合并：远端 → 本地（decision → store 副作用）
  *  onWrite：可选回调，每当本次 merge 实际向本地写入/插入/删除/复活一项时调用，
  *  供调用方（syncPull）据此跳过空 pull 的 saveAppData 落盘。不调用 = 本次无本地变更。
@@ -143,19 +187,27 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
   const ds = useDataStore()
   const syncStore = useSyncStore()
   const localMap = new Map(local.map(i => [i.id, i]))
+  // 刷新后 lastSyncAt 归 0，但本机同步过该账号：仍要判冲突，否则两边总有一份被静默覆盖
+  const syncedAt = syncStore.lastSyncAt || (hasSyncBaseline(_getUserId()) ? 1 : 0)
 
   for (const rItem of remote) {
     // 本地已彻底删除、但 DELETE 因重试上限进了死信（尚未成功上云）：
     // 忽略远端仍存活的行，否则 fullSync/增量 pull 会把它重新插回本机（删除复活）。
     // 墓碑在 DELETE 真正成功后被 syncPush 清除。
     if (isDeadDelete(entityTypeToTable[type], rItem.id)) continue
+    // 同理：彻底删除还在队列里，或刚删完尚未入队
+    if (!localMap.has(rItem.id)
+      && (_isQueuedDelete(rItem.id) || ds._deletedIds.get(rItem.id) === entityTypeToTable[type])) continue
     const lItem = localMap.get(rItem.id) ?? null
     const decision = decideRemoteApply({
       localItem: lItem,
       remoteItem: rItem,
       isDirty: ds._dirtyIds.has(rItem.id),
-      isPending: _isPendingSync(rItem.id),
-      lastSyncAt: syncStore.lastSyncAt,
+      // 推送失败被移出队列、等待补推的修改同样没上云：按 pending 处理，他端更新时报冲突而非静默覆盖。
+      // 首轮同步（lastSyncAt=0）判不出冲突，维持原有的按时间取新。
+      isPending: _isPendingSync(rItem.id)
+        || (syncedAt > 0 && !!lItem && isDeadUpsert(entityTypeToTable[type], rItem.id, lItem.updatedAt || 0)),
+      lastSyncAt: syncedAt,
       full,
     })
 
@@ -171,6 +223,7 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
         onWrite?.()
         break
       case 'conflict':
+        if (_isQueuedVersion(rItem.id, rItem.updatedAt)) break
         // 用户已在**同一远端版本**上裁决过（保留本地/采用云端）就不再重复弹：
         // 否则 resolveConflict 触发的 debouncedSync 会立刻把横幅又挂回来。
         // 远端版本严格更新时（updatedAt 前进）仍然照常判定冲突。
@@ -205,13 +258,8 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
           if (type === 'bookmark' && l.id && (l as Record<string, unknown>).parentId === l.id) {
             ;(l as Record<string, unknown>).parentId = null
           }
-          // 组书签联合合并：保留本地存活但远端缺失的书签 ID，防止并发加书签时相互覆盖丢失
           if (type === 'group' && Array.isArray(r.bookmarkIds)) {
-            const rIds = new Set(r.bookmarkIds as string[])
-            const localExtra = prevBookmarkIds.filter(bid => !rIds.has(bid) && ds.bookmarkMap[bid] && !ds.bookmarkMap[bid].deletedAt)
-            if (localExtra.length > 0) {
-              l.bookmarkIds = [...(r.bookmarkIds as string[]), ...localExtra]
-            }
+            l.bookmarkIds = adoptRemoteMembers(ds, rItem.id, prevBookmarkIds, r.bookmarkIds as string[])
           }
           // 远端 notes 合并时静默同步编辑器内容，防止开着的编辑器携带旧内容并在 onUpdate 时覆盖远端新内容
           if (type === 'group' && typeof r.notes === 'string') {
@@ -244,13 +292,8 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
           if (type === 'bookmark' && l.id && (l as Record<string, unknown>).parentId === l.id) {
             ;(l as Record<string, unknown>).parentId = null
           }
-          // 组书签联合合并：保留本地存活但远端缺失的书签 ID，防止并发加书签时相互覆盖丢失
           if (type === 'group' && Array.isArray(r.bookmarkIds)) {
-            const rIds = new Set(r.bookmarkIds as string[])
-            const localExtra = prevBookmarkIds.filter(bid => !rIds.has(bid) && ds.bookmarkMap[bid] && !ds.bookmarkMap[bid].deletedAt)
-            if (localExtra.length > 0) {
-              l.bookmarkIds = [...(r.bookmarkIds as string[]), ...localExtra]
-            }
+            l.bookmarkIds = adoptRemoteMembers(ds, rItem.id, prevBookmarkIds, r.bookmarkIds as string[])
           }
           // 远端 notes 合并时静默同步编辑器内容，防止开着的编辑器携带旧内容并在 onUpdate 时覆盖远端新内容
           if (type === 'group' && typeof r.notes === 'string') {
@@ -271,6 +314,11 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
         }
         break
       case 'skip':
+        // 本机有未上云的改动且较新：其余字段保留本机，成员名单仍要并入他端的增减
+        if (type === 'group' && lItem && !rItem.deletedAt
+          && (ds._dirtyIds.has(rItem.id) || _isPendingSync(rItem.id))
+          && mergeGroupMembers(ds, rItem.id, (rItem as { bookmarkIds?: unknown }).bookmarkIds)) onWrite?.()
+        break
       case 'full-absent-delete':
         break
     }

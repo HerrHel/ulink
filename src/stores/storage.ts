@@ -170,6 +170,15 @@ export async function updateSyncOpRetry(id: number, retries: number): Promise<vo
   }
 }
 
+/** 全部排队 op 的重试计数归零（重建同步队列用）：保留内容，只给它们重新上云的机会 */
+export async function resetSyncOpRetries(): Promise<void> {
+  try {
+    await db.syncOps.toCollection().modify({ retries: 0 })
+  } catch (e) {
+    console.warn('[IDB] resetSyncOpRetries error:', e)
+  }
+}
+
 export async function syncOpsCount(): Promise<number> {
   try {
     return await db.syncOps.count()

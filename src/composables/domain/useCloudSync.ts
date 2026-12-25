@@ -13,10 +13,11 @@ import { computed, ref, toRef } from 'vue'
 import { useAuth } from './useAuth.js'
 import { t } from '../../i18n/index.js'
 import { useDataStore } from '../../stores/data.js'
+import { useUIStore } from '../../stores/ui.js'
 import { ensureOwnerFor, getDataOwner, isSyncAllowedFor, requestReload, takeSeedPending } from '../../lib/dataOwner.js'
 import { useSyncStore } from '../../stores/sync.js'
 import {
-  enqueueSyncOps, syncOpsCount, clearAllSyncOps, type SyncOp,
+  enqueueSyncOps, syncOpsCount, clearAllSyncOps, drainSyncOps, resetSyncOpRetries, type SyncOp,
 } from '../../stores/storage.js'
 import {
   resolveConflict, resolveAllConflicts, _remoteSnapshots,
@@ -29,9 +30,12 @@ import {
 } from './useSyncRealtime.js'
 import { getSyncRemotePort } from './syncRemotePort.js'
 import { getAuthDriver } from '../../lib/authDriver.js'
-import { enqueueDirtyAsOps, pushFromQueue, reenqueueDeadDeletes, isDeadUpsert } from './syncPush.js'
-import { pullChanges } from './syncPull.js'
-import { _clearAllPendingSync } from './syncPending.js'
+import {
+  enqueueDirtyAsOps, pushFromQueue, reenqueueDeadDeletes, reenqueueDeadUpserts, isDeadUpsert, countPendingSync,
+} from './syncPush.js'
+import { pullChanges, PULL_SINCE_SAFETY_MS } from './syncPull.js'
+import { mergeGroupMembers } from './syncLocalMerge.js'
+import { _clearAllPendingSync, _markPendingSync, _setQueuedOps } from './syncPending.js'
 import { seedNewAccount } from './useAccountStash.js'
 import { setGroupPublic, fetchPublicGroup } from './syncShare.js'
 import { __resetSyncCircuit, canAttemptSync, takeSyncRecovered, getSyncCircuitSnapshot, recordSyncSuccess } from './syncCircuit.js'
@@ -98,7 +102,40 @@ export function useCloudSync() {
   })
 
   async function refreshPendingCount() {
-    syncStore.setPendingCount(await syncOpsCount())
+    syncStore.setPendingCount(await countPendingSync())
+  }
+
+  /**
+   * 编辑后的即时推送（前面没有拉取）。待推内容涉及已有的组时，先花一次读取并入他端刚做的
+   * 成员增减，否则本机的旧名单会把它们整份盖掉。只改书签时不多发请求。须在同步锁内调用。
+   */
+  async function pushWithMemberCheck(): Promise<boolean> {
+    const userId = _getUserId()
+    const current = () => useUIStore().curSpace === 'main' && _getUserId() === userId && isSyncAllowedFor(userId)
+    if (userId && syncStore.lastSyncAt && navigator.onLine && current()) {
+      const ops = await drainSyncOps()
+      const gids = new Set(ops
+        .filter(o => o.table === 'sibling_groups' && o.action === 'upsert' && !o.data?._isNew)
+        .map(o => o.itemId))
+      if (gids.size) {
+        const r = await getSyncRemotePort().selectSince(
+          'sibling_groups', userId, Math.max(0, syncStore.lastSyncAt - PULL_SINCE_SAFETY_MS))
+        if (!current()) return false
+        if (r.error) {
+          // 核对不了就不推；完整拉取一次以登记错误与熔断，成功则已合并完毕
+          if (!(await pullChanges())) return false
+        } else {
+          _setQueuedOps(ops)
+          const ds = useDataStore()
+          let changed = false
+          for (const row of (r.data ?? []) as Array<{ id: string; bookmark_ids?: unknown; deleted_at?: unknown }>) {
+            if (gids.has(row.id) && !row.deleted_at && mergeGroupMembers(ds, row.id, row.bookmark_ids)) changed = true
+          }
+          if (changed) await saveAppData()
+        }
+      }
+    }
+    return pushFromQueue()
   }
 
   async function debouncedSync(): Promise<void> {
@@ -112,7 +149,7 @@ export function useCloudSync() {
       _syncTimer = null
       // 熔断 open 期间跳过推送：本地队列照常积压，探活到期后由事件触发补推
       if (!canAttemptSync()) return
-      void withLock('linkvault-sync', pushFromQueue)
+      void withLock('linkvault-sync', pushWithMemberCheck)
     }, 3000)
   }
 
@@ -125,14 +162,13 @@ export function useCloudSync() {
       _syncTimer = null
     }
     if (!canAttemptSync()) return false
-    return withLock('linkvault-sync', pushFromQueue)
+    return withLock('linkvault-sync', pushWithMemberCheck)
   }
 
   /**
    * 熔断门内的后台同步轮：open 期间跳过网络调用（本地写入不受影响），
    * 探活成功从熔断恢复后自动 resyncAllToCloud 把死信/积压一次追平——
-   * 宕机期间 op 重试 3 次即永久出队，常规 pull/push 不会重推它们，必须走
-   * 「清队列 + 按云端缺失重建」的补推路径，否则恢复后数据静默不上云。
+   * 宕机期间 op 重试 3 次即移出队列，恢复后立即补推，不等死信冷却。
    */
   async function guardedBackgroundSync(round: () => Promise<void>): Promise<void> {
     if (!canAttemptSync()) return
@@ -153,6 +189,26 @@ export function useCloudSync() {
     }
   }
 
+  /**
+   * 定时轮询的一轮（由 useSyncRealtime 在 linkvault-sync 锁内调用）。
+   * 除了拉取也负责补推：上传失败的 op 若只等下次编辑 / 切前台，用户停在页面上就一直不上云。
+   * 拉取失败时不推，避免拿可能过期的本地值去覆盖云端。
+   */
+  async function pollRound(): Promise<boolean> {
+    let ok = false
+    await guardedBackgroundSync(async () => {
+      await reenqueueDeadDeletes()
+      if (syncStore.autoSync) await reenqueueDeadUpserts()
+      ok = await pullChanges()
+      if (ok && syncStore.autoSync) {
+        await enqueueDirtyAsOps()
+        await pushFromQueue()
+      }
+    })
+    triggerAiSync(false)
+    return ok
+  }
+
   async function fullSync(): Promise<boolean> {
     if (!isLoggedIn.value) return false
     if (_syncTimer) {
@@ -168,8 +224,11 @@ export function useCloudSync() {
       // 软删墓碑盖掉（删除复活，且复活行 updated_at_num 回退，删除端 gt 增量永远看不到）。
       // 先 pull 让 dirty/pending 项经 decideRemoteApply 转 conflict/软删，再推剩余 op。
       // 死信 delete 先重新入队：pull 合并对墓碑 id 会跳过远端行，随后 push 补删。
-      await reenqueueDeadDeletes()
+      await reenqueueDeadDeletes(true)
+      await reenqueueDeadUpserts(true)
       const pulled = await pullChanges(true)
+      // 私密空间下不同步，pull 直接返回 false，不算拉取失败
+      const pullFailed = !pulled && useUIStore().curSpace === 'main'
       // pullChanges 成功会覆盖 sync 状态；若 pull 失败，先把错误暂存，push 成功后再恢复，
       // 避免「pull 失败被 push 的 success 覆盖」而让用户误以为同步正常。
       const pullErr = pulled ? null : syncStore.syncError
@@ -181,13 +240,13 @@ export function useCloudSync() {
       // lastSyncAt>0 + 非 dirty + 非 pending，fresh(未首登)状态不会误删本地。
       const pushed = await pushFromQueue()
       if (!pushed) return pushed
-      if (pullErr) {
+      if (pullFailed) {
         syncStore.setSyncStatus('error')
         syncStore.setSyncError(pullErr)
         syncStore.setSyncErrorKind(pullErrKind)
       }
       triggerAiSync(true)
-      return pushed
+      return !pullFailed
     })
   }
 
@@ -315,7 +374,9 @@ export function useCloudSync() {
           // item.updatedAt（可能是几周前的历史时间戳），推上云后落在另一台设备
           // selectSince 的 gt(updated_at_num, since) 窗口之外，整批历史数据一条都拉不到。
           // 只覆盖「推云的行」副本，绝不回写 ds 里的 item.updatedAt（用户真实时间戳不改动）。
-          data: { ...item, _userId: userId, updatedAt: now },
+          // 显式标成整行：与队列里同一项的局部修改合并时，_mergeOps 据此取整行，
+          // 否则会退化成对云端不存在的行做局部更新，永远匹配不到。
+          data: { ...item, _userId: userId, _isNew: false, _changedFields: null, updatedAt: now },
           ts: now,
         })
       }
@@ -337,7 +398,10 @@ export function useCloudSync() {
   }
 
   /**
-   * 强制全量重传：清空推送队列后，按「云端缺失」重新入队本地数据并推送。
+   * 重建同步：保留排队内容、重试次数归零，再按「云端缺失」补齐本地数据并推送。
+   *
+   * 不清空队列：已入队的修改和彻底删除此时已没有 dirty 标记，清掉就再也补不回来
+   * （修改永远停在本机，删掉的条目被拉回来）。
    *
    * 存在意义 —— 修复「op 进死信后本地数据永久无法上云」：
    * pushFromQueue 的 op 失败重试到 MAX_PUSH_RETRIES 即被 removeSyncOps 永久移除，
@@ -352,36 +416,45 @@ export function useCloudSync() {
    * 根因修复见迁移 027（主键 id → (user_id, id)）与 syncRemotePort 不再写死 onConflict；
    * 本函数则负责让**已受损**账户重新拿到上云机会，无需手动重新编辑每条数据。
    *
-   * 安全：入队前清空队列（坏 op 不再占用重试次数，新 op retries 从 0 开始）；
+   * 安全：先拉后推（同 fullSync），他端已有更新时转冲突而不是被旧修改覆盖；
    * 入队按云端 id 探测，已在云端且本地未改的项不重复推，幂等且省流量。
    */
   async function resyncAllToCloud(): Promise<boolean> {
     if (!isLoggedIn.value) return false
     const userId = _getUserId()
     if (!userId) return false
-    // 先清队列再补推：本地数据不归属当前账号时清队列会丢掉归属账号的待推 op
     if (!isSyncAllowedFor(userId)) return false
     if (_syncTimer) {
       clearTimeout(_syncTimer)
       _syncTimer = null
     }
     return withLock('linkvault-sync', async () => {
-      await clearAllSyncOps()
-      // 清队列必须同时清 pending 标记：否则这些 id 永久被视为「正在同步」，
-      // decideRemoteApply 只能 conflict/skip，远端后续更新再也合不进来。
+      await resetSyncOpRetries()
+      // pending 标记按队列实际内容重建：多余的会让远端更新一直合不进来，缺少的会被远端静默覆盖
       _clearAllPendingSync()
-      // 队列被清空，死信 delete 必须强制重新入队（本会话去重集合不能拦住它）
+      _markPendingSync((await drainSyncOps()).map(o => o.itemId))
       await reenqueueDeadDeletes(true)
+      await reenqueueDeadUpserts(true)
+      // 拉取失败时本地可能落后云端，不补推也不报成功；队列原样保留，由定时同步继续
+      if (!(await pullChanges(false))) {
+        await refreshPendingCount()
+        return false
+      }
       // #12: 补推入队失败（IDB 不可写）即中止本轮，不继续 push/pull 报 success、
       // 不推进后续 pull 的增量游标
-      if ((await _enqueueMissingToCloud(userId)) === false) return false
+      if ((await _enqueueMissingToCloud(userId)) === false) {
+        // 前面的拉取已把状态置为成功，这里必须改回失败，否则界面误报
+        syncStore.setSyncStatus('error')
+        syncStore.setSyncError(t('sync.failed'))
+        syncStore.setSyncErrorKind('server')
+        return false
+      }
       // 与 initialSync 一致：首轮失败退避 1s 重试一轮，给瞬时故障留恢复窗口
       let pushed = await pushFromQueue()
       if (!pushed && (await syncOpsCount())) {
         await new Promise(r => setTimeout(r, 1000))
         pushed = await pushFromQueue()
       }
-      await pullChanges(false)
       await refreshPendingCount()
       return pushed
     })
@@ -502,15 +575,14 @@ export function useCloudSync() {
         if (!current()) return
         pushed = await pushFromQueue()
       }
-      if (current()) await pullChanges(false)
+      if (!current()) return
+      const repulled = await pullChanges(false)
+      // 首次拉取失败时上面的推送会被拦下；这次拉成功了就补推，不必等下一轮定时同步
+      if (!pulled && repulled && current()) await pushFromQueue()
     })
 
     if (!current()) return
-    subscribeRealtime(async (full?: boolean) => {
-      const ok = await pullChanges(full)
-      triggerAiSync(false)
-      return ok
-    })
+    subscribeRealtime(pollRound)
     triggerAiSync(false)
     await refreshPendingCount()
   }
@@ -533,6 +605,7 @@ export function useCloudSync() {
     void guardedBackgroundSync(() => withLock('linkvault-sync', async () => {
       await enqueuePromise
       await reenqueueDeadDeletes()
+      await reenqueueDeadUpserts()
       await pullChanges()
       await pushFromQueue()
     }))
@@ -546,6 +619,7 @@ export function useCloudSync() {
       subscribeRealtime()
       void guardedBackgroundSync(() => withLock('linkvault-sync', async () => {
         await reenqueueDeadDeletes()
+        if (syncStore.autoSync) await reenqueueDeadUpserts()
         await pullChanges()
         if (syncStore.autoSync) {
           await enqueueDirtyAsOps()
@@ -557,6 +631,7 @@ export function useCloudSync() {
     }
     void guardedBackgroundSync(() => withLock('linkvault-sync', async () => {
       await reenqueueDeadDeletes()
+      if (syncStore.autoSync) await reenqueueDeadUpserts()
       await pullChanges()
       if (syncStore.autoSync) {
         // #11: 与上面的重连分支同口径，await 入队完成再 push，避免读空队列
@@ -573,11 +648,7 @@ export function useCloudSync() {
     window.addEventListener('online', _onOnline)
     document.addEventListener('visibilitychange', _onVisibilityChange)
     if (isLoggedIn.value && !syncStore.ownerBlocked) {
-      subscribeRealtime(async (full?: boolean) => {
-        const ok = await pullChanges(full)
-        triggerAiSync(false)
-        return ok
-      })
+      subscribeRealtime(pollRound)
     }
   }
 
@@ -656,11 +727,7 @@ export function useCloudSync() {
     initOnlineListener, destroyOnlineListener,
     refreshPendingCount,
 
-    subscribeRealtime: () => subscribeRealtime(async (full?: boolean) => {
-      const ok = await pullChanges(full)
-      triggerAiSync(false)
-      return ok
-    }),
+    subscribeRealtime: () => subscribeRealtime(pollRound),
     unsubscribeRealtime,
     fetchHistory: (itemId: string) => fetchHistory(itemId),
     restoreFromHistory: (historyId: number, itemId: string, itemType: 'bookmark' | 'group') =>

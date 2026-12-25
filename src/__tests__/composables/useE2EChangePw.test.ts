@@ -93,7 +93,8 @@ vi.mock('../../composables/domain/syncPending.js', () => ({
   _clearAllPendingSync: vi.fn(),
 }))
 vi.mock('../../stores/storage.js', () => ({
-  clearAllSyncOps: vi.fn().mockResolvedValue(undefined),
+  drainSyncOps: vi.fn().mockResolvedValue([]),
+  removeSyncOps: vi.fn().mockResolvedValue(undefined),
   enqueueSyncOps: vi.fn(),
   syncOpsCount: vi.fn().mockResolvedValue(0),
 }))
@@ -499,8 +500,8 @@ describe('useE2E.changeMasterPassword 登录态云端链路（push 失败 / real
     const unsubOrder = unsub.mock.invocationCallOrder[0]
     const subOrder = sub.mock.invocationCallOrder[0]
     expect(unsubOrder).toBeLessThan(subOrder)
-    // subscribe 用 pullChanges（防回声期后恢复实时推送）——mock 收到的实参是函数
-    expect(typeof sub.mock.calls[0][0]).toBe('function')
+    // 不传回调 = 沿用 useCloudSync 注册的定时同步；传入会把「拉 + 补推 + 熔断门」换成只拉
+    expect(sub.mock.calls[0]).toEqual([])
   }, 20000)
 
   it('4c canary 云端写失败：置 cloudCanaryStale=true 提示 UI 引导其他设备 reset；本机仍成功且本地 canary 已写', async () => {

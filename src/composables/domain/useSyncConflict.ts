@@ -8,9 +8,10 @@ import { useDataStore } from '../../stores/data.js'
 import { useSyncStore } from '../../stores/sync.js'
 import { saveAppData } from '../../stores/app.js'
 import { EditorManager } from '../../lib/editor.js'
-import { _clearPendingSync } from './syncPending.js'
+import { _clearPendingSync, forgetDeadUpsert } from './syncPending.js'
 import { removeSyncOpsByItemId } from '../../stores/storage.js'
 import { entityTypeToTable } from './syncMappingTables.js'
+import { settleGroupBase } from '../../lib/groupMembers.js'
 import { markConflictResolved } from '../../lib/syncResolvedConflicts.js'
 import type { Bookmark, SiblingGroup, Category, CustomAttribute, EntityType } from '../../types.js'
 
@@ -79,6 +80,8 @@ export function resolveConflict(idOrKey: string, keepLocal: boolean, type?: Enti
     ds._changedFields.delete(id)
     _clearPendingSync([id])
     void removeSyncOpsByItemId(id, entityTypeToTable[conflict.type])
+    // 已放弃本地修改，不能再作为死信补推
+    forgetDeadUpsert(entityTypeToTable[conflict.type], id)
     _safeSave()
   } else {
     _clearPendingSync([id])
@@ -110,6 +113,9 @@ export function resolveConflict(idOrKey: string, keepLocal: boolean, type?: Enti
     // 否则刷新回退 / 本地版本永不上云。
     _safeSave()
   }
+  // 用户已看过云端这一版：之后的成员合并以它为基准（采用云端时两份一致，基准随之清除）
+  const remoteIds = conflict.type === 'group' ? (conflict.remote as { bookmarkIds?: unknown })?.bookmarkIds : null
+  if (Array.isArray(remoteIds)) settleGroupBase(id, remoteIds as string[], ds.groupMap[id]?.bookmarkIds || [])
   // 记住「这个远端版本已由用户裁决」：随后触发的同步若拉到同一版本，
   // 不再重新判定冲突（否则横幅刚关就被挂回来）。
   markConflictResolved(conflict.type, id, Number((conflict.remote as { updatedAt?: number })?.updatedAt) || 0)

@@ -7,6 +7,7 @@ import { toRaw } from 'vue'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../lib/storageSafe.js'
 import { _indexOfById } from '../lib/dataQuery.js'
 import { useUIStore } from './ui.js'
+import { recordGroupBase } from '../lib/groupMembers.js'
 import { _denyWrite, DGM_KEY } from './dataShared.js'
 import type { DataStoreThis } from './dataShared.js'
 import type { Bookmark } from '../types.js'
@@ -496,7 +497,9 @@ export const bookmarkActions = {
       const bi = g.bookmarkIds.indexOf(id)
       if (bi >= 0) {
         groupIds.push(g.id)
-        this.siblingGroups[gi] = { ...g, bookmarkIds: g.bookmarkIds.filter((_, i) => i !== bi) }
+        const next = g.bookmarkIds.filter((_, i) => i !== bi)
+        recordGroupBase(useUIStore().curSpace, g.id, g.bookmarkIds, next)
+        this.siblingGroups[gi] = { ...g, bookmarkIds: next }
         this._grpMap[g.id] = this.siblingGroups[gi]
         this._markDirty(g.id)
       }
@@ -543,6 +546,7 @@ export const bookmarkActions = {
         const gIdx = _indexOfById(this.siblingGroups, this._grpMap, gid)
         if (gIdx >= 0 && this.siblingGroups[gIdx].bookmarkIds.indexOf(id) === -1) {
           const g = this.siblingGroups[gIdx]
+          recordGroupBase(useUIStore().curSpace, gid, g.bookmarkIds, [...g.bookmarkIds, id])
           this.siblingGroups[gIdx] = { ...g, bookmarkIds: [...g.bookmarkIds, id] }
           this._grpMap[gid] = this.siblingGroups[gIdx]
           this._markDirty(g.id)
@@ -615,6 +619,7 @@ export const bookmarkActions = {
       const g = this.siblingGroups[i]
       if (g.bookmarkIds && g.bookmarkIds.includes(id)) {
         const remaining = g.bookmarkIds.filter(bid => bid !== id)
+        recordGroupBase(useUIStore().curSpace, g.id, g.bookmarkIds, remaining)
         this.siblingGroups[i] = { ...g, bookmarkIds: remaining, updatedAt: now }
         this._grpMap[g.id] = this.siblingGroups[i]
         this._trackChange(g.id, 'bookmarkIds')

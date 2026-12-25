@@ -10,6 +10,7 @@
  * 6. 批量 upsert 与失败逐条降级隔离
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { recordGroupBase } from '../../lib/groupMembers.js'
 import { setActivePinia, createPinia } from 'pinia'
 import { useDataStore } from '../../stores/data.js'
 import { useSyncStore } from '../../stores/sync.js'
@@ -199,6 +200,8 @@ describe('同步系统 5 大缺陷与批量优化综合契约测试', () => {
         updatedAt: 200,
       })
 
+      // b_local 是本机后加、还没上云的；没有这份记录时，云端缺的就是他端移出的（见 syncNoLostEdits 第 4 条）
+      recordGroupBase('main', 'grp-1', ['b1', 'b2'], localGroup.bookmarkIds)
       _mergeIntoLocal(ds.siblingGroups, [remoteGroup], 'group')
 
       const merged = ds.siblingGroups[0]

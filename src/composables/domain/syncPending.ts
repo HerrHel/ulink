@@ -7,8 +7,61 @@ import { safeGetItem, safeSetItem } from '../../lib/storageSafe.js'
 
 const _pendingSyncIds = new Set<string>()
 
+/**
+ * 队列快照：上面的集合只在内存里，刷新页面即丢，而 op 还在 IDB 队列里没上云。
+ * 每次拉取合并前按队列实况整体替换（不并入 _pendingSyncIds：多标签页共用队列，
+ * 别的标签页推完不会来清本页的标记，并进去就再也放不掉）。
+ */
+let _queued = new Map<string, { deleting: boolean; versions: Set<number>; members: boolean }>()
+
+export function _setQueuedOps(ops: Iterable<{ action: string; table: string; itemId: string; data?: Record<string, unknown> | null }>): void {
+  _queued = new Map()
+  for (const op of ops) {
+    const q = _queued.get(op.itemId) ?? { deleting: false, versions: new Set<number>(), members: false }
+    // 按入队顺序遍历，以最后一条为准
+    q.deleting = op.action === 'delete'
+    const v = Number(op.data?.updatedAt)
+    if (v) q.versions.add(v)
+    if (op.table === 'sibling_groups' && carriesMembers(op.data)) q.members = true
+    _queued.set(op.itemId, q)
+  }
+}
+
+/** 该 op 是否会写组成员名单（整行，或局部更新里含 bookmarkIds） */
+export function carriesMembers(data?: Record<string, unknown> | null): boolean {
+  const fields = data?._changedFields
+  return !!data && (!!data._isNew || !Array.isArray(fields) || fields.includes('bookmarkIds'))
+}
+
+export function _isQueuedMembers(id: string): boolean {
+  return !!_queued.get(id)?.members
+}
+
+/** 队列里最后一步是彻底删除：云端那行只是还没删到，不能重新插回本地 */
+export function _isQueuedDelete(id: string): boolean {
+  return !!_queued.get(id)?.deleting
+}
+
+/** 云端这一版就是本机队列里的写入（已写进云端、尚未出队就刷新），不是他端修改 */
+export function _isQueuedVersion(id: string, updatedAt?: number): boolean {
+  return !!updatedAt && !!_queued.get(id)?.versions.has(updatedAt)
+}
+
+// ── 「该账号在本机完成过拉取」标记 ──
+// lastSyncAt 只在内存里，刷新后归 0，与首次登录无法区分：首次登录不判冲突（本地数据尚未上云），
+// 刷新后却必须判。值为账号 id；键随账号换仓（dataOwner.ACCOUNT_SCOPED_KEYS），登出不清。
+const SYNC_BASELINE_KEY = 'lv_sync_baseline'
+
+export function markSyncBaseline(userId: string): void {
+  if (!hasSyncBaseline(userId)) safeSetItem(SYNC_BASELINE_KEY, userId)
+}
+
+export function hasSyncBaseline(userId: string | null | undefined): boolean {
+  return !!userId && safeGetItem(SYNC_BASELINE_KEY) === userId
+}
+
 export function _isPendingSync(id: string): boolean {
-  return _pendingSyncIds.has(id)
+  return _pendingSyncIds.has(id) || _queued.has(id)
 }
 
 export function _markPendingSync(ids: Iterable<string>): void {
@@ -17,7 +70,8 @@ export function _markPendingSync(ids: Iterable<string>): void {
 
 export function _clearPendingSync(ids: Iterable<string>): void {
   for (const id of ids) {
-    if (_pendingSyncIds.has(id)) _pendingSyncIds.delete(id)
+    _pendingSyncIds.delete(id)
+    _queued.delete(id)
   }
 }
 
@@ -28,12 +82,13 @@ export function _clearPendingSync(ids: Iterable<string>): void {
  */
 export function _clearAllPendingSync(): void {
   _pendingSyncIds.clear()
+  _queued.clear()
 }
 
 /** 测试专用：模拟已 drain 待推送；beforeEach 需 clear */
 export const __testPendingSync = {
   add: (id: string) => _pendingSyncIds.add(id),
-  clear: () => _pendingSyncIds.clear(),
+  clear: () => _clearAllPendingSync(),
   /** 单测断言用：死信 clear 后应 false */
   has: (id: string) => _pendingSyncIds.has(id),
   delete: (id: string) => _pendingSyncIds.delete(id),
@@ -121,4 +176,108 @@ export function listDeadDeletes(): DeadDeleteEntry[] {
   const list = _readDeadDeletes()
   _writeDeadDeletes(list)
   return list
+}
+
+// ── 非 delete 死信（upsert）补偿记录（#10）──────────────────────────────
+// delete 死信走上面的 rememberDeadDelete（本地已无该实体，pull 需跳过远端行）。
+// 非 delete（upsert）死信不同：本地实体仍在、只是本轮编辑推送失败出队，dirty 已被
+// drain 清空。若不持久化，clearAllSyncOps()（熔断恢复/重建队列）后 _enqueueMissingToCloud
+// 见「云端已有该 id 且本地非 dirty」判 false，这条领先远端的本地新值永久分叉、补不回来。
+// 故独立记录（不与 delete 墓碑共用 key/语义，避免 pull 误把存活行当已删跳过），
+// 由 _enqueueMissingToCloud 据此补推；push 成功后 forget。
+const DEAD_UPSERTS_KEY = 'lv_sync_dead_upserts'
+const MAX_DEAD_UPSERTS = 1000
+const DEAD_UPSERT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+
+export interface DeadUpsertEntry {
+  table: string
+  itemId: string
+  /** 死信产生时本地项的 updatedAt（补推时判断本地值是否仍领先） */
+  updatedAt: number
+  ts: number
+}
+
+let _deadUpsertsCache: DeadUpsertEntry[] | null = null
+let _deadUpsertsCacheAt = 0
+const DEAD_UPSERTS_CACHE_MS = 2000
+
+function _readDeadUpserts(): DeadUpsertEntry[] {
+  if (_deadUpsertsCache && Date.now() - _deadUpsertsCacheAt < DEAD_UPSERTS_CACHE_MS) {
+    return _deadUpsertsCache
+  }
+  try {
+    const raw = safeGetItem(DEAD_UPSERTS_KEY)
+    if (!raw) {
+      _deadUpsertsCache = []
+      _deadUpsertsCacheAt = Date.now()
+      return _deadUpsertsCache
+    }
+    const list = JSON.parse(raw)
+    if (!Array.isArray(list)) {
+      _deadUpsertsCache = []
+      _deadUpsertsCacheAt = Date.now()
+      return _deadUpsertsCache
+    }
+    const now = Date.now()
+    _deadUpsertsCache = list.filter((d): d is DeadUpsertEntry =>
+      !!d && typeof d.table === 'string' && typeof d.itemId === 'string' &&
+      typeof d.updatedAt === 'number' && typeof d.ts === 'number' &&
+      now - d.ts < DEAD_UPSERT_MAX_AGE_MS,
+    )
+    _deadUpsertsCacheAt = Date.now()
+    return _deadUpsertsCache
+  } catch {
+    return []
+  }
+}
+
+function _writeDeadUpserts(list: DeadUpsertEntry[]): void {
+  const capped = list.slice(-MAX_DEAD_UPSERTS)
+  _deadUpsertsCache = capped
+  _deadUpsertsCacheAt = Date.now()
+  safeSetItem(DEAD_UPSERTS_KEY, JSON.stringify(capped))
+}
+
+/** 记录一条非 delete 死信（幂等，同 key 覆盖） */
+export function rememberDeadUpsert(table: string, itemId: string, updatedAt: number): void {
+  if (!table || !itemId) return
+  const list = _readDeadUpserts().filter((d) => !(d.table === table && d.itemId === itemId))
+  list.push({ table, itemId, updatedAt, ts: Date.now() })
+  _writeDeadUpserts(list)
+}
+
+/** 换账号/登出：清死信补推记录（含 2s 内存缓存），跨账号残留会误判本地值是否领先 */
+export function clearAllDeadUpserts(): void {
+  _writeDeadUpserts([])
+}
+
+/** 推送成功后清除死信 */
+export function forgetDeadUpsert(table: string, itemId: string): void {
+  if (!table || !itemId) return
+  const before = _readDeadUpserts()
+  if (!before.some((d) => d.table === table && d.itemId === itemId)) return
+  _writeDeadUpserts(before.filter((d) => !(d.table === table && d.itemId === itemId)))
+}
+
+/**
+ * 该 id 是否为「本地 updatedAt 领先云端却推送失败」的死信。
+ * 仅当本地项 updatedAt 不早于死信记录（仍是那次未上云的编辑或之后的新编辑）时补推，
+ * 避免本地已被远端覆盖/回滚到更旧值时误把旧值推回。
+ */
+export function isDeadUpsert(table: string, itemId: string, updatedAt: number): boolean {
+  return _readDeadUpserts().some((d) =>
+    d.table === table && d.itemId === itemId && updatedAt >= d.updatedAt,
+  )
+}
+
+/** 测试专用：清空非 delete 死信（与 __testPendingSync / __resetSyncCircuit 同惯例） */
+export function __resetDeadUpserts(): void {
+  _deadUpsertsCache = []
+  _deadUpsertsCacheAt = Date.now()
+  safeSetItem(DEAD_UPSERTS_KEY, '[]')
+}
+
+/** 当前全部死信修改（只读使用） */
+export function listDeadUpserts(): DeadUpsertEntry[] {
+  return _readDeadUpserts()
 }

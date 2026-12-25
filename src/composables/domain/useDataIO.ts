@@ -25,6 +25,7 @@ import { useVaultStore } from '../../stores/vault.js'
 import { useUndoStore } from '../../stores/undo.js'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../../lib/storageSafe.js'
 import { __testPendingSync } from './syncPending.js'
+import { clearGroupBases } from '../../lib/groupMembers.js'
 import { normalizeSyncUrl } from './syncDedup.js' // 缺陷11：导入与同步共用同一 URL 内容键
 import { newBookmarkId, newId } from '../../lib/newId.js'
 import { cloneDeep } from '../../lib/clone.js'
@@ -736,6 +737,7 @@ export async function resetToDefaults() {
     ds._bumpSearchVersion()
     try { await clearAllSyncOps() } catch { /* ignore */ }
     try { __testPendingSync.clear() } catch { /* ignore */ }
+    clearGroupBases()
     ui.curCat = 'all'
     ui.focusedGroupId = null
     ui.activeAttrs = []

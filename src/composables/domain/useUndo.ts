@@ -6,6 +6,8 @@
 import { useDataStore, _indexOfById } from '../../stores/data.js'
 import { debouncedSaveAppData } from '../../stores/app.js'
 import { useUndoStore, type UndoSnapshot } from '../../stores/undo.js'
+import { useUIStore } from '../../stores/ui.js'
+import { recordGroupBase } from '../../lib/groupMembers.js'
 import { MAX_UNDO, UNDO_WINDOW, MAX_UNDO_BYTES } from '../../config/constants.js'
 import { EditorManager } from '../../lib/editor.js'
 import { toast } from '../../lib/toast.js'
@@ -101,6 +103,7 @@ export function restoreSnapshot(gid: string, snap: UndoSnapshot) {
     if (current) {
       const idx = _indexOfById(ds.siblingGroups, ds._grpMap, gid)
       if (idx >= 0) {
+        recordGroupBase(useUIStore().curSpace, gid, current.bookmarkIds || [], filteredIds)
         ds.siblingGroups[idx] = {
           ...ds.siblingGroups[idx],
           notes: snap.notes,

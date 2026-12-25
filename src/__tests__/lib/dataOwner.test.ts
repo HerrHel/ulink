@@ -238,7 +238,7 @@ describe('不明归属分仓与多实例', () => {
   })
 
   it('账号相关键清单覆盖同步 / 加密 / AI 个人数据', () => {
-    for (const k of ['lv_sync_dead_deletes', 'lv_sync_dirty_v1', 'lv_e2e_canary', 'lv_vault_canary', 'lv_ai_profile', 'lv_ai_habits']) {
+    for (const k of ['lv_sync_dead_deletes', 'lv_sync_dirty_v1', 'lv_sync_baseline', 'lv_sync_group_base', 'lv_e2e_canary', 'lv_vault_canary', 'lv_ai_profile', 'lv_ai_habits']) {
       expect(ACCOUNT_SCOPED_KEYS).toContain(k)
     }
     for (const k of ['lv_theme', 'lv_locale', 'lv_uiState', K_DATA_OWNER, 'lv_acct_stash_index']) {

@@ -17,9 +17,12 @@ import { toRemoteRow, camelToSnake } from './useSyncMapping.js'
 // EntityType used by _opNeedsUnlock callers / ENCRYPT_FIELDS path
 import { _saveHistory, _getUserId } from './useSyncHistory.js'
 import { getSyncRemotePort, type SyncPortResult } from './syncRemotePort.js'
-import { _markPendingSync, _clearPendingSync, rememberDeadDelete, forgetDeadDelete, listDeadDeletes } from './syncPending.js'
+import { _markPendingSync, _clearPendingSync, rememberDeadDelete, forgetDeadDelete, listDeadDeletes,
+  rememberDeadUpsert, forgetDeadUpsert, isDeadUpsert, listDeadUpserts, hasSyncBaseline, carriesMembers,
+} from './syncPending.js'
+// 死信修改记录放在 syncPending（首屏共享包）：合并与冲突模块要用，直接引本文件会把整条推送链拉进首屏
+export { rememberDeadUpsert, forgetDeadUpsert, isDeadUpsert, clearAllDeadUpserts, __resetDeadUpserts, type DeadUpsertEntry } from './syncPending.js'
 import { recordSyncFailure, recordSyncSuccess, classifySyncError } from './syncCircuit.js'
-import { safeGetItem, safeSetItem } from '../../lib/storageSafe.js'
 import { isSyncAllowedFor } from '../../lib/dataOwner.js'
 import { acknowledgeDirty } from '../../stores/persist.js'
 import { dirtyRevision, persistDirty } from '../../stores/dirtyPersist.js'
@@ -172,8 +175,24 @@ export function _mergeOps(ops: SyncOp[]): SyncOp[] {
   return merged.sort((a, b) => a.ts - b.ts)
 }
 
+import { settleGroupBase } from '../../lib/groupMembers.js'
+
+const opKey = (o: { table: string; itemId: string }) => `${o.table}:${o.itemId}`
+
+/**
+ * 待同步总数 = 队列里的 op + 已移出队列、等待补推的死信。
+ * 只数队列会让界面在「有修改没上云」时显示已同步。
+ */
+export async function countPendingSync(): Promise<number> {
+  const dead = [...listDeadUpserts(), ...listDeadDeletes()]
+  if (!dead.length) return syncOpsCount()
+  const ops = await drainSyncOps()
+  const queued = new Set(ops.map(opKey))
+  return ops.length + dead.filter(d => !queued.has(opKey(d))).length
+}
+
 async function refreshPendingCount() {
-  useSyncStore().setPendingCount(await syncOpsCount())
+  useSyncStore().setPendingCount(await countPendingSync())
 }
 
 /** 把内存 dirtyIds 转为持久化 ops（H3 标记 pending） */
@@ -211,7 +230,9 @@ export async function enqueueDirtyAsOps(): Promise<void> {
         action: 'upsert', table, itemId: item.id,
         data: {
           ...toRaw(item), _userId: userId, _isNew: _newIds.has(item.id),
-          _changedFields: changedFields.has(item.id) ? [...changedFields.get(item.id)!] : null,
+          // 该项还有没上云的死信修改时推整行：只推本次字段，成功后会清掉死信记录，先前那批字段就丢了
+          _changedFields: changedFields.has(item.id) && !isDeadUpsert(table, item.id, Number.MAX_SAFE_INTEGER)
+            ? [...changedFields.get(item.id)!] : null,
         },
         ts: item.updatedAt || Date.now(),
       })
@@ -248,111 +269,66 @@ export async function enqueueDirtyAsOps(): Promise<void> {
   }
 }
 
-// ── 非 delete 死信（upsert）补偿记录（#10）──────────────────────────────
-// delete 死信走 syncPending.rememberDeadDelete（本地已无该实体，pull 需跳过远端行）。
-// 非 delete（upsert）死信不同：本地实体仍在、只是本轮编辑推送失败出队，dirty 已被
-// drain 清空。若不持久化，clearAllSyncOps()（熔断恢复/重建队列）后 _enqueueMissingToCloud
-// 见「云端已有该 id 且本地非 dirty」判 false，这条领先远端的本地新值永久分叉、补不回来。
-// 故独立记录（不与 delete 墓碑共用 key/语义，避免 pull 误把存活行当已删跳过），
-// 由 _enqueueMissingToCloud 据此补推；push 成功后 forget。
-const DEAD_UPSERTS_KEY = 'lv_sync_dead_upserts'
-const MAX_DEAD_UPSERTS = 1000
-const DEAD_UPSERT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+/** 死信再次补推前的冷却：持续被服务端拒绝的条目不至于每分钟重试一轮 */
+export const DEAD_RETRY_COOLDOWN_MS = 10 * 60 * 1000
 
-export interface DeadUpsertEntry {
-  table: string
-  itemId: string
-  /** 死信产生时本地项的 updatedAt（补推时判断本地值是否仍领先） */
-  updatedAt: number
-  ts: number
+/** 死信产生时本地值的时间戳。基线补推行的 updatedAt 是推送时刻，会晚于本地项，取较早者才能匹配回本地项 */
+function deadUpdatedAt(op: SyncOp): number {
+  const pushed = Number(op.data?.updatedAt) || op.ts || Date.now()
+  const local = _localItem(op.table, op.itemId)?.updatedAt
+  return local ? Math.min(pushed, local) : pushed
 }
 
-let _deadUpsertsCache: DeadUpsertEntry[] | null = null
-let _deadUpsertsCacheAt = 0
-const DEAD_UPSERTS_CACHE_MS = 2000
-
-function _readDeadUpserts(): DeadUpsertEntry[] {
-  if (_deadUpsertsCache && Date.now() - _deadUpsertsCacheAt < DEAD_UPSERTS_CACHE_MS) {
-    return _deadUpsertsCache
+function _localItem(table: string, id: string): { id: string; updatedAt?: number } | undefined {
+  const ds = useDataStore()
+  const type = tableToEntityType[table as TableName]
+  if (!type) return undefined
+  const maps: Record<EntityType, Record<string, { id: string; updatedAt?: number }>> = {
+    bookmark: ds.bookmarkMap, group: ds.groupMap, category: ds.categoryMap, attribute: ds.attributeMap,
   }
-  try {
-    const raw = safeGetItem(DEAD_UPSERTS_KEY)
-    if (!raw) {
-      _deadUpsertsCache = []
-      _deadUpsertsCacheAt = Date.now()
-      return _deadUpsertsCache
-    }
-    const list = JSON.parse(raw)
-    if (!Array.isArray(list)) {
-      _deadUpsertsCache = []
-      _deadUpsertsCacheAt = Date.now()
-      return _deadUpsertsCache
-    }
-    const now = Date.now()
-    _deadUpsertsCache = list.filter((d): d is DeadUpsertEntry =>
-      !!d && typeof d.table === 'string' && typeof d.itemId === 'string' &&
-      typeof d.updatedAt === 'number' && typeof d.ts === 'number' &&
-      now - d.ts < DEAD_UPSERT_MAX_AGE_MS,
-    )
-    _deadUpsertsCacheAt = Date.now()
-    return _deadUpsertsCache
-  } catch {
-    return []
-  }
-}
-
-function _writeDeadUpserts(list: DeadUpsertEntry[]): void {
-  const capped = list.slice(-MAX_DEAD_UPSERTS)
-  _deadUpsertsCache = capped
-  _deadUpsertsCacheAt = Date.now()
-  safeSetItem(DEAD_UPSERTS_KEY, JSON.stringify(capped))
-}
-
-/** 记录一条非 delete 死信（幂等，同 key 覆盖） */
-export function rememberDeadUpsert(table: string, itemId: string, updatedAt: number): void {
-  if (!table || !itemId) return
-  const list = _readDeadUpserts().filter((d) => !(d.table === table && d.itemId === itemId))
-  list.push({ table, itemId, updatedAt, ts: Date.now() })
-  _writeDeadUpserts(list)
-}
-
-/** 换账号/登出：清死信补推记录（含 2s 内存缓存），跨账号残留会误判本地值是否领先 */
-export function clearAllDeadUpserts(): void {
-  _writeDeadUpserts([])
-}
-
-/** 推送成功后清除死信 */
-export function forgetDeadUpsert(table: string, itemId: string): void {
-  if (!table || !itemId) return
-  const before = _readDeadUpserts()
-  if (!before.some((d) => d.table === table && d.itemId === itemId)) return
-  _writeDeadUpserts(before.filter((d) => !(d.table === table && d.itemId === itemId)))
+  return maps[type][id]
 }
 
 /**
- * 该 id 是否为「本地 updatedAt 领先云端却推送失败」的死信。
- * 仅当本地项 updatedAt 不早于死信记录（仍是那次未上云的编辑或之后的新编辑）时补推，
- * 避免本地已被远端覆盖/回滚到更旧值时误把旧值推回。
+ * 把移出队列的修改（非 delete 死信）按本地当前值整行重新入队，返回入队条数。
+ * 默认受冷却限制（后台触发）；force=true 用于用户手动同步与故障恢复。
+ * 入队同时标 pending：随后的 pull 遇到他端更新时转冲突，不会静默覆盖。
  */
-export function isDeadUpsert(table: string, itemId: string, updatedAt: number): boolean {
-  return _readDeadUpserts().some((d) =>
-    d.table === table && d.itemId === itemId && updatedAt >= d.updatedAt,
-  )
+export async function reenqueueDeadUpserts(force = false): Promise<number> {
+  const userId = _getUserId()
+  if (!userId || useUIStore().curSpace !== 'main' || !isSyncAllowedFor(userId)) return 0
+  const due = listDeadUpserts().filter(d => force || Date.now() - d.ts >= DEAD_RETRY_COOLDOWN_MS)
+  if (!due.length) return 0
+  const queued = new Set((await drainSyncOps()).map(opKey))
+  const now = Date.now()
+  const ops: Array<Omit<SyncOp, 'id' | 'retries'>> = []
+  for (const d of due) {
+    if (queued.has(opKey(d))) continue
+    const item = _localItem(d.table, d.itemId)
+    if (!item) { forgetDeadUpsert(d.table, d.itemId); continue }
+    ops.push({
+      action: 'upsert', table: d.table as SyncOp['table'], itemId: d.itemId,
+      // 用当前时间作 updated_at_num（同基线补推）：否则他端增量拉取会因时间过旧而漏掉
+      data: { ...toRaw(item), _userId: userId, _isNew: false, _changedFields: null, updatedAt: now },
+      ts: now,
+    })
+  }
+  if (!ops.length) return 0
+  _markPendingSync(ops.map(o => o.itemId))
+  if (!(await enqueueSyncOps(ops))) {
+    _clearPendingSync(ops.map(o => o.itemId))
+    console.warn('[sync] 死信修改补推入队失败，留待下次重试')
+    return 0
+  }
+  return ops.length
 }
 
-/** 测试专用：清空非 delete 死信（与 __testPendingSync / __resetSyncCircuit 同惯例） */
-export function __resetDeadUpserts(): void {
-  _deadUpsertsCache = []
-  _deadUpsertsCacheAt = Date.now()
-  safeSetItem(DEAD_UPSERTS_KEY, '[]')
-}
-
-/** 已在本会话补推过的死信 delete key（防 online/visible 高频触发重复入队） */
+/** 已在本会话补推过的死信 delete key（防 online/visible 高频触发重复入队；再次失败后按冷却放行） */
 const _deadDeletesQueued = new Set<string>()
 
 /**
  * 把死信 delete 墓碑重新入队（幂等）。
- * force=true 用于 resyncAllToCloud（队列刚被清空，必须重新补）。
+ * force=true 用于手动同步与重建队列，不看会话去重与冷却；仍在队列里的不重复入队。
  * 返回本次实际入队条数。
  */
 export async function reenqueueDeadDeletes(force = false): Promise<number> {
@@ -365,7 +341,10 @@ export async function reenqueueDeadDeletes(force = false): Promise<number> {
   for (const key of Array.from(_deadDeletesQueued)) {
     if (!list.some((d) => `${d.table}:${d.itemId}` === key)) _deadDeletesQueued.delete(key)
   }
-  const pending = list.filter((d) => force || !_deadDeletesQueued.has(`${d.table}:${d.itemId}`))
+  const due = list.filter((d) => force || !_deadDeletesQueued.has(opKey(d)) || Date.now() - d.ts >= DEAD_RETRY_COOLDOWN_MS)
+  if (!due.length) return 0
+  const queued = new Set((await drainSyncOps()).filter(o => o.action === 'delete').map(opKey))
+  const pending = due.filter(d => !queued.has(opKey(d)))
   if (!pending.length) return 0
   const ok = await enqueueSyncOps(pending.map((d) => ({
     action: 'delete' as const,
@@ -393,6 +372,10 @@ export async function pushFromQueue(): Promise<boolean> {
   const stillCurrent = () => ui.curSpace === 'main' && _getUserId() === userId && isSyncAllowedFor(userId)
   if (!stillCurrent()) return false
   if (!navigator.onLine) { syncStore.setSyncError('网络离线'); syncStore.setSyncErrorKind('network'); return false }
+
+  // 刷新后还没成功拉取过：不知道他端有没有改同一条，此时推送会静默覆盖。op 留在队列，
+  // 等拉取成功（定时同步 / 切前台 / 手动同步都会先拉）再推。首次登录没有标记，不受影响。
+  if (!syncStore.lastSyncAt && hasSyncBaseline(userId)) return false
 
   const e2eGuard = useE2ECipher()
   const isLocked = e2eGuard.isE2EEnabled.value && !e2eGuard.isUnlocked.value
@@ -434,6 +417,12 @@ export async function pushFromQueue(): Promise<boolean> {
 
   try {
     const ds = useDataStore()
+    // 组成员取推送这一刻的名单：入队后可能已并入他端的增减，旧快照会把它们撤销
+    for (const op of ops) {
+      if (op.table !== 'sibling_groups' || op.action !== 'upsert' || !op.data || !carriesMembers(op.data)) continue
+      const live = ds.groupMap[op.itemId]?.bookmarkIds
+      if (live) op.data.bookmarkIds = [...live]
+    }
     const lockedItemKeys = new Set<string>()
     if (isLocked) {
       for (const op of rawOps) {
@@ -454,7 +443,10 @@ export async function pushFromQueue(): Promise<boolean> {
         if (type !== 'bookmark' && type !== 'group') continue
         const itemKey = `${op.table}:${op.itemId}`
         if (isLocked && lockedItemKeys.has(itemKey)) continue
-        const existing = existingByType[type](op.itemId)
+        // 死信补推且之后没有新编辑：首次推送时已记过这一版，重复记会挤掉真正的历史版本
+        const dead = listDeadUpserts().find(d => opKey(d) === itemKey)
+        const existing = existingByType[type](op.itemId) as { updatedAt?: number } | undefined
+        if (dead && existing?.updatedAt === dead.updatedAt) continue
         if (existing) {
           // HISTORY-E2E：history 是**整条上云**（supabase data_history，见 _saveHistory），
           // 加密口径必须是「全字段」而非本次 changedFields —— 快照里含 existing 的
@@ -671,7 +663,7 @@ export async function pushFromQueue(): Promise<boolean> {
             // 这条领先远端的本地新值永久分叉、手动全量同步也补不回来。
             rememberDeadUpsert(
               r.op.table, r.op.itemId,
-              Number(r.op.data?.updatedAt) || r.op.ts || Date.now(),
+              deadUpdatedAt(r.op),
             )
           }
           for (const rw of keyRaws) if (rw.id != null) deadIds.push(rw.id)
@@ -688,7 +680,7 @@ export async function pushFromQueue(): Promise<boolean> {
       const keyRaws = rawsOf(f.table, f.itemId)
       if (nextRetry >= MAX_PUSH_RETRIES) {
         // #10: 加密阶段失败达上限同样是非 delete 死信，持久化供后续补推
-        rememberDeadUpsert(f.table, f.itemId, Number(f.op.data?.updatedAt) || f.op.ts || Date.now())
+        rememberDeadUpsert(f.table, f.itemId, deadUpdatedAt(f.op))
         for (const rw of keyRaws) if (rw.id != null) deadIds.push(rw.id)
       } else {
         for (const rw of keyRaws) if (rw.id != null) retryUpdateOps.push({ id: rw.id, retries: nextRetry })
@@ -711,6 +703,10 @@ export async function pushFromQueue(): Promise<boolean> {
         // #10: 推送成功即清除该 id 的非 delete 死信（分叉已愈合）
         if (r.op.action === 'delete') forgetDeadDelete(r.op.table, r.op.itemId)
         else forgetDeadUpsert(r.op.table, r.op.itemId)
+        const pushedIds = r.op.table === 'sibling_groups' && carriesMembers(r.op.data) ? r.op.data?.bookmarkIds : null
+        if (Array.isArray(pushedIds)) {
+          settleGroupBase(r.op.itemId, pushedIds as string[], ds.groupMap[r.op.itemId]?.bookmarkIds || (pushedIds as string[]))
+        }
       }
     }
 
