@@ -24,7 +24,7 @@ const crypto = require('crypto')
 const { Readable, Transform } = require('stream')
 const { validateChatBody, isOriginAllowed, buildCorsHeaders } = require('./mimo-guard.js')
 const { verifyCbToken } = require('./cb-auth.js')
-const { TurnBillingLedger, sanitizeTurnId } = require('./turn-billing.js')
+const { sanitizeTurnId } = require('./turn-billing.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
@@ -359,12 +359,6 @@ async function materializeAudioUrls(messages) {
   return targets.length
 }
 
-/**
- * 按「一次用户提问」计次（2026-11-29）：同一 X-Ulink-Turn-Id 的改写 / 主对话 / 续轮只扣一次
- * 试用或每日·每月次数；token 预扣仍按请求走。实例内存登记，多实例最坏退化为多扣（旧行为）。
- */
-const turnLedger = new TurnBillingLedger()
-
 const server = http.createServer(async (req, res) => {
   const startedAt = Date.now()
   const origin = req.headers['origin'] || null
@@ -380,18 +374,13 @@ const server = http.createServer(async (req, res) => {
   const usageRef = ref + ':usage'
   // token 账期：预扣成功后取 reserve_quota 返回的 period（账号时区自然月）；未预扣时回落北京时间
   let period = shanghaiPeriod()
-  let dailyDay = null           // consume_daily_feature_quota 扣在哪一天：退还时原样带回（跨零点不退错键）
-  let dailyMonth = null
   let uid = null
   let db = null
   let settled = false
   let reserved = false          // 两段式预扣是否已完成（决定断连时是否需结算）
-  let dailyConsumed = false     // 每日请求数是否已消费（失败出口需退回）
-  let trialConsumed = false     // 免费用户终身试用次数是否已消费（失败出口需退回）
+  let chargeId = null           // 本请求所属的扣费登记（失败出口据此退还，见 release_ai_turn）
   let isTrial = false           // 本次请求按免费试用计（跳过每日次数与 token 预扣）
   const turnId = sanitizeTurnId(req.headers['x-ulink-turn-id'])
-  let turnCovered = false       // 同一次提问已扣过次数，本请求不再扣
-  let turnRegistered = false    // 本请求是该提问的扣费请求（失败退还时撤销登记）
   let connectionClosed = false  // 客户端连接是否已关闭（长 await 后据此尽早收口）
   let inChars = 0
   let outBytes = 0
@@ -432,42 +421,21 @@ const server = http.createServer(async (req, res) => {
     settled = true
     const e = extra || {}
     const actualTokens = Math.ceil((inChars + outBytes) / 2)
-    // 失败请求退回每日次数：上游 5xx/超时、音频物化失败等由服务端原因导致的失败
-    // 不应消耗用户当天额度（客户端主动断连不在此列）。
+    // 服务端原因导致的失败（上游 5xx/超时、音频物化失败等）不消耗用户次数；客户端主动断连不在此列。
+    // 同一次提问可能有多个请求共用一次扣费：库内记着还有几个没失败，全部失败才真正退还。
     const effectiveStatus = typeof e.status === 'number' ? e.status : res.statusCode
-    // 试用次数同口径退还：服务端原因导致的失败不消耗用户的终身试用
-    if (turnRegistered && effectiveStatus >= 400) {
-      turnRegistered = false
-      turnLedger.revoke(uid, turnId)
-    }
-    if (trialConsumed && effectiveStatus >= 400 && uid && db) {
-      trialConsumed = false
+    if (chargeId && effectiveStatus >= 400 && uid && db) {
+      const id = chargeId
+      chargeId = null
       try {
-        const refund = await db.rpc('refund_ai_trial', { p_uid: uid })
-        logEvent(refund.error ? 'warn' : 'info', 'trial_refund', {
+        const released = await db.rpc('release_ai_turn', { p_uid: uid, p_charge_id: id })
+        logEvent(released.error ? 'warn' : 'info', 'turn_release', {
           status: effectiveStatus,
-          errorKind: refund.error ? 'refund_failed' : null,
+          refunded: released.data === true,
+          errorKind: released.error ? 'refund_failed' : null,
         })
       } catch (err) {
-        logEvent('warn', 'trial_refund_exception', { error: String((err && err.message) || err) })
-      }
-    }
-    if (dailyConsumed && effectiveStatus >= 400 && uid && db) {
-      dailyConsumed = false
-      try {
-        const refund = await db.rpc('refund_daily_feature_quota', {
-          p_uid: uid,
-          p_feature: 'ai.requests.daily',
-          // 扣在哪天就退回哪天：请求可能跨过账号时区零点 / 月末（上游超时 115s）
-          ...(dailyDay ? { p_day: dailyDay } : {}),
-          ...(dailyMonth ? { p_month: dailyMonth } : {}),
-        })
-        logEvent(refund.error ? 'warn' : 'info', 'daily_quota_refund', {
-          status: effectiveStatus,
-          errorKind: refund.error ? 'refund_failed' : null,
-        })
-      } catch (err) {
-        logEvent('warn', 'daily_quota_refund_exception', { error: String((err && err.message) || err) })
+        logEvent('warn', 'turn_release_exception', { error: String((err && err.message) || err) })
       }
     }
     // 计量补齐：所有出口都记 ai.requests / ai.chars（不再只在 finish && uid 时记）
@@ -684,30 +652,40 @@ const server = http.createServer(async (req, res) => {
     // enforce 下 token 额度拦截统一由下方 reserve_quota 承担（内部已查 resolve_entitlement）。
 
     // ── AI 访问权（enforce，2026-11-21）：AI 为 PRO 专属，免费用户按终身试用次数 ──
-    // consume_ai_access：PRO 直接放行（继续走下方每日次数 + token 预扣）；免费用户原子扣 1 次
-    // ai.trial.total，用完返回 402 ai_trial_exhausted。试用请求跳过每日次数与 token 预扣
-    //（免费档已无这两个键；单次输出由 guard 限长，30 次成本有界）。
-    // 必须登录：试用次数记在账号上，匿名无法计次。RPC 故障 fail-closed。
-    const covered = BILLING_MODE === 'enforce' && uid ? turnLedger.claim(uid, turnId) : null
-    if (covered) {
-      turnCovered = true
-      isTrial = covered.trial
-      logEvent('info', 'turn_covered', { turnId })
-    }
-    if (BILLING_MODE === 'enforce' && !turnCovered) {
+    // charge_ai_turn 在库内原子完成：同一次提问（X-Ulink-Turn-Id）已扣过则放行不再扣；否则免费用户扣
+    // 1 次 ai.trial.total（用完 402），PRO 扣 1 次每日 / 每月次数（用完 429）。依赖迁移 20261225000001。
+    // 试用请求跳过 token 预扣（单次输出由 guard 限长，成本有界）；PRO 继续走下方 token 预扣。
+    // 必须登录：次数记在账号上，匿名无法计次。RPC 故障 fail-closed。
+    if (BILLING_MODE === 'enforce') {
       if (!uid) {
         logEvent('warn', 'login_required', { status: 401, errorKind: 'login_required' })
         sendJson(res, 401, { error: 'login_required', message: '登录后可使用 AI 功能（新用户赠送试用次数）' }, cors)
         return
       }
       try {
-        const access = await db.rpc('consume_ai_access', { p_uid: uid })
-        if (access.error) {
-          logEvent('error', 'ai_access_rpc_failed', { status: 503, errorKind: 'ai_access_rpc_failed' })
+        const charge = await db.rpc('charge_ai_turn', { p_uid: uid, p_turn_id: turnId })
+        if (charge.error) {
+          logEvent('error', 'ai_access_rpc_failed', { status: 503, errorKind: 'ai_access_rpc_failed', error: String(charge.error) })
           sendJson(res, 503, { error: 'quota_unavailable', message: '额度服务暂时不可用，请稍后重试' }, cors)
           return
         }
-        const a = access.data || {}
+        const a = charge.data || {}
+        if (a.ok !== true && a.tier === 'pro') {
+          // scope=monthly：每月次数（PRO 主限额）用完；否则为每日防滥用上限。次数取自返回值，不写死
+          const monthly = a.scope === 'monthly'
+          const quotaKey = monthly ? 'ai.requests.monthly' : 'ai.requests.daily'
+          const lim = Number(a.limit) || 0
+          logEvent('warn', 'daily_quota_exceeded', { status: 429, errorKind: 'quota_exceeded', quota: quotaKey })
+          sendJson(res, 429, {
+            error: 'quota_exceeded',
+            quota: quotaKey,
+            limit: a.limit,
+            message: monthly
+              ? `本月 AI 次数已用完（每月 ${lim} 次），下月 1 日自动恢复。可在设置「会员与权益」查看用量。`
+              : `今日 AI 请求次数已达单日上限（${lim} 次），明天 0 点自动恢复。`,
+          }, cors)
+          return
+        }
         if (a.ok !== true) {
           logEvent('warn', 'ai_trial_exhausted', { status: 402, errorKind: 'ai_trial_exhausted' })
           sendJson(res, 402, {
@@ -717,57 +695,14 @@ const server = http.createServer(async (req, res) => {
           }, cors)
           return
         }
-        if (a.tier === 'trial') {
-          isTrial = true
-          trialConsumed = true
-          turnLedger.register(uid, turnId, true)
-          turnRegistered = !!turnId
-        }
+        isTrial = a.tier === 'trial'
+        chargeId = a.charge_id || null
+        if (a.daily_error) logEvent('warn', 'daily_quota_rpc_failed', { errorKind: 'quota_rpc_failed', error: a.daily_error })
+        if (a.covered) logEvent('info', 'turn_covered', { turnId })
       } catch (e) {
         logEvent('error', 'ai_access_rpc_failed', { status: 503, errorKind: 'ai_access_exception', error: String((e && e.message) || e) })
         sendJson(res, 503, { error: 'quota_unavailable', message: '额度服务暂时不可用，请稍后重试' }, cors)
         return
-      }
-    }
-    if (await bailIfDisconnected()) return
-
-    // ── 每日请求数拦截（enforce）：plans.features['ai.requests.daily'] ──
-    // 与 token 月度额度互补：防止单日高频刷（token 总量尚未耗尽时也能拦住）。
-    // 统一走 consume_daily_feature_quota：内部处理 expired/refunded 回落 free、UTC+8 自然日。
-    // RPC 失败 fail-open，避免配额系统故障误伤用户。
-    if (BILLING_MODE === 'enforce' && uid && !isTrial && !turnCovered) {
-      try {
-        const daily = await db.rpc('consume_daily_feature_quota', {
-          p_uid: uid,
-          p_feature: 'ai.requests.daily',
-          p_key_prefix: 'ai:req:',
-        })
-        if (daily.error) {
-          logEvent('warn', 'daily_quota_rpc_failed', { errorKind: 'quota_rpc_failed' })
-        } else if (daily.data && daily.data.ok === false && daily.data.limited === true) {
-          // scope=monthly：每月次数（PRO 主限额）用完；否则为每日防滥用上限。次数取自返回值，不写死
-          const monthly = daily.data.scope === 'monthly'
-          const quotaKey = monthly ? 'ai.requests.monthly' : 'ai.requests.daily'
-          const lim = Number(daily.data.limit) || 0
-          logEvent('warn', 'daily_quota_exceeded', { status: 429, errorKind: 'quota_exceeded', quota: quotaKey })
-          sendJson(res, 429, {
-            error: 'quota_exceeded',
-            quota: quotaKey,
-            limit: daily.data.limit,
-            message: monthly
-              ? `本月 AI 次数已用完（每月 ${lim} 次），下月 1 日自动恢复。可在设置「会员与权益」查看用量。`
-              : `今日 AI 请求次数已达单日上限（${lim} 次），明天 0 点自动恢复。`,
-          }, cors)
-          return
-        } else {
-          dailyConsumed = true
-          if (daily.data && typeof daily.data.day === 'string') dailyDay = daily.data.day
-          if (daily.data && typeof daily.data.month === 'string') dailyMonth = daily.data.month
-          turnLedger.register(uid, turnId, false)
-          turnRegistered = !!turnId
-        }
-      } catch (e) {
-        logEvent('warn', 'daily_quota_rpc_failed', { errorKind: 'quota_exception', error: String((e && e.message) || e) })
       }
     }
     if (await bailIfDisconnected()) return
@@ -844,7 +779,7 @@ const server = http.createServer(async (req, res) => {
           logEvent('info', 'reserve_ok', { tokens: reserveAmount })
         }
       } catch (e) {
-        // 抛异常同样 fail-closed：绝不跳过月度 token 配额放行上游（且 status=503 触发 finalize 退还 dailyConsumed）
+        // 抛异常同样 fail-closed：绝不跳过月度 token 配额放行上游（且 status=503 触发 finalize 退还次数）
         logEvent('error', 'reserve_error', { tokens: reserveAmount, errorKind: 'reserve_exception', error: String((e && e.message) || e) })
         sendJson(res, 503, {
           error: 'quota_unavailable',

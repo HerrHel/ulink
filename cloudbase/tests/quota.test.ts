@@ -100,6 +100,84 @@ describe('免费终身试用 consume_ai_access', () => {
   })
 })
 
+describe('按一次提问计次 charge_ai_turn / release_ai_turn', () => {
+  type Charge = { ok: boolean; covered?: boolean; tier?: string; charge_id?: string; reason?: string; scope?: string }
+  const charge = (uid: string, turn: string | null) => svc<Charge>('charge_ai_turn($1, $2)', [uid, turn])
+  const release = (uid: string, id?: string) => svc<boolean>('release_ai_turn($1, $2)', [uid, id])
+  const used = async (uid: string) => (await su<{ used: number }>(db, 'SELECT used FROM ai_trial_usage WHERE user_id = $1', [uid]))[0]?.used ?? 0
+  const daily = async (uid: string) => Number((await su<{ n: string }>(db, `SELECT coalesce(sum(count), 0) AS n FROM private.rate_limit_counters WHERE key LIKE 'feature:ai.requests.%:' || $1 || ':%'`, [uid]))[0].n)
+
+  it('同一提问 6 个请求只扣 1 次，第 7 个重新扣；换提问、换用户、不带标识都各自扣', async () => {
+    await makeUser(db, 'c1')
+    await makeUser(db, 'c2')
+    for (let i = 0; i < 6; i++) expect(await charge('c1', 'turn-0001')).toMatchObject({ ok: true, tier: 'trial', covered: i > 0 })
+    expect(await used('c1')).toBe(1)
+    expect((await charge('c1', 'turn-0001')).covered).toBe(false)
+    await charge('c1', 'turn-0002')
+    await charge('c1', null)
+    await charge('c1', null)
+    expect(await used('c1')).toBe(5)
+    await charge('c2', 'turn-0001')
+    expect(await used('c2')).toBe(1)
+  })
+
+  it('超过 10 分钟重新扣；一天前的登记顺手清掉', async () => {
+    await makeUser(db, 'c3')
+    await charge('c3', 'turn-0001')
+    await su(db, `UPDATE private.ai_turn_charges SET created_at = now() - interval '11 minutes' WHERE uid = 'c3'`)
+    expect((await charge('c3', 'turn-0001')).covered).toBe(false)
+    await su(db, `UPDATE private.ai_turn_charges SET created_at = now() - interval '2 days' WHERE uid = 'c3'`)
+    await charge('c3', 'turn-0002')
+    expect(await su(db, `SELECT turn_id FROM private.ai_turn_charges WHERE uid = 'c3'`)).toEqual([{ turn_id: 'turn-0002' }])
+  })
+
+  it('全部请求都失败才退还；有一个成功就不退；不能重复退、不能退别人的', async () => {
+    await makeUser(db, 'c4')
+    const a = await charge('c4', 'turn-0001')
+    await charge('c4', 'turn-0001')
+    expect(await release('c4', a.charge_id)).toBe(false)
+    expect(await used('c4')).toBe(1)
+    expect(await release('c2', a.charge_id)).toBe(false)
+    expect(await release('c4', a.charge_id)).toBe(true)
+    expect(await release('c4', a.charge_id)).toBe(false)
+    expect(await release('c4', 'x')).toBe(false)
+    expect(await used('c4')).toBe(0)
+    // 退还后重试重新扣
+    expect((await charge('c4', 'turn-0001')).covered).toBe(false)
+    expect(await used('c4')).toBe(1)
+  })
+
+  it('次数用完：新提问被拒且不登记，同一提问的后续请求不能搭便车', async () => {
+    await makeUser(db, 'c5')
+    await su(db, `INSERT INTO ai_trial_usage (user_id, used) VALUES ('c5', 9)`)
+    expect((await charge('c5', 'turn-0001')).ok).toBe(true)
+    for (let i = 0; i < 3; i++) expect(await charge('c5', 'turn-0002')).toMatchObject({ ok: false, reason: 'trial_exhausted' })
+    // 最后一次扣费的提问仍可继续
+    expect(await charge('c5', 'turn-0001')).toMatchObject({ ok: true, covered: true })
+  })
+
+  it('PRO：同一提问只计 1 次每日与每月，不动试用；失败两处都退；用完按 scope 拒绝', async () => {
+    await pro('c6')
+    const a = await charge('c6', 'turn-0001')
+    expect(await charge('c6', 'turn-0001')).toMatchObject({ covered: true, tier: 'pro' })
+    expect(await daily('c6')).toBe(2)
+    expect(await used('c6')).toBe(0)
+    await release('c6', a.charge_id)
+    expect(await release('c6', a.charge_id)).toBe(true)
+    expect(await daily('c6')).toBe(0)
+    await charge('c6', 'turn-0002')
+    await su(db, `UPDATE private.rate_limit_counters SET count = 1000000 WHERE key LIKE 'feature:ai.requests.monthly:c6:%'`)
+    expect(await charge('c6', 'turn-0003')).toMatchObject({ ok: false, tier: 'pro', scope: 'monthly' })
+  })
+
+  it('普通用户不能直接调用', async () => {
+    for (const role of ['anon', 'authenticated'] as const) {
+      expect((await run(db, role, 'c1', `SELECT charge_ai_turn('c1', 'turn-0009')`)).error?.code).toBe('42501')
+      expect((await run(db, role, 'c1', `SELECT release_ai_turn('c1', '1')`)).error?.code).toBe('42501')
+    }
+  })
+})
+
 describe('每日功能额度 consume_daily_feature_quota', () => {
   it('免费档 linkcheck.daily 恰好放行 N 次；非白名单功能名拒绝', async () => {
     await makeUser(db, 'd1')

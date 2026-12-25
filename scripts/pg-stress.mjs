@@ -231,6 +231,35 @@ async function s5Trial(pool) {
   })
 }
 
+/** S11 一次提问多请求并发：每个提问恰好扣 1 次；扣与退混合并发后，已扣次数与存活登记一致 */
+async function s11TurnCharge(pool) {
+  await su(pool, `INSERT INTO auth.users (sub) VALUES ('st-c1'), ('st-c2'), ('st-c3') ON CONFLICT DO NOTHING`)
+  const used = async (uid) => (await su(pool, `SELECT used FROM ai_trial_usage WHERE user_id = $1`, [uid]))[0]?.used ?? 0
+  const charge = (uid, turn) => svc(pool, `SELECT charge_ai_turn($1, $2) AS v`, [uid, turn])
+  // 5 个提问各 6 个请求同时到达
+  const rs = await storm(30, (i) => charge('st-c1', `turn-${i % 5}-0000`))
+  const u1 = await used('st-c1')
+  // 只剩 1 次时两个提问抢：恰好一个提问通过，被拒的提问没有请求能搭便车
+  await su(pool, `INSERT INTO ai_trial_usage (user_id, used) VALUES ('st-c2', 9)`)
+  const last = await storm(12, (i) => charge('st-c2', `turn-${i % 2}-0000`))
+  const okTurns = new Set(last.flatMap((r, i) => (r.rows[0]?.v?.ok ? [i % 2] : [])))
+  const okCount = last.filter((r) => r.rows[0]?.v?.ok).length
+  // 扣完立刻退，与同一提问的其它请求交错
+  let codes = { ...errorCodes(rs), ...errorCodes(last) }
+  await storm(60, async (i) => {
+    const r = await charge('st-c3', `turn-${i % 3}-0000`)
+    const v = r.rows[0]?.v
+    const f = v?.ok && i % 2 ? await svc(pool, `SELECT release_ai_turn('st-c3', $1)`, [v.charge_id]) : null
+    codes = { ...codes, ...errorCodes(f ? [r, f] : [r]) }
+  })
+  const [{ n }] = await su(pool, `SELECT count(*)::int AS n FROM private.ai_turn_charges WHERE uid = 'st-c3'`)
+  const u3 = await used('st-c3')
+  record('S11 一次提问多请求并发只扣 1 次；用完时不能搭便车；扣退交错后账目一致',
+    u1 === 5 && okTurns.size === 1 && okCount === 6 && u3 === n && !Object.keys(codes).length, {
+      turns: 5, requests: 30, usedAfter: u1, lastTurnsPassed: okTurns.size, lastRequestsPassed: okCount, mixedUsed: u3, mixedCharges: n, errors: codes,
+    })
+}
+
 /**
  * S6 限流计数清理的死锁（DB_AUDIT F-08 的真并发验证）：
  * 每个事务像 consume_daily_feature_quota 一样连扣两个键（日 + 月），键都已过期 → 每次都在持有行锁时触发清理。
@@ -401,7 +430,7 @@ try {
   const info = await replay(pool)
   console.log(`[pg-stress] PostgreSQL ${info.version}，${info.migrations} 个迁移回放完成（${Math.round(performance.now() - t0)}ms），连接池 ${POOL_SIZE}，规模 ×${SCALE}\n`)
   for (const s of [s1ReserveDoubleSpend, s2SettleIdempotent, s3MixedLedger, s4DailyQuota, s5Trial, s6RateLimitDeadlock,
-    s7Payment, s8PublicGid, s9MidnightFlip, s10LockWait]) {
+    s7Payment, s8PublicGid, s9MidnightFlip, s10LockWait, s11TurnCharge]) {
     try {
       await s(pool)
     } catch (e) {
