@@ -5,10 +5,8 @@ interface VirtualScrollOptions<T> {
   enabled: Ref<boolean>
   /** 卡片的直接父容器（.card-list-inner）；其父元素顶边即列表起点（上占位块也在里面） */
   listRef: Ref<HTMLElement | null>
-  /** 该条目是否比普通行高（列表里展开的卡片、大宫格里有正文的卡片） */
+  /** 该条目是否比普通行高（列表里展开的卡片） */
   isTall: (item: T) => boolean
-  /** 上述高卡片在 DOM 里的选择器，须与 isTall 口径一致 */
-  tallSelector: Ref<string>
   /** 首次测量前的估算行距（卡片高 + 间距） */
   rowHeight?: number
   /** 首次测量前的估算视口高度 */
@@ -27,11 +25,11 @@ interface VirtualScrollOptions<T> {
  * 占位块必须是卡片容器的兄弟元素：改祖先的 padding 会让浏览器停用滚动锚定。
  *
  * 行距与列数从 DOM 实测：普通行等高，量一行即可；高卡片所在的行单独记下多出的高度，
- * 还没渲染过的按最近量到的估算（大宫格的高行彼此等高，估算即准确值）。
+ * 还没渲染过的按最近量到的估算。
  */
 export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<T[]>, options: VirtualScrollOptions<T>) {
   const {
-    enabled, listRef, isTall, tallSelector,
+    enabled, listRef, isTall,
     rowHeight = 90, containerHeight = 800, overscan = 700,
     scrollRootSelector = '#panelContent',
   } = options
@@ -107,7 +105,7 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
     // 用计算样式取高度：保留小数，且不受悬停 / 入场动画的 transform 影响
     const outer = (card: Element) => parseFloat(getComputedStyle(card).height) + gap
     const cards = Array.from(el.children) as HTMLElement[]
-    const tall = tallSelector.value ? cards.filter(card => card.matches(tallSelector.value)) : []
+    const tall = cards.filter(card => card.matches('.card-expanded,.group-expanded'))
     // 与高卡片同一行的普通卡片会被拉高，不能拿来量普通行
     const tallTops = new Set(tall.map(card => card.offsetTop))
     const plain = cards.find(card => !tallTops.has(card.offsetTop))

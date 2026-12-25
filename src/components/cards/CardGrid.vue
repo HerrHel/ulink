@@ -6,7 +6,7 @@
       <div ref="listRef" class="card-list-inner">
         <template v-for="item in visibleItems" :key="(item.type === 'group' ? 'g-' : 'b-') + item.data.id">
           <GroupCard v-if="item.type === 'group'" :group="item.data" />
-          <BookmarkCard v-else :bookmark="item.data" :class="{ 'card-compact': useVirtual && !isTall(item) }" />
+          <BookmarkCard v-else :bookmark="item.data" />
         </template>
       </div>
       <div v-if="useVirtual" :style="{ height: padBottom + 'px' }"></div>
@@ -29,7 +29,6 @@
 import { ref, computed, onUnmounted } from 'vue'
 import { I } from '../../config/icons.js'
 import { useUIStore } from '../../stores/ui.js'
-import { useDataStore } from '../../stores/data.js'
 import type { CardItem } from '../../types.js'
 import { useCombinedList } from '../../composables/useCombinedList.js'
 import { useVirtualScroll } from '../../composables/useVirtualScroll.js'
@@ -43,7 +42,6 @@ import { openImportGuide } from '../../lib/retentionPrompts.js'
 import { provideTileLayout } from './tileLayout.js'
 
 const ui = useUIStore()
-const ds = useDataStore()
 const bookmarkIcon = I.emptyBookmark
 // 搜索/属性筛选无结果与「真的没有内容」分开：前者只说无匹配，后者直接给新建与导入入口
 const isFiltered = computed(() => !!ui.searchQuery?.trim() || ui.activeAttrs.length > 0)
@@ -68,16 +66,9 @@ const virtualThreshold = computed(() => (ui.layoutMode === 'mini-grid' ? 600 : 1
 const useVirtual = computed(() => combinedList.value.length > virtualThreshold.value && !ui.batchMode && !ui.focusedGroupId)
 // 小宫格图标启动器：BookmarkCard / GroupCard 注入后改渲染瓦片
 provideTileLayout(computed(() => ui.layoutMode === 'mini-grid' && !ui.focusedGroupId))
-// 刚导入的书签多半只有标题和域名：大宫格里整行都如此时用紧凑行高，有正文的行保持原高度
-const isTall = (item: CardItem): boolean => {
-  if (ui.layoutMode === 'list') return ui.expandedIds.includes(item.data.id)
-  if (ui.layoutMode === 'mini-grid') return false
-  if (item.type === 'group') return true
-  const b = item.data
-  return !!(b.notes || b.username || b.password || ds.childrenMap[b.id]?.length || Object.values(b.attributes || {}).some(Boolean))
-}
-const tallSelector = computed(() => ({ list: '.card-expanded,.group-expanded', grid: ':not(.card-compact)', 'mini-grid': '' })[ui.layoutMode])
-const { visibleItems, padTop, padBottom, scrollToIndex } = useVirtualScroll(combinedList, { enabled: useVirtual, listRef, isTall, tallSelector })
+// 各布局的卡片都是固定高度，只有列表里展开的卡片更高
+const isTall = (item: CardItem) => ui.layoutMode === 'list' && ui.expandedIds.includes(item.data.id)
+const { visibleItems, padTop, padBottom, scrollToIndex } = useVirtualScroll(combinedList, { enabled: useVirtual, listRef, isTall })
 
 // 键盘跨屏导航（listCardKeyboard 数据索引级替代 DOM 可见项导航）：
 // 虚拟滚动只渲染可见片段，DOM 导航会在屏幕边缘断裂；此处基于 combinedList 全量索引

@@ -14,10 +14,9 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 }
 
-const makeBms = (n: number, patch: Record<number, Partial<Bookmark>> = {}) => Array.from({ length: n }, (_, i) => ({
+const makeBms = (n: number) => Array.from({ length: n }, (_, i) => ({
   id: 'bm_' + i, title: '书签 ' + i, url: `https://example.com/${i}`, icon: '', username: '', password: '', notes: '',
   categoryId: 'c1', parentId: null, order: i, useCount: 0, attributes: {}, isExpanded: false, createdAt: 1, updatedAt: 1,
-  ...patch[i],
 })) as Bookmark[]
 
 describe('CardGrid 虚拟列表', () => {
@@ -39,16 +38,6 @@ describe('CardGrid 虚拟列表', () => {
     expect(grid.classes()).toEqual(expect.arrayContaining([`${mode}-view`, 'virtual-scroll']))
     expect(w.findAll('.card').length).toBeLessThan(60)
     expect(w.findAll('.card-tile').length > 0).toBe(mode === 'mini-grid')
-    w.unmount()
-  })
-
-  it('大宫格只收紧没有正文的书签，带备注 / 账号 / 标签的保持原高度', async () => {
-    useUIStore().layoutMode = 'grid'
-    useDataStore().bookmarks = makeBms(150, { 1: { notes: '备注' }, 2: { username: 'me' }, 3: { attributes: { t1: true } } })
-    const w = mountGrid()
-    await nextTick()
-    const compact = (i: number) => w.find(`[data-id="bm_${i}"]`).classes('card-compact')
-    expect([0, 1, 2, 3, 4].map(compact)).toEqual([true, false, false, false, true])
     w.unmount()
   })
 

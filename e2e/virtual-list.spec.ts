@@ -61,7 +61,7 @@ async function scrollPanel(page: Page, y: number) {
 
 const card = (page: Page, title: string) => page.locator('#cardGrid .card').filter({ has: page.getByText(title, { exact: true }) })
 
-test('大宫格导入 160 条后仍是多列：行间距一致，没有正文的行收紧，备注完整显示', async ({ page }) => {
+test('大宫格导入 160 条后仍是多列：卡片固定高度、行间距一致，备注完整显示', async ({ page }) => {
   await importMany(page)
   const seen = new Set<number>()
   let columns = 0
@@ -72,7 +72,7 @@ test('大宫格导入 160 条后仍是多列：行间距一致，没有正文的
     columns = Math.max(columns, r.columns)
   }
   expect(columns).toBe(3)
-  expect([...seen].sort((a, b) => a - b)).toEqual([108, 232])
+  expect([...seen].sort((a, b) => a - b)).toEqual([232])
 
   // 备注没有被裁掉
   await page.evaluate(() => { document.querySelector('#panelContent')!.scrollTop = 0 })
@@ -83,7 +83,7 @@ test('大宫格导入 160 条后仍是多列：行间距一致，没有正文的
       const body = el.closest('.card-body')!
       return el.scrollHeight <= el.clientHeight + 1 && body.scrollHeight <= body.clientHeight + 1
     }, undefined, { timeout: 200 })).toBe(true)
-  }).toPass({ timeout: 10000 })
+  }).toPass({ timeout: 15000, intervals: [50] })
 
   // 滚到底：最后一张卡完整可见，没有多余空白
   await scrollPanel(page, 1e6)
@@ -93,6 +93,24 @@ test('大宫格导入 160 条后仍是多列：行间距一致，没有正文的
   })
   expect(Math.abs(tail)).toBeLessThanOrEqual(1)
 })
+
+// 1000px 宽走平板断点（卡片高度与间距和电脑不同）
+for (const width of [1280, 1000]) {
+  test(`${width}px 大宫格：虚拟滚动前后卡片尺寸、列数、间距完全相同`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 })
+    const shape = () => page.evaluate(() => {
+      const cards = [...document.querySelectorAll<HTMLElement>('#cardGrid .card-list-inner > .card')].slice(0, 6)
+      return cards.map(c => [c.offsetLeft - cards[0].offsetLeft, c.offsetTop - cards[0].offsetTop, c.offsetWidth, c.offsetHeight])
+    })
+    await page.goto('/app', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('lv-retention-import')).toBeVisible({ timeout: 15000 })
+    await expect(page.locator('#cardGrid.virtual-scroll')).toHaveCount(0)
+    const before = await shape()
+    expect(before.length).toBe(6)
+    await importMany(page)
+    await expect.poll(shape).toEqual(before)
+  })
+}
 
 test('滚动时已显示的卡片不跳动，AI 引用能定位到未渲染的卡片', async ({ page }) => {
   await importMany(page)

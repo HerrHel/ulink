@@ -81,8 +81,6 @@
 .grid-view.virtual-scroll .card-list-inner{
   display:grid;grid-template-columns:inherit;gap:inherit;
 }
-/* 只有标题和域名的书签：整行都是时收紧，同行有带正文的卡片时随行拉齐 */
-.grid-view.virtual-scroll .card.card-compact{height:auto;min-height:108px}
 /* 滚动中不断挂载新卡片，入场动画会让它们逐个闪现 */
 .card-grid.virtual-scroll .card-list-inner>.card:not(.card-expanded):not(.group-expanded){
   animation:none;

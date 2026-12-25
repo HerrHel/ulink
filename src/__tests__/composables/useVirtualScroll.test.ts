@@ -63,12 +63,11 @@ async function setup(opts: { n?: number; tall?: string[]; enabled?: boolean } = 
         enabled,
         listRef,
         isTall: it => tall.value.includes(it.data.id),
-        tallSelector: ref('.tall'),
         overscan: 180,
       })
       return () => h('div', { class: 'grid' }, [
         h('div', { ref: listRef, class: 'inner' }, vs.visibleItems.value.map(it =>
-          h('div', { key: it.data.id, 'data-id': it.data.id, class: ['cell', tall.value.includes(it.data.id) && 'tall'] }))),
+          h('div', { key: it.data.id, 'data-id': it.data.id, class: ['cell', tall.value.includes(it.data.id) && 'card-expanded'] }))),
       ])
     },
   }), { attachTo: panel() ?? document.body })
@@ -103,7 +102,7 @@ beforeEach(() => {
     }
     // 同一行里有高卡片时，普通卡片被拉到一样高
     const mates = Array.from(el.parentElement!.children).filter(c => rowOf(c) === rowOf(el))
-    return { height: (mates.some(c => c.classList.contains('tall')) ? TALL : PLAIN) + 'px' } as CSSStyleDeclaration
+    return { height: (mates.some(c => c.classList.contains('card-expanded')) ? TALL : PLAIN) + 'px' } as CSSStyleDeclaration
   })
 })
 
