@@ -104,6 +104,9 @@ describe('整体换仓', () => {
     expect(isWriteAllowed()).toBe(false)
     expect(isSyncAllowedFor(B)).toBe(false)
 
+    // B 在本机没有旧数据：留下标记，由首次同步确认云端也为空后再补初始书签
+    expect(localStorage.getItem('lv_seed_pending')).toBe(B)
+
     // 现场：空白主数据（无示例书签）、无私密空间、空队列、账号键已清，无关键保留
     const live = await idbGet('linkvault_v2')
     expect(live.bookmarks).toEqual([])
@@ -143,6 +146,7 @@ describe('整体换仓', () => {
     localStorage.setItem('lv_e2e_canary', 'canary-of-b')
 
     expect(await ensureOwnerFor(A)).toBe('switched')
+    expect(localStorage.getItem('lv_seed_pending')).toBeNull() // 有旧数据可取回，不补
     const live = await idbGet('linkvault_v2')
     expect(live.bookmarks.map((b: { id: string }) => b.id)).toEqual(['a1', 'a2'])
     expect((await idbGet('linkvault_vault_v1')).bookmarks[0].id).toBe('secret-a')

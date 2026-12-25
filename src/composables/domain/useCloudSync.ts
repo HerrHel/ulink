@@ -13,7 +13,7 @@ import { computed, ref, toRef } from 'vue'
 import { useAuth } from './useAuth.js'
 import { t } from '../../i18n/index.js'
 import { useDataStore } from '../../stores/data.js'
-import { ensureOwnerFor, getDataOwner, isSyncAllowedFor, requestReload } from '../../lib/dataOwner.js'
+import { ensureOwnerFor, getDataOwner, isSyncAllowedFor, requestReload, takeSeedPending } from '../../lib/dataOwner.js'
 import { useSyncStore } from '../../stores/sync.js'
 import {
   enqueueSyncOps, syncOpsCount, clearAllSyncOps, type SyncOp,
@@ -32,6 +32,7 @@ import { getAuthDriver } from '../../lib/authDriver.js'
 import { enqueueDirtyAsOps, pushFromQueue, reenqueueDeadDeletes, isDeadUpsert } from './syncPush.js'
 import { pullChanges } from './syncPull.js'
 import { _clearAllPendingSync } from './syncPending.js'
+import { seedNewAccount } from './useAccountStash.js'
 import { setGroupPublic, fetchPublicGroup } from './syncShare.js'
 import { __resetSyncCircuit, canAttemptSync, takeSyncRecovered, getSyncCircuitSnapshot, recordSyncSuccess } from './syncCircuit.js'
 import { withLock } from '../../lib/withLock.js'
@@ -272,6 +273,14 @@ export function useCloudSync() {
         ds._syncMaps()
         await saveAppData()
       }
+    }
+
+    // 登录过别的账号的浏览器里注册新号，换仓后是空书架。四张表与墓园都查成功且全空、本地也没有
+    // 任何条目，才算全新账号，补上与首次使用相同的初始书签；任何一项查失败都留到下轮再判断。
+    if (!probeFailed.size && !graveyard.error && takeSeedPending(userId)
+      && ![...remoteIdsByTable.values()].some(s => s.size) && !graveyardKeys.size
+      && !ds.bookmarks.length && !ds.siblingGroups.length) {
+      if (isSyncAllowedFor(userId) && seedNewAccount()) await saveAppData()
     }
 
     // 先把本地 dirty/new 走标准入队（出队 dirty 标记 + 打 pending）。基线补推行用 now 作

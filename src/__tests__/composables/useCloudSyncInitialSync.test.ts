@@ -127,6 +127,54 @@ describe('initialSync 编排护栏', () => {
     expect(syncStore.lastSyncAt).toBe(0) // 说明首轮 pullChanges 全程未跑
   })
 
+  describe('换账号后的全新账号补初始书签', () => {
+    const run = async (opts?: Parameters<typeof createMemorySyncPort>[0], local: Array<{ id: string }> = [], uid = 'user-init') => {
+      localStorage.setItem('lv_seed_pending', uid)
+      const port = createMemorySyncPort(opts)
+      setSyncRemotePort(port)
+      const ds = await prepareBookmarks(local)
+      await useCloudSync().initialSync()
+      return { ds, port }
+    }
+
+    it('云端与本地都是空的 → 放入初始书签与上手指南并推上云，标记用完即清', async () => {
+      const { ds, port } = await run()
+      expect(ds.bookmarks.length).toBeGreaterThan(5)
+      expect(ds.siblingGroups.map(g => g.id)).toEqual(['sg_welcome'])
+      expect(port.upserts.filter(u => u.table === 'bookmarks').length).toBeGreaterThanOrEqual(ds.bookmarks.length)
+      expect(localStorage.getItem('lv_seed_pending')).toBeNull()
+    })
+
+    it.each([
+      ['云端已有书签', { allIds: { bookmarks: [{ id: 'old' }] } }],
+      ['云端只剩分类（书签已删光的老账号）', { allIds: { categories: [{ id: 'all' }] } }],
+      ['云端有彻底删除记录', { graveyard: [{ table_name: 'bookmarks', item_id: 'gone' }] }],
+    ])('%s → 不放，且以后也不再判断', async (_n, opts) => {
+      const { ds } = await run(opts)
+      expect(ds.bookmarks).toHaveLength(0)
+      expect(localStorage.getItem('lv_seed_pending')).toBeNull()
+    })
+
+    it('用户已经自己加了书签 → 不放', async () => {
+      const { ds } = await run(undefined, [{ id: 'mine' }])
+      expect(ds.bookmarks.map(b => b.id)).toEqual(['mine'])
+    })
+
+    it.each([
+      ['查书签失败', { allIdsError: { bookmarks: { message: 'x' } } }],
+      ['查墓园失败', { graveyardError: { message: 'x' } }],
+    ])('%s → 不放，留到下次再判断', async (_n, opts) => {
+      const { ds } = await run(opts as never)
+      expect(ds.bookmarks).toHaveLength(0)
+      expect(localStorage.getItem('lv_seed_pending')).toBe('user-init')
+    })
+
+    it('标记是别的账号的 → 不放', async () => {
+      const { ds } = await run(undefined, [], 'someone-else')
+      expect(ds.bookmarks).toHaveLength(0)
+    })
+  })
+
   it('2 _initialized 幂等守卫：连调两次，后一次不再触发回推', async () => {
     const port = createMemorySyncPort()
     setSyncRemotePort(port)

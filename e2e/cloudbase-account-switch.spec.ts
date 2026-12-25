@@ -83,9 +83,13 @@ test.describe('CloudBase 跨账号隔离（仅 prod 构建）', () => {
 
     // 同一设备登录 B → 整体换仓并整页重载
     await loginExpectingSwap(page, B.email)
-    // B 在本机没有分仓 → 换成真空数据（不生成示例书签），A 的书签全部消失
+    // B 在本机没有分仓 → A 的书签全部消失
     await expect(card(page, 'A在线书签')).toHaveCount(0, { timeout: 20000 })
     await expect(card(page, 'A遗留书签')).toHaveCount(0)
+    // B 是全新账号（云端也为空）→ 首次同步后补上初始书签，并进入 B 的云端
+    await expect.poll(() => backend.liveFor('sibling_groups', B.sub).map((r) => r.id), { timeout: 20000 }).toContain('sg_welcome')
+    await expect.poll(() => backend.liveFor('bookmarks', B.sub).length, { timeout: 15000 }).toBeGreaterThan(5)
+    await expect(page.locator('[data-group-name="sg_welcome"]').first()).toBeVisible()
 
     await createBookmark(page, 'B自己的书签', 'https://b-own.example.com/')
     await syncNow(page)
@@ -141,6 +145,32 @@ test.describe('CloudBase 跨账号隔离（仅 prod 构建）', () => {
     await loginExpectingSwap(page, A.email)
     await expect(card(page, title)).toBeVisible()
     expect(titlesOf(backend, B)).not.toContain(title)
+  })
+
+  test('登录过 A 的浏览器登录老账号 B：云端已有书签，不混入初始书签', async ({ browser }) => {
+    const backend = createCloudBaseBackend(A, [B])
+    const b = await newDevice(browser, backend, 'E', B)
+    devices.push(b)
+    await createBookmark(b.page, 'B老书签', 'https://b-old.example.com/')
+    await syncNow(b.page)
+    await expect.poll(() => titlesOf(backend, B), { timeout: 15000 }).toContain('B老书签')
+    // 模拟 B 早已删掉初始书签，云端只剩自己的一条
+    for (const [k, row] of backend.tables.get('bookmarks')!) {
+      if (row.user_id === B.sub && row.title !== 'B老书签') backend.tables.get('bookmarks')!.delete(k)
+    }
+    for (const [k, row] of backend.tables.get('sibling_groups') ?? []) {
+      if (row.user_id === B.sub) backend.tables.get('sibling_groups')!.delete(k)
+    }
+    await b.context.close()
+
+    const d = await newDevice(browser, backend, 'D', A)
+    devices.push(d)
+    await logoutViaUi(d.page)
+    await loginExpectingSwap(d.page, B.email)
+    await expect(card(d.page, 'B老书签')).toBeVisible({ timeout: 20000 })
+    await syncNow(d.page)
+    await d.page.waitForTimeout(2500)
+    expect(titlesOf(backend, B)).toEqual(['B老书签'])
   })
 
   test('双标签页：标签页 2 换成 B 登录，标签页 1 自动重载，不把 A 的内存快照写进 B', async ({ browser }) => {

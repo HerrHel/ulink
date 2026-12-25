@@ -18,6 +18,7 @@ import { cloneDeep } from '../../lib/clone.js'
 import { showChoice, toast } from '../../lib/toast.js'
 import { t } from '../../i18n/index.js'
 import { acknowledgeStash, ambiguousStashes, isSyncAllowedFor, readStash } from '../../lib/dataOwner.js'
+import { buildSeedDefaults } from '../../config/constants.js'
 import type { AppData } from '../../types.js'
 
 let _prompting = false
@@ -54,6 +55,11 @@ export function mergeStashMain(rawMain: unknown): number {
   take(src.bookmarks, ds.bookmarks)
   if (n) ds._syncMaps()
   return n
+}
+
+/** 全新账号放入初始书签（与首次打开时相同），返回放入条数 */
+export function seedNewAccount(): number {
+  return mergeStashMain(buildSeedDefaults())
 }
 
 /** 登录同步完成后调用：逐个询问不明归属的分仓 */

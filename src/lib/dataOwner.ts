@@ -31,6 +31,8 @@ export const K_DATA_OWNER = 'lv_data_owner'
 export const K_OWNER_JOURNAL = 'lv_data_owner_journal'
 export const K_STASH_INDEX = 'lv_acct_stash_index'
 export const STASH_PREFIX = 'lv_acct_stash:'
+/** 换仓后以空白载入的账号 id：首次同步若确认云端也是全新的，就放入初始书签（一次性） */
+const K_SEED_PENDING = 'lv_seed_pending'
 /** 从未登录过的游客数据 */
 export const GUEST_OWNER = ''
 /** 升级迁移时无法判定归属（旧版「刚切换账号」标记仍挂着）的数据 */
@@ -197,7 +199,10 @@ async function _captureLive(owner: string): Promise<StashPayload> {
   return { v: 1, owner, savedAt: Date.now(), main: main ?? null, vault: vault ?? null, ops, ls }
 }
 
-/** 新账号在本机没有分仓时的主数据：真空（不生成示例书签，避免把示例推进该账号云端） */
+/**
+ * 目标账号在本机没有分仓时的主数据：真空。此刻还不知道云端有没有数据，不能直接放示例书签
+ * （会推进老账号的云端）；由首次同步确认是全新账号后再补（takeSeedPending）。
+ */
 function _emptyMain(): Record<string, unknown> {
   return {
     bookmarks: [],
@@ -291,6 +296,8 @@ export async function ensureOwnerFor(userId: string): Promise<EnsureOwnerResult>
   }
 
   const target = await readStash(userId)
+  if (target) safeRemoveItem(K_SEED_PENDING)
+  else safeSetItem(K_SEED_PENDING, userId)
   const ok = await _restoreLive(target)
   if (!ok) {
     // from 已安全入仓；留下 loading 日志，下次启动 initDataOwner 会重做载入
@@ -303,6 +310,13 @@ export async function ensureOwnerFor(userId: string): Promise<EnsureOwnerResult>
   if (target) await idbSet(STASH_PREFIX + userId, null)
   console.info('[dataOwner] 已按账号换仓：本机原数据已保存在原账号名下，不会上传到当前账号')
   return 'switched'
+}
+
+/** 该账号是否以空白载入、还没判断过要不要放初始书签；读到即清除，只判断一次 */
+export function takeSeedPending(userId: string): boolean {
+  if (safeGetItem(K_SEED_PENDING) !== userId) return false
+  safeRemoveItem(K_SEED_PENDING)
+  return true
 }
 
 // ── 不明归属分仓：交给用户决定 ──

@@ -87,6 +87,9 @@ export function manualChunks(id: string): string | undefined {
     norm.endsWith('/src/lib/ai/urlGuard.ts') ||
     norm.endsWith('/src/lib/bookmarkDefaults.ts') ||
     norm.endsWith('/src/lib/newId.ts') ||
+    // 同步的纯映射表与在途 id 记录：首屏同步与懒加载面板共用，单独成包各占一个首屏请求
+    norm.endsWith('/src/composables/domain/syncMappingTables.ts') ||
+    norm.endsWith('/src/composables/domain/syncPending.ts') ||
     // 首屏登录状态与懒加载 SDK 共用；单独成包会多一个首屏请求
     norm.endsWith('/src/lib/cbCredentials.ts') ||
     norm.endsWith('/src/lib/ai/knowledge/domainSets.ts') ||

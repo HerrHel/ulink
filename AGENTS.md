@@ -90,7 +90,7 @@ Store 按"数据 / UI / 覆盖层 / 同步 / 安全"分多块，`app.ts` 为 Fac
 ### 持久化与数据迁移
 
 - **`stores/persist.ts`**：IDB 权威 + localStorage 缓存，saveData/loadFromStorage/getStorageInfo
-- **`lib/dataOwner.ts`**：本地数据归属账号 + 按账号分仓（跨账号串号修复）。同步总闸 `isSyncAllowedFor`（syncPush/syncPull/_enqueueMissingToCloud 入口）、写入围栏 `isWriteAllowed`（persist/app.save）、`ensureOwnerFor` 换仓（journal 崩溃恢复）、`ACCOUNT_SCOPED_KEYS` 随账号走的本地键清单（新增账号相关键必须登记）；不明归属分仓由 `composables/domain/useAccountStash.ts` 询问合并/保持分开
+- **`lib/dataOwner.ts`**：本地数据归属账号 + 按账号分仓（跨账号串号修复）。同步总闸 `isSyncAllowedFor`（syncPush/syncPull/_enqueueMissingToCloud 入口）、写入围栏 `isWriteAllowed`（persist/app.save）、`ensureOwnerFor` 换仓（journal 崩溃恢复）、换仓后本机无旧数据的账号留一次性标记 `lv_seed_pending`，首次同步确认云端四表与墓园全空才补初始书签（`seedNewAccount`）、`ACCOUNT_SCOPED_KEYS` 随账号走的本地键清单（新增账号相关键必须登记）；不明归属分仓由 `composables/domain/useAccountStash.ts` 询问合并/保持分开
 - **`stores/dirtyPersist.ts`**：主页待同步标记落盘（`lv_sync_dirty_v1`），未登录离线修改刷新后仍能补推
 - **`stores/storage.ts`**：Dexie IndexedDB 封装，突破 localStorage 5MB 限制
 - **`stores/migrations.ts`**：旧格式兼容，在加载时自动执行
