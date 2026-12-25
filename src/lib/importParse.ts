@@ -185,23 +185,80 @@ export function parseRaindropJSON(data: unknown): Bookmark[] {
 }
 
 // ── 浏览器书签 HTML 解析器（Netscape Bookmark 格式）──
-// export 供 parseBookmarkHTML.test.ts 行护栏单测（纯加测试零逻辑改动）
+
+/**
+ * 浏览器自带的根文件夹名（小写比较），只在文件最外层生效：它们不是用户自己的归类，不建成分类。
+ * 「未分类」是与链导出 HTML 时给未分类书签写的文件夹名，再导入时应回到未分类。
+ */
+const ROOT_FOLDER_NAMES = new Set([
+  // Chrome / Edge
+  '书签栏', '其他书签', '移动设备书签', '收藏夹栏', '其他收藏夹', '移动收藏夹', '收藏夹',
+  'bookmarks bar', 'other bookmarks', 'mobile bookmarks', 'favorites bar', 'other favorites', 'mobile favorites',
+  // Firefox
+  '书签工具栏', '书签菜单', '移动书签', 'bookmarks toolbar', 'bookmarks menu',
+  // Safari
+  '个人收藏', 'favorites',
+  '未分类', 'uncategorized',
+])
+
+/** 与扩展读浏览器书签时的截断一致（panel-bridge.js flattenBookmarkTree） */
+const FOLDER_NAME_MAX = 100
+
+/**
+ * 遍历位置。文件夹归属规则与扩展的 flattenBookmarkTree 一致：
+ * 只认用户的第一层文件夹，更深的都并入它；直接放在根文件夹里的书签 name 为空。
+ */
+interface FolderCtx {
+  /** top = 文件最外层；root = 浏览器根文件夹内；inside = 已进入用户文件夹 */
+  at: 'top' | 'root' | 'inside'
+  name: string
+}
+
+function enterFolder(ctx: FolderCtx, h3: Element): FolderCtx {
+  if (ctx.at === 'inside') return ctx
+  const name = (h3.textContent || '').trim()
+  const isRoot = ctx.at === 'top' && (
+    h3.getAttribute('personal_toolbar_folder') === 'true'
+    || h3.getAttribute('unfiled_bookmarks_folder') === 'true'
+    || ROOT_FOLDER_NAMES.has(name.toLowerCase())
+  )
+  return isRoot ? { at: 'root', name: '' } : { at: 'inside', name: name.slice(0, FOLDER_NAME_MAX).trim() }
+}
+
+export interface ParsedBookmarkHTML {
+  bookmarks: Bookmark[]
+  /** 与 bookmarks 一一对应：所在的第一层文件夹名，不在用户文件夹里的为空串 */
+  folders: string[]
+}
+
 export function parseBookmarkHTML(html: string): Bookmark[] {
+  return parseBookmarkHTMLWithFolders(html).bookmarks
+}
+
+/** 解析书签并带出各自所在的文件夹；书签本身一律先放未分类，是否按文件夹分类由调用方决定 */
+export function parseBookmarkHTMLWithFolders(html: string): ParsedBookmarkHTML {
   const parser = new DOMParser()
   const doc = parser.parseFromString(html, 'text/html')
   const bookmarks: Bookmark[] = []
+  const folders: string[] = []
   // 最近一条解析出的书签：Netscape 格式的 <DD> 描述是 <DT><A> 的兄弟节点，
   // 靠它把导出时写入的 notes 原样收回（此前 <DD> 被完全忽略，自导出再导入丢笔记）。
   let lastBookmark: Bookmark | null = null
   const now = Date.now()
 
-  function walk(nodes: NodeList) {
+  /**
+   * 文件夹的 <H3> 与它的内容 <DL> 不一定同级：带 <DD> 描述时 <DL> 会落进后面的 <DD> 里。
+   * 所以遇到 <H3> 先记下「接下来的 <DL> 属于谁」，内容还没出现就把它返回给上一层继续等。
+   */
+  function walk(nodes: NodeList, ctx: FolderCtx): FolderCtx {
+    let next = ctx
     for (const node of Array.from(nodes)) {
       if (!(node instanceof HTMLElement)) continue
       const tag = node.tagName.toUpperCase()
 
       if (tag === 'DL') {
-        walk(node.childNodes)
+        walk(node.childNodes, next)
+        next = ctx
       } else if (tag === 'DT') {
         const h3 = node.querySelector('h3')
         const a = node.querySelector(':scope > a')
@@ -210,8 +267,9 @@ export function parseBookmarkHTML(html: string): Bookmark[] {
           // 文件夹只决定遍历层级：名字不写进备注（旧实现写 `[文件夹名]`，
           // 导入后每张卡片都带「[其他书签]」这类噪声，备注应只描述网站本身）
           lastBookmark = null
-          walk(node.childNodes)
+          next = walk(node.childNodes, ctx)
         } else if (a) {
+          next = ctx
           const href = a.getAttribute('href')
           if (!href || href.startsWith('javascript:') || href.startsWith('data:')) continue
           const title = (a.textContent || '').trim() || href
@@ -247,6 +305,7 @@ export function parseBookmarkHTML(html: string): Bookmark[] {
             updatedAt: now,
           }
           bookmarks.push(bm)
+          folders.push(ctx.name)
           lastBookmark = bm
         }
       } else if (tag === 'DD') {
@@ -257,16 +316,19 @@ export function parseBookmarkHTML(html: string): Bookmark[] {
           .filter(n => n.nodeType === Node.TEXT_NODE)
           .map(n => n.textContent || '').join('').trim()
         if (lastBookmark && desc) lastBookmark.notes = desc
-        walk(node.childNodes)
+        walk(node.childNodes, next)
+        if (node.querySelector(':scope > dl')) next = ctx
       } else if (tag === 'H3') {
-        // 顶级 H3 直接出现在 DL 外：其后的 <DD> 属于文件夹描述，不归上一条书签
+        // 其后的 <DD> 属于文件夹描述，不归上一条书签
         lastBookmark = null
+        next = enterFolder(ctx, node)
       }
     }
+    return next
   }
 
-  walk(doc.body.childNodes)
-  return bookmarks
+  walk(doc.body.childNodes, { at: 'top', name: '' })
+  return { bookmarks, folders }
 }
 
 // ── LinkVault 原生 JSON 验证 ──

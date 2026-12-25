@@ -7,8 +7,10 @@
  * - browserBookmarksToImportData：转成导入流程（useDataIO.importFromDataInternal）吃的 AppData 片段。
  *   byFolder=true 时第一层文件夹变成分类：与链里已有同名分类直接合用，否则新建；不在文件夹里的进未分类。
  * 备注一律留空（与导入 HTML 收藏夹一致：文件夹名不写进备注）。
+ *
+ * 导入书签 HTML 文件（useDataIO.importData）共用这里的统计与「文件夹 → 分类」规则。
  */
-import { CAT_UNCATEGORIZED } from '../config/constants.js'
+import { CAT_ALL, CAT_UNCATEGORIZED } from '../config/constants.js'
 import { newBookmarkId, newId } from './newId.js'
 import type { ExtBrowserBookmark } from './extPanel.js'
 import type { AppData, Bookmark, Category } from '../types.js'
@@ -25,7 +27,7 @@ export interface BrowserImportSummary {
 }
 
 export function summarizeBrowserBookmarks(
-  items: readonly ExtBrowserBookmark[],
+  items: ReadonlyArray<Pick<ExtBrowserBookmark, 'url' | 'folder'>>,
   existingKeys: ReadonlySet<string>,
   urlKey: (url: string) => string,
 ): BrowserImportSummary {
@@ -46,25 +48,23 @@ export function summarizeBrowserBookmarks(
   return { total: items.length, fresh, existing, folders }
 }
 
-export function browserBookmarksToImportData(
-  items: readonly ExtBrowserBookmark[],
-  opts: {
-    byFolder: boolean
-    existingCategories: ReadonlyArray<Pick<Category, 'id' | 'name' | 'deletedAt'>>
-    now?: number
-  },
-): Pick<AppData, 'categories' | 'bookmarks' | 'customAttributes' | 'siblingGroups'> {
-  const now = opts.now ?? Date.now()
+type ExistingCategory = Pick<Category, 'id' | 'name' | 'deletedAt'>
+
+/** 文件夹名 → 分类 id：同名分类合用，没有的记进 categories 待新建；空名进未分类 */
+export function createFolderCategories(existing: ReadonlyArray<ExistingCategory>): {
+  categories: AppData['categories']
+  categoryFor: (folder: string) => string
+} {
   const byName = new Map<string, string>()
-  for (const c of opts.existingCategories) {
-    if (!c.deletedAt && c.name) byName.set(c.name.trim(), c.id)
+  for (const c of existing) {
+    if (c.deletedAt || !c.name) continue
+    // 「全部」是虚拟分类，书签不能归进去：同名文件夹改放未分类
+    byName.set(c.name.trim(), c.id === CAT_ALL ? CAT_UNCATEGORIZED : c.id)
   }
   const categories: AppData['categories'] = []
-  const bookmarks: Bookmark[] = []
-
   function categoryFor(folder: string): string {
     const name = folder.trim()
-    if (!opts.byFolder || !name) return CAT_UNCATEGORIZED
+    if (!name) return CAT_UNCATEGORIZED
     const hit = byName.get(name)
     if (hit) return hit
     const id = newId('cat', categories.length)
@@ -72,6 +72,20 @@ export function browserBookmarksToImportData(
     categories.push({ id, name, icon: 'star', color: '', order: categories.length })
     return id
   }
+  return { categories, categoryFor }
+}
+
+export function browserBookmarksToImportData(
+  items: readonly ExtBrowserBookmark[],
+  opts: {
+    byFolder: boolean
+    existingCategories: ReadonlyArray<ExistingCategory>
+    now?: number
+  },
+): Pick<AppData, 'categories' | 'bookmarks' | 'customAttributes' | 'siblingGroups'> {
+  const now = opts.now ?? Date.now()
+  const { categories, categoryFor } = createFolderCategories(opts.existingCategories)
+  const bookmarks: Bookmark[] = []
 
   for (const it of items) {
     bookmarks.push({
@@ -82,7 +96,7 @@ export function browserBookmarksToImportData(
       password: '',
       notes: '',
       icon: '',
-      categoryId: categoryFor(it.folder),
+      categoryId: opts.byFolder ? categoryFor(it.folder) : CAT_UNCATEGORIZED,
       parentId: null,
       order: bookmarks.length,
       useCount: 0,

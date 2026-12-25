@@ -39,6 +39,12 @@ describe('browserBookmarksToImportData', () => {
     expect(d.bookmarks[0].categoryId).toBe(d.categories[0].id)
   })
 
+  it('文件夹名与虚拟分类「全部」相同：进未分类，不归到 all', () => {
+    const d = browserBookmarksToImportData([bm('https://a.com', '全部')], { byFolder: true, existingCategories: [{ id: 'all', name: '全部' }] })
+    expect(d.categories).toEqual([])
+    expect(d.bookmarks[0].categoryId).toBe(CAT_UNCATEGORIZED)
+  })
+
   it('不按文件夹：全部进未分类，不建分类', () => {
     const d = browserBookmarksToImportData(items, { byFolder: false, existingCategories: [] })
     expect(d.categories).toEqual([])

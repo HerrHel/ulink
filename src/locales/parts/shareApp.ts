@@ -110,6 +110,8 @@ export const shareAppZh = {
     bmImportTruncated: '（太多了，这次只读取前 {n} 条）',
     bmImportByFolder: '导入 {n} 条，按文件夹分类',
     bmImportByFolderDesc: '浏览器里的 {n} 个文件夹（{list}）会成为与链分类，同名分类直接合用',
+    bmFileFound: '文件里有 {n} 条书签',
+    bmFileByFolderDesc: '文件里的 {n} 个文件夹（{list}）会成为与链分类，同名分类直接合用',
     bmImportFlat: '导入 {n} 条，都放进未分类',
     bmImportFlatDesc: '以后可以批量移动到分类',
     bmImportAllExist: '浏览器里的 {n} 条书签与链里都已经有了',
