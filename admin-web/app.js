@@ -250,6 +250,17 @@ function funnelBox(f) {
     small(`从 ${f.since} 开始统计；来访等按每台设备每天一次计，存书签只计第一次`))
 }
 
+/** AI 结果有没有被采纳（口径见迁移 20261225000005_funnel_ai_adoption.sql） */
+const ADOPTION = [['organize', '整理未分类'], ['enrich', '补齐备注标签']].flatMap(([k, name]) =>
+  [['plan', '出了方案'], ['apply', '应用'], ['undo', '撤销']].map(([step, label]) => [`${k}_${step}`, `${name}：${label}`]))
+function adoptionBox(f) {
+  if (f?.d7?.organize_plan == null) return h('div', { class: 'box' }, small('暂时读不到'))
+  return h('div', { class: 'box' },
+    h('div', { class: 'grid3 muted small' }, h('span', {}, '动作'), h('span', {}, '7 天'), h('span', {}, '30 天')),
+    ADOPTION.map(([k, name]) => h('div', { class: 'grid3' }, h('span', {}, name), h('span', {}, num(f.d7[k])), h('span', {}, num(f.d30[k])))),
+    small('每台设备每个动作每天计一次；应用远少于方案，说明结果不合用'))
+}
+
 /** 按注册周看有多少人存下了自己的书签（不算初始示例；口径见迁移 20261225000004_admin_funnel_cohorts.sql） */
 function cohortBox(f) {
   if (!f?.cohorts?.length) return h('div', { class: 'box' }, small(f?.cohorts ? '最近 6 周没有新注册' : '暂时读不到'))
@@ -286,6 +297,7 @@ const PAGES = {
       row('本月 AI token', num(d.ai_tokens_month))),
     h('h2', {}, '转化统计'), funnelBox(d.funnel),
     h('h2', {}, '注册后存下自己的书签'), cohortBox(d.funnel),
+    h('h2', {}, 'AI 结果采纳'), adoptionBox(d.funnel),
     h('button', { type: 'button', class: 'more plain', onclick: openPasskeys }, '指纹 / 面容设置'))
   } },
   users: { name: '用户', empty: '没有符合条件的用户', card: (u) => h('button', { class: 'box', type: 'button', onclick: () => openUser(u.uid) },

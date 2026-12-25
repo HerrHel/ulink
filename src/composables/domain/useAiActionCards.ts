@@ -262,14 +262,19 @@ export function useAiActionCards(context: AiActionCardsContext) {
           const res = await applyDraftDiff(payload, { ds, app })
           card.completed = true
           toast(res.message, true)
+          // 下一步提示只是锦上添花：分包没下载到就只报结果
+          const next = res.appliedCount > 0
+            ? await import('../../lib/ai/diffFollowUp.js').then((m) => m.buildDiffFollowUp(payload, ds)).catch(() => null)
+            : null
           turnsAtStart.push({
             id: 'turn-' + Date.now() + '-assistant',
             role: 'assistant',
-            content: res.message,
+            content: [res.message, ...(next?.lines || [])].join('\n\n'),
             steps: [{ text: res.message, done: true }],
+            ...(next?.replies.length ? { suggestedReplies: next.replies } : {}),
             timestamp: Date.now(),
           })
-          onTurnsChanged?.('action')
+          onTurnsChanged?.('apply')
           persistTurns()
         }
       } else if (card.type === 'dag_plan' || card.actionName === 'execute_dag_plan') {

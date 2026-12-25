@@ -570,6 +570,18 @@ test.describe('批量补齐备注和标签（mock）', () => {
     expect(after.find((b) => b.title === '补齐站0')!.tags).toEqual(['旧标签'])
     expect(after.filter((b) => b.tags.includes('新标签')).length).toBeGreaterThan(100)
 
+    // 下一步：用刚补的标签搜一下，走本地搜索、不再请求 AI
+    const pill = page.locator('.suggested-reply-pill', { hasText: '在书签里搜「新标签」' })
+    await expect(pill).toBeInViewport()
+    if (process.env.LV_SHOT) await page.screenshot({ path: process.env.LV_SHOT + '-enrich.png' })
+    const asked = bodies.length
+    await pill.click()
+    await expect(page.locator('#cardGrid .card').first()).toContainText('补齐站')
+    const n = (await page.locator('.chat-flow-text').last().textContent())!.match(/有 (\d+) 个/)![1]
+    await expect(page.getByText(`${n} 个`, { exact: true })).toBeVisible()
+    if (process.env.LV_SHOT) await page.screenshot({ path: process.env.LV_SHOT + '-search.png' })
+    expect(bodies.length).toBe(asked)
+
     await page.locator('.chat-textarea').fill('/undo')
     await page.locator('.chat-send-btn').click()
     await expect.poll(async () => (await saved(page)).filter((b) => b.notes || b.tags.includes('新标签')).length).toBe(0)

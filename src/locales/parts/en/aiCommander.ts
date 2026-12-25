@@ -322,6 +322,13 @@ export const aiCmdEn = {
     stepInboxDetected_one: 'Detected {n} bookmark pending sorting',
     stepInboxClustered: 'Analysis complete based on history preferences and domain clustering',
     stepInboxNested: 'Detected same-site sub-pages and built parent-child links',
+    inboxNext: 'Organize inbox',
+    // ── Next step after applying a draft (diffFollowUp.ts) ──
+    followEnrich: '{n} bookmarks are missing a note or tags. Fill them in and you can search by purpose too. Continue? (Counts as 1 AI question; nothing changes until you confirm.)',
+    followEnrich_one: '{n} bookmark is missing a note or tags. Fill it in and you can search by purpose too. Continue? (Counts as 1 AI question; nothing changes until you confirm.)',
+    followEnrichReply: 'Fill in missing notes and tags',
+    followSearch: 'You can now find bookmarks by purpose: {n} are tagged “{tag}”. Try it below.',
+    followSearch_one: 'You can now find bookmarks by purpose: {n} is tagged “{tag}”. Try it below.',
     // ── Fill in notes and tags (/enrich) ──
     enrichNone: 'All bookmarks already have notes and tags. Nothing to fill in.',
     enrichFailed: 'Could not finish this time ({reason}). No bookmarks were changed.',

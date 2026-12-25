@@ -110,7 +110,8 @@ export async function openDemo() {
       ('demo-order-3','100004','plus_monthly',1500,'wechat','pending','k3', NULL),
       ('demo-code-1','unassigned','plus_monthly',0,'redeem','pending','SECRETCODE', NULL);
     INSERT INTO private.funnel_daily SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date - d, e, n FROM generate_series(0, 20) d,
-      (VALUES ('visit', 40), ('first_save', 9), ('login_prompt', 6), ('auth_open', 4), ('purchase_open', 2)) v(e, n);
+      (VALUES ('visit', 40), ('first_save', 9), ('login_prompt', 6), ('auth_open', 4), ('purchase_open', 2),
+      ('organize_plan', 5), ('organize_apply', 3), ('enrich_plan', 4), ('enrich_apply', 3), ('enrich_undo', 1)) v(e, n);
     INSERT INTO usage_ledger (user_id, metric, amount, period, kind) VALUES ('100001','ai.tokens.monthly',52340,'demo','settle');
     INSERT INTO feedback_messages (message, contact, app_version) VALUES ('<img src=x onerror=alert(1)> 希望支持批量改标签', 'user2@example.test', '1.1.3');
     -- 诊断演示：user1 大量存入后几乎删光，user2 彻底删光，user3 正常

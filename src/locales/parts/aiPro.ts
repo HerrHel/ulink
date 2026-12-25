@@ -20,6 +20,8 @@ export const aiZh = {
       adjust: '我想调整一下',
       saveAsNote: '存为卡片笔记',
       findSimilar: '帮我找类似工具',
+      /** 改措辞须同步 suggestedReplies.ts 的 parseSearchReply */
+      searchTag: '在书签里搜「{tag}」',
     },
     videoAnswerLabel: '回答',
     groupCreatedSuccess: '已打包创建笔记「{name}」',

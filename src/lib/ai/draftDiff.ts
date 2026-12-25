@@ -10,11 +10,18 @@
 import type { Bookmark, Category, SiblingGroup } from '../../types.js'
 import type { DuplicateCluster } from './localClustering.js'
 import { pushUndoAction } from './siteUndoStack.js'
+import { trackFunnel } from '../funnel.js'
 import { t, tN } from '../../i18n/index.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { isNewCategoryId, createNewCategoryResolver } from './inboxNewCategory.js'
 import type { useDataStore } from '../../stores/data.js'
 import type { useAppStore } from '../../stores/app.js'
+
+/** 参与采纳统计的草稿：只报「出了方案 / 应用 / 撤销」这几个动作名 */
+const STAT_KIND: Record<string, 'organize' | 'enrich' | undefined> = {
+  apply_inbox_zero_diff: 'organize',
+  apply_enrich_diff: 'enrich',
+}
 
 export type DiffChangeType = 'add' | 'modify' | 'remove' | 'nest'
 
@@ -63,6 +70,8 @@ export interface DraftDiffPayload {
   items: DraftDiffItem[]
   stats: DraftDiffStats
   applied?: boolean
+  /** 这次没轮到的部分，应用后接着做的说法（见 diffFollowUp.ts） */
+  nextReplies?: string[]
 }
 
 /**
@@ -391,6 +400,8 @@ export async function applyDraftDiff(
   }
 
   if (appliedCount > 0) {
+    const kind = STAT_KIND[payload.actionName]
+    if (kind) trackFunnel(`${kind}_apply`)
     app.save()
     pushUndoAction({
       type: 'draft_diff_apply',
@@ -430,6 +441,7 @@ export async function applyDraftDiff(
         newCats.revert()
         // 7. 还原补齐的备注与标签
         enricher?.revert()
+        if (kind) trackFunnel(`${kind}_undo`)
         app.save()
         return tN('ai.undoDraftDiffRevert', revertMap.length + revertGroupCatMap.size + (enricher?.count() ?? 0))
       },

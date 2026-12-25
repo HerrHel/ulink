@@ -169,6 +169,10 @@ test.describe('浅层反馈与工作区留存提示', () => {
 
     await apply.click()
     await expect(apply).toBeHidden({ timeout: 10000 })
+    // 应用后直接给出下一步：补齐备注和标签
+    await expect(page.locator('.chat-flow-text').last()).toContainText('个书签缺备注或标签')
+    await expect(page.locator('.suggested-reply-pill')).toHaveText(['补齐备注和标签'])
+    if (process.env.LV_SHOT) await page.screenshot({ path: process.env.LV_SHOT + '-organize.png' })
     await page.locator('#detailPanel .chat-btn-icon.close-btn, .detail-panel .chat-btn-icon.close-btn').last().click()
     await expect(banner).toContainText('12 个书签还没分类', { timeout: 10000 })
 

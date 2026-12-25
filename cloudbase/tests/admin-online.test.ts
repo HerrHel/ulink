@@ -136,6 +136,11 @@ describe('admin_read', () => {
     const f = await funnel()
     expect(f.d7).toMatchObject({ visit: 2, first_save: 1, auth_open: 1, login_prompt: 0, purchase_open: 0 })
     expect(f.d30).toMatchObject({ visit: 7, first_save: 1 })
+    // AI 采纳：六个动作都收，也都能读出来
+    const ai = ['organize_plan', 'organize_apply', 'organize_undo', 'enrich_plan', 'enrich_apply', 'enrich_undo']
+    for (const e of ai) expect(await rpc('record_funnel_event', { p_event: e })).toBe(true)
+    const adopted = Object.fromEntries(ai.map((e) => [e, 1]))
+    expect(await funnel()).toMatchObject({ d7: adopted, d30: adopted })
     // 注册数与来访同一窗口：开始统计之前注册的不算进来
     const regs = async () => Number((await funnel()).d30.registered)
     const before = await regs()

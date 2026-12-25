@@ -29,8 +29,8 @@ import {
   type ChatTurn,
 } from '../../lib/ai/chatSessions.js'
 
-/** 对话轮次变化原因：submit/session/revoke 需主动回到底部，stream/action/stop 仅在跟随底部时自动滚动 */
-export type ChatTurnsChangeReason = 'submit' | 'session' | 'stream' | 'action' | 'stop' | 'revoke'
+/** 对话轮次变化原因：submit/session/revoke/apply（应用草稿后给下一步）需主动回到底部，stream/action/stop 仅在跟随底部时自动滚动 */
+export type ChatTurnsChangeReason = 'submit' | 'session' | 'stream' | 'action' | 'stop' | 'revoke' | 'apply'
 
 /** 在途请求控制器槽位：请求编排层写入/接管，本层负责中止（等同原模块内 let 变量的可变句柄） */
 export interface AbortControllerSlot {

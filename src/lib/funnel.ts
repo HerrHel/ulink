@@ -3,13 +3,16 @@
  *
  * 发出去的只有事件名，不带账号、设备标识、网址或书签内容；服务端按「天 × 事件」累加总次数。
  * 同一台设备的去重标记只存本机（lv_funnel_v1），不上传。注册与付费由后台直接数账号与订单，这里不报。
- * 新增事件须同步 record_funnel_event 的白名单（迁移 20261224000001）与隐私政策 1.3。
+ * 新增事件须同步 record_funnel_event 的白名单（最新见迁移 20261225000005）与隐私政策 1.3。
  */
 import { invokeCbFunction } from './cloudbase.js'
 import { isErrorReportingEnabled } from './errorReporter.js'
 import { safeGetItem, safeSetItem } from './storageSafe.js'
 
-export type FunnelEvent = 'visit' | 'first_save' | 'login_prompt' | 'auth_open' | 'purchase_open'
+export type FunnelEvent = 'visit' | 'first_save' | 'login_prompt' | 'auth_open' | 'purchase_open' | AiAdoptionEvent
+
+/** AI 整理未分类 / 补齐备注标签：出了方案、应用、撤销各多少，看结果有没有被采纳 */
+export type AiAdoptionEvent = `${'organize' | 'enrich'}_${'plan' | 'apply' | 'undo'}`
 
 export const FUNNEL_KEY = 'lv_funnel_v1'
 /** 这些事件一台设备终身只计一次，其余每天一次 */

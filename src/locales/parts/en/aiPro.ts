@@ -22,6 +22,7 @@ export const aiEn = {
       adjust: 'Let me tweak it',
       saveAsNote: 'Save as note',
       findSimilar: 'Find similar tools',
+      searchTag: 'Search my bookmarks for “{tag}”',
     },
     videoAnswerLabel: 'Answer',
     groupCreatedSuccess: 'Created note "{name}"',

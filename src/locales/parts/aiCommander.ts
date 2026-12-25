@@ -269,6 +269,11 @@ export const aiCmdZh = {
     stepInboxDetected: '检测到 {n} 个待归类书签',
     stepInboxClustered: '根据历史偏好与域名聚类分析完成',
     stepInboxNested: '识别同站子页，建立子链接从属关系',
+    inboxNext: '整理未分类',
+    // ── 应用草稿后的下一步（diffFollowUp.ts） ──
+    followEnrich: '还有 {n} 个书签缺备注或标签，补上之后按用途也能搜到。要接着补齐吗？（只算 1 次 AI 提问，确认前不会改动）',
+    followEnrichReply: '补齐备注和标签',
+    followSearch: '现在按用途也能找到书签了：有 {n} 个带「{tag}」标签，点下面试试。',
     // ── 批量补齐备注与标签 (/enrich) ──
     enrichNone: '书签的备注和标签都齐了，没有需要补的。',
     enrichFailed: '这次没能完成补齐（{reason}），书签没有任何改动。',

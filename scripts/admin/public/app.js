@@ -87,6 +87,9 @@ function pager(more) {
 const FUNNEL = [['visit', '访客来访'], ['first_save', '存下第一个书签'], ['login_prompt', '看到登录提醒'], ['auth_open', '打开登录框'],
   ['registered', '注册'], ['purchase_open', '打开购买页'], ['paid', '付费用户']]
 
+/** AI 结果有没有被采纳（口径见迁移 20261225000005_funnel_ai_adoption.sql） */
+const ADOPTION = [['organize', '整理未分类'], ['enrich', '补齐备注和标签']]
+
 const pages = {
   overview: ['概览', async () => {
     const [{ data: d }, f] = await Promise.all([api('overview'), api('funnel').then((r) => r.data, () => null)])
@@ -109,7 +112,11 @@ const pages = {
       f?.cohorts?.length && h('div', {}, h('h3', {}, '注册后存下自己的书签'),
         table([['注册那周（周一起）', (c) => c.week], ['注册', (c) => num(c.registered)],
           ['24 小时内存过', (c) => `${num(c.own_day1)}（${Math.round(c.own_day1 / c.registered * 100)}%）`], ['至今存过', (c) => num(c.own_ever)]], f.cohorts),
-        h('p', { class: 'muted small' }, '不算自带的示例书签；最近一天注册的人还没满 24 小时，数字会再涨')))
+        h('p', { class: 'muted small' }, '不算自带的示例书签；最近一天注册的人还没满 24 小时，数字会再涨')),
+      f?.d7?.organize_plan != null && h('div', {}, h('h3', {}, 'AI 结果采纳'),
+        table([['功能（近 7 天 / 近 30 天）', (r) => r[1]], ...[['plan', '出了方案'], ['apply', '应用'], ['undo', '撤销']]
+          .map(([k, label]) => [label, (r) => `${num(f.d7[`${r[0]}_${k}`])} / ${num(f.d30[`${r[0]}_${k}`])}`])], ADOPTION),
+        h('p', { class: 'muted small' }, '每台设备每个动作每天计一次；应用远少于方案，说明结果不合用')))
   }],
 
   users: ['用户', async () => {

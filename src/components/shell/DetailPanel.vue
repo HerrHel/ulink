@@ -187,7 +187,7 @@ const {
 } = useAiChat({
   onTurnsChanged: (reason) => scrollToBottom(
     false,
-    reason === 'submit' || reason === 'session' || reason === 'revoke',
+    reason === 'submit' || reason === 'session' || reason === 'revoke' || reason === 'apply',
   ),
   onQueryChanged: () => adjustTextareaHeight(),
   focusInput: () => nextTick(() => aiTextareaRef.value?.focus()),

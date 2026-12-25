@@ -9,6 +9,7 @@ import type { EnrichIntent } from '../siteIntents.js'
 import { planBatchEnrich } from '../batchEnrich.js'
 import { createEnrichDraftDiff } from '../enrichApply.js'
 import { buildDraftDiffActionCard } from '../siteHitl.js'
+import { trackFunnel } from '../../funnel.js'
 import { t, tN } from '../../../i18n/index.js'
 import type { SiteCommandBlockCtx, SiteCommandResult } from './types.js'
 
@@ -36,6 +37,8 @@ export async function runEnrich(ctx: SiteCommandBlockCtx, opts: EnrichIntent): P
   }
 
   const diff = createEnrichDraftDiff(plan.suggestions)
+  if (next.length) diff.nextReplies = next
+  trackFunnel('enrich_plan')
   const lines = [tN('aiCmd.enrichPlanHeader', plan.suggestions.length), '']
   const notes = plan.suggestions.filter((s) => s.notes).length
   const tags = plan.suggestions.filter((s) => s.tags).length

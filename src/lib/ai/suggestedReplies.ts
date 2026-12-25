@@ -21,14 +21,26 @@ export function presetReplies(kind: ReplyPreset): string[] {
 }
 
 /** 点击胶囊对应的本地动作；null = 当作普通提问发给 AI */
-export type ReplyIntent = 'confirm' | 'saveAll' | 'saveAsNote' | null
+export type ReplyIntent = 'confirm' | 'saveAll' | 'saveAsNote' | 'search' | null
 
 const CONFIRM_ZH = ['执行', '确认', '合并', '应用', '方案A', '方案 A']
 const CONFIRM_EN = /\b(go ahead|do it|execute|confirm|apply|merge|plan a)\b/i
 const SAVE_ALL_EN = /\b(save|add|bookmark) (them )?all\b/i
 const SAVE_NOTE_EN = /\bsave (it |this )?as (a )?(card )?note\b/i
 
+/** 「在书签里搜「设计」」：直接用本地搜索，不发给 AI、不扣次数 */
+export function searchReply(tag: string): string {
+  return t('ai.reply.searchTag', { tag })
+}
+
+/** 取出搜索胶囊里的词；不是搜索胶囊返回空串（中英文都认，理由见文件头） */
+export function parseSearchReply(reply: string): string {
+  const m = reply.trim().match(/^(?:在书签里搜「(.+)」|Search my bookmarks for “(.+)”)$/)
+  return m?.[1] || m?.[2] || ''
+}
+
 export function classifyReply(reply: string): ReplyIntent {
+  if (parseSearchReply(reply)) return 'search'
   if (CONFIRM_ZH.some((w) => reply.includes(w)) || CONFIRM_EN.test(reply)) return 'confirm'
   if (reply.includes('加入收藏') || SAVE_ALL_EN.test(reply)) return 'saveAll'
   if (reply.includes('存为卡片笔记') || SAVE_NOTE_EN.test(reply)) return 'saveAsNote'

@@ -20,7 +20,9 @@
  */
 import type { ChatTurn, ChatActionCard, AttachedCardMeta } from '../../lib/ai/chatSessions.js'
 import type { ChatContentSegment } from '../../lib/ai/chatStreamParser.js'
-import { classifyReply } from '../../lib/ai/suggestedReplies.js'
+import { classifyReply, parseSearchReply } from '../../lib/ai/suggestedReplies.js'
+import { CAT_ALL } from '../../config/constants.js'
+import { useUIStore } from '../../stores/ui.js'
 
 import type { AiQuickHint, AiActionCardCandidate } from '../../types/ai.js'
 
@@ -152,7 +154,7 @@ export function createChatStreamController(source: ChatStreamControllerSource): 
 
 /**
  * 预判快捷回复分流（原 AiWorkspace / DetailPanel 各一份逐字相同的实现，收口于此）：
- * 确认 → 执行本轮行动卡片；全部收藏 → 批量收录；存为笔记 → 新建笔记；其余 → 清洗前缀后作为新提问。
+ * 确认 → 执行本轮行动卡片；全部收藏 → 批量收录；存为笔记 → 新建笔记；搜书签 → 切到书签列表本地搜索；其余 → 清洗前缀后作为新提问。
  */
 export function createSuggestedReplyHandler(
   deps: Pick<ChatStreamControllerSource, 'handleActionCardClick' | 'addAllInTurn' | 'handleSaveAsNewNote' | 'resubmitQuery'>,
@@ -171,6 +173,17 @@ export function createSuggestedReplyHandler(
     }
     if (intent === 'saveAsNote' && turn.content) {
       void deps.handleSaveAsNewNote(turn.content)
+      return
+    }
+    if (intent === 'search') {
+      const ui = useUIStore()
+      ui.activeView = 'bookmarks'
+      ui.focusedGroupId = null
+      ui.curCat = CAT_ALL
+      ui.activeAttrs = []
+      ui.searchQuery = parseSearchReply(reply)
+      // 手机上对话抽屉盖住列表，收起才看得到结果
+      if (ui.isMobile) ui.panels.detail = false
       return
     }
     const cleanText = reply.replace(/^[\p{Emoji}\p{Symbol}\s]+/u, '').trim() || reply

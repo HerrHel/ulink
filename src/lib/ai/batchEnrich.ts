@@ -102,6 +102,11 @@ export function findEnrichTargets(data: EnrichData, opts: EnrichOptions): Bookma
   return [...list.filter((b) => !triedIds.has(b.id)), ...list.filter((b) => triedIds.has(b.id))]
 }
 
+/** 还值得再补一轮的条数：本次打开 AI 已看过仍认不出的不算 */
+export function countEnrichPending(data: EnrichData, opts: EnrichOptions): number {
+  return findEnrichTargets(data, opts).filter((b) => !triedIds.has(b.id)).length
+}
+
 /** 解析模型回复：逐个取 {…}，回复被截断时前面完整的条目仍然可用 */
 export function parseEnrichReply(text: string): ReplyRow[] {
   const out: ReplyRow[] = []

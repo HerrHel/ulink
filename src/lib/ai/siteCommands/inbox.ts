@@ -11,6 +11,7 @@ import type { BookmarkCluster } from '../localClustering.js'
 import { buildInboxZeroActionCard } from '../siteHitl.js'
 import { createInboxZeroDraftDiff } from '../draftDiff.js'
 import { isNewCategoryId } from '../inboxNewCategory.js'
+import { trackFunnel } from '../../funnel.js'
 import { t, tN } from '../../../i18n/index.js'
 import type { ChatTurnStep } from '../chatSessions.js'
 import type { SiteCommandBlock, SiteCommandBlockCtx, SiteCommandResult } from './types.js'
@@ -92,6 +93,8 @@ export const inboxBlock: SiteCommandBlock = async (
     bookmarkMap: ds.bookmarkMap || {},
     categoryMap: ds.categoryMap || {},
   })
+  if (unsent > 0) diffPayload.nextReplies = [t('aiCmd.inboxNext')]
+  trackFunnel('organize_plan')
 
   return {
     handled: true,
