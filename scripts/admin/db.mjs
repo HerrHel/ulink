@@ -113,6 +113,17 @@ export async function openDemo() {
       (VALUES ('visit', 40), ('first_save', 9), ('login_prompt', 6), ('auth_open', 4), ('purchase_open', 2)) v(e, n);
     INSERT INTO usage_ledger (user_id, metric, amount, period, kind) VALUES ('100001','ai.tokens.monthly',52340,'demo','settle');
     INSERT INTO feedback_messages (message, contact, app_version) VALUES ('<img src=x onerror=alert(1)> 希望支持批量改标签', 'user2@example.test', '1.1.3');
+    -- 诊断演示：user1 大量存入后几乎删光，user2 彻底删光，user3 正常
+    INSERT INTO bookmarks (id, user_id, title, url, notes, attributes, created_at, updated_at, deleted_at)
+      SELECT 'd1-' || i, '100001', '示例', 'https://example.test/' || i, '', '{}', now() - interval '26 hours', now() - interval '26 hours',
+             CASE WHEN i > 12 THEN now() - interval '25 hours' END FROM generate_series(1, 640) i;
+    INSERT INTO bookmarks (id, user_id, title, url, notes, attributes, created_at, updated_at)
+      SELECT 'd3-' || i, '100003', '示例', 'https://example.test/' || i, CASE WHEN i % 4 > 0 THEN '备注' ELSE '' END,
+             CASE WHEN i % 3 > 0 THEN '{"a":true}' ELSE '{}' END::jsonb, now() - interval '5 days', now() - make_interval(hours => i % 40) FROM generate_series(1, 120) i;
+    INSERT INTO deleted_item_graveyard (user_id, table_name, item_id, deleted_at)
+      SELECT '100002', 'bookmarks', 'd2-' || i, now() - interval '3 hours' FROM generate_series(1, 12) i;
+    INSERT INTO private.ai_turn_charges (uid, turn_id, tier, created_at) VALUES ('100001', 'demo-turn', 'trial', now() - interval '3 minutes'), ('100001', 'demo-turn', 'trial', now() - interval '2 minutes');
+    INSERT INTO error_logs (user_id, message, component, created_at) VALUES ('100001', 'TypeError: Cannot read properties of undefined (reading ''length'') at importBookmarks', 'import', now() - interval '26 hours');
     INSERT INTO error_logs (message, component) VALUES ('TypeError: x is undefined','editor'), ('TypeError: x is undefined','editor');`)
   return {
     mode: 'demo',

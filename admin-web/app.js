@@ -20,7 +20,7 @@ const API = '/admin-console'
 let session = ''
 
 /** 只读请求断网时自动再试两次；登录与写操作不自动重发 */
-const RETRY = new Set(['status', 'overview', 'users', 'user', 'orders', 'codes', 'feedback', 'errors', 'passkeys'])
+const RETRY = new Set(['status', 'overview', 'users', 'user', 'diag', 'orders', 'codes', 'feedback', 'errors', 'passkeys'])
 async function api(action, args = {}) {
   for (let left = RETRY.has(action) ? 2 : 0; ; left--) {
     try { return await request(action, args) } catch (e) {
@@ -78,6 +78,11 @@ const actionName = map({
 const banText = (v) => (new Date(v) - Date.now() > 50 * 365 * 864e5 ? '长期封禁' : `封禁至 ${time(v)}`)
 const line = (left, right) => h('span', { class: 'line' }, left, right)
 const small = (...c) => h('span', { class: 'muted small' }, ...c)
+/** 一行「名称 — 数值」；给了 onclick 就能点 */
+const row = (name, value, onclick) => h(onclick ? 'button' : 'div', { class: 'row', ...(onclick && { type: 'button', onclick }) },
+  h('span', {}, name), h('span', {}, value, onclick && h('span', { class: 'muted', 'aria-hidden': 'true' }, ' ›')))
+/** 默认收起的次要内容 */
+const fold = (title, ...c) => h('details', { class: 'fold' }, h('summary', {}, title), ...c)
 const errorBox = (e) => h('p', { class: 'error', role: 'alert' }, e.message)
 
 // ── 指纹 / 面容（通行密钥）──────────────────────────────
@@ -240,7 +245,8 @@ const FUNNEL = [['visit', '访客来访'], ['first_save', '存下第一个书签
 function funnelBox(f) {
   if (!f || !f.since) return h('div', { class: 'box' }, small(f ? '还没有数据' : '暂时读不到'))
   return h('div', { class: 'box' },
-    ...FUNNEL.map(([k, name]) => line(h('span', {}, name), h('span', {}, `${num(f.d7[k])} / ${num(f.d30[k])}`))),
+    h('div', { class: 'grid3 muted small' }, h('span', {}, '走到这一步'), h('span', {}, '7 天'), h('span', {}, '30 天')),
+    FUNNEL.map(([k, name]) => h('div', { class: 'grid3' }, h('span', {}, name), h('span', {}, num(f.d7[k])), h('span', {}, num(f.d30[k])))),
     small(`从 ${f.since} 开始统计；来访等按每台设备每天一次计，存书签只计第一次`))
 }
 
@@ -262,18 +268,19 @@ const PAGES = {
       stat('注册用户', num(d.users), `7 天 +${num(d.new7)}，30 天 +${num(d.new30)}`, 'users'),
       stat('有效会员', num(d.pro), `${num(d.expiring)} 个 7 天内到期`, 'users', { filter: 'pro' }),
       stat('本月收入', yuan(d.income_month), `累计 ${yuan(d.income_total)}`, 'orders'),
-      stat('24 小时报错', num(d.errors1), '', 'errors'),
-      stat('7 天反馈', num(d.feedback7), '', 'feedback'),
-      stat('用过云同步', num(d.sync_users), '个账号'),
-      stat('本月 AI token', num(d.ai_tokens_month), ''),
-      stat('封禁中', num(d.banned), '', 'users', { filter: 'banned' })),
-    h('h2', {}, '转化统计（近 7 天 / 近 30 天）'), funnelBox(d.funnel),
-    h('button', { type: 'button', class: 'more', onclick: openPasskeys }, '指纹 / 面容设置'))
+      stat('24 小时报错', num(d.errors1), '点开看近 7 天', 'errors'),
+    ), h('div', { class: 'rows' },
+      row('7 天反馈', num(d.feedback7), () => go('feedback')),
+      row('封禁中', num(d.banned), () => go('users', { filter: 'banned' })),
+      row('用过云同步', `${num(d.sync_users)} 个账号`),
+      row('本月 AI token', num(d.ai_tokens_month))),
+    h('h2', {}, '转化统计'), funnelBox(d.funnel),
+    h('button', { type: 'button', class: 'more plain', onclick: openPasskeys }, '指纹 / 面容设置'))
   } },
   users: { name: '用户', empty: '没有符合条件的用户', card: (u) => h('button', { class: 'box', type: 'button', onclick: () => openUser(u.uid) },
     line(h('span', { class: 'name' }, u.email || '无邮箱账号'),
       u.banned_until ? h('span', { class: 'bad' }, '封禁中') : h('span', { class: u.pro ? 'good' : 'muted' }, u.pro ? 'PRO' : '免费')),
-    small(`${num(u.bookmarks)} 个书签，${time(u.created_at)} 注册`)) },
+    small(`${num(u.bookmarks)} 个书签，${ago(u.created_at)}注册`)) },
   orders: { name: '订单', empty: '还没有订单', card: (o) => orderCard(o, true) },
   codes: { name: '兑换码', empty: '还没有兑换码',
     top: () => h('button', { type: 'button', class: 'primary create', onclick: () => openOp('codes', {}) }, '创建兑换码'),
@@ -290,7 +297,7 @@ const PAGES = {
     f.contact && h('div', { class: 'acts' }, copyButton('复制联系方式', f.contact),
       /^\S+@\S+$/.test(f.contact) && h('button', { type: 'button', onclick: () => go('users', { q: f.contact }) }, '查这个用户'))) },
   errors: { name: '报错', empty: '近 7 天没有报错', card: (e) => h('div', { class: 'box' },
-    line(h('span', { class: 'name' }, e.message), h('span', {}, `${num(e.times)} 次`)),
+    line(h('span', { class: 'name clamp', onclick: (ev) => ev.currentTarget.classList.toggle('clamp') }, e.message), h('span', {}, `${num(e.times)} 次`)),
     small(`${e.component || '未知位置'}，最近 ${ago(e.last_at)}`)) },
 }
 
@@ -361,11 +368,73 @@ function searchBar() {
     h('div', { class: 'line' }, input, h('button', { type: 'submit' }, '搜索')), h('div', { class: 'chips', role: 'group', 'aria-label': '筛选' }, chips))
 }
 
+// ── 用户诊断 ────────────────────────────────────────────
+const itemName = map({ bookmarks: '条书签', groups: '个分组', categories: '个分类' })
+const EVENTS = {
+  register: () => '注册',
+  login: () => '最近一次登录',
+  password: () => '设置或修改密码',
+  add: (e) => `新增 ${num(e.n)} ${itemName(e.item)}`,
+  edit: (e) => `修改 ${num(e.n)} ${itemName(e.item)}`,
+  trash: (e) => `把 ${num(e.n)} ${itemName(e.item)}移进回收站`,
+  purge: (e) => `彻底删除 ${num(e.n)} ${itemName(e.item)}`,
+  ai: (e) => (e.item === 'charges' ? `扣 AI 次数 ${num(e.n)} 次` : `AI 请求 ${num(e.n)} 次`),
+  error: (e) => `报错${e.n > 1 ? ` ${num(e.n)} 次` : ''}`,
+  order: (e) => `订单：${planName(e.note)}，${statusName(e.item)}`,
+  feedback: () => '提交反馈',
+}
+const BAD_EVENTS = new Set(['trash', 'purge', 'error'])
+const clock = (v) => new Date(v).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+const dayOf = (v) => new Date(v).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
+
+/** 按天分段的时间线，新的在前 */
+function timeline(events) {
+  const days = new Map()
+  for (const e of events) {
+    const k = dayOf(e.until)
+    days.set(k, [...(days.get(k) || []), e])
+  }
+  return [...days].map(([day, list]) => h('section', { class: 'day' }, h('h3', {}, day), h('ul', {}, list.map((e) => {
+    const from = dayOf(e.at) === day ? clock(e.at) : time(e.at)
+    return h('li', {}, h('span', { class: 'when' }, clock(e.until)), h('div', {},
+      h('span', { class: BAD_EVENTS.has(e.kind) ? 'bad' : '' }, EVENTS[e.kind]?.(e) || e.kind),
+      from !== clock(e.until) && small(` 从 ${from} 开始`),
+      (e.kind === 'error' || e.kind === 'feedback') && h('div', { class: 'muted small clamp', onclick: (ev) => ev.currentTarget.classList.toggle('clamp') }, e.note)))
+  }))))
+}
+
+const SHOWN = 6
+/** 用户详情的诊断部分；单独加载，失败时不影响下面的资料 */
+async function loadDiag(uid, box) {
+  box.replaceChildren(h('p', { class: 'muted small' }, '正在分析…'))
+  let d
+  try { d = (await api('diag', { q: uid })).data } catch (e) {
+    box.replaceChildren(errorBox(e), h('button', { type: 'button', onclick: () => loadDiag(uid, box) }, '重新分析'))
+    return
+  }
+  const list = h('div', { class: 'timeline' }, timeline(d.events.slice(0, SHOWN)))
+  const all = d.events.length > SHOWN && h('button', { type: 'button', class: 'more', onclick: () => { list.replaceChildren(...timeline(d.events)); all.remove() } }, `查看全部 ${num(d.events.length)} 条`)
+  const tile = (name, value, extra) => h('div', { class: 'tile' }, small(name), h('b', {}, value), small(extra))
+  const rate = (n) => (d.live ? `${Math.round(n / d.live * 100)}%` : '—')
+  box.replaceChildren(
+    d.alerts.length ? h('ul', { class: 'alerts' }, d.alerts.map((a) => h('li', { class: a.level }, a.text)))
+      : h('p', { class: 'alerts-ok' }, '没有发现异常'),
+    h('div', { class: 'tiles' },
+      tile('现有书签', num(d.live), `${num(d.categories)} 个分类`),
+      tile('已删除', num(d.trashed + d.purged), `彻底删除 ${num(d.purged)}`),
+      d.pro ? tile('AI', 'PRO', '不占试用') : tile('AI 试用剩余', num(Math.max(0, d.trial_limit - d.trial_used)), `共 ${num(d.trial_limit)} 次`),
+      tile('有备注', rate(d.noted), `${num(d.noted)} 条`),
+      tile('有标签', rate(d.tagged), `${num(d.tagged)} 条`),
+      tile('近 7 天报错', num(d.errors7), '次')),
+    h('h2', {}, '时间线'), list, ...(all ? [all] : []),
+    h('p', { class: 'muted small' }, `由现存数据推算，不是完整的操作记录。扣次明细只保留约一天${d.total_events > d.events.length ? `；只列出最近 ${d.events.length} 条` : ''}。`))
+}
+
 let currentUser = ''
 async function openUser(uid) {
   const box = $('detail')
   currentUser = uid
-  const head = (t) => h('div', { class: 'line' }, h('h1', {}, t), h('button', { type: 'button', onclick: () => box.close() }, '关闭'))
+  const head = (t) => h('div', { class: 'line bar' }, h('h1', {}, t), h('button', { type: 'button', onclick: () => box.close() }, '关闭'))
   box.replaceChildren(head('用户'), h('p', { class: 'empty' }, '加载中…'))
   if (!box.open) box.showModal()
   let u
@@ -375,25 +444,29 @@ async function openUser(uid) {
   }
   if (currentUser !== uid || !box.open) return
   const e = u.ent
-  const fact = (k, v) => [h('dt', {}, k), h('dd', {}, v)]
   const act = (name, label) => h('button', { type: 'button', onclick: () => openOp(name, u) }, label)
-  const auditCard = (a) => h('div', { class: 'box' }, actionName(a.action), a.note ? `：${a.note}` : '', h('div', {}, small(time(a.created_at))))
+  const auditCard = (a) => row(h('span', {}, actionName(a.action), a.note && h('div', { class: 'muted small' }, a.note)), small(ago(a.created_at)))
+  const diag = h('div')
   box.replaceChildren(head(u.email || '无邮箱账号'),
-    h('dl', {},
-      fact('会员', !e ? '免费，从未开通' : e.pro ? `${e.plan_name || planName(e.plan_id)}（${sourceName(e.source)}）` : '已失效'),
-      e && fact('到期', e.expires_at ? time(e.expires_at) : '永久'),
-      u.banned_until && fact('封禁', h('span', { class: 'bad' }, banText(u.banned_until))),
-      fact('注册', time(u.created_at)), fact('用户 ID', u.uid),
-      fact('内容', `书签 ${num(u.bookmarks)}，分组 ${num(u.groups)}，公开分享 ${num(u.public_groups)}`),
-      fact('AI 试用', `已用 ${num(u.ai_trial)} 次`),
-      fact('本月用量', u.usage.length ? u.usage.map((x) => `${metricName(x.metric)} ${num(x.amount)}`).join('，') : '无')),
-    h('div', { class: 'acts' }, !(e?.pro && !e.expires_at) && act('grant', '延长会员'), act('ban', u.banned_until ? '修改封禁' : '封禁'), u.banned_until && act('unban', '解除封禁'),
-      u.email && copyButton('复制邮箱', u.email), copyButton('复制用户 ID', u.uid)),
-    h('h2', {}, '订单'),
-    u.orders.length ? h('div', { class: 'list' }, u.orders.map((o) => orderCard(o, false, u.orders))) : h('p', { class: 'muted' }, '没有订单'),
-    h('h2', {}, '最近记录'),
-    u.audit.length ? h('div', { class: 'list' }, u.audit.map(auditCard)) : h('p', { class: 'muted' }, '没有记录'))
+    h('p', { class: 'sub' }, h('span', { class: e?.pro ? 'good' : 'muted' }, !e ? '免费' : e.pro ? `${planName(e.plan_id)}，${e.expires_at ? `${time(e.expires_at)} 到期` : '永久'}` : '会员已失效'),
+      u.banned_until && h('span', { class: 'bad' }, banText(u.banned_until)), h('span', { class: 'muted' }, `${ago(u.created_at)}注册`)),
+    diag,
+    h('h2', {}, '操作'),
+    h('div', { class: 'acts' }, !(e?.pro && !e.expires_at) && act('grant', '延长会员'), u.email && copyButton('复制邮箱', u.email),
+      u.banned_until ? act('unban', '解除封禁') : act('ban', '封禁')),
+    h('div', { class: 'folds' },
+      fold(`订单（${u.orders.length}）`, u.orders.length ? h('div', { class: 'list' }, u.orders.map((o) => orderCard(o, false, u.orders))) : h('p', { class: 'muted' }, '没有订单')),
+      fold(`账号与后台记录（${u.audit.length}）`, u.audit.length ? h('div', { class: 'rows' }, u.audit.map(auditCard)) : h('p', { class: 'muted' }, '没有记录')),
+      fold('账号资料', h('div', { class: 'rows' },
+        row('注册时间', time(u.created_at)),
+        e && row('会员来源', sourceName(e.source)),
+        e && row('会员到期', e.expires_at ? time(e.expires_at) : '永久'),
+        row('分组 / 公开分享', `${num(u.groups)} / ${num(u.public_groups)}`),
+        u.usage.map((x) => row(`本月 ${metricName(x.metric)}`, num(x.amount))),
+        row('用户 ID', h('span', { class: 'small' }, u.uid))),
+      h('div', { class: 'acts' }, copyButton('复制用户 ID', u.uid), u.banned_until && act('ban', '修改封禁时长')))))
   box.scrollTop = 0
+  loadDiag(uid, diag)
 }
 
 // ── 操作：填写 → 核对并输动态码 → 结果 ───────────────────
@@ -606,6 +679,8 @@ function openOp(name, target) {
       error.replaceChildren()
       try {
         const { data } = await submitOnce()
+        // 没有明确的成功结果就不能显示「已完成」
+        if (data?.ok !== true) throw new Error('服务器没有确认执行成功，请刷新列表核对')
         busy = false
         finish(data)
       } catch (err) {

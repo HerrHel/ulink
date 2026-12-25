@@ -7,8 +7,8 @@ import type { AddressInfo } from 'node:net'
 import type { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  createAdminHandler, createGatewayAuth, matchTotp, readAdminConfig, seal, totpAt, TTL_SEC,
-  type AdminConfig, type AdminPorts, type AdminResponse,
+  createAdminHandler, createGatewayAuth, diagnose, matchTotp, readAdminConfig, seal, totpAt, TTL_SEC,
+  type AdminConfig, type AdminPorts, type AdminResponse, type Diag,
 } from '../_shared/admin-core'
 import { makeUser, openDb, su } from './harness'
 // @ts-expect-error 运维脚本为 .mjs，无类型声明
@@ -43,11 +43,11 @@ beforeAll(async () => {
 })
 afterAll(async () => { await db.close() })
 
-/** 直接用真实 RPC（限流 / 审计 / 取数），只替换时钟、邮箱登录与发信 */
+/** 直接用真实 RPC（限流 / 审计 / 取数），只替换时钟、邮箱登录与发信。线上 SDK 会把库函数的 NULL 变成 {}，这里照样模拟 */
 const rpc = async (name: string, args: J) => {
   const keys = Object.keys(args)
   const vals = keys.map((k) => (args[k] !== null && typeof args[k] === 'object' ? JSON.stringify(args[k]) : args[k]))
-  return (await su<J>(db, `SELECT public.${name}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')}) AS v`, vals))[0].v
+  return (await su<J>(db, `SELECT public.${name}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')}) AS v`, vals))[0].v ?? {}
 }
 
 let clock = T0
@@ -156,6 +156,88 @@ describe('admin_read', () => {
       has_function_privilege('authenticated', '${sig}', 'EXECUTE') AS b, has_function_privilege('service_role', '${sig}', 'EXECUTE') AS c
       FROM pg_proc WHERE oid = '${sig}'::regprocedure`)
     expect(r).toEqual({ provolatile: 's', a: false, b: false, c: true })
+  })
+})
+
+describe('用户诊断', () => {
+  beforeAll(async () => {
+    await makeUser(db, 'd1')
+    await makeUser(db, 'd2')
+    await su(db, `UPDATE auth.users SET created_at = now() - interval '9 days' WHERE sub = 'd1'`)
+    // 一次存入 60 条（跨 5 分钟），两小时后删掉 55 条；另有 2 条彻底删除
+    await su(db, `INSERT INTO bookmarks (id, user_id, title, url, notes, attributes, created_at, updated_at, deleted_at)
+      SELECT 'x' || i, 'd1', '私密标题', 'https://secret.example/' || i, CASE WHEN i = 1 THEN '私密备注' ELSE '' END, CASE WHEN i < 3 THEN '{"t":true}' ELSE '{}' END::jsonb,
+             now() - interval '9 days' + make_interval(secs => i * 5), now() - interval '9 days' + make_interval(secs => i * 5),
+             CASE WHEN i > 5 THEN now() - interval '9 days' + interval '2 hours' END FROM generate_series(1, 60) i`)
+    await su(db, `INSERT INTO deleted_item_graveyard (user_id, table_name, item_id, deleted_at) VALUES
+      ('d1','bookmarks','p1', now() - interval '8 days 20 hours'), ('d1','bookmarks','p2', now() - interval '8 days 20 hours'), ('d2','bookmarks','p1', now())`)
+    await su(db, `INSERT INTO private.ai_turn_charges (uid, turn_id, tier, used, live) VALUES ('d1','t1','trial',2,2), ('d1','t1','trial',1,1), ('d1','t2','trial',12,12), ('d1','t2','trial',1,1)`)
+    await su(db, `INSERT INTO feedback_messages (message, contact, app_version) SELECT '我的反馈', ' ' || upper(email) || ' ', '1' FROM auth.users WHERE sub = 'd1'`)
+  })
+
+  // 清掉本组造的数据：后面的用例要数用户总数
+  afterAll(async () => {
+    for (const q of [`DELETE FROM bookmarks WHERE user_id IN ('d1','d2')`, `DELETE FROM deleted_item_graveyard WHERE user_id IN ('d1','d2')`,
+      `DELETE FROM private.ai_turn_charges WHERE uid = 'd1'`, `DELETE FROM feedback_messages WHERE message = '我的反馈'`, `DELETE FROM auth.users WHERE sub IN ('d1','d2')`]) await su(db, q)
+  })
+
+  it('按时间间隔合并，数字正确，不含别人的数据与书签内容', async () => {
+    const d = await rpc('admin_diag', { p_uid: 'd1' })
+    expect(d).toMatchObject({ live: 5, trashed: 55, purged: 2, noted: 1, tagged: 2, pro: false, errors7: 0 })
+    const find = (kind: string, item: string) => d.events.filter((e: J) => e.kind === kind && e.item === item)
+    expect(find('add', 'bookmarks').map((e: J) => e.n)).toEqual([60])
+    expect(find('trash', 'bookmarks').map((e: J) => e.n)).toEqual([55])
+    expect(find('purge', 'bookmarks').map((e: J) => e.n)).toEqual([2])
+    expect(d.events.filter((e: J) => e.kind === 'feedback')).toHaveLength(1)
+    expect(JSON.stringify(d)).not.toMatch(/私密|secret/)
+    const times = d.events.map((e: J) => Date.parse(e.until))
+    expect(times).toEqual([...times].sort((a, b) => b - a))
+  })
+
+  it('同一提问没用满就再扣才算重复；用满 12 个请求后续扣是正常的', async () => {
+    expect(await rpc('admin_diag', { p_uid: 'd1' })).toMatchObject({ dup_charges: 1, fast_charges: 4 })
+    expect((await rpc('admin_diag', { p_uid: 'd2' })).fast_charges).toBe(0)
+  })
+
+  it('登录后经接口取到异常提醒；查无此人 404；没登录读不到', async () => {
+    expect((await call({ action: 'diag', q: 'd1' })).status).toBe(401)
+    clock = Date.now()
+    await login()
+    const r = await call({ action: 'diag', q: 'd1' })
+    expect(r.status).toBe(200)
+    const alerts = (r.body.data as J).alerts.map((a: J) => a.text)
+    expect(alerts).toContain('曾一次存入 60 条书签，现在只剩 5 条')
+    expect(alerts).toContain('同一次 AI 提问被重复扣了 1 次')
+    expect((await call({ action: 'diag', q: 'nobody' })).status).toBe(404)
+  })
+
+  it('只读，普通用户无权执行', async () => {
+    const sig = 'public.admin_diag(text)'
+    for (const [role, ok] of [['anon', false], ['authenticated', false], ['service_role', true]] as const) {
+      expect((await su<J>(db, `SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok`, [role, sig]))[0].ok, role).toBe(ok)
+    }
+    expect((await su<J>(db, `SELECT provolatile AS v FROM pg_proc WHERE oid = $1::regprocedure`, [sig]))[0].v).toBe('s')
+  })
+
+  describe('diagnose', () => {
+    const now = T0
+    const at = (days: number) => new Date(now - days * 86_400_000).toISOString()
+    const base: Diag = { created_at: at(10), last_active: at(0), live: 12, trashed: 0, purged: 0, trial_used: 0, trial_limit: 10, pro: false, errors7: 0, dup_charges: 0, fast_charges: 0, events: [] }
+    const ev = (kind: string, n: number) => ({ kind, item: 'bookmarks', note: '', at: at(1), until: at(1), n })
+    const texts = (d: Partial<Diag>) => diagnose({ ...base, ...d }, now).map((a) => a.text)
+    it.each<[string, Partial<Diag>, string[]]>([
+      ['正常用户', {}, []],
+      ['正常大量导入', { live: 600, events: [ev('add', 600)] }, []],
+      ['偶尔删几条', { live: 40, trashed: 10, events: [ev('trash', 10)] }, []],
+      ['大量删除但还剩不少', { live: 100, trashed: 90, events: [ev('trash', 90)] }, ['曾在短时间内删除 90 条书签，现在还有 100 条']],
+      ['初始书签被彻底删除', { live: 0, purged: 12, events: [ev('purge', 12)] }, ['现在没有书签：12 条都已删除，其中 12 条是彻底删除']],
+      ['从没有过书签', { live: 0 }, ['云端从来没有过书签，可能一直没同步成功']],
+      ['试用用完', { trial_used: 10 }, ['10 次免费 AI 已用完']],
+      ['一分钟连扣三次', { fast_charges: 3 }, ['1 分钟内扣了 3 次 AI，可能是重复扣次']],
+      ['会员不提示试用', { trial_used: 10, pro: true }, []],
+      ['注册后没再来', { last_active: at(9.9) }, ['注册当天之后，云端没有新的记录']],
+      ['刚注册不算流失', { created_at: at(1), last_active: at(1) }, []],
+    ])('%s', (_n, d, want) => { expect(texts(d)).toEqual(want) })
   })
 })
 
@@ -311,6 +393,9 @@ describe('写操作', () => {
     clock += 30000
     for (let i = 0; i < 10; i++) expect((await call({ action: 'write', op: 'unban', opId: opId(), code: wrong(), args: { uid: 'u3', note: 'x' } })).status).toBe(400)
     expect((await write('unban', { uid: 'u3' })).status).toBe(429)
+  })
+  it('查不到用户时返回 404，不当成空用户', async () => {
+    expect((await call({ action: 'user', q: 'no-such-user' })).status).toBe(404)
   })
   it('没收到结果时用同一编号重试：不用新动态码，也不重复执行', async () => {
     const id = opId()

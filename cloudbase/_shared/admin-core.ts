@@ -59,7 +59,7 @@ const COOKIE: Record<CookieKind, string> = {
   device: '__Secure-ulink_admin_d',
 }
 export const TTL_SEC: Record<Kind, number> = { verify: 600, device: 30 * 86400, session: 2 * 3600, challenge: 120 }
-const VIEWS = new Set(['overview', 'users', 'user', 'orders', 'codes', 'feedback', 'errors'])
+const VIEWS = new Set(['overview', 'users', 'user', 'diag', 'orders', 'codes', 'feedback', 'errors'])
 const PAGE = 50
 /** 验证码凭证补齐到固定长度：避免从密文长短看出邮箱是否正确 */
 const VERIFY_PAD = 2000
@@ -245,25 +245,71 @@ const REASONS: Record<string, string> = {
   code_not_pending: '这个兑换码已被使用、已作废或已过期',
 }
 
+// ── 用户诊断 ────────────────────────────────────────────
+
+/** admin_diag 的返回；events 里同类记录已按 10 分钟间隔合并 */
+export interface Diag {
+  created_at: string; last_active: string | null
+  live: number; trashed: number; purged: number
+  trial_used: number; trial_limit: number; pro: boolean
+  errors7: number; dup_charges: number; fast_charges: number
+  events: { kind: string; item: string; note: string; at: string; until: string; n: number }[]
+}
+export interface Alert { level: 'bad' | 'warn'; text: string }
+
+const DAY = 86_400_000
+/** 超过这么多条才算「大量」；初始示例书签只有十几条，不会误报 */
+const MASS = 50
+
+/** 把常见异常翻译成一句话。只描述看到的数据，不猜用户为什么这么做 */
+export function diagnose(d: Diag, nowMs: number): Alert[] {
+  const out: Alert[] = []
+  const add = (level: Alert['level'], text: string) => { out.push({ level, text }) }
+  const gone = d.trashed + d.purged
+  const total = d.live + gone
+  const biggest = (kinds: string[]) => Math.max(0, ...d.events.filter((e) => e.item === 'bookmarks' && kinds.includes(e.kind)).map((e) => e.n))
+  const removed = biggest(['trash', 'purge'])
+
+  if (biggest(['add']) >= MASS && d.live < total * 0.2) add('bad', `曾一次存入 ${biggest(['add'])} 条书签，现在只剩 ${d.live} 条`)
+  else if (removed >= MASS && removed >= total * 0.3) add('bad', `曾在短时间内删除 ${removed} 条书签，现在还有 ${d.live} 条`)
+  else if (d.live === 0 && gone > 0) add('warn', `现在没有书签：${gone} 条都已删除${d.purged ? `，其中 ${d.purged} 条是彻底删除` : ''}`)
+  else if (total === 0) add('warn', '云端从来没有过书签，可能一直没同步成功')
+
+  if (d.dup_charges > 0) add('bad', `同一次 AI 提问被重复扣了 ${d.dup_charges} 次`)
+  else if (d.fast_charges >= 3) add('warn', `1 分钟内扣了 ${d.fast_charges} 次 AI，可能是重复扣次`)
+  if (d.errors7 > 0) add('bad', `近 7 天有 ${d.errors7} 次报错`)
+  if (!d.pro && d.trial_limit > 0 && d.trial_used >= d.trial_limit) add('warn', `${d.trial_limit} 次免费 AI 已用完`)
+
+  const born = Date.parse(d.created_at)
+  const last = d.last_active ? Date.parse(d.last_active) : born
+  if (nowMs - born > 3 * DAY && last - born < DAY) add('warn', '注册当天之后，云端没有新的记录')
+  return out
+}
+
 // ── 请求处理 ────────────────────────────────────────────
 
 export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { now?: () => number; minSendMs?: number } = {}) {
   const now = opts.now ?? Date.now
   const minSendMs = opts.minSendMs ?? 1500
+  /** CloudBase SDK 会把库函数返回的 NULL 变成 {}：不还原就会把「没执行过」当成「已执行」，写操作全部假成功 */
+  const rpc: AdminPorts['rpc'] = async (name, args) => {
+    const v = await ports.rpc(name, args)
+    return v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0 ? null : v
+  }
 
   const reply = (status: number, body: Record<string, unknown>, cookies: string[] = []): AdminResponse => ({ status, body, cookies })
   const fail = (status: number, error: string, cookies: string[] = []) => reply(status, { error }, cookies)
   /** consume_rate_limit 只认显式 true */
   const allow = async (key: string, limit: number, secs: number) =>
-    (await ports.rpc('consume_rate_limit', { p_key: `admin:${key}`, p_limit: limit, p_window_secs: secs })) === true
-  const audit = (action: string) => ports.rpc('fn_audit_write', {
+    (await rpc('consume_rate_limit', { p_key: `admin:${key}`, p_limit: limit, p_window_secs: secs })) === true
+  const audit = (action: string) => rpc('fn_audit_write', {
     p_action: action, p_uid: c.uid, p_object_type: 'admin', p_object_id: null, p_ip_hash: null, p_detail: {},
   })
 
   // ── 通行密钥 ──
   /** 换 ADMIN_SESSION_SECRET 后旧通行密钥一起失效 */
   const epoch = createHmac('sha256', c.sessionSecret).update(`ulink-admin:passkey-epoch:${c.uid}`).digest('base64url')
-  const passkey = (op: string, args: Args = {}) => ports.rpc('admin_passkey', { p_op: op, p_epoch: epoch, p_args: args })
+  const passkey = (op: string, args: Args = {}) => rpc('admin_passkey', { p_op: op, p_epoch: epoch, p_args: args })
   /** 质询绑定用途：登录的断言不能拿去执行操作，操作 A 的断言不能执行操作 B */
   const writeBind = (b: Args) => sha256(JSON.stringify([b.op, b.opId, b.args])).toString('base64url')
   const newChallenge = (bind: string) => {
@@ -385,12 +431,12 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     }
     if (challengeOnly) return newChallenge(writeBind(b))
     // 上次已执行、只是没收到结果：直接返回结果，不必再确认一次
-    const done = await ports.rpc('admin_op_result', { p_op_id: b.opId })
+    const done = await rpc('admin_op_result', { p_op_id: b.opId })
     if (done) return reply(200, { data: done })
     if (!b.passkey && (typeof b.code !== 'string' || !/^\d{6}$/.test(b.code))) return fail(400, '请输入 6 位动态码')
     const bad = b.passkey ? await usePasskey(b.passkey, writeBind(b)) : await useTotp('op', 10, b.code as string)
     if (bad) return bad
-    const r = await ports.rpc('admin_write', { p_actor: c.uid, p_op_id: b.opId, p_op: b.op, p_args: args }) as Args | null
+    const r = await rpc('admin_write', { p_actor: c.uid, p_op_id: b.opId, p_op: b.op, p_args: args }) as Args | null
     if (r?.ok !== true) {
       const reason = REASONS[String(r?.reason)]
       if (!reason) throw new Error(`admin_write: ${String(r?.reason)}`)
@@ -420,13 +466,16 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
       return fail(400, '参数不对')
     }
     const data = view === 'codes'
-      ? await ports.rpc('admin_codes', { p_offset: offset })
-      : await ports.rpc('admin_read', { p_view: view, p_q: q, p_filter: filter, p_offset: offset })
-    if (view === 'user' && !data) return fail(404, '找不到这个用户')
+      ? await rpc('admin_codes', { p_offset: offset })
+      : view === 'diag'
+        ? await rpc('admin_diag', { p_uid: q })
+        : await rpc('admin_read', { p_view: view, p_q: q, p_filter: filter, p_offset: offset })
+    if ((view === 'user' || view === 'diag') && !data) return fail(404, '找不到这个用户')
     if (data === null || typeof data !== 'object') throw new Error('admin_read: unexpected result')
+    if (view === 'diag') return reply(200, { data: { ...data, alerts: diagnose(data as unknown as Diag, now()) } })
     // 转化统计单独取：取不到（如迁移还没应用）时概览照常显示
     if (view === 'overview') {
-      const funnel = await ports.rpc('admin_funnel', {}).catch(() => null)
+      const funnel = await rpc('admin_funnel', {}).catch(() => null)
       return reply(200, { data: { ...data, funnel }, more: false })
     }
     const more = Array.isArray(data) && data.length > PAGE

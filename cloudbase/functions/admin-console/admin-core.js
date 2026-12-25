@@ -26,6 +26,7 @@ __export(admin_core_exports, {
   base32Decode: () => base32Decode,
   createAdminHandler: () => createAdminHandler,
   createGatewayAuth: () => createGatewayAuth,
+  diagnose: () => diagnose,
   matchTotp: () => matchTotp,
   readAdminConfig: () => readAdminConfig,
   readPasskey: () => readPasskey,
@@ -237,7 +238,7 @@ var COOKIE = {
   device: "__Secure-ulink_admin_d"
 };
 var TTL_SEC = { verify: 600, device: 30 * 86400, session: 2 * 3600, challenge: 120 };
-var VIEWS = /* @__PURE__ */ new Set(["overview", "users", "user", "orders", "codes", "feedback", "errors"]);
+var VIEWS = /* @__PURE__ */ new Set(["overview", "users", "user", "diag", "orders", "codes", "feedback", "errors"]);
 var PAGE = 50;
 var VERIFY_PAD = 2e3;
 function readAdminConfig(env) {
@@ -377,13 +378,41 @@ var REASONS = {
   plan_inactive: "\u8FD9\u4E2A\u5957\u9910\u5DF2\u505C\u7528",
   code_not_pending: "\u8FD9\u4E2A\u5151\u6362\u7801\u5DF2\u88AB\u4F7F\u7528\u3001\u5DF2\u4F5C\u5E9F\u6216\u5DF2\u8FC7\u671F"
 };
+var DAY = 864e5;
+var MASS = 50;
+function diagnose(d, nowMs) {
+  const out = [];
+  const add = (level, text2) => {
+    out.push({ level, text: text2 });
+  };
+  const gone = d.trashed + d.purged;
+  const total = d.live + gone;
+  const biggest = (kinds) => Math.max(0, ...d.events.filter((e) => e.item === "bookmarks" && kinds.includes(e.kind)).map((e) => e.n));
+  const removed = biggest(["trash", "purge"]);
+  if (biggest(["add"]) >= MASS && d.live < total * 0.2) add("bad", `\u66FE\u4E00\u6B21\u5B58\u5165 ${biggest(["add"])} \u6761\u4E66\u7B7E\uFF0C\u73B0\u5728\u53EA\u5269 ${d.live} \u6761`);
+  else if (removed >= MASS && removed >= total * 0.3) add("bad", `\u66FE\u5728\u77ED\u65F6\u95F4\u5185\u5220\u9664 ${removed} \u6761\u4E66\u7B7E\uFF0C\u73B0\u5728\u8FD8\u6709 ${d.live} \u6761`);
+  else if (d.live === 0 && gone > 0) add("warn", `\u73B0\u5728\u6CA1\u6709\u4E66\u7B7E\uFF1A${gone} \u6761\u90FD\u5DF2\u5220\u9664${d.purged ? `\uFF0C\u5176\u4E2D ${d.purged} \u6761\u662F\u5F7B\u5E95\u5220\u9664` : ""}`);
+  else if (total === 0) add("warn", "\u4E91\u7AEF\u4ECE\u6765\u6CA1\u6709\u8FC7\u4E66\u7B7E\uFF0C\u53EF\u80FD\u4E00\u76F4\u6CA1\u540C\u6B65\u6210\u529F");
+  if (d.dup_charges > 0) add("bad", `\u540C\u4E00\u6B21 AI \u63D0\u95EE\u88AB\u91CD\u590D\u6263\u4E86 ${d.dup_charges} \u6B21`);
+  else if (d.fast_charges >= 3) add("warn", `1 \u5206\u949F\u5185\u6263\u4E86 ${d.fast_charges} \u6B21 AI\uFF0C\u53EF\u80FD\u662F\u91CD\u590D\u6263\u6B21`);
+  if (d.errors7 > 0) add("bad", `\u8FD1 7 \u5929\u6709 ${d.errors7} \u6B21\u62A5\u9519`);
+  if (!d.pro && d.trial_limit > 0 && d.trial_used >= d.trial_limit) add("warn", `${d.trial_limit} \u6B21\u514D\u8D39 AI \u5DF2\u7528\u5B8C`);
+  const born = Date.parse(d.created_at);
+  const last = d.last_active ? Date.parse(d.last_active) : born;
+  if (nowMs - born > 3 * DAY && last - born < DAY) add("warn", "\u6CE8\u518C\u5F53\u5929\u4E4B\u540E\uFF0C\u4E91\u7AEF\u6CA1\u6709\u65B0\u7684\u8BB0\u5F55");
+  return out;
+}
 function createAdminHandler(c, ports, opts = {}) {
   const now = opts.now ?? Date.now;
   const minSendMs = opts.minSendMs ?? 1500;
+  const rpc = async (name, args) => {
+    const v = await ports.rpc(name, args);
+    return v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 0 ? null : v;
+  };
   const reply = (status, body, cookies = []) => ({ status, body, cookies });
   const fail = (status, error, cookies = []) => reply(status, { error }, cookies);
-  const allow = async (key, limit, secs) => await ports.rpc("consume_rate_limit", { p_key: `admin:${key}`, p_limit: limit, p_window_secs: secs }) === true;
-  const audit = (action) => ports.rpc("fn_audit_write", {
+  const allow = async (key, limit, secs) => await rpc("consume_rate_limit", { p_key: `admin:${key}`, p_limit: limit, p_window_secs: secs }) === true;
+  const audit = (action) => rpc("fn_audit_write", {
     p_action: action,
     p_uid: c.uid,
     p_object_type: "admin",
@@ -392,7 +421,7 @@ function createAdminHandler(c, ports, opts = {}) {
     p_detail: {}
   });
   const epoch = (0, import_node_crypto2.createHmac)("sha256", c.sessionSecret).update(`ulink-admin:passkey-epoch:${c.uid}`).digest("base64url");
-  const passkey = (op, args = {}) => ports.rpc("admin_passkey", { p_op: op, p_epoch: epoch, p_args: args });
+  const passkey = (op, args = {}) => rpc("admin_passkey", { p_op: op, p_epoch: epoch, p_args: args });
   const writeBind = (b) => sha256(JSON.stringify([b.op, b.opId, b.args])).toString("base64url");
   const newChallenge = (bind) => {
     const token = seal(c, "challenge", bind, now());
@@ -502,12 +531,12 @@ function createAdminHandler(c, ports, opts = {}) {
       throw e;
     }
     if (challengeOnly) return newChallenge(writeBind(b));
-    const done = await ports.rpc("admin_op_result", { p_op_id: b.opId });
+    const done = await rpc("admin_op_result", { p_op_id: b.opId });
     if (done) return reply(200, { data: done });
     if (!b.passkey && (typeof b.code !== "string" || !/^\d{6}$/.test(b.code))) return fail(400, "\u8BF7\u8F93\u5165 6 \u4F4D\u52A8\u6001\u7801");
     const bad = b.passkey ? await usePasskey(b.passkey, writeBind(b)) : await useTotp("op", 10, b.code);
     if (bad) return bad;
-    const r = await ports.rpc("admin_write", { p_actor: c.uid, p_op_id: b.opId, p_op: b.op, p_args: args });
+    const r = await rpc("admin_write", { p_actor: c.uid, p_op_id: b.opId, p_op: b.op, p_args: args });
     if (r?.ok !== true) {
       const reason = REASONS[String(r?.reason)];
       if (!reason) throw new Error(`admin_write: ${String(r?.reason)}`);
@@ -533,11 +562,12 @@ function createAdminHandler(c, ports, opts = {}) {
     if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > 1e6 || typeof q !== "string" || q.length > 120 || !["all", "pro", "banned"].includes(String(filter))) {
       return fail(400, "\u53C2\u6570\u4E0D\u5BF9");
     }
-    const data = view === "codes" ? await ports.rpc("admin_codes", { p_offset: offset }) : await ports.rpc("admin_read", { p_view: view, p_q: q, p_filter: filter, p_offset: offset });
-    if (view === "user" && !data) return fail(404, "\u627E\u4E0D\u5230\u8FD9\u4E2A\u7528\u6237");
+    const data = view === "codes" ? await rpc("admin_codes", { p_offset: offset }) : view === "diag" ? await rpc("admin_diag", { p_uid: q }) : await rpc("admin_read", { p_view: view, p_q: q, p_filter: filter, p_offset: offset });
+    if ((view === "user" || view === "diag") && !data) return fail(404, "\u627E\u4E0D\u5230\u8FD9\u4E2A\u7528\u6237");
     if (data === null || typeof data !== "object") throw new Error("admin_read: unexpected result");
+    if (view === "diag") return reply(200, { data: { ...data, alerts: diagnose(data, now()) } });
     if (view === "overview") {
-      const funnel = await ports.rpc("admin_funnel", {}).catch(() => null);
+      const funnel = await rpc("admin_funnel", {}).catch(() => null);
       return reply(200, { data: { ...data, funnel }, more: false });
     }
     const more = Array.isArray(data) && data.length > PAGE;
@@ -619,6 +649,7 @@ function createGatewayAuth(d) {
   base32Decode,
   createAdminHandler,
   createGatewayAuth,
+  diagnose,
   matchTotp,
   readAdminConfig,
   readPasskey,

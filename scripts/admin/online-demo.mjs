@@ -26,8 +26,9 @@ const sqlValue = (v) => {
   if (typeof v === 'number') return String(v)
   return lit(typeof v === 'object' ? JSON.stringify(v) : v)
 }
-const rpc = (name, args) =>
-  db.run(`SELECT public.${name}(${Object.entries(args).map(([k, v]) => `${k} => ${sqlValue(v)}`).join(', ')}) AS v`)
+/** 线上 SDK 会把库函数的 NULL 变成 {}，演示照样模拟 */
+const rpc = async (name, args) =>
+  (await db.run(`SELECT public.${name}(${Object.entries(args).map(([k, v]) => `${k} => ${sqlValue(v)}`).join(', ')}) AS v`)) ?? {}
 
 const handler = createAdminHandler({
   origin: ORIGIN,

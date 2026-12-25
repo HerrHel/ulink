@@ -11,7 +11,7 @@
 | 登录、会话、取数与写操作逻辑（真源） | `cloudbase/_shared/admin-core.ts` |
 | 接口（云函数） | `cloudbase/functions/admin-console/` |
 | 页面与转发 / 构建 | `admin-web/` / `scripts/admin/build-web.mjs` → `admin-web/dist` |
-| 数据库函数 | `cloudbase/migrations/20261222000001_admin_read.sql`（取数）、`20261222000002_admin_write.sql`（写操作、兑换码列表）、`20261222000003_admin_passkeys.sql`（指纹设备） |
+| 数据库函数 | `cloudbase/migrations/20261222000001_admin_read.sql`（取数）、`20261222000002_admin_write.sql`（写操作、兑换码列表）、`20261222000003_admin_passkeys.sql`（指纹设备）、`20261225000003_admin_diag.sql`（用户诊断） |
 | 绑定脚本 / 本地演示 | `scripts/admin/setup-online.mjs` / `scripts/admin/online-demo.mjs` |
 | 测试 | `cloudbase/tests/admin-online.test.ts` |
 
@@ -30,6 +30,14 @@
 - 业务改动与 `audit_log` 同一事务提交，按操作编号去重：没收到结果时直接再点一次，不会重复执行。
 - 每次操作成功后发提醒邮件。完整的兑换码只在创建时显示一次，列表只有后四位，审计与邮件里都没有明文。
 
+## 用户诊断（2026-12-25）
+
+打开用户详情即自动分析：最上面是异常提醒，其次是数据概况与时间线；订单、后台记录、账号资料默认收起。
+
+- 取数是只读函数 `admin_diag`，只返回数量、时间、类型，不含书签 / 分组 / 分类的标题、网址、备注；报错与反馈原文照旧可见。
+- 异常规则在 `admin-core.ts` 的 `diagnose()`：大量存入后几乎删光、短时间大量删除、书签全部被删、从没有书签、AI 同一提问重复扣次、1 分钟内扣 3 次以上、近 7 天报错、试用用完、注册当天后没有记录。
+- 时间线由现存数据推算：同类记录前后相隔不超过 10 分钟合并；一条书签改多次只看得到最后一次；彻底删除后看不到当初何时存入；AI 扣次登记约一天后清理；反馈只能按留下的邮箱对上。
+
 ## 使用习惯（2026-12-24）
 
 - 没绑指纹时概览顶部会提醒设置；验证码填满 6 位自动提交（登录用，写操作仍要手动点确认）。
@@ -43,7 +51,7 @@
 - **两步登录（首次与备用）**：邮箱验证码（只发给 `ADMIN_EMAIL`，换回的账号 uid 必须等于 `ADMIN_UID`）→ 手机验证器动态码。
 - **限次**：邮件每小时 5 封；邮箱验证码 15 分钟 10 次；动态码 15 分钟 5 次、每天 40 次，每个码只能用一次。
 - **留痕**：新设备验证与登录写 `audit_log`（`admin_device` / `admin_login`），每次登录发提醒邮件。
-- **固定入口**：函数只调用 `admin_read`、`admin_funnel`、`admin_codes`、`admin_write`、`admin_op_result`、`admin_passkey`、`consume_rate_limit`、`fn_audit_write`，不能执行任意 SQL。`admin_read` 标为 STABLE，数据库会拒绝其中的写入；不返回书签 / 笔记正文、密码、兑换码明文。
+- **固定入口**：函数只调用 `admin_read`、`admin_diag`、`admin_funnel`、`admin_codes`、`admin_write`、`admin_op_result`、`admin_passkey`、`consume_rate_limit`、`fn_audit_write`，不能执行任意 SQL。`admin_read` 标为 STABLE，数据库会拒绝其中的写入；不返回书签 / 笔记正文、密码、兑换码明文。
 
 ### 与主站的隔离
 
@@ -67,7 +75,7 @@
 
 ## 部署步骤
 
-1. 应用迁移 `20261222000001`～`20261222000003` 与 `20261224000001`（转化统计）（先迁移，后部署函数）。
+1. 应用迁移 `20261222000001`～`20261222000003`、`20261224000001`（转化统计）与 `20261225000003`（用户诊断）（先迁移，后部署函数）。
 2. 首次：生成密钥并扫码（二维码等同密码，在自己的终端里运行）：`node scripts/admin/setup-online.mjs <管理员邮箱>`
 3. 部署页面：`node scripts/admin/build-web.mjs`，再**进入 `admin-web/dist/` 目录**执行 `npx edgeone makers deploy . -n ulink-admin`（先 `npx edgeone login --site china`）。首次还要绑定自定义域名 `admin.ulink.ren`：加归属验证 TXT → 等平台分配 CNAME 目标 → 改解析 `admin CNAME admin.ulink.ren.pages.dnsoe5.com.` → **最后**才申请免费证书（目标分配前申请会丢失目标）。测试域名上登录会报「来源不对」，属正常。
 4. 部署接口：`node scripts/deploy-cloudbase-fn.mjs admin-console`。若在更新环境变量时断网失败，加 `--env-only` 重跑。
