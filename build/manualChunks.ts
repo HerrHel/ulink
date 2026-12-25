@@ -92,6 +92,10 @@ export function manualChunks(id: string): string | undefined {
     norm.endsWith('/src/composables/domain/syncPending.ts') ||
     // 首屏登录状态与懒加载 SDK 共用；单独成包会多一个首屏请求
     norm.endsWith('/src/lib/cbCredentials.ts') ||
+    // 云函数调用封装（不含 SDK）：首屏与多个懒加载分包共用，拆出去会多一个首屏请求，
+    // 且弱网下它没下载到首屏就起不来；SDK 本体仍由它动态加载
+    norm.endsWith('/src/lib/cloudbase.ts') ||
+    norm.endsWith('/src/lib/chunkLoadRecovery.ts') ||
     norm.endsWith('/src/lib/ai/knowledge/domainSets.ts') ||
     norm.endsWith('/src/lib/ai/secretFilter.ts') ||
     norm.endsWith('/src/lib/searchCore/text.ts') ||
