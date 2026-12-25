@@ -1,6 +1,6 @@
 # 文档索引（docs/README.md）
 
-> 2026-10-31 建立，**2026-12-15 复核更新**。
+> 2026-10-31 建立，2026-12-25 补齐目录（各文档以表中「最后核实」为准）。
 > 目的：让协作者与任何新接手的 agent 快速判断「哪份文档是现状、哪份是历史」，避免误入歧途。
 > 状态口径：✅ 现状（生产正在运行） · 🕓 历史记录（仅供回溯） · 📋 规划/分析 · ⚖️ 法务/合规
 > 每份文档请在自身顶部或本表标注「最后核实」日期；改动生产行为时同步更新对应文档。
@@ -13,13 +13,13 @@
 
 | 文档 | 内容与核心结论 | 最后核实 |
 |---|---|---|
-| `AGENTS.md`（根） | **核心指引**：完整架构、13 个 HTTP 云函数 + maintenance、部署与测试约定，改动前必读 | 2026-12-06 |
+| `AGENTS.md`（根） | **核心指引**：完整架构、15 个 HTTP 云函数 + maintenance、部署与测试约定，改动前必读 | 2026-12-06 |
 | `CLAUDE.md`（根） | `AGENTS.md` 的精简版，两者同步维护 | 2026-12-06 |
 | `docs/CLOUDBASE_MIGRATION.md` | CloudBase 迁移与操作手册（生产已切 CloudBase，文内"切解析前"属历史方案记录） | 2026-11-10 |
 | `docs/AI_BACKEND_SPLIT.md` | AI 能力分布与端点迁入：CF Pages 退役，`/api/*` 迁入 CloudBase 云函数 `ai-api`（海外探针已改由 `check-link` 服务端签名直连） | 2026-12-06 |
 | `docs/AI_TOKEN_AUDIT.md` | AI 上下文与 Token 审计：三链路瘦身 -35%～-41%、`turn-billing` 一次提问计次、`test:ai-eval` 31 条 Golden 评测 | 2026-11-30 |
 | `probe-pages/README.md` | **海外探针**（死链第二视角）：端点 `ulink-probe.pages.dev/api/check-link`，经 CF 境外节点；现已改由 `check-link` 服务端 HMAC 签名调用 | 2026-12-06 |
-| `docs/QUOTA_ENFORCEMENT.md` | 额度强制执行现状：AI 月度 3000 / 日 300 / 终身试用 30、视频、死链（强制登录）、历史天数已在服务端强制；storage 为展示值 | 2026-12-06 |
+| `docs/QUOTA_ENFORCEMENT.md` | 额度强制执行现状：AI 月度 3000 / 日 300 / 终身试用 10（2026-12-24 前注册的账号保底 30）、视频、死链（强制登录）、历史天数已在服务端强制；storage 为展示值 | 2026-12-06 |
 | `docs/CSP_ANTIABUSE_DESIGN.md` | **✅ 现状（P0–P5 已完成上线）**：死链全量服务端化 + 海外探针 HMAC 直连 + 无可信 IP 防刷（身份分池、PoW 通行证、日预算熔断）→ CSP `connect-src` 收窄与违规遥测（SEC-05 / D9） | 2026-12-06 |
 | `docs/CSP_IMG_SRC_MODEL_20261208.md` | **CSP `img-src https:` 收益/成本建模**（承接 CSP 设计 §5.5）：消费者清单、收窄后剩余外泄通道、favicon 同源代理量级公式；结论暂不收窄，先 Report-Only 按类别测量；附 `media-src` 缺口（blob 视频被拦，已修） | 2026-12-08 |
 | `docs/HTTP_ENTRY_AUDIT_20261208.md` | **HTTP 入口层总账审计**：14 个云函数逐入口核对鉴权顺序 / CORS / 方法 / 体积 / 超时 / 扣退额，修复 H-01～H-14；闭环 DB_AUDIT F-10 残余与零点边界；真实 PG 17.11 并发压测（`npm run test:pg-stress`）。2026-12-15 已完成迁移 `000001`～`000007` 与 12 个云函数上线 | 2026-12-15 |
@@ -37,6 +37,18 @@
 | `docs/TECH_DEBT.md` | **技术债唯一账本**：含已修/未修/决策、最新模块行数、`any` 盘点与依赖审计 | 2026-12-06 |
 | `docs/BRAND.md` | **品牌视觉纪律**：四主题四色相是品牌签名，改配色/动效前必读 | 2026-10-31 |
 | `docs/sync-e2e-governance.md` | 同步协议治理与分层 E2E（`useCloudSync` 编排、Playwright L0/L1/L2） | 2026-11-29 |
+
+### 架构优化（2026-12-22 ～ 12-23，按顺序读）
+
+文中的「未发布」指写作当时。
+
+| 文档 | 内容 |
+|---|---|
+| `docs/ARCHITECTURE_AUDIT_20261222.md` | 架构审计与分阶段优化方案（总纲） |
+| `docs/ARCHITECTURE_PHASES_0_2_20261222.md` | 阶段 0–2：操作耗时基线与实施记录 |
+| `docs/ARCHITECTURE_PHASE_3_20261222.md` | 阶段 3：大库保存与云同步 |
+| `docs/ARCHITECTURE_PHASE_4_20261223.md` | 阶段 4：首屏、离线和模块依赖 |
+| `docs/ARCHITECTURE_PHASE_5_20261223.md` | 阶段 5：发布清单（`npm run release:manifest`）、契约回放与恢复演练 |
 
 ## 2. 支付、媒体与上线手册
 
@@ -71,8 +83,9 @@
 | `docs/legal/privacy-policy.md` | 隐私政策（唯一真源，已披露境内大模型服务、支付、日志留存） |
 | `docs/legal/terms-of-service.md` | 用户服务协议（自营技术服务、无自动续费） |
 | `docs/legal/refund-policy.md` | 退款政策（7天退款窗口、全额退款自动降级） |
+| `docs/legal/third-party-sharing.md` | 第三方信息共享清单 |
 | `docs/legal/PENDING.md` | 法律合规待办与已关闭历史记录 |
-| `docs/legal/CHANGELOG-*.md` | 历次法务修订对照表（2026-10-31 ~ 2026-11-07） |
+| `docs/legal/CHANGELOG-*.md` | 历次法务修订对照表（2026-10-31 起） |
 
 ## 5. 历史归档（🕓 仅供回溯，不要在其上开发）
 
@@ -86,7 +99,19 @@
 
 ---
 
-## 6. 维护约定
+## 6. 哪些东西不在仓库里
+
+| 位置 | 内容 |
+|---|---|
+| `promo/` | 视频制作工程，只有早期几个脚本入库；入口是本机的 `promo/README.md` |
+| `outputs/` | 扩展商店素材与安装包、数据库恢复脚本 |
+| `cloudbase/data-export/` | Supabase 时代导出的业务数据，含用户内容，绝不入库 |
+| `D:\Projects\ulink-archive-2026-12-20\` | 退役代码与旧视频素材的本机归档，各批次有校验清单 `manifest-*.csv` |
+| `dist/`、`coverage/`、`test-results/`、`playwright-report/`、`admin-web/dist/` | 构建与测试产物，随时可删 |
+
+`wrangler.toml`、`functions/s/`、`functions/_routes.json`、`functions/_lib/app-assets.ts` 只服务于已退役的 Cloudflare Pages 项目 `ulink`；该项目仍连着 GitHub、每个 PR 都会构建，断开之前不要删。`functions/` 的其余部分是云函数与海外探针的真源，仍在使用。
+
+## 7. 维护约定
 
 1. **生产行为变化** → 同步更新 `AGENTS.md` / `CLAUDE.md` 与对应专题文档。
 2. **修/关技术债** → 更新 `docs/TECH_DEBT.md` 对应行（写清日期与验证方式）。

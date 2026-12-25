@@ -12,3 +12,8 @@ covers/
 se-tools/
 tutorials/
 _归档/
+
+# 准则与拆片截图、特效库、教程模板：只在本机（说明见 promo/README.md）
+docs/
+fx-lab/
+tpl/

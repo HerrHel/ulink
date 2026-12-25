@@ -166,7 +166,7 @@ P0–P4 全程不动生产 Supabase。切换前 `ulink.ren` 仍指 Cloudflare Pa
 | 文件 | 作用 |
 | --- | --- |
 | `scripts/transform-migrations.mjs` | 把 `supabase/migrations/*.sql` 批量适配为 CloudBase 可执行版本，输出到 `cloudbase/migrations/<14位版本>_<name>.sql` |
-| `scripts/apply-cloudbase-migrations.sh` | 逐个应用迁移（一次只放一个进 `cloudbase/migrations/`），首个失败即停并回退文件，便于定位 |
+| `scripts/apply-cloudbase-migrations.sh` | 初次迁移时批量应用用过，2026-12-25 已删除；现在用 `scripts/apply-cloudbase-migration.mjs` 逐个应用 |
 
 适配规则（脚本内实现，均有实测依据）：
 
@@ -216,7 +216,7 @@ user_security              false        true         false         true
 
 其余 37 个文件由 `scripts/transform-migrations.mjs` 机械适配后一次通过，无需逐个手改。
 
-> ⚠️ 踩过的坑：`tcb db pg migration up` 在「任务提交成功但执行失败」时也会打印 `✔ Migration execution task submitted successfully`。判成功只能看 `√ migration up completed`。第一版应用脚本用了错误的判据，导致前 5 个之后的失败被误判为成功——已修正 `scripts/apply-cloudbase-migrations.sh`。
+> ⚠️ 踩过的坑：`tcb db pg migration up` 在「任务提交成功但执行失败」时也会打印 `✔ Migration execution task submitted successfully`。判成功只能看 `√ migration up completed`。第一版应用脚本用了错误的判据，导致前 5 个之后的失败被误判为成功——当时已修正批量脚本（该脚本现已删除）。
 
 ## 10. 下一步（P1 / P3 / P4）
 
