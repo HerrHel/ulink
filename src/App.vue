@@ -44,7 +44,6 @@
                 @login="authStore.authModalOpen = true"
                 @ai-organize="onRetentionAiOrganize"
                 @import="openImportGuide"
-                @add="openBmModal()"
                 @dismiss="onRetentionDismiss"
               />
               <CardGrid />
@@ -264,7 +263,7 @@ const AuthModal = defineAsyncComponent({
   errorComponent: AuthModalPlaceholder,
   delay: 0,
 })
-import { openBmModal, saveFromExtension } from './composables/domain/useBookmark.js'
+import { saveFromExtension } from './composables/domain/useBookmark.js'
 import { parseSharedLink } from './lib/sharedLink.js'
 import { detectShareRoute, parseCategoryShareRoute } from './composables/domain/useDataShare.js'
 

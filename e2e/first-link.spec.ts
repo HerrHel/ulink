@@ -14,20 +14,26 @@ test.beforeEach(async ({ page }) => {
 
 const card = (page: Page, text: string) => page.getByTestId('lv-card-grid').getByText(text, { exact: false }).first()
 
-test('手机引导直接打开添加窗口，粘贴 B 站分享文字即可保存', async ({ page }) => {
+test('手机引导里直接粘贴 B 站分享文字，一步存下并接着引导', async ({ page }) => {
   await page.goto('/app', { waitUntil: 'domcontentloaded' })
   const banner = page.getByTestId('lv-retention-banner')
   await expect(banner).toContainText('先存一个你常用的网址', { timeout: 15000 })
+  const url = page.getByTestId('lv-retention-url')
+  await url.fill('没有网址')
   await page.getByTestId('lv-retention-add').click()
+  await expect(banner).toContainText('没认出网址')
 
-  const url = page.getByTestId('lv-bm-url')
-  await expect(url).toBeFocused({ timeout: 10000 })
   await url.fill('【三分钟学会做饭-哔哩哔哩】 https://b23.tv/AbC123')
-  await expect(url).toHaveValue('https://b23.tv/AbC123')
-  await expect(page.getByTestId('lv-bm-title')).toHaveValue('三分钟学会做饭')
-  await page.getByTestId('lv-bm-save').click()
+  await page.getByTestId('lv-retention-add').click()
   await expect(card(page, '三分钟学会做饭')).toBeVisible()
+  await expect(page.locator('.modal-mask.open')).toHaveCount(0)
   await expect(banner).toHaveAttribute('data-kind', 'keepSaving')
+  await expect(banner).toContainText('已存好：三分钟学会做饭')
+  await expect(url).toHaveValue('')
+
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(card(page, '三分钟学会做饭')).toBeVisible({ timeout: 15000 })
+  await expect(banner).toContainText('已存好 1 个')
 })
 
 test('只有网址、读不到标题时请用户自己写，不填平台通用名', async ({ page }) => {

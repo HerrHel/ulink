@@ -2,13 +2,12 @@
   <aside
     v-if="prompt"
     class="ws-guide-banner"
-    :class="{ 'is-touch': touch }"
+    :class="{ 'is-touch': touch, 'has-form': canSave }"
     :data-kind="prompt.kind"
     data-testid="lv-retention-banner"
-    role="status"
   >
     <span class="ws-guide-icon" aria-hidden="true" v-html="iconSvg"></span>
-    <div class="ws-guide-copy">
+    <div class="ws-guide-copy" role="status">
       <strong class="ws-guide-title">{{ titleText }}</strong>
       <span class="ws-guide-desc">{{ descText }}</span>
     </div>
@@ -29,43 +28,7 @@
           @click="$emit('ai-organize')"
         >{{ t('retention.aiOrganizeCta') }}</button>
       </template>
-      <template v-else-if="prompt.kind === 'keepSaving'">
-        <button
-          v-if="!touch"
-          type="button"
-          class="ws-guide-link"
-          data-testid="lv-retention-import"
-          @click="$emit('import')"
-        >{{ t('retention.coldStartImport') }}</button>
-        <button
-          v-else-if="guest"
-          type="button"
-          class="ws-guide-link"
-          data-testid="lv-retention-login"
-          @click="$emit('login')"
-        >{{ t('retention.guestShareCta') }}</button>
-        <button
-          type="button"
-          class="btn btn-primary btn-xs"
-          data-testid="lv-retention-add"
-          @click="$emit('add')"
-        >{{ t('retention.keepSavingAdd') }}</button>
-      </template>
-      <!-- 手机上很少有人能拿到书签文件：先引导粘贴网址，导入降为文字入口 -->
-      <template v-else-if="touch">
-        <button
-          type="button"
-          class="ws-guide-link"
-          data-testid="lv-retention-import"
-          @click="$emit('import')"
-        >{{ t('retention.coldStartImportFile') }}</button>
-        <button
-          type="button"
-          class="btn btn-primary btn-xs"
-          data-testid="lv-retention-add"
-          @click="$emit('add')"
-        >{{ t('retention.coldStartAdd') }}</button>
-      </template>
+      <!-- 冷启动 / 继续存：存网址直接在下方输入框完成，这里只留次要入口 -->
       <template v-else>
         <a
           v-if="showEdge"
@@ -76,11 +39,19 @@
           rel="noopener noreferrer"
         >{{ t('retention.coldStartEdge') }}</a>
         <button
+          v-if="prompt.kind === 'keepSaving' && touch && guest"
           type="button"
-          class="btn btn-primary btn-xs"
+          class="ws-guide-link"
+          data-testid="lv-retention-login"
+          @click="$emit('login')"
+        >{{ t('retention.guestShareCta') }}</button>
+        <button
+          v-else-if="prompt.kind === 'coldStartImport' || !touch"
+          type="button"
+          class="ws-guide-link"
           data-testid="lv-retention-import"
           @click="$emit('import')"
-        >{{ t('retention.coldStartImport') }}</button>
+        >{{ t(touch || prompt.kind === 'keepSaving' ? 'retention.coldStartImportFile' : 'retention.coldStartImport') }}</button>
       </template>
     </div>
     <button
@@ -93,20 +64,43 @@
     >
       <span aria-hidden="true" v-html="I.close"></span>
     </button>
+    <form v-if="canSave" class="ws-guide-form" novalidate @submit.prevent="submit">
+      <input
+        ref="inputEl"
+        v-model="url"
+        class="form-input"
+        type="text"
+        inputmode="url"
+        enterkeyhint="done"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        data-testid="lv-retention-url"
+        :placeholder="t(touch ? 'retention.urlPlaceholderTouch' : 'retention.urlPlaceholder')"
+        :aria-label="t('retention.urlLabel')"
+        :aria-invalid="!!error"
+        aria-describedby="wsGuideError"
+        @focus.once="loadQuickSave().catch(() => {})"
+        @input="error = ''"
+      >
+      <button type="submit" class="btn btn-primary btn-sm" data-testid="lv-retention-add" :aria-busy="saving">{{ t('retention.saveUrl') }}</button>
+      <p id="wsGuideError" class="ws-guide-error" aria-live="polite">{{ error }}</p>
+    </form>
   </aside>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { I } from '../../config/icons.js'
 import { useI18n } from '../../i18n/index.js'
 import { isDesktopEdge } from '../../lib/browserEnv.js'
+import { useDataStore } from '../../stores/data.js'
 import type { WorkspacePrompt } from '../../lib/retentionPrompts.js'
 
 const props = defineProps<{
   prompt: WorkspacePrompt
   edgeUrl: string
-  /** 触屏设备：装不了 Edge 扩展，主推粘贴网址 */
+  /** 触屏设备：装不了 Edge 扩展，也很少有人能拿到书签文件 */
   touch?: boolean
   /** 未登录：AI 整理前会先要求登录，文案提前说明 */
   guest?: boolean
@@ -116,20 +110,58 @@ defineEmits<{
   login: []
   'ai-organize': []
   import: []
-  add: []
   dismiss: []
 }>()
 
 const { t, tN } = useI18n()
 
 /** 扩展只上架了 Edge 商店，其他浏览器装不了，不给入口 */
-const showEdge = computed(() => !props.touch && isDesktopEdge())
+const showEdge = computed(() => props.prompt.kind === 'coldStartImport' && !props.touch && isDesktopEdge())
+
+const canSave = computed(() => props.prompt.kind === 'coldStartImport' || props.prompt.kind === 'keepSaving')
+const inputEl = ref<HTMLInputElement | null>(null)
+const url = ref('')
+const error = ref('')
+const saving = ref(false)
+const lastSavedId = ref('')
+/** 刚在这里存下的书签名：从 store 取，后台读到网页标题后跟着更新，撤销后自动不再显示 */
+const lastSavedTitle = computed(() => {
+  const bm = lastSavedId.value ? useDataStore().bookmarkMap[lastSavedId.value] : undefined
+  return bm && !bm.deletedAt ? bm.title : ''
+})
+
+/** 保存逻辑带着站点知识表，点进输入框才下载 */
+const loadQuickSave = () => import('../../composables/domain/quickSave.js')
+
+async function submit() {
+  if (saving.value) return
+  const text = url.value.trim()
+  if (!text) {
+    error.value = t('retention.urlEmpty')
+    inputEl.value?.focus()
+    return
+  }
+  saving.value = true
+  try {
+    const res = await (await loadQuickSave()).quickSaveUrl(text)
+    if (res.status === 'saved') {
+      lastSavedId.value = res.id
+      if (url.value.trim() === text) url.value = ''
+      // 收起手机键盘，好看到刚存下的书签；电脑上留在输入框里接着存
+      if (props.touch) inputEl.value?.blur()
+    } else if (res.status === 'duplicate') error.value = t('retention.urlDuplicate', { title: res.title })
+    else if (res.status === 'invalid') error.value = t('retention.urlInvalid')
+  } catch {
+    error.value = t('retention.urlFailed')
+  } finally {
+    saving.value = false
+  }
+}
 
 const iconSvg = computed(() => {
   if (props.prompt.kind === 'guestShareSync' || props.prompt.kind === 'guestLocalSync') return I.cloud
   if (props.prompt.kind === 'aiOrganizeImport') return I.sparkles
-  if (props.touch || props.prompt.kind === 'keepSaving') return I.link
-  return I.import
+  return props.prompt.kind === 'keepSaving' ? I.check : I.link
 })
 
 const titleText = computed(() => {
@@ -138,8 +170,12 @@ const titleText = computed(() => {
   if (props.prompt.kind === 'aiOrganizeImport') {
     return tN('retention.aiOrganizeTitle', props.prompt.uncatCount ?? 0)
   }
-  if (props.prompt.kind === 'keepSaving') return tN('retention.keepSavingTitle', props.prompt.localCount ?? 0)
-  return t(props.touch ? 'retention.coldStartTitleTouch' : 'retention.coldStartTitle')
+  if (props.prompt.kind === 'keepSaving') {
+    return lastSavedTitle.value
+      ? t('retention.keepSavingJustSaved', { title: lastSavedTitle.value })
+      : tN('retention.keepSavingTitle', props.prompt.localCount ?? 0)
+  }
+  return t('retention.coldStartTitle')
 })
 
 const descText = computed(() => {
@@ -147,8 +183,7 @@ const descText = computed(() => {
   if (props.prompt.kind === 'guestLocalSync') return t('retention.guestLocalDesc')
   if (props.prompt.kind === 'aiOrganizeImport') return t(props.guest ? 'retention.aiOrganizeDescGuest' : 'retention.aiOrganizeDesc')
   if (props.prompt.kind === 'keepSaving') {
-    if (!props.touch) return t('retention.keepSavingDesc')
-    return t(props.guest ? 'retention.keepSavingDescGuest' : 'retention.keepSavingDescTouch')
+    return t(props.touch && props.guest ? 'retention.keepSavingDescGuest' : 'retention.keepSavingDesc')
   }
   return t(props.touch ? 'retention.coldStartDescTouch' : 'retention.coldStartDesc')
 })
@@ -243,6 +278,45 @@ const descText = computed(() => {
   height: 14px;
   display: block;
 }
+/* 带输入框：标题 + 关闭 / 输入框 + 存下 / 说明 + 次要入口 */
+.ws-guide-banner.has-form {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    'icon title title close'
+    'form form form form'
+    'desc desc actions actions';
+  gap: 8px 10px;
+}
+.has-form .ws-guide-icon { grid-area: icon; }
+.has-form .ws-guide-copy { display: contents; }
+.has-form .ws-guide-title { grid-area: title; align-self: center; overflow-wrap: anywhere; }
+.has-form .ws-guide-desc { grid-area: desc; align-self: center; }
+.has-form .ws-guide-actions { grid-area: actions; justify-content: flex-end; }
+.has-form .ws-guide-close { grid-area: close; }
+/* 宽屏：次要入口紧跟在说明后面，不甩到最右边 */
+@media (min-width: 641px) {
+  .ws-guide-banner.has-form { grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 8px; }
+  .has-form .ws-guide-actions { justify-content: flex-start; }
+}
+.ws-guide-form {
+  grid-area: form;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+}
+.ws-guide-form .form-input { flex: 1; width: auto; min-width: 0; }
+.ws-guide-form .btn { flex-shrink: 0; align-self: stretch; }
+.ws-guide-error {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--danger);
+}
+.ws-guide-error:not(:empty) { margin-top: 6px; }
+/* 防止 iOS 点进输入框时整页放大 */
+.is-touch .ws-guide-form .form-input { font-size: 16px; }
 /* 窄屏固定两行：标题 + 关闭 / 说明 + 按钮 */
 @media (max-width: 640px) {
   .ws-guide-banner {
@@ -259,7 +333,5 @@ const descText = computed(() => {
   .ws-guide-desc { grid-area: desc; }
   .ws-guide-actions { grid-area: actions; justify-content: flex-end; }
   .ws-guide-close { grid-area: close; }
-  /* 冷启动说明在窄窗口省掉；手机上保留，说明网址从哪来 */
-  .ws-guide-banner[data-kind='coldStartImport']:not(.is-touch) .ws-guide-desc { display: none; }
 }
 </style>

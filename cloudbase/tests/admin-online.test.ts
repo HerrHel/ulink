@@ -10,6 +10,8 @@ import {
   createAdminHandler, createGatewayAuth, diagnose, matchTotp, readAdminConfig, seal, totpAt, TTL_SEC,
   type AdminConfig, type AdminPorts, type AdminResponse, type Diag,
 } from '../_shared/admin-core'
+import { SEED_BOOKMARK_IDS } from '../../src/lib/retentionPrompts'
+import { newBookmarkId } from '../../src/lib/newId'
 import { makeUser, openDb, su } from './harness'
 // @ts-expect-error 运维脚本为 .mjs，无类型声明
 import { reads } from '../../scripts/admin/queries.mjs'
@@ -149,6 +151,30 @@ describe('admin_read', () => {
       expect(r).toEqual({ a: false, b: false })
     }
     await su(db, 'DELETE FROM private.funnel_daily')
+  })
+  it('按注册周统计存下自己书签的人：示例不算，超过 24 小时另计，彻底删掉的也认', async () => {
+    const seedRe = (await su<{ d: string }>(db, `SELECT pg_get_functiondef('public.admin_funnel()'::regprocedure) AS d`))[0].d.match(/id !~ '([^']+)'/)![1]
+    for (const id of SEED_BOOKMARK_IDS) expect(id).toMatch(new RegExp(seedRe))
+    expect(newBookmarkId()).not.toMatch(new RegExp(seedRe))
+
+    type C = { week: string; registered: number; own_day1: number; own_ever: number }
+    const sum = async () => ((await rpc('admin_funnel', {})) as { cohorts: C[] }).cohorts
+      .reduce((a, c) => [a[0] + c.registered, a[1] + c.own_day1, a[2] + c.own_ever], [0, 0, 0])
+    const base = await sum()
+    await su(db, `INSERT INTO auth.users (sub, email, created_at) SELECT 'co' || i, 'co' || i || '@example.test', now() - interval '3 days' FROM generate_series(1, 4) i`)
+    const add = (uid: string, id: string, ago: string) => su(db, `INSERT INTO bookmarks (id, user_id, title, url, notes, attributes, created_at, updated_at)
+      VALUES ('${id}', '${uid}', 'x', 'https://example.test', '', '{}', now() - interval '${ago}', now())`)
+    await add('co1', 'b1', '3 days')
+    await add('co1', 'bm_ulink_home', '3 days')
+    await add('co2', 'b1', '3 days')
+    await add('co2', 'own-day1', '60 hours')
+    await add('co3', 'own-late', '1 hour')
+    await su(db, `INSERT INTO deleted_item_graveyard (user_id, table_name, item_id, deleted_at) VALUES ('co4', 'bookmarks', 'own-gone', now() - interval '70 hours')`)
+    expect((await sum()).map((n, i) => n - base[i])).toEqual([4, 2, 3])
+    await su(db, `DELETE FROM bookmarks WHERE user_id LIKE 'co%'`)
+    await su(db, `DELETE FROM deleted_item_graveyard WHERE user_id LIKE 'co%'`)
+    await su(db, `DELETE FROM auth.users WHERE sub LIKE 'co%'`)
+    expect(await sum()).toEqual(base)
   })
   it('只读，且普通用户无权执行', async () => {
     const sig = 'public.admin_read(text,text,text,integer)'

@@ -104,7 +104,12 @@ const pages = {
       f?.since
         ? h('div', {}, table([['步骤', (r) => r[1]], ['近 7 天', (r) => num(f.d7[r[0]])], ['近 30 天', (r) => num(f.d30[r[0]])]], FUNNEL),
           h('p', { class: 'muted small' }, `从 ${f.since} 开始统计；来访等按每台设备每天一次计，存书签只计第一次。只有总次数，不含任何访客信息`))
-        : h('p', { class: 'muted' }, f ? '还没有数据' : '读不到（迁移 20261224000001 可能还没应用）'))
+        : h('p', { class: 'muted' }, f ? '还没有数据' : '读不到（迁移 20261224000001 可能还没应用）'),
+      // 口径见迁移 20261225000004_admin_funnel_cohorts.sql
+      f?.cohorts?.length && h('div', {}, h('h3', {}, '注册后存下自己的书签'),
+        table([['注册那周（周一起）', (c) => c.week], ['注册', (c) => num(c.registered)],
+          ['24 小时内存过', (c) => `${num(c.own_day1)}（${Math.round(c.own_day1 / c.registered * 100)}%）`], ['至今存过', (c) => num(c.own_ever)]], f.cohorts),
+        h('p', { class: 'muted small' }, '不算自带的示例书签；最近一天注册的人还没满 24 小时，数字会再涨')))
   }],
 
   users: ['用户', async () => {

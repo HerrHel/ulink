@@ -23,6 +23,9 @@ test('电脑点导入先给步骤，选文件后导入，并引导再存几个',
   })
   await expect(banner).toHaveAttribute('data-kind', 'keepSaving', { timeout: 10000 })
   await expect(banner).toContainText('已存好 1 个')
-  await page.getByTestId('lv-retention-add').click()
-  await expect(page.getByTestId('lv-bm-url')).toBeVisible()
+  // 与示例书签同站也直接存成独立卡片，不弹选择
+  await page.getByTestId('lv-retention-url').fill('github.com/vuejs/core')
+  await page.getByTestId('lv-retention-url').press('Enter')
+  await expect(banner).toContainText('已存好：', { timeout: 10000 })
+  await expect(page.locator('.modal-mask.open')).toHaveCount(0)
 })

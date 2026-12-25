@@ -250,6 +250,16 @@ function funnelBox(f) {
     small(`从 ${f.since} 开始统计；来访等按每台设备每天一次计，存书签只计第一次`))
 }
 
+/** 按注册周看有多少人存下了自己的书签（不算初始示例；口径见迁移 20261225000004_admin_funnel_cohorts.sql） */
+function cohortBox(f) {
+  if (!f?.cohorts?.length) return h('div', { class: 'box' }, small(f?.cohorts ? '最近 6 周没有新注册' : '暂时读不到'))
+  return h('div', { class: 'box' },
+    h('div', { class: 'grid3 muted small' }, h('span', {}, '注册那周'), h('span', {}, '注册'), h('span', {}, '存过')),
+    f.cohorts.map((c) => h('div', { class: 'grid3' }, h('span', {}, `${c.week.slice(5).replace('-', '/')} 起`), h('span', {}, num(c.registered)),
+      h('span', {}, num(c.own_day1)))),
+    small('存过 = 注册后 24 小时内存下至少 1 个，不算自带的示例书签；最近一天注册的人还没满 24 小时，数字会再涨'))
+}
+
 /** 还没绑指纹时在概览顶部提醒一次，点「以后再说」后不再出现（底部仍可设置） */
 function passkeyTip() {
   if (!canPasskey || passkeyOn.get() || localStorage.getItem('passkey-later')) return null
@@ -275,6 +285,7 @@ const PAGES = {
       row('用过云同步', `${num(d.sync_users)} 个账号`),
       row('本月 AI token', num(d.ai_tokens_month))),
     h('h2', {}, '转化统计'), funnelBox(d.funnel),
+    h('h2', {}, '注册后存下自己的书签'), cohortBox(d.funnel),
     h('button', { type: 'button', class: 'more plain', onclick: openPasskeys }, '指纹 / 面容设置'))
   } },
   users: { name: '用户', empty: '没有符合条件的用户', card: (u) => h('button', { class: 'box', type: 'button', onclick: () => openUser(u.uid) },

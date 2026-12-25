@@ -1,0 +1,101 @@
+/**
+ * quickSave.ts — 首页引导横幅「粘贴网址，一步存下」
+ *
+ * 不弹表单：标题用分享文字 / 站点知识表，认不出先用域名；登录用户再后台读一次网页标题
+ *（noAi，不扣 AI 次数），期间用户自己改过标题就不覆盖。固定存为顶级书签：
+ * 与示例书签同站时不弹「子书签 / 同级」选择，也不藏进示例卡片里。
+ * 由 WorkspaceGuideBanner 用到时才加载，不进首屏。
+ */
+import { useDataStore } from '../../stores/data.js'
+import { useUIStore } from '../../stores/ui.js'
+import { useAuthStore } from '../../stores/auth.js'
+import { saveAppData, debouncedSaveAppData } from '../../stores/app.js'
+import { domain, favicon, fixUrl, isCompleteUrlCandidate } from '../../utils.js'
+import { parseSharedLink } from '../../lib/sharedLink.js'
+import { bookmarkDefaults } from '../../lib/bookmarkDefaults.js'
+import { isDataHydrated } from '../../lib/dataReady.js'
+import { isAiEnabled } from '../../lib/ai/aiEnabled.js'
+import { isPrivateUrl } from '../../lib/ai/urlGuard.js'
+import { toast, toastWithUndo } from '../../lib/toast.js'
+import { t } from '../../i18n/index.js'
+import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
+import { findDuplicateBookmarks, loadBookmarkAssist } from './useBookmark.js'
+import type { Bookmark } from '../../types.js'
+
+export type QuickSaveResult =
+  | { status: 'saved'; id: string }
+  | { status: 'duplicate'; title: string }
+  | { status: 'invalid' }
+  /** 没存成且已另行提示（数据未就绪、数量超限等） */
+  | { status: 'failed' }
+
+/** 站点知识表认得出的标题；分包没下载到也不能挡住保存 */
+async function knownTitle(url: string): Promise<string> {
+  const ds = useDataStore()
+  if (!useUIStore().smartFillEnabled) return ''
+  try {
+    const p = (await loadBookmarkAssist()).getSmartPrefill(url, ds.bookmarks, ds.categories, ds.customAttributes)
+    return 'genericTitle' in p && p.genericTitle ? '' : p.title.trim()
+  } catch {
+    return ''
+  }
+}
+
+/** 存下之后再读网页真实标题；读不到就保持原样 */
+async function refineTitle(id: string, url: string, savedTitle: string): Promise<void> {
+  const ds = useDataStore()
+  try {
+    const assist = await loadBookmarkAssist()
+    const res = await assist.fetchUrlMetadataAsync(url, ds.categories, ds.customAttributes, { noAi: true })
+    const bm = ds.bookmarkMap[id]
+    if (!res.success || !res.title || !bm || bm.deletedAt || bm.title !== savedTitle || bm.url !== url) return
+    ds.updateBookmark(id, { title: res.title })
+    debouncedSaveAppData()
+  } catch { /* 锦上添花，失败不打扰 */ }
+}
+
+export async function quickSaveUrl(input: string): Promise<QuickSaveResult> {
+  const shared = parseSharedLink(input)
+  const raw = (shared?.url ?? input).trim()
+  if (/\s/.test(raw) || !isCompleteUrlCandidate(raw)) return { status: 'invalid' }
+  const url = fixUrl(raw)
+  if (!url) return { status: 'invalid' }
+  if (!isDataHydrated()) {
+    toast(t('msg.dataNotReady'), false)
+    return { status: 'failed' }
+  }
+
+  const title = shared?.title || await knownTitle(url)
+  const ds = useDataStore()
+  // 查重放在等待之后：中间没有别的异步，不会重复写入
+  const { exact } = findDuplicateBookmarks(url)
+  if (exact) return { status: 'duplicate', title: exact.title || domain(url) }
+
+  const ui = useUIStore()
+  const cat = ui.curCat === CAT_ALL ? undefined : ds.categoryMap[ui.curCat]
+  const bm: Bookmark = {
+    ...bookmarkDefaults(ds.nextBookmarkOrder()),
+    title: title || domain(url),
+    url,
+    username: '',
+    password: '',
+    notes: '',
+    icon: favicon(url),
+    categoryId: cat && !cat.deletedAt ? cat.id : CAT_UNCATEGORIZED,
+    parentId: null,
+    attributes: {},
+  }
+  if (ds.addBookmark(bm) === false) return { status: 'failed' }
+  saveAppData()
+  toastWithUndo(t('msg.savedToBookmarks'), () => {
+    ds.deleteBookmark(bm.id)
+    debouncedSaveAppData()
+    toast(t('msg.undone'))
+  })
+
+  // 读网页的接口只对登录用户开放；分享文字里的标题通常比网页标题准
+  if (!shared?.title && ui.smartFillEnabled && isAiEnabled() && useAuthStore().isLoggedIn && !isPrivateUrl(url)) {
+    void refineTitle(bm.id, url, bm.title)
+  }
+  return { status: 'saved', id: bm.id }
+}

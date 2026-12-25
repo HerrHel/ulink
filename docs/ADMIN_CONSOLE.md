@@ -75,7 +75,7 @@
 
 ## 部署步骤
 
-1. 应用迁移 `20261222000001`～`20261222000003`、`20261224000001`（转化统计）与 `20261225000003`（用户诊断）（先迁移，后部署函数）。
+1. 应用迁移 `20261222000001`～`20261222000003`、`20261224000001`（转化统计）、`20261225000003`（用户诊断）与 `20261225000004`（按注册周看存下自己书签的人数）（先迁移，后部署函数）。
 2. 首次：生成密钥并扫码（二维码等同密码，在自己的终端里运行）：`node scripts/admin/setup-online.mjs <管理员邮箱>`
 3. 部署页面：`node scripts/admin/build-web.mjs`，再**进入 `admin-web/dist/` 目录**执行 `npx edgeone makers deploy . -n ulink-admin`（先 `npx edgeone login --site china`）。首次还要绑定自定义域名 `admin.ulink.ren`：加归属验证 TXT → 等平台分配 CNAME 目标 → 改解析 `admin CNAME admin.ulink.ren.pages.dnsoe5.com.` → **最后**才申请免费证书（目标分配前申请会丢失目标）。测试域名上登录会报「来源不对」，属正常。
 4. 部署接口：`node scripts/deploy-cloudbase-fn.mjs admin-console`。若在更新环境变量时断网失败，加 `--env-only` 重跑。
