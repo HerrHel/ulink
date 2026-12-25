@@ -5,3 +5,5 @@ scf_bootstrap text eol=lf
 *.sh text eol=lf
 # 云函数代码在 Linux 上运行，且由生成脚本以 LF 写出：统一 LF，避免 autocrlf 下长期误报“已修改”
 cloudbase/functions/**/*.js text eol=lf
+# 带 #! 首行的脚本会被测试直接导入，CRLF 时首行会解析失败（Invalid or unexpected token）
+scripts/**/*.mjs text eol=lf
