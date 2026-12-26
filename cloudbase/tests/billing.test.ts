@@ -263,6 +263,19 @@ describe('兑换码', () => {
     expect((await ent('r1')).source).toBe('redeem')
   })
 
+  it('封禁账号不能兑换且不消耗兑换码；解封或到期后可用', async () => {
+    await makeUser(db, 'r-ban')
+    await code('BAN-0001')
+    const ban = (until: string | null) => su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ('r-ban', $1::timestamptz)
+      ON CONFLICT (user_id) DO UPDATE SET banned_until = EXCLUDED.banned_until`, [until])
+    await ban(new Date(Date.now() + 86400000).toISOString())
+    expect(await svc(`redeem_code('BAN-0001', 'r-ban')`)).toEqual({ ok: false, reason: 'banned' })
+    expect(await su(db, `SELECT status FROM orders WHERE idempotency_key = 'BAN-0001'`)).toEqual([{ status: 'pending' }])
+    expect((await ent('r-ban'))?.source).not.toBe('redeem')
+    await ban(new Date(Date.now() - 1000).toISOString())
+    expect((await svc(`redeem_code('BAN-0001', 'r-ban')`)).ok).toBe(true)
+  })
+
   it('过期码拒绝；支付订单号不能当兑换码用', async () => {
     await code('EXP-0001', new Date(Date.now() - 60000).toISOString())
     expect((await svc(`redeem_code('EXP-0001', 'r2')`)).reason).toBe('expired')

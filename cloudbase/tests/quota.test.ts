@@ -54,6 +54,21 @@ describe('两段式预扣 reserve_quota / settle_quota', () => {
 })
 
 describe('免费终身试用 consume_ai_access', () => {
+  it('封禁期间免费与会员都不能用 AI，不扣次数；解封后恢复', async () => {
+    await makeUser(db, 'ban-free'); await pro('ban-pro')
+    await su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ('ban-free', now() + interval '1 day'), ('ban-pro', now() + interval '1 day')
+                  ON CONFLICT (user_id) DO UPDATE SET banned_until = EXCLUDED.banned_until`)
+    for (const u of ['ban-free', 'ban-pro']) {
+      expect(await svc(`consume_ai_access('${u}')`)).toEqual({ ok: false, tier: 'banned', reason: 'banned' })
+      expect(await svc(`charge_ai_turn('${u}', 'turn-ban-0001')`)).toMatchObject({ ok: false, reason: 'banned' })
+    }
+    expect(await su(db, `SELECT 1 FROM ai_trial_usage WHERE user_id LIKE 'ban-%'`)).toEqual([])
+    expect(await su(db, `SELECT 1 FROM private.rate_limit_counters WHERE key LIKE 'feature:%:ban-%'`)).toEqual([])
+    await su(db, `UPDATE user_security SET banned_until = NULL WHERE user_id LIKE 'ban-%'`)
+    expect(await svc(`consume_ai_access('ban-free')`)).toMatchObject({ ok: true, tier: 'trial', used: 1 })
+    expect(await svc(`consume_ai_access('ban-pro')`)).toMatchObject({ ok: true, tier: 'pro' })
+  })
+
   it('恰好放行 ai.trial.total 次，退还后可再用一次；付费档不扣试用', async () => {
     await makeUser(db, 't1')
     const [p] = await su<{ n: string }>(db, `SELECT features->>'ai.trial.total' AS n FROM plans WHERE id = 'free'`)

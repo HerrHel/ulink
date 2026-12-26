@@ -319,7 +319,7 @@ function askBan(u, after) {
   ask({
     title: '封禁', submit: '确认封禁', danger: true, name: 'ban', after,
     fields: h('label', {}, '时长', span),
-    effect: () => `${who(u)} 将不能新开公开分享、购买或兑换会员，AI 对话也不再同步到云端。仍可登录和使用自己的书签，已公开的分享不会自动关闭。`,
+    effect: () => `${who(u)} 将不能使用 AI、新开公开分享、购买或兑换会员，AI 对话也不再同步到云端。仍可登录和使用自己的书签，已公开的分享不会自动关闭。`,
     build: () => ({ uid: u.uid, days: span.value ? Number(span.value) : null }),
   })
 }

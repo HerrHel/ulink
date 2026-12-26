@@ -562,7 +562,7 @@ const OPS = {
     say: (u, v) => `给 ${who(u)} 延长 ${v.days} 天会员`,
     done: (r) => `已延长，会员到期时间：${time(r.detail.expires_at)}` },
   ban: { title: '封禁', submit: '确认封禁', danger: true, notes: ['违规内容', '恶意刷量', '滥用分享'],
-    hint: '封禁后不能购买、不能开启分享，但仍可登录和导出自己的数据；已公开的分享不会自动关闭。',
+    hint: '封禁后不能使用 AI、购买或兑换会员，也不能开启分享，但仍可登录和导出自己的数据；已公开的分享不会自动关闭。',
     fields: () => ({ days: choice('封禁多久', [...dayChoices([7, 30, 365]), [null, '长期']]) }),
     args: (u, v) => ({ uid: u.uid, days: v.days }),
     say: (u, v) => (v.days === null ? `长期封禁 ${who(u)}` : `封禁 ${who(u)} ${v.days} 天`),

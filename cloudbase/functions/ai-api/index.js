@@ -242,6 +242,7 @@ const server = http.createServer(async (req, res) => {
     // candidates 是纯 AI 能力：无访问权直接拒绝（402 = 需付费 / 试用用完；401 = 需登录）
     if (action === 'candidates' && !access.allowed) {
       const status = access.reason === 'login_required' ? 401
+        : access.reason === 'account_banned' ? 403
         : access.reason === 'quota_unavailable' ? 503
           : access.reason === 'daily_exhausted' || access.reason === 'monthly_exhausted' ? 429 : 402
       sendJson(res, status, { success: false, error: access.reason }, req)

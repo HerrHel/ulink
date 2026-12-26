@@ -456,6 +456,8 @@ function redeemErrKey(e?: RedeemError): string {
       return 'settings.redeemErrInactive'
     case 'already_permanent':
       return 'settings.redeemErrPermanent'
+    case 'banned':
+      return 'settings.redeemErrBanned'
     case 'unauthorized':
       return 'settings.redeemErrAuth'
     case 'rate_limited':

@@ -175,7 +175,7 @@ npm run admin -- --demo   # 本地临时库 + 假数据，练手用，不联网
 - 只监听 `127.0.0.1`、不部署；代码在 `scripts/admin/`，契约测试 `cloudbase/tests/admin-console.test.ts`。
 - 直连腾讯云 API，密钥取 `~/.config/.cloudbase/auth.json` 或环境变量 `TENCENTCLOUD_SECRETID` / `TENCENTCLOUD_SECRETKEY`；不依赖 `tcb` 登录状态。
 - 延长会员 / 封禁 / 解封 / 登记退款都要填原因，与 `audit_log`（`admin_*`）同一事务提交，按操作编号去重，断网重试不会重复生效。
-- 登记退款不会打款，仍需先在商户后台退款（见 §6.5）。封禁不拦登录，也不会关闭已公开的分享。
+- 登记退款不会打款，仍需先在商户后台退款（见 §6.5）。封禁后不能使用 AI、购买或兑换会员、新开分享（2026-12-26 起 AI 与兑换也拦）；不拦登录，也不会关闭已公开的分享。
 - 下面的 SQL 供管理页不可用时手工执行。
 
 ### 每日
