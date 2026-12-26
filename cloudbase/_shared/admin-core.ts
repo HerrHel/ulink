@@ -286,6 +286,36 @@ export function diagnose(d: Diag, nowMs: number): Alert[] {
   return out
 }
 
+/** 依次匹配，先命中先算：国产浏览器与 Edge 的 User-Agent 里都带着 Chrome / Safari */
+const BROWSERS: [RegExp, string][] = [
+  [/MicroMessenger/i, '微信内打开'], [/Quark/i, '夸克'], [/VivoBrowser/i, 'vivo 浏览器'], [/HuaweiBrowser/i, '华为浏览器'],
+  [/MiuiBrowser/i, '小米浏览器'], [/HeyTapBrowser/i, 'OPPO 浏览器'], [/SamsungBrowser/i, '三星浏览器'], [/UCBrowser/i, 'UC 浏览器'],
+  [/QQBrowser|\bQQ\//i, 'QQ 浏览器'], [/\bEdg(?:e|A|iOS)?\//, 'Edge'], [/\bOPR\//, 'Opera'], [/Firefox|FxiOS/i, 'Firefox'],
+  [/CriOS|Chrome\//, 'Chrome'], [/Safari\//, 'Safari'],
+]
+
+/** User-Agent → 「安卓手机 · 夸克」：只留设备类型与浏览器名，不带型号与版本 */
+export function deviceName(ua: string): string {
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad'
+    : /Android/.test(ua) ? (/Mobile/.test(ua) ? '安卓手机' : '安卓平板')
+      : /Windows/.test(ua) ? 'Windows 电脑' : /Macintosh/.test(ua) ? 'Mac 电脑' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux 电脑' : '其他设备'
+  const browser = BROWSERS.find(([re]) => re.test(ua))?.[1]
+  return browser ? `${os} · ${browser}` : os
+}
+
+/** 同一种设备只留最近一次；取不到时返回 null，页面不显示这一块 */
+export function summarizeDevices(rows: unknown): { name: string; at: string }[] | null {
+  if (!Array.isArray(rows)) return null
+  const latest = new Map<string, string>()
+  for (const r of rows as { ua?: unknown; at?: unknown }[]) {
+    if (typeof r?.ua !== 'string' || typeof r.at !== 'string') continue
+    const name = deviceName(r.ua)
+    const prev = latest.get(name)
+    if (!prev || Date.parse(r.at) > Date.parse(prev)) latest.set(name, r.at)
+  }
+  return [...latest].map(([name, at]) => ({ name, at })).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+}
+
 // ── 请求处理 ────────────────────────────────────────────
 
 export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { now?: () => number; minSendMs?: number } = {}) {
@@ -472,7 +502,11 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
         : await rpc('admin_read', { p_view: view, p_q: q, p_filter: filter, p_offset: offset })
     if ((view === 'user' || view === 'diag') && !data) return fail(404, '找不到这个用户')
     if (data === null || typeof data !== 'object') throw new Error('admin_read: unexpected result')
-    if (view === 'diag') return reply(200, { data: { ...data, alerts: diagnose(data as unknown as Diag, now()) } })
+    if (view === 'diag') {
+      // 设备单独取：取不到时诊断照常显示
+      const devices = summarizeDevices(await rpc('admin_devices', { p_uid: q }).catch(() => null))
+      return reply(200, { data: { ...data, alerts: diagnose(data as unknown as Diag, now()), devices } })
+    }
     // 转化统计单独取：取不到（如迁移还没应用）时概览照常显示
     if (view === 'overview') {
       const funnel = await rpc('admin_funnel', {}).catch(() => null)

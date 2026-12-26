@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net'
 import type { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  createAdminHandler, createGatewayAuth, diagnose, matchTotp, readAdminConfig, seal, totpAt, TTL_SEC,
+  createAdminHandler, createGatewayAuth, deviceName, diagnose, summarizeDevices, matchTotp, readAdminConfig, seal, totpAt, TTL_SEC,
   type AdminConfig, type AdminPorts, type AdminResponse, type Diag,
 } from '../_shared/admin-core'
 import { SEED_BOOKMARK_IDS } from '../../src/lib/retentionPrompts'
@@ -242,12 +242,50 @@ describe('用户诊断', () => {
     expect((await call({ action: 'diag', q: 'nobody' })).status).toBe(404)
   })
 
+  it('登录过的设备：没有会话表时为空；只给大致名称，不带原始信息、IP 与别人的记录', async () => {
+    expect(await rpc('admin_devices', { p_uid: 'd1' })).toEqual([])
+    const edge = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/'
+    await su(db, 'CREATE TABLE auth.token (user_id text, user_agent text, ip text, created_at timestamptz)')
+    try {
+      await su(db, `INSERT INTO auth.token VALUES ('d1','${edge}158.0','9.9.9.9', now() - interval '5 days'), ('d1','${edge}159.0','9.9.9.9', now() - interval '1 day'),
+        ('d1','node','9.9.9.9', now()), ('d2','Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) Safari/604.1','9.9.9.9', now())`)
+      clock = Date.now()
+      await login()
+      const data = (await call({ action: 'diag', q: 'd1' })).body.data as J
+      expect(data.devices).toHaveLength(1)
+      expect(data.devices[0].name).toBe('Windows 电脑 · Edge')
+      expect(Date.now() - Date.parse(data.devices[0].at)).toBeLessThan(2 * 86_400_000)
+      expect(JSON.stringify(data)).not.toMatch(/Mozilla|9\.9\.9\.9|159/)
+    } finally { await su(db, 'DROP TABLE auth.token') }
+    // 取设备失败不影响诊断
+    ports.rpc.mockImplementation((n: string, a: J) => (n === 'admin_devices' ? Promise.reject(new Error('x')) : rpc(n, a)))
+    expect((await call({ action: 'diag', q: 'd1' })).body.data).toMatchObject({ live: 5, devices: null })
+    ports.rpc.mockImplementation(rpc)
+  })
+
+  it.each([
+    ['Mozilla/5.0 (Linux; U; Android 16; zh-CN; 23117RK66C Build/B) AppleWebKit/537.36 Version/4.0 Chrome/144.0 Quark/10.23.5 Mobile Safari/537.36', '安卓手机 · 夸克'],
+    ['Mozilla/5.0 (Linux; Android 16; V2352A Build/B) AppleWebKit/537.36 Chrome/146.0 Mobile Safari/537.36 VivoBrowser/32.0', '安卓手机 · vivo 浏览器'],
+    ['Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/158.0 Mobile Safari/537.36 EdgA/158.0', '安卓手机 · Edge'],
+    ['Mozilla/5.0 (Android 17; Mobile; rv:160.0) Gecko/160.0 Firefox/160.0', '安卓手机 · Firefox'],
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X) AppleWebKit/605.1.15 EdgiOS/158.0 Version/27.0 Mobile/15E148 Safari/604.1', 'iPhone · Edge'],
+    ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Version/26.3 Mobile/15E148 Safari/604.1', 'iPhone · Safari'],
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/159.0 Safari/537.36', 'Mac 电脑 · Chrome'],
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Windows 电脑'],
+    ['奇怪的东西', '其他设备'],
+  ])('设备名 %#', (ua, name) => { expect(deviceName(ua)).toBe(name) })
+  it('设备数据形状不对时不报错', () => {
+    expect(summarizeDevices(null)).toBeNull()
+    expect(summarizeDevices([{ ua: 1 }, null])).toEqual([])
+  })
+
   it('只读，普通用户无权执行', async () => {
-    const sig = 'public.admin_diag(text)'
-    for (const [role, ok] of [['anon', false], ['authenticated', false], ['service_role', true]] as const) {
-      expect((await su<J>(db, `SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok`, [role, sig]))[0].ok, role).toBe(ok)
+    for (const sig of ['public.admin_diag(text)', 'public.admin_devices(text)']) {
+      for (const [role, ok] of [['anon', false], ['authenticated', false], ['service_role', true]] as const) {
+        expect((await su<J>(db, `SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok`, [role, sig]))[0].ok, role).toBe(ok)
+      }
+      expect((await su<J>(db, `SELECT provolatile AS v FROM pg_proc WHERE oid = $1::regprocedure`, [sig]))[0].v).toBe('s')
     }
-    expect((await su<J>(db, `SELECT provolatile AS v FROM pg_proc WHERE oid = $1::regprocedure`, [sig]))[0].v).toBe('s')
   })
 
   describe('diagnose', () => {

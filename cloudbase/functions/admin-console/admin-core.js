@@ -26,11 +26,13 @@ __export(admin_core_exports, {
   base32Decode: () => base32Decode,
   createAdminHandler: () => createAdminHandler,
   createGatewayAuth: () => createGatewayAuth,
+  deviceName: () => deviceName,
   diagnose: () => diagnose,
   matchTotp: () => matchTotp,
   readAdminConfig: () => readAdminConfig,
   readPasskey: () => readPasskey,
   seal: () => seal,
+  summarizeDevices: () => summarizeDevices,
   totpAt: () => totpAt,
   unseal: () => unseal,
   verifyAssertion: () => verifyAssertion,
@@ -402,6 +404,38 @@ function diagnose(d, nowMs) {
   if (nowMs - born > 3 * DAY && last - born < DAY) add("warn", "\u6CE8\u518C\u5F53\u5929\u4E4B\u540E\uFF0C\u4E91\u7AEF\u6CA1\u6709\u65B0\u7684\u8BB0\u5F55");
   return out;
 }
+var BROWSERS = [
+  [/MicroMessenger/i, "\u5FAE\u4FE1\u5185\u6253\u5F00"],
+  [/Quark/i, "\u5938\u514B"],
+  [/VivoBrowser/i, "vivo \u6D4F\u89C8\u5668"],
+  [/HuaweiBrowser/i, "\u534E\u4E3A\u6D4F\u89C8\u5668"],
+  [/MiuiBrowser/i, "\u5C0F\u7C73\u6D4F\u89C8\u5668"],
+  [/HeyTapBrowser/i, "OPPO \u6D4F\u89C8\u5668"],
+  [/SamsungBrowser/i, "\u4E09\u661F\u6D4F\u89C8\u5668"],
+  [/UCBrowser/i, "UC \u6D4F\u89C8\u5668"],
+  [/QQBrowser|\bQQ\//i, "QQ \u6D4F\u89C8\u5668"],
+  [/\bEdg(?:e|A|iOS)?\//, "Edge"],
+  [/\bOPR\//, "Opera"],
+  [/Firefox|FxiOS/i, "Firefox"],
+  [/CriOS|Chrome\//, "Chrome"],
+  [/Safari\//, "Safari"]
+];
+function deviceName(ua) {
+  const os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? /Mobile/.test(ua) ? "\u5B89\u5353\u624B\u673A" : "\u5B89\u5353\u5E73\u677F" : /Windows/.test(ua) ? "Windows \u7535\u8111" : /Macintosh/.test(ua) ? "Mac \u7535\u8111" : /CrOS/.test(ua) ? "Chromebook" : /Linux/.test(ua) ? "Linux \u7535\u8111" : "\u5176\u4ED6\u8BBE\u5907";
+  const browser = BROWSERS.find(([re]) => re.test(ua))?.[1];
+  return browser ? `${os} \xB7 ${browser}` : os;
+}
+function summarizeDevices(rows) {
+  if (!Array.isArray(rows)) return null;
+  const latest = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    if (typeof r?.ua !== "string" || typeof r.at !== "string") continue;
+    const name = deviceName(r.ua);
+    const prev = latest.get(name);
+    if (!prev || Date.parse(r.at) > Date.parse(prev)) latest.set(name, r.at);
+  }
+  return [...latest].map(([name, at]) => ({ name, at })).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
 function createAdminHandler(c, ports, opts = {}) {
   const now = opts.now ?? Date.now;
   const minSendMs = opts.minSendMs ?? 1500;
@@ -565,7 +599,10 @@ function createAdminHandler(c, ports, opts = {}) {
     const data = view === "codes" ? await rpc("admin_codes", { p_offset: offset }) : view === "diag" ? await rpc("admin_diag", { p_uid: q }) : await rpc("admin_read", { p_view: view, p_q: q, p_filter: filter, p_offset: offset });
     if ((view === "user" || view === "diag") && !data) return fail(404, "\u627E\u4E0D\u5230\u8FD9\u4E2A\u7528\u6237");
     if (data === null || typeof data !== "object") throw new Error("admin_read: unexpected result");
-    if (view === "diag") return reply(200, { data: { ...data, alerts: diagnose(data, now()) } });
+    if (view === "diag") {
+      const devices = summarizeDevices(await rpc("admin_devices", { p_uid: q }).catch(() => null));
+      return reply(200, { data: { ...data, alerts: diagnose(data, now()), devices } });
+    }
     if (view === "overview") {
       const funnel = await rpc("admin_funnel", {}).catch(() => null);
       return reply(200, { data: { ...data, funnel }, more: false });
@@ -649,11 +686,13 @@ function createGatewayAuth(d) {
   base32Decode,
   createAdminHandler,
   createGatewayAuth,
+  deviceName,
   diagnose,
   matchTotp,
   readAdminConfig,
   readPasskey,
   seal,
+  summarizeDevices,
   totpAt,
   unseal,
   verifyAssertion,

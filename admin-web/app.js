@@ -401,7 +401,7 @@ const EVENTS = {
   edit: (e) => `修改 ${num(e.n)} ${itemName(e.item)}`,
   trash: (e) => `把 ${num(e.n)} ${itemName(e.item)}移进回收站`,
   purge: (e) => `彻底删除 ${num(e.n)} ${itemName(e.item)}`,
-  ai: (e) => (e.item === 'charges' ? `扣 AI 次数 ${num(e.n)} 次` : `AI 请求 ${num(e.n)} 次`),
+  ai: (e) => (e.item === 'charges' ? `扣 AI 额度 ${num(e.n)} 次（一次提问扣 1 次）` : `向 AI 发出 ${num(e.n)} 个请求（一次提问可能发几个，不另外扣次）`),
   error: (e) => `报错${e.n > 1 ? ` ${num(e.n)} 次` : ''}`,
   order: (e) => `订单：${planName(e.note)}，${statusName(e.item)}`,
   feedback: () => '提交反馈',
@@ -449,6 +449,10 @@ async function loadDiag(uid, box) {
       tile('有备注', rate(d.noted), `${num(d.noted)} 条`),
       tile('有标签', rate(d.tagged), `${num(d.tagged)} 条`),
       tile('近 7 天报错', num(d.errors7), '次')),
+    // 只有大致的设备与浏览器名，来自登录记录；仅供排查故障
+    ...(d.devices ? [h('h2', {}, '登录过的设备'), d.devices.length
+      ? h('div', { class: 'rows' }, d.devices.map((x) => row(x.name, small(`最近登录 ${ago(x.at)}`))))
+      : h('p', { class: 'muted small' }, '没有查到，可能登录已过期')] : []),
     h('h2', {}, '时间线'), list, ...(all ? [all] : []),
     h('p', { class: 'muted small' }, `由现存数据推算，不是完整的操作记录。扣次明细只保留约一天${d.total_events > d.events.length ? `；只列出最近 ${d.events.length} 条` : ''}。`))
 }

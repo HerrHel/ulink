@@ -178,6 +178,21 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
   const app = resolveAppStore()
   // 执行器每次提问新建一个：一句话只补齐一遍，续轮再调会白跑一遍并盖掉已有的预览卡片
   let enriched = false
+  let organized = false
+  /** 整理未分类：inbox_zero 与 preview_draft_diff 共用，带上本次提问的标识，整句话只扣一次 */
+  const runInbox = async (assistantTurn: ChatTurn, controller: AbortController): Promise<string> => {
+    if (organized) return `${DYNAMIC_NOT_EXECUTED_PREFIX}本次提问已经整理过一遍，预览卡片已生成。不要再次调用；请用户先确认卡片，剩余的在下一次提问里继续。`
+    const siteRes = await dispatchSiteCommand('/inbox', {
+      ds, ui, app,
+      signal: controller.signal,
+      turnId: context.turnId,
+      onProgress: (done, total) => { assistantTurn._progressText = t('ai.enrichProgress', { done, total }) },
+    })
+    assistantTurn._progressText = undefined
+    organized = !!siteRes.actionCard
+    if (siteRes.actionCard) assistantTurn.actionCard = siteRes.actionCard
+    return siteRes.reply
+  }
   return async function runAgentToolCall(
     assistantTurn: ChatTurn,
     controller: AbortController,
@@ -208,10 +223,8 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
       if (!assistantTurn.content) assistantTurn.content = siteRes.reply
       resultText = siteRes.reply
     } else if (call.name === 'inbox_zero') {
-      const siteRes = await dispatchSiteCommand('/inbox', { ds, ui, app, signal: controller.signal })
-      if (siteRes.actionCard) assistantTurn.actionCard = siteRes.actionCard
-      if (!assistantTurn.content) assistantTurn.content = siteRes.reply
-      resultText = siteRes.reply
+      resultText = await runInbox(assistantTurn, controller)
+      if (!assistantTurn.content && !resultText.startsWith(DYNAMIC_NOT_EXECUTED_PREFIX)) assistantTurn.content = resultText
     } else if (call.name === 'enrich_bookmarks' && enriched) {
       resultText = `${DYNAMIC_NOT_EXECUTED_PREFIX}本次提问已经补齐过一遍，预览卡片已生成。不要再次调用；请用户先确认卡片，剩余的书签在下一次提问里继续。`
     } else if (call.name === 'enrich_bookmarks') {
@@ -325,9 +338,7 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
         assistantTurn.actionCard = buildDraftDiffActionCard(diffPayload)
         resultText = t('ai.toolResultDedupDiffCreated', { count: diffPayload.stats.total })
       } else {
-        const siteRes = await dispatchSiteCommand('/inbox', { ds, ui, app, signal: controller.signal })
-        if (siteRes.actionCard) assistantTurn.actionCard = siteRes.actionCard
-        resultText = siteRes.reply
+        resultText = await runInbox(assistantTurn, controller)
       }
     } else if (call.name === 'read_webpage') {
       const url = call.arguments?.url

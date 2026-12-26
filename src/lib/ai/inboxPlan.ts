@@ -56,7 +56,7 @@ const triedIds = new Set<string>()
 
 export async function planInboxZero(
   data: { bookmarks: Bookmark[]; siblingGroups?: SiblingGroup[]; categories: Category[] },
-  opts?: { signal?: AbortSignal; useLlm?: boolean },
+  opts?: { signal?: AbortSignal; useLlm?: boolean; turnId?: string; onProgress?: (done: number, total: number) => void },
 ): Promise<InboxPlan> {
   const groups = data.siblingGroups || []
   const activeCats = (data.categories || []).filter(
@@ -140,7 +140,7 @@ export async function planInboxZero(
     const llm = await classifyWithLlm(
       [...items.filter((it) => !triedIds.has(it.id)), ...items.filter((it) => triedIds.has(it.id))],
       activeCats,
-      { signal: opts?.signal, isZh: getLocale() === 'zh-CN' },
+      { signal: opts?.signal, isZh: getLocale() === 'zh-CN', turnId: opts?.turnId, onProgress: opts?.onProgress },
     )
     aiError = llm.error || ''
     aiSentCount = llm.sentCount
