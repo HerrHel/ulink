@@ -213,6 +213,26 @@ function printSecurity(sec) {
   return missing
 }
 
+/** 静态资源是否仍是压缩 + 长期缓存（手动 tcb hosting deploy 会把它们覆盖回未压缩）。只提示，不影响退出码 */
+async function printAssetDelivery(base) {
+  try {
+    const html = await (await fetch(`${base}/app?t=${Date.now()}`, { signal: AbortSignal.timeout(20_000) })).text()
+    const path = html.match(/(?:src|href)="\/?(assets\/[^"]+\.js)"/)?.[1]
+    if (!path) throw new Error('入口页里没有找到脚本')
+    const res = await fetch(`${base}/${path}`, {
+      method: 'HEAD',
+      headers: { 'accept-encoding': 'br' },
+      signal: AbortSignal.timeout(20_000),
+    })
+    const br = res.headers.get('content-encoding') === 'br'
+    const longCache = /max-age=31536000/.test(res.headers.get('cache-control') || '')
+    console.log(`  静态资源  压缩 ${br ? '✓' : '✗'}  长期缓存 ${longCache ? '✓' : '✗'}`)
+    if (!br || !longCache) console.log('    ⚠ 资源可能被手动部署覆盖，重跑 CI 部署即可恢复')
+  } catch (err) {
+    console.log(`  静态资源  ⚠ 探测失败（${err instanceof Error ? err.message : String(err)}）`)
+  }
+}
+
 async function main() {
   const baseArg = process.argv[2]
   const baseEnv = process.env.ULINK_BASE_URL
@@ -268,6 +288,7 @@ async function main() {
   console.log(`  版本      v${remote.version || '-'}`)
   console.log(`  提交时间  ${fmt(remote.commitTime)}`)
   console.log(`  构建时间  ${fmt(remote.buildTime)}`)
+  await printAssetDelivery(base)
 
   if (!remoteCommit || remoteCommit === 'unknown') {
     console.log('\n⚠ 线上 version.json 未包含 commit（构建时 git 不可用），只能凭构建时间大致判断。')
