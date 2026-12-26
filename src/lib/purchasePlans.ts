@@ -60,6 +60,17 @@ export function isSamePlanTier(a?: string, b?: string): boolean {
   return norm(a) === norm(b)
 }
 
+/** 套餐名按界面语言显示；plans 表里的名称只有中文，未知档位（测试档等）才用它 */
+export function planLabel(planId: string, fallback?: string): string {
+  switch (planId.replace(/^plus_/, 'pro_')) {
+    case 'free': return t('purchase.freeTierTitle')
+    case 'pro_monthly': return t('purchase.card.planMonthly')
+    case 'pro_quarterly': return t('purchase.card.planQuarterly')
+    case 'pro_yearly': return t('purchase.card.planYearly')
+  }
+  return fallback || planId
+}
+
 /** 浏览器环境下是否允许展示测试档 */
 export function detectTestTierEnv(): boolean {
   return typeof window !== 'undefined' && (window.location.search.includes('test_plan=1') || window.location.hostname === 'localhost')
@@ -173,7 +184,7 @@ function buildPaidBullets(
       sub: t('purchase.card.b3Sub'),
       highlight: true,
     },
-    { text: t('purchase.card.b4'), sub: t('purchase.card.b4Sub'), highlight: true },
+    { text: t('purchase.card.b4'), sub: t('purchase.card.b4Sub', { n: f['linkcheck.auto.max'] || 500 }), highlight: true },
     // 云端历史保留期：PRO 相对免费版的真实差异点，天数取自 plans.features
     ...(f['history.days'] ? [{ text: t('purchase.card.b7', { n: f['history.days'] }), sub: t('purchase.card.b7Sub'), highlight: true }] : []),
     // 合规修订：加密范围如实说明为仅账号字段，其余内容明文存储
@@ -188,7 +199,6 @@ function buildPaidBullets(
       sub: saving.cents > 0 ? t('purchase.card.yearlyExtraSubSaving', { price: yen(saving.cents) }) : t('purchase.card.yearlyExtraSub'),
       highlight: true,
     })
-    bullets.push({ text: t('purchase.card.yearlyPriorityTitle'), sub: t('purchase.card.yearlyPrioritySub'), highlight: true })
   } else if (kind.isQuarterly) {
     bullets.unshift({
       text: saving.cents > 0
@@ -234,12 +244,12 @@ function buildPaidCard(p: PlanRow, monthlyBaseCents: number, ctx: CardBuildConte
   if (isYearly) {
     // 合规修订：去限时/限量包装与硬编码月均金额；省额注明「较按月订阅同周期合计省」
     chineseName = t('purchase.card.planYearly')
-    desc = t('purchase.yearlySlogan') || '高频生产力首选，订阅期内价格锁定，尊享全功能与优先通道。'
+    desc = t('purchase.yearlySlogan') || '适合高频使用，订阅期内价格不变'
     footerNote = t('purchase.earlyBirdFootnote') || '订阅期内价格锁定：开通即锁定当期价格，整个订阅期内不再调价；到期续费按届时公示价格。'
     if (savingCents > 0) savingsText = t('purchase.card.savingYearly', { price: yen(savingCents), pct: savingPct })
   } else if (isQuarterly) {
     chineseName = t('purchase.card.planQuarterly')
-    desc = t('purchase.quarterlySlogan') || '季度进阶首选，尽享高频自动化整理与轻量平台解析，折算更优惠。'
+    desc = t('purchase.quarterlySlogan') || '按季订阅，功能与其他 PRO 档位相同，折算每月更优惠'
     footerNote = t('purchase.quarterlyFootnote') || '单次开通即刻生效，季度进阶优选，到期不自动续费。'
     if (savingCents > 0) savingsText = t('purchase.card.savingQuarterly', { price: yen(savingCents), pct: savingPct, perMonth: perMonth(p) })
   } else if (isMonthly) {
@@ -370,13 +380,16 @@ export interface CompareGroup {
 const COMPARE_GROUP_ORDER = ['sync', 'linkcheck', 'ai', 'video', 'api']
 
 export function buildCompareCols(plans: PlanRow[]): CompareCol[] {
-  return plans.map((p) => ({ id: p.planId, name: p.name, features: (p.features || {}) as Record<string, number> }))
+  return plans.map((p) => ({ id: p.planId, name: planLabel(p.planId, p.name), features: (p.features || {}) as Record<string, number> }))
 }
+
+/** 有对外名称的权益才进对比表：内部上限（如私密空间条数）和已停用的次数不展示 */
+const hasFeatureLabel = (k: string) => t(`purchase.features.${k}`) !== `purchase.features.${k}`
 
 /** feature 键按前缀分组（未知前缀归入 sync） */
 export function buildCompareGroups(cols: CompareCol[]): CompareGroup[] {
   const keys = new Set<string>()
-  for (const col of cols) for (const k of Object.keys(col.features)) keys.add(k)
+  for (const col of cols) for (const k of Object.keys(col.features)) if (hasFeatureLabel(k)) keys.add(k)
   const groups = new Map<string, string[]>()
   for (const k of keys) {
     const head = k.split('.')[0]

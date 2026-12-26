@@ -109,6 +109,10 @@ export async function openDemo() {
       ('demo-order-2','100002','plus_monthly',1500,'alipay','paid','k2', now()),
       ('demo-order-3','100004','plus_monthly',1500,'wechat','pending','k3', NULL),
       ('demo-code-1','unassigned','plus_monthly',0,'redeem','pending','SECRETCODE', NULL);
+    -- 异常收款演示：已注销账号付款、永久会员多付
+    INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, paid_at, raw_callback) VALUES
+      ('demo-order-4','deleted:demo','plus_monthly',1500,'wechat','failed','k4', NULL, jsonb_build_object('unfulfilled', jsonb_build_object('reason','user_gone','channel_order_id','DEMO-T4','paid_cents',1500,'at',now()))),
+      ('demo-order-5','100005','plus_yearly',10800,'alipay','paid','k5', now(), jsonb_build_object('unfulfilled', jsonb_build_object('reason','already_permanent','channel_order_id','DEMO-T5','paid_cents',10800,'at',now())));
     INSERT INTO private.funnel_daily SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date - d, e, n FROM generate_series(0, 20) d,
       (VALUES ('visit', 40), ('first_save', 9), ('login_prompt', 6), ('auth_open', 4), ('purchase_open', 2),
       ('organize_plan', 5), ('organize_apply', 3), ('enrich_plan', 4), ('enrich_apply', 3), ('enrich_undo', 1)) v(e, n);

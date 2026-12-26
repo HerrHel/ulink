@@ -226,6 +226,7 @@ const OPS = new Map<string, { title: string; parse(a: Args): Args }>([
   ['unban', { title: '解除封禁', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID') }) }],
   ['refund', { title: '登记退款', parse: (a) => ({ orderId: text(a.orderId, ID, '订单号'), cents: int(a.cents, 1, 100_000_000, '退款金额（分）') }) }],
   ['codes', { title: '创建兑换码', parse: (a) => ({ plan: text(a.plan, ID, '套餐'), days: int(a.days, 1, 365, '有效期'), codes: newCodes(int(a.count, 1, 10, '数量')) }) }],
+  ['resolve', { title: '标记异常收款已处理', parse: (a) => ({ orderId: text(a.orderId, ID, '订单号') }) }],
   ['void', { title: '作废兑换码', parse: (a) => ({ orderId: text(a.orderId, ID, '兑换码编号') }) }],
 ])
 
@@ -242,7 +243,42 @@ const REASONS: Record<string, string> = {
   invalid_refund_amount: '退款金额不对',
   refund_exceeds_order: '累计退款超过了订单金额',
   plan_inactive: '这个套餐已停用',
+  not_unfulfilled: '这笔收款已经处理过了',
   code_not_pending: '这个兑换码已被使用、已作废或已过期',
+}
+
+// ── 异常收款提醒 ────────────────────────────────────────
+
+/** 收了钱却没法发货的原因（settle_paid_order 写入）；uncertain 是对账连续查不到结果 */
+const PAY_REASONS: Record<string, string> = {
+  user_gone: '付款时账号已注销，会员没法发放，需要退款',
+  refunded: '订单退款后又收到一笔付款，需要退款',
+  amount_mismatch: '实付金额与订单不符，会员没有发放，请核对后退款',
+  already_permanent: '对方已是永久会员，多付了一笔，需要退款',
+  uncertain: '多次查询都没查到是否已付款，请到商户后台核对',
+}
+
+interface BillingAlert { key: string; order_id: string; channel: string; reason: string; channel_order_id: string | null; cents: number | null; at: string }
+
+/**
+ * 把还没提醒过的异常合成一封邮件。先发信后登记：发信失败会抛出，下一轮再发，宁可重复也不漏。
+ * 邮件里不写用户邮箱。
+ */
+export async function sendBillingAlerts(ports: Pick<AdminPorts, 'rpc' | 'notify'>, origin: string): Promise<number> {
+  const rows = await ports.rpc('list_billing_alerts', {})
+  const list = (Array.isArray(rows) ? rows : []) as BillingAlert[]
+  if (!list.length) return 0
+  const items = list.map((a, i) => [
+    `${i + 1}. ${PAY_REASONS[a.reason] ?? `无法发货（${a.reason}）`}`,
+    `金额：${a.cents === null ? '未知' : `${(a.cents / 100).toFixed(2)} 元`}（${a.channel === 'wechat' ? '微信' : '支付宝'}）`,
+    `时间：${new Date(a.at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}`,
+    `订单号：${a.order_id}`,
+    a.channel_order_id && `渠道单号：${a.channel_order_id}`,
+  ].filter(Boolean).join('\n'))
+  await ports.notify(`与链：有 ${list.length} 笔收款需要处理`,
+    `${items.join('\n\n')}\n\n系统不会自动退款。请在微信或支付宝商户后台处理，再到 ${origin} 的订单页标记。`)
+  await ports.rpc('mark_billing_alerts', { p_keys: list.map((a) => a.key) })
+  return list.length
 }
 
 // ── 用户诊断 ────────────────────────────────────────────
@@ -492,7 +528,7 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     const q = b.q === undefined ? '' : b.q
     const filter = b.filter === undefined ? 'all' : b.filter
     if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > 1_000_000
-      || typeof q !== 'string' || q.length > 120 || !['all', 'pro', 'banned'].includes(String(filter))) {
+      || typeof q !== 'string' || q.length > 120 || !['all', 'pro', 'banned', 'unfulfilled'].includes(String(filter))) {
       return fail(400, '参数不对')
     }
     const data = view === 'codes'

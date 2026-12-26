@@ -291,12 +291,15 @@ import { I } from '../../../config/icons.js'
 import { toast, showConfirm } from '../../../lib/toast.js'
 import { purgeAccount } from '../../../composables/domain/useAccountDeletion.js'
 import { PRESET_AVATAR_EMOJIS } from '../../../lib/avatar.js'
+import { useEntitlement } from '../../../composables/domain/useEntitlement.js'
+import { daysUntilExpiry } from '../../../lib/renewal.js'
 import { t } from '../../../i18n/index.js'
 import { useSettingsContext } from './settingsContext.js'
 
 const { sync, auth, e2e, userDisplay, userInitial, syncState } = useSettingsContext()
 
 const uiStore = useUIStore()
+const { isPaid, expiresAt, refresh } = useEntitlement()
 
 const isResyncing = ref(false)
 
@@ -411,7 +414,13 @@ const deletingAccount = ref(false)
 
 async function onDeleteAccount() {
   if (deletingAccount.value) return
-  const ok = await showConfirm(t('settings.deleteAccountConfirm'))
+  // 会员会随账号一起清掉：先取最新权益，仍在有效期内就在确认框里写明（取不到用已有状态）
+  await refresh().catch(() => {})
+  const left = daysUntilExpiry(expiresAt.value)
+  const notice = !isPaid.value ? ''
+    : left === null ? t('settings.deleteAccountProForever')
+      : t('settings.deleteAccountPro', { n: left, date: new Date(expiresAt.value!).toLocaleDateString() })
+  const ok = await showConfirm([notice, t('settings.deleteAccountConfirm')].filter(Boolean).join('\n\n'))
   if (!ok) return
   deletingAccount.value = true
   try {

@@ -53,7 +53,7 @@
 .modal-hint{font-size:var(--fs-sm);color:var(--text-muted);margin-bottom:12px;line-height:1.5}
 .form-error{color:var(--danger);font-size:var(--fs-sm);margin-top:4px}
 .form-success{color:var(--accent);font-size:var(--fs-sm);margin-top:4px}
-.confirm-msg{font-size:var(--fs-md);color:var(--text);line-height:1.6}
+.confirm-msg{font-size:var(--fs-md);color:var(--text);line-height:1.6;white-space:pre-line}
 .drop-empty{padding:12px;text-align:center;color:var(--text-muted);font-size:var(--fs-sm)}
 .popover-empty{justify-content:center;color:var(--text-muted);cursor:default}
 .form-input-sm{height:30px}

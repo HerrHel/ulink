@@ -20,6 +20,7 @@ async function checkAiAccess(db, uid) {
       return { allowed: false, consumed: null, reason: 'quota_unavailable' }
     }
     const d = a.data || {}
+    if (d.reason === 'banned') return { allowed: false, consumed: null, reason: 'account_banned' }
     if (d.ok !== true) return { allowed: false, consumed: null, reason: 'ai_trial_exhausted' }
     if (d.tier === 'trial') return { allowed: true, consumed: 'trial', reason: null }
     const daily = await db.rpc('consume_daily_feature_quota', {

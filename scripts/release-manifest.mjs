@@ -195,7 +195,7 @@ const SMOKE = {
   'kb-api': '不带令牌应回 401，带有效令牌搜索应回 200，吊销后应回 401（docs/OPEN_API.md）',
   'admin-console': '登录后台，看概览和用户详情',
   'mimo-chat': '登录后提问一次，确认流式输出和次数扣减',
-  maintenance: '手动触发一次，确认当天 db_backup 有新行',
+  maintenance: '手动触发一次，确认当天 db_backup 有新行；等 10 分钟，确认 private.billing_job.ran_at 有更新',
 }
 const SURFACES = ['数据库', '云函数', '海外探针', '邮件模板', '静态网站', '管理后台', '浏览器扩展']
 

@@ -5,6 +5,7 @@
  *   POST /                  { action: 'create' | 'status' }   需 Authorization
  *   POST /notify/wechat     微信支付回调（RSA 验签 + AES-GCM 解密）
  *   POST /notify/alipay     支付宝回调（RSA2 验签，form-urlencoded）
+ *   POST /internal/reconcile 自动对账（仅 maintenance，HMAC 签名）
  *
  * 三条不可妥协的规矩：
  *   1. **金额只认服务端订单**：下单金额取 `plans.price_cents`，回调金额只用于校验，
@@ -24,6 +25,8 @@ const { parseAllowedOrigins, createCorsPolicy, sendJson, readRawBody: readRawBod
 const { isPayAction, parseCreateOrderRequest, parseStatusRequest } = require('./pay-contract.js')
 const wxpay = require('./lib/wxpay.js')
 const alipay = require('./lib/alipay.js')
+const { reconcileOrders } = require('./lib/reconcile.js')
+const { INTERNAL_HEADER, verifyInternal } = require('./internal-call.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || process.env.TCB_ENV || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
@@ -133,53 +136,38 @@ async function handleAuthed(req, res, action, body, cors) {
       return
     }
 
-    // 订单复用：检查是否在有效期内（剩余至少 3 分钟）已有同套餐同渠道 pending 订单，且已具备二维码
-    // 命中复用时直接返回已有二维码，无需重复调用渠道统一下单、不浪费限流配额、不刷库
-    try {
-      const minValidTime = new Date(Date.now() + 3 * 60 * 1000).toISOString()
-      const existing = await db
-        .from('orders')
-        .select('id, plan_id, amount_cents, currency, channel, pay_payload, expires_at')
-        .eq('user_id', uid)
-        .eq('plan_id', planId)
-        .eq('channel', channel)
-        .eq('status', 'pending')
-        .gt('expires_at', minValidTime)
-        .order('created_at', { ascending: false })
-        .limit(1)
+    const isMobile = parsed.value.isMobile || /Mobile|Android|iPhone|iPad/i.test(req.headers['user-agent'] || '')
 
-      const reuse = existing?.data?.[0]
-      const payload = reuse?.pay_payload
-      if (reuse && payload && (payload.qrCode || payload.payUrl)) {
-        let planName = ''
-        try {
-          const pr = await db.rpc('list_purchase_plans')
-          const found = (Array.isArray(pr.data) ? pr.data : []).find((p) => p.planId === planId)
-          if (found) planName = found.name
-        } catch { /* ignore */ }
-
-        sendJson(
-          res,
-          200,
-          {
-            ok: true,
-            orderId: reuse.id,
-            planId: reuse.plan_id,
-            planName: planName || fallbackPlanName(reuse.plan_id),
-            amountCents: reuse.amount_cents,
-            currency: reuse.currency,
-            channel: reuse.channel,
-            qrCode: payload.qrCode,
-            payUrl: payload.payUrl || null,
-            expiresAt: reuse.expires_at,
-            reused: true,
-          },
-          cors,
-        )
-        return
-      }
-    } catch (e) {
-      console.warn('[pay] check existing order failed, fallback to create new:', e.message)
+    // 订单复用：同套餐同渠道的未付订单还能付就直接返回原二维码，不重复调渠道、不耗限流配额。
+    // 封禁 / 下架 / 改价 / 换设备类型等能否复用的判断都在 find_reusable_order 里；查询失败按新建处理。
+    const found = await db.rpc('find_reusable_order', {
+      p_uid: uid,
+      p_plan_id: planId,
+      p_channel: channel,
+      p_mobile: isMobile,
+    }).catch((e) => ({ error: e }))
+    if (found.error) console.warn('[pay] check existing order failed, fallback to create new:', found.error.message || found.error)
+    const reuse = found.data
+    if (reuse && reuse.ok === true) {
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          orderId: reuse.order_id,
+          planId: reuse.plan_id,
+          planName: reuse.plan_name,
+          amountCents: reuse.amount_cents,
+          currency: reuse.currency,
+          channel: reuse.channel,
+          qrCode: reuse.qr_code,
+          payUrl: reuse.pay_url || null,
+          expiresAt: reuse.expires_at,
+          reused: true,
+        },
+        cors,
+      )
+      return
     }
 
     // 限流 fail-closed（真正新建订单时才消费限流计数）
@@ -207,6 +195,10 @@ async function handleAuthed(req, res, action, body, cors) {
       p_ttl_minutes: ORDER_TTL_MIN,
     })
     if (cr.error) {
+      if (String(cr.error.message || cr.error).includes('account_banned')) {
+        sendJson(res, 403, { error: 'account_banned' }, cors)
+        return
+      }
       console.error('[pay] create_payment_order failed:', cr.error)
       sendJson(res, 503, { error: 'temporarily_unavailable' }, cors)
       return
@@ -228,7 +220,6 @@ async function handleAuthed(req, res, action, body, cors) {
           expireMinutes: ORDER_TTL_MIN,
         })
       } else {
-        const isMobile = parsed.value.isMobile || /Mobile|Android|iPhone|iPad/i.test(req.headers['user-agent'] || '')
         payResult = await alipay.createOrder({
           outTradeNo: order.order_id,
           subject: order.plan_name || 'ulink 订阅',
@@ -252,7 +243,7 @@ async function handleAuthed(req, res, action, body, cors) {
     // 前端（DB 里 pay_payload 为空 → 查单拿不到码、订单复用查询恒不命中而重复建单）。
     const attached = await db.rpc('attach_pay_payload', {
       p_order_id: order.order_id,
-      p_payload: { qrCode, payUrl, channel },
+      p_payload: { qrCode, payUrl, channel, mobile: isMobile },
       p_channel_order_id: null,
     })
     if (attached.error || attached.data?.ok === false) {
@@ -363,8 +354,9 @@ async function handleAuthed(req, res, action, body, cors) {
           sendJson(res, 200, { ok: true, order: synced.settledOrder }, cors)
           return
         }
-        // 用户正在输密码（USERPAYING）：渠道可能马上成功，本次不关单
-        if (synced.tradeState === 'USERPAYING') {
+        // 用户正在输密码（USERPAYING）：渠道可能马上成功，本次不关单；
+        // 渠道已收款（SUCCESS）但这次没能结算：更不能关单，留给下次查单或回调
+        if (synced.tradeState === 'USERPAYING' || synced.tradeState === 'SUCCESS') {
           sendJson(res, 200, { ok: true, order: row }, cors)
           return
         }
@@ -495,8 +487,6 @@ async function handleAuthed(req, res, action, body, cors) {
       let notes = '-'
       if (o.channel === 'redeem') {
         notes = o.idempotency_key ? `兑换码: ${o.idempotency_key}` : (planName || '兑换码核销')
-      } else if (o.expires_at) {
-        notes = '有效期至 ' + new Date(o.expires_at).toISOString().slice(0, 10)
       } else if (planName) {
         notes = planName
       }
@@ -517,7 +507,9 @@ async function handleAuthed(req, res, action, body, cors) {
         statusLabel,
         planId: o.plan_id,
         planName,
+        // orders.expires_at 是付款截止时间，不是会员有效期，不能写进备注
         notes,
+        redeemCode: o.channel === 'redeem' ? o.idempotency_key || null : null,
       }
     })
 
@@ -641,10 +633,38 @@ async function handleAlipayNotify(req, res) {
   sendText(res, ok ? 200 : 400, ok ? 'success' : 'failure')
 }
 
+/** 自动对账入口：只认同环境云函数的签名，不接受用户令牌 */
+async function handleReconcile(req, res) {
+  if (!verifyInternal(API_KEY, 'reconcile', req.headers[INTERNAL_HEADER])) {
+    sendJson(res, 403, { error: 'forbidden' })
+    return
+  }
+  const db = getDb()
+  const result = await reconcileOrders({
+    rpc: async (name, args) => {
+      const r = await db.rpc(name, args)
+      if (r.error) throw new Error(`${name}: ${r.error.message || r.error}`)
+      return r.data
+    },
+    query: (channel, orderId) => (channel === 'wechat' ? wxpay : alipay).queryOrder(orderId),
+  })
+  sendJson(res, 200, { ok: true, ...result })
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || ''
   const cors = corsHeaders(origin)
   const p = pathname(req)
+
+  if (p === '/internal/reconcile' && req.method === 'POST') {
+    try {
+      await handleReconcile(req, res)
+    } catch (e) {
+      console.error('[pay] reconcile unhandled:', e && e.message)
+      if (!res.headersSent) sendJson(res, 500, { error: 'internal_error' })
+    }
+    return
+  }
 
   // 回调端点：不走 CORS / Origin 校验（渠道服务端直连，没有 Origin）
   if (p === '/notify/wechat' || p === '/notify/alipay') {

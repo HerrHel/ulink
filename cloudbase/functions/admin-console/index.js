@@ -4,10 +4,12 @@
  * 登录、会话、取数与写操作逻辑全部在 admin-core.js（真源 cloudbase/_shared/admin-core.ts，
  * scripts/build-fn-assets.mjs 派生，勿手改）；本文件只做 HTTP 收发与端口接线。
  * 只有 POST JSON 接口（动作在 body.action）；页面与同源转发在 admin-web/（EdgeOne Makers，ADMIN_ORIGIN），不开放跨域。
+ * 另有一个内部动作：maintenance 带签名唤起时发送异常收款提醒邮件，不返回任何业务数据。
  * 部署与绑定步骤见 docs/ADMIN_CONSOLE.md。
  */
 const http = require('http')
-const { createAdminHandler, createGatewayAuth, readAdminConfig, verifyCbToken } = require('./admin-core.js')
+const { createAdminHandler, createGatewayAuth, readAdminConfig, sendBillingAlerts, verifyCbToken } = require('./admin-core.js')
+const { INTERNAL_HEADER, verifyInternal } = require('./internal-call.js')
 const { SmtpSession, buildMime, withTimeout } = require('./smtp.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
@@ -58,11 +60,15 @@ function createLiveHandler() {
     const r = await verifyCbToken(bearer, { envId: ENV_ID })
     return r.ok ? r.uid : null
   }
-  return createAdminHandler(config, { rpc, notify: (subject, text) => sendNotice(config.email, subject, text), ...createGatewayAuth({ envId: ENV_ID, verifyToken }) })
+  const notify = (subject, text) => sendNotice(config.email, subject, text)
+  return {
+    handler: createAdminHandler(config, { rpc, notify, ...createGatewayAuth({ envId: ENV_ID, verifyToken }) }),
+    billingAlerts: () => sendBillingAlerts({ rpc, notify }, config.origin),
+  }
 }
 
-/** handler 为 null 表示未配置：一律 503 */
-function createServer(handler) {
+/** handler 为空表示未配置：一律 503 */
+function createServer(handler, billingAlerts) {
   return http.createServer(async (req, res) => {
     const json = (status, obj, extra = {}) => {
       const body = JSON.stringify(obj)
@@ -77,6 +83,11 @@ function createServer(handler) {
     try {
       if (!handler) return json(503, { error: '后台尚未配置' })
       if (req.method !== 'POST') return json(405, { error: '不支持的请求' }, { Allow: 'POST' })
+      const signature = req.headers[INTERNAL_HEADER]
+      if (signature !== undefined) {
+        if (!billingAlerts || !verifyInternal(API_KEY, 'billing-alerts', signature)) return json(403, { error: '没有权限' })
+        return json(200, { ok: true, sent: await billingAlerts() })
+      }
       const chunks = []
       let size = 0
       for await (const c of req) {
@@ -100,7 +111,7 @@ function createServer(handler) {
 module.exports = { createServer }
 
 if (require.main === module) {
-  const handler = createLiveHandler()
-  if (!handler) console.error('[admin-console] 配置缺失或不合格，所有请求返回 503')
-  createServer(handler).listen(Number(process.env.PORT) || 9000, () => console.log('[admin-console] listening'))
+  const live = createLiveHandler()
+  if (!live) console.error('[admin-console] 配置缺失或不合格，所有请求返回 503')
+  createServer(live && live.handler, live && live.billingAlerts).listen(Number(process.env.PORT) || 9000, () => console.log('[admin-console] listening'))
 }

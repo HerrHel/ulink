@@ -169,7 +169,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       const validItems = items.filter(
         (it: any) => it && typeof it.title === 'string' && typeof it.url === 'string' && it.url.startsWith('http')
       )
-      return jsonResponse({ success: true, items: validItems })
+      if (validItems.length > 0) return jsonResponse({ success: true, items: validItems })
     }
 
     return jsonResponse({ success: false, error: 'empty_result' })

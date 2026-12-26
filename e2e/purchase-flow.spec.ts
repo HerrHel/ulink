@@ -121,7 +121,7 @@ async function installBackend(page: Page, opts: PayMockOptions = {}): Promise<Ba
       if (nowPaid) backend.paid = true
       return json(route, {
         ok: true,
-        order: { orderId: body.orderId, planId: 'plus_monthly', amountCents: 1500, channel: 'wechat', status: nowPaid ? 'paid' : 'pending', qrCode: null, expiresAt: null },
+        order: { orderId: body.orderId, planId: 'plus_monthly', amountCents: 1500, channel: 'wechat', status: nowPaid ? 'paid' : 'pending', qrCode: 'weixin://wxpay/bizpayurl?pr=e2etest', expiresAt: new Date(Date.now() + 15 * 60000).toISOString() },
       })
     }
 
@@ -268,5 +268,26 @@ test.describe('购买流程（仅 prod 构建，CloudBase 形态）', () => {
     await expect.poll(() => backend.payRequests.filter((r) => r.action === 'create').map((r) => r.channel)).toEqual(['wechat', 'alipay'])
     await expect(modal.getByTestId('qr-brand-alipay')).toBeVisible()
     await expect(modal.locator('a[href="https://openapi.alipay.com/gateway.do?e2e=1"]')).toBeVisible()
+  })
+
+  test('下单后刷新：提示未付完的订单，继续支付不重新下单，付完到账', async ({ page }) => {
+    const backend = await installBackend(page, { paidAfterPolls: 4 })
+    await gotoApp(page)
+    await login(page)
+    const modal = await openPurchase(page)
+    await subscribeMonthly(modal)
+    await expect(modal.locator('.pur-qr-frame img')).toBeVisible({ timeout: 15000 })
+    const creates = () => backend.payRequests.filter((r) => r.action === 'create').length
+    expect(creates()).toBe(1)
+
+    await page.reload()
+    const resumeToast = page.getByRole('button', { name: '继续支付' })
+    await expect(resumeToast).toBeVisible({ timeout: 20000 })
+    await resumeToast.click()
+    await page.getByTestId('purchase-resume').click()
+    await expect(page.locator('.pur-qr-frame img')).toBeVisible({ timeout: 15000 })
+    await expect(page.getByTestId('purchase-done')).toBeVisible({ timeout: 40000 })
+    expect(creates()).toBe(1)
+    expect(await page.evaluate(() => localStorage.getItem('lv_pay_pending'))).toBeNull()
   })
 })

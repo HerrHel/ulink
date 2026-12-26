@@ -146,8 +146,8 @@ describe('6. 导出 → 清空 → 导入 的字段对比', () => {
     // updatedAt 是导入时刻，单独忽略
     const lost = diff.filter(d => !d.endsWith('.updatedAt')).sort()
     console.info('[往返差异]', lost.join(', '), JSON.stringify({ order: [before.c.order, after.c.order], cat: [before.cat.order, after.cat.order] }))
-    // 书签排序只保证相对顺序（整体排到现有书签之后）
-    expect(lost).toEqual(['b.order', 'c.order'])
+    // 书签排序只保证相对顺序（整体排到现有书签之后）；公开状态按约定不带进来
+    expect(lost).toEqual(['b.order', 'c.order', 'g.isPublic'])
     expect(after.b.order).toBeLessThan(after.c.order)
   })
 
@@ -165,10 +165,10 @@ describe('6. 导出 → 清空 → 导入 的字段对比', () => {
 })
 
 describe('7. 组的公开状态', () => {
-  it('isPublic 原样导入', () => {
+  it('导入后一律不公开：导入不等于同意重新公开', () => {
     const ds = useDataStore()
     importFromDataInternal(backup({ siblingGroups: [grp('g1', [], { isPublic: true })] }), '别人的文件')
-    expect(ds.groupMap.g1.isPublic).toBe(true)
+    expect(ds.groupMap.g1.isPublic).toBe(false)
   })
 })
 

@@ -143,30 +143,32 @@ if (!envOnly && !apiKey) {
  * db_backup 只有建表当天（11-03）一份，之后 6 天无新备份，而函数本身完全正常
  * （手动调 fn_create_db_backup 立即成功）。部署时幂等确保触发器存在。
  */
-function ensureDailyBackupTrigger() {
-  const TRIGGER = 'daily-maintenance'
-  const CRON = '0 0 3 * * * *' // 7 位，北京时间 03:00
+const MAINTENANCE_TRIGGERS = [
+  { name: 'daily-maintenance', cron: '0 0 3 * * * *', label: '每日备份' }, // 7 位，北京时间 03:00
+  { name: 'billing-reconcile', cron: '0 */10 * * * * *', label: '自动对账' }, // 函数按触发器名区分任务
+]
+function ensureTrigger({ name: TRIGGER, cron: CRON, label }) {
   try {
     const raw = String(tcb(ROOT, ['fn', 'detail', 'maintenance', '--json']) || '')
     const parsed = JSON.parse(raw)
     const info = parsed.data || parsed
     const list = Array.isArray(info.Triggers) ? info.Triggers : []
     if (list.some((t) => t && t.TriggerName === TRIGGER)) {
-      console.log(`✔ 每日备份触发器 ${TRIGGER} 已存在`)
+      console.log(`✔ ${label}触发器 ${TRIGGER} 已存在`)
       return
     }
-    console.log(`⚠ 未找到每日备份触发器 ${TRIGGER}，正在创建…`)
+    console.log(`⚠ 未找到${label}触发器 ${TRIGGER}，正在创建…`)
   } catch (e) {
     console.log('⚠ 查询触发器失败，尝试直接创建：', String((e && e.message) || e).slice(0, 120))
   }
   try {
     tcb(ROOT, ['fn', 'trigger', 'create', 'maintenance', '--trigger-name', TRIGGER, '--cron', CRON])
-    console.log(`✔ 已创建每日备份触发器 ${TRIGGER}（${CRON}）`)
+    console.log(`✔ 已创建${label}触发器 ${TRIGGER}（${CRON}）`)
   } catch (e) {
     const out = String((e && (e.stdout || e.message)) || e)
     // 已存在不算失败（并发部署 / CLI 判定差异）
     if (/exist|已存在|duplicate/i.test(out)) {
-      console.log(`✔ 每日备份触发器 ${TRIGGER} 已存在`)
+      console.log(`✔ ${label}触发器 ${TRIGGER} 已存在`)
       return
     }
     throw e
@@ -634,9 +636,9 @@ if (!envOnly && !isEventFn) {
   }
 }
 
-// ── 4) maintenance：确保每日备份触发器存在（丢失会让备份静默停摆）──
+// ── 4) maintenance：确保定时触发器存在（丢失会让备份 / 对账静默停摆）──
 if (!envOnly && fnName === 'maintenance') {
-  ensureDailyBackupTrigger()
+  MAINTENANCE_TRIGGERS.forEach(ensureTrigger)
 }
 
 console.log(`\n访问地址: https://${envId}.service.tcloudbase.com${httpPath}`)

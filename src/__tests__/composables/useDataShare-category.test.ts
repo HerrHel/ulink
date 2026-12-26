@@ -157,7 +157,7 @@ describe('forkPublicCategory', () => {
     expect(after.siblingGroups[0].categoryId).toBe('c-existing-tools')
   })
 
-  it('组引用的书签被 URL 去重跳过 → 组 bookmarkIds 剔除悬空引用', async () => {
+  it('组引用的书签本机已有 → 组里指向本机那条，不重复入库', async () => {
     const { forkPublicCategory } = await import('../../composables/domain/useDataShare.js')
     const ds = seedCat()
     // 本地已存在同 URL 书签
@@ -169,7 +169,8 @@ describe('forkPublicCategory', () => {
     // b1 被去重（同 URL），只新增 b2
     expect(after.bookmarks.length).toBe(2)
     const g = after.siblingGroups[0]
-    expect(g.bookmarkIds.length).toBe(1) // 仅 b2 的新 id
+    expect(g.bookmarkIds).toHaveLength(2)
+    expect(g.bookmarkIds).toContain('local-b1')
   })
 
   it('fork 后触发云同步 fullSync', async () => {

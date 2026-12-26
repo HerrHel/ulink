@@ -1,3 +1,4 @@
+-- 依赖 20261226000013 / 000014（purge_user_data 在 000014 版本上加一行）
 -- 备份补 private 表；笔记图片改为组删除 35 天后由 maintenance 清理（备份保留 30 天，期间恢复仍有图）
 BEGIN;
 
@@ -146,6 +147,11 @@ BEGIN
   DELETE FROM public.audit_log WHERE uid = p_uid;
   DELETE FROM public.legacy_identity_map WHERE cb_sub = p_uid OR legacy_uuid = p_uid;
   -- 20261201000007（审计 F-06）：后加的两张用户表
+  -- 20261226000013：试用已用次数只留账号标识的哈希，防止注销后重新登录又得到一轮试用
+  INSERT INTO private.ai_trial_kept AS k (uid_hash, used, limit_floor)
+  SELECT private.uid_hash(p_uid), used, limit_floor FROM public.ai_trial_usage WHERE user_id = p_uid AND used > 0
+  ON CONFLICT (uid_hash) DO UPDATE
+     SET used = greatest(k.used, EXCLUDED.used), limit_floor = EXCLUDED.limit_floor, kept_at = now();
   DELETE FROM public.ai_trial_usage WHERE user_id = p_uid;
   DELETE FROM public.user_quota_tz WHERE user_id = p_uid;
   DELETE FROM private.deep_quota_refunds WHERE uid = p_uid;
@@ -198,7 +204,7 @@ DECLARE
   v_rows    jsonb;
   v_tables_json jsonb := '{}'::jsonb;
   -- private 下需要长期保留的表，单独放 private_tables：整库恢复脚本不动它们（docs/BACKUP.md）
-  v_private text[] := ARRAY['api_tokens', 'ext_consents', 'admin_passkeys', 'share_stats_daily', 'funnel_daily', 'group_image_queue'];
+  v_private text[] := ARRAY['api_tokens', 'ext_consents', 'admin_passkeys', 'share_stats_daily', 'funnel_daily', 'group_image_queue', 'ai_trial_kept'];
   v_private_json jsonb := '{}'::jsonb;
 BEGIN
   FOREACH v_table IN ARRAY v_tables LOOP

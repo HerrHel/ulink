@@ -584,6 +584,7 @@
 .sp-share-badge--group{background:rgba(99,102,241,0.12);color:var(--accent)}
 .sp-share-badge--category{background:rgba(16,185,129,0.12);color:var(--green)}
 .sp-share-title{font-size:var(--fs-sm);font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp-share-stats{flex-shrink:0;font-size:var(--fs-xs);color:var(--text-muted);white-space:nowrap}
 .sp-share-actions{display:flex;align-items:center;gap:4px}
 .sp-share-btn{
   width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;

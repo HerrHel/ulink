@@ -7,6 +7,11 @@
 import { buildSync } from 'esbuild'
 
 export const JOBS = [
+  // 云函数互相调用的签名：maintenance 唤起 pay 对账、admin-console 发提醒
+  ...['maintenance', 'pay', 'admin-console'].map((fn) => ({
+    from: 'cloudbase/_shared/internal-call.ts',
+    to: `cloudbase/functions/${fn}/internal-call.js`,
+  })),
   // admin-console：线上管理后台的登录、取数与写操作核心（docs/ADMIN_CONSOLE.md）
   {
     from: 'cloudbase/_shared/admin-core.ts',
@@ -61,6 +66,11 @@ export const JOBS = [
   {
     from: 'cloudbase/_shared/turn-billing.ts',
     to: 'cloudbase/functions/mimo-chat/turn-billing.js',
+  },
+  // 输出计量：真实 token 数 + 用户断开时要不要退次数
+  {
+    from: 'cloudbase/_shared/chat-meter.ts',
+    to: 'cloudbase/functions/mimo-chat/chat-meter.js',
   },
   // CloudBase 令牌校验（云函数侧换 uid）——真源一份，派生到每个需要鉴权的函数
   {

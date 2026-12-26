@@ -214,7 +214,14 @@ async function queryOrder(outTradeNo) {
   const json = await res.json()
   const node = json.alipay_trade_query_response || {}
   if (node.code !== '10000') {
-    return { tradeState: 'UNKNOWN', channelOrderId: null, paidCents: null, raw: node }
+    // 渠道没有这笔交易（用户没打开过收银台）＝必然未付款，可以关单；
+    // 其余（系统繁忙 / 验签失败等）都不能说明没付款，抛错交给调用方保持 pending
+    if (node.sub_code === 'ACQ.TRADE_NOT_EXIST') {
+      return { tradeState: 'NOT_EXIST', channelOrderId: null, paidCents: null, raw: node }
+    }
+    const err = new Error('alipay_query_failed: ' + (node.sub_code || node.code || 'no_response'))
+    err.code = node.sub_code || node.code || 'NO_RESPONSE'
+    throw err
   }
   return {
     // WAIT_BUYER_PAY / TRADE_SUCCESS / TRADE_FINISHED / TRADE_CLOSED
@@ -222,9 +229,9 @@ async function queryOrder(outTradeNo) {
       ? 'SUCCESS'
       : node.trade_status,
     channelOrderId: node.trade_no || null,
-    // 2026-11-14 审计 #35：必须取「实付」而非订单总额。有折扣/优惠时
-    // total_amount 仍是原价，用它过金额校验等于少付也发货。
-    paidCents: yuanToCents(node.buyer_pay_amount ?? node.total_amount),
+    // 与回调同口径取订单总额（2026-12-26）：它等于我们下单的金额，差额是支付宝 / 平台补贴的优惠，不是少付。
+    // 原先取 buyer_pay_amount，用了红包就小于订单额，回调丢失时查单补发会被 amount_mismatch 拒绝。
+    paidCents: yuanToCents(node.total_amount),
     successTime: node.send_pay_date || null,
     raw: node,
   }

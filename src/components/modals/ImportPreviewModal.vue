@@ -120,6 +120,7 @@ const notices = computed(() => {
     v.damaged ? t('importGuide.preview.damaged', { n: v.damaged }) : '',
     v.truncated ? t('importGuide.preview.truncated', { n: v.truncated }) : '',
     v.orphaned ? t('importGuide.preview.orphaned', { n: v.orphaned }) : '',
+    v.unpublished ? t('importGuide.preview.unpublished', { n: v.unpublished }) : '',
     v.restoresE2E ? t('importGuide.preview.e2e') : '',
     v.restoresVault ? t('importGuide.preview.vault') : '',
   ].filter(Boolean)

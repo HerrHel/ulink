@@ -141,6 +141,7 @@
               {{ item.type === 'group' ? t('settings.shareTypeGroup') : t('settings.shareTypeCategory') }}
             </span>
             <span class="sp-share-title" :title="item.title">{{ item.title }}</span>
+            <span v-if="shareStatsText(item)" class="sp-share-stats">{{ shareStatsText(item) }}</span>
           </div>
           <div class="sp-share-actions">
             <button type="button" class="sp-share-btn" :title="t('modal.share.copyLink')" @click.stop="onCopyShare(item.url)" v-html="I.link"></button>
@@ -159,7 +160,7 @@
 
 <script setup lang="ts">
 /** 设置面板 ·「维护与分享（死链检测与白名单 / 公开分享管理）」标签页。共享实例经 settingsContext 注入，见该文件说明。 */
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { useUIStore } from '../../../stores/ui.js'
 import { useDataStore } from '../../../stores/data.js'
 import { pushNavState } from '../../../composables/interaction/useKeyboardOps.js'
@@ -168,6 +169,7 @@ import { toast, showConfirm } from '../../../lib/toast.js'
 import { copyToClipboard } from '../../../utils.js'
 import { stopShareGroup, stopShareCategory, stopAllUserShares } from '../../../composables/domain/useDataShare.js'
 import { t, tN } from '../../../i18n/index.js'
+import { fetchMyShareStats } from '../../../composables/domain/syncShare.js'
 import { inferPerspective } from '../../../lib/deadLinkDecision.js'
 import { useSettingsContext, type PublicShareItem } from './settingsContext.js'
 
@@ -278,6 +280,18 @@ function onRemoveWhitelist(d: string) {
   dl.removeFromWhitelist(d)
   deadLinkWhitelist.value = dl.getWhitelist()
   toast(t('settings.whitelistRemoved', { d }))
+}
+
+const shareStats = ref<Awaited<ReturnType<typeof fetchMyShareStats>>>({})
+onMounted(async () => {
+  if (auth.isLoggedIn) shareStats.value = await fetchMyShareStats()
+})
+
+/** 统计按链接段记：组是分享 key，分类是分享 id，都是链接最后一段 */
+function shareStatsText(item: PublicShareItem): string {
+  if (!auth.isLoggedIn) return ''
+  const s = shareStats.value[`${item.type === 'group' ? 'g' : 'c'}:${item.url.split('/').pop()}`]
+  return t('settings.shareStats', { v: s?.views || 0, f: s?.saves || 0 })
 }
 
 function onCopyShare(url: string) {

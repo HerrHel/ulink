@@ -9,6 +9,15 @@ vi.mock('../../lib/dbApi.js', async () => {
   const kit = await import('../helpers/keyAuditCloud.js')
   return { dbFrom: kit.fakeDbFrom, dbRpc: async () => ({ data: null, error: null }) }
 })
+/** 加锁任务（含解锁后没人等的后台同步），行为与 jsdom 下的真实现一致：直接执行 */
+const locked = vi.hoisted(() => [] as Promise<unknown>[])
+vi.mock('../../lib/withLock.js', () => ({
+  withLock: <T>(_name: string, fn: () => Promise<T>) => {
+    const p = fn()
+    locked.push(p.catch(() => {}))
+    return p
+  },
+}))
 vi.mock('../../composables/domain/useSyncRealtime.js', () => ({ subscribeRealtime: vi.fn(), unsubscribeRealtime: vi.fn() }))
 
 import { useE2E } from '../../composables/domain/useE2E.js'
@@ -33,6 +42,9 @@ const row = (id: string) => cloud.tables.bookmarks.get(id)!
 const cipherName = async (v: string) => (await useE2ECipher().encryptItem('bookmark', { username: v })).username as string
 const vaultRows = async () => (await decryptStoredVault(await idbGet(VAULT_IDB_KEY)))?.bookmarks ?? []
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+/** 等后台同步做完（真实应用里后续推送会排在同步锁后面） */
+const settled = () => Promise.all(locked.splice(0))
 
 /** 换仓后真实页面会整页重载，测试里复位模块缓存代替 */
 async function reload() { __resetDataOwnerForTest(); await initDataOwner() }
@@ -59,7 +71,13 @@ beforeEach(async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
 })
-afterEach(() => { setSyncRemotePort(null); vi.useRealTimers(); vi.restoreAllMocks() })
+afterEach(async () => {
+  vi.useRealTimers()
+  // 解锁后的后台同步没人等：等它做完再收尾，否则会把「已同步过」标记写进下一例的新设备
+  await settled()
+  setSyncRemotePort(null)
+  vi.restoreAllMocks()
+})
 
 /** 本机与云端都有 x，账号名与密码已加密上云，并完成过一次拉取 */
 async function synced() {
@@ -101,7 +119,7 @@ describe('锁定状态下拉取', () => {
     await pullChanges()
     passCursor()
     expect(await useE2E().unlock(PW_OLD)).toBe(true)
-    await wait(50)
+    await settled()
     await pullChanges()
     expect(ds.bookmarkMap.x.username).toBe('new-name')
   })
@@ -125,7 +143,7 @@ describe('锁定状态下拉取', () => {
     await pullChanges()
     passCursor()
     await useE2E().unlock(PW_OLD)
-    await wait(50)
+    await settled()
     await pushFromQueue()
     const cloudName = (await useE2ECipher().decryptItem('bookmark', { username: row('x').username })).username
     const asked = useSyncStore().conflicts.some(c => c.id === 'x')

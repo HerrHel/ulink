@@ -52,6 +52,12 @@ describe('checkAiAccess', () => {
     expect(await checkAiAccess(db, 'u1')).toMatchObject({ allowed: false, consumed: null, reason: 'ai_trial_exhausted' })
   })
 
+  it('封禁账号：不放行，原因单独给出，不再计每日次数', async () => {
+    const db = fakeDb({ consume_ai_access: { data: { ok: false, tier: 'banned', reason: 'banned' } } })
+    expect(await checkAiAccess(db, 'u1')).toEqual({ allowed: false, consumed: null, reason: 'account_banned' })
+    expect(db.calls.map((c) => c.fn)).toEqual(['consume_ai_access'])
+  })
+
   it('PRO：通过访问权后再计入每日请求数 ai.requests.daily', async () => {
     const db = fakeDb({
       consume_ai_access: { data: { ok: true, tier: 'pro' } },

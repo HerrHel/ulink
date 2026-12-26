@@ -27,6 +27,8 @@ export interface ImportPreview {
   truncated: number
   /** 原分类已在本机删除，归入未分类 */
   orphaned: number
+  /** 备份里是公开的笔记，导入后不公开 */
+  unpublished: number
   /** 会顺带恢复的主密码设置 */
   restoresE2E: boolean
   restoresVault: boolean
@@ -93,6 +95,7 @@ export function buildImportPreview(data: Partial<AppData>, local: LocalData, pur
     incomplete: (plan.bookmarks.incomplete as unknown as Item[]).map(row),
     truncated: source.filter(x => (x.notes?.length || 0) > NOTES_LIMIT).length,
     orphaned: source.filter(x => addedIds.has(x.id) && !x.deletedAt && gone.has(x.categoryId || '')).length,
+    unpublished: (data.siblingGroups || []).filter(g => g.isPublic && !g.deletedAt && addedIds.has(g.id)).length,
     restoresE2E: !!(data as { __e2eCanary?: unknown }).__e2eCanary && !safeGetItem('lv_e2e_canary'),
     restoresVault: !!(data as { __vaultCanary?: unknown }).__vaultCanary && !safeGetItem('lv_vault_canary'),
     importCount: all.length + plan.replaced.length,

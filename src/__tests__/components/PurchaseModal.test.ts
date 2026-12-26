@@ -242,13 +242,16 @@ describe('PurchaseModal.vue（图2新格局）', () => {
     const freeCard = wrapper.find('[data-testid="plan-free"]')
     expect(freeCard.text()).not.toContain('每日 3 次自动检测')
     expect(freeCard.text()).not.toContain('基础死链巡检')
-    expect(freeCard.text()).not.toContain('全库健康巡检')
+    expect(freeCard.text()).not.toContain('自动检查失效链接')
 
     const tabs = wrapper.findAll('.pur-cycle-tab')
     await tabs[0].trigger('click')
     await nextTick()
     const monthlyCard = wrapper.find('[data-testid="plan-plus_monthly"]')
-    expect(monthlyCard.text()).toContain('全库健康巡检与失效死链自愈')
+    expect(monthlyCard.text()).toContain('每周自动检查失效链接')
+    expect(monthlyCard.text()).toMatch(/每次最多 \d+ 个/)
+    // 只写做得到的：没有后台全库巡检、自动修复、优先支持与内测
+    expect(wrapper.text()).not.toMatch(/自愈|后台检查全部|优先技术支持|内测/)
     expect(monthlyCard.text()).toContain('AI 网页深度阅读与自动补齐')
     expect(monthlyCard.text()).not.toContain('每天50次')
     expect(monthlyCard.text()).not.toContain('5 GB')

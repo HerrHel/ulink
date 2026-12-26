@@ -10,7 +10,7 @@
  *
  * 接口：POST / { "code": "XXXXXX" }
  *   200 { ok: true, plan_id, plan_name, expires_at }
- *   400 { ok: false, reason: 'invalid_code' | 'not_found' | 'already_used' | 'plan_inactive' }
+ *   400 { ok: false, reason: 'invalid_code' | 'not_found' | 'already_used' | 'plan_inactive' | 'already_permanent' }
  *   401 未登录 / 令牌无效
  *   429 核销过于频繁
  *   503 上游故障（fail-closed）

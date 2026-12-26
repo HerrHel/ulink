@@ -48,6 +48,8 @@ var PAY_SERVER_ERRORS = [
   "create_failed",
   "plan_not_found",
   "plan_not_payable",
+  "already_permanent",
+  "account_banned",
   "order_not_found",
   "order_attach_failed",
   "channel_error",
@@ -86,6 +88,8 @@ function toPaymentError(code, status) {
     case "channel_not_configured":
     case "not_configured":
     case "plan_not_payable":
+    case "already_permanent":
+    case "account_banned":
     case "plan_not_found":
     case "order_not_found":
     case "channel_error":

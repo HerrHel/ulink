@@ -39,6 +39,8 @@ beforeAll(async () => {
   await su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ('u3', now() + interval '1 day')`)
   await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, paid_at) VALUES
     ('o1','u1','plus_yearly',10800,'wechat','paid','k1',now()), ('c1','unassigned','plus_monthly',0,'redeem','pending','SECRETCODE',NULL)`)
+  await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, raw_callback) VALUES
+    ('x1','deleted:abc','plus_monthly',1500,'wechat','pending','kx1','{"unfulfilled":{"reason":"user_gone","channel_order_id":"T9","paid_cents":1500,"at":"2026-12-20T00:00:00Z"}}')`)
   await su(db, `INSERT INTO feedback_messages (message, contact, app_version) VALUES ('你好','','1')`)
   await su(db, `INSERT INTO error_logs (message, component) VALUES ('boom','x'), ('boom','x')`)
   await su(db, `INSERT INTO usage_ledger (user_id, metric, amount, period, kind) VALUES ('u1','ai.tokens.monthly',5,'t','settle')`)
@@ -115,6 +117,7 @@ describe('admin_read', () => {
       ['users', { offset: 2 }, { p_offset: 2 }],
       ['user', { uid: 'u1' }, { p_q: 'u1' }],
       ['orders', {}, {}],
+      ['orders', { filter: 'unfulfilled' }, { p_filter: 'unfulfilled' }],
       ['feedback', {}, {}],
       ['errors', {}, {}],
     ]
@@ -521,7 +524,9 @@ describe('写操作', () => {
     const seen = JSON.stringify([await su(db, `SELECT * FROM audit_log`), ports.notify.mock.calls, list])
     for (const c of codes) expect(seen).not.toContain(c)
 
-    expect(await rpc('redeem_code', { p_code: codes[0], p_uid: 'u3' })).toMatchObject({ ok: true })
+    // u3 封禁中：不能兑换，码不消耗
+    expect(await rpc('redeem_code', { p_code: codes[0], p_uid: 'u3' })).toMatchObject({ ok: false, reason: 'banned' })
+    expect(await rpc('redeem_code', { p_code: codes[0], p_uid: 'fresh-redeemer' })).toMatchObject({ ok: true })
     const idOf = (c: string) => mine.find((x) => x.tail === c.slice(4))!.id
     expect((await write('void', { orderId: idOf(codes[0]) })).status).toBe(409)
     expect((await write('void', { orderId: idOf(codes[1]) })).status).toBe(200)

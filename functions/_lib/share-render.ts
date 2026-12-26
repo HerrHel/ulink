@@ -52,6 +52,7 @@ const T = {
     catDesc: '{n} 个书签 · {m} 个笔记 · 凭专属私有链接访问',
     catBookmarks: '{n} 个书签',
     catGroups: '{m} 个笔记',
+    catTruncated: '共 {n} 个书签，这里只显示前 {m} 个',
     catExpand: '展开 / 收起笔记内书签',
     catGroupEmpty: '这个笔记还没有书签',
     catNoNotes: '暂无笔记',
@@ -127,6 +128,7 @@ const T = {
     catBookmarks: '{n} bookmarks',
     catBookmarks_one: '{n} bookmark',
     catGroups: '{m} notes',
+    catTruncated: 'Showing the first {m} of {n} bookmarks',
     catGroups_one: '{m} note',
     catExpand: 'Show / hide bookmarks in this note',
     catGroupEmpty: 'No bookmarks in this note yet',
@@ -423,7 +425,10 @@ function sanitizeNotesHtml(html: string, bmMap?: NotesBmMap): string {
   let icDepth = 0
   let curCardBmId: string | null = null
   return out
-    .replace(/<[^>]*>/g, (raw) => {
+    // 只有写完整的标签才按标签处理，其余每一个 < 都转义：不闭合的标签（如 `<a href=… x=`）
+    // 若原样放行，浏览器会借模板后面的 > 把它补成完整标签，整套白名单就被绕过
+    .replace(/<\/?[a-zA-Z](?:"[^"]*"|'[^']*'|[^"'<>])*>|</g, (raw) => {
+      if (raw === '<') return '&lt;'
       const m = raw.match(/^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]*)/)
       if (!m) return ""
       const close = !!m[1]
@@ -503,6 +508,42 @@ function sanitizeNotesHtml(html: string, bmMap?: NotesBmMap): string {
       }
       return attrs.length ? `<${tag} ${attrs.join(" ")}>` : `<${tag}>`
     })
+}
+
+/**
+ * 去掉笔记里指向「本次没有分享出去的书签」的内联卡片（已删除 / 移进私密空间 / 带密码）。
+ * 卡片文字是插入时写死在正文里的标题和域名，不去掉就会随笔记公开。组引用卡片（ref:）不动。
+ */
+function scrubCards(notes: string, shared: ReadonlySet<string>): string {
+  let depth = 0
+  let out = ''
+  let last = 0
+  for (const m of notes.matchAll(/<(\/?)span\b(?:"[^"]*"|'[^']*'|[^"'<>])*>/gi)) {
+    const [raw, close] = m
+    const at = m.index ?? 0
+    if (depth) {
+      depth += close ? -1 : 1
+      if (!depth) last = at + raw.length
+      continue
+    }
+    if (close) continue
+    const cls = /\sclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(raw)
+    const id = /\sdata-bm-id\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(raw)
+    const bmId = id ? (id[1] ?? id[2] ?? id[3]) : ''
+    const isCard = !!cls && (cls[1] ?? cls[2] ?? cls[3]).split(/\s+/).includes('group-inline-card')
+    if (!isCard || !bmId || bmId.startsWith('ref:') || shared.has(bmId)) continue
+    out += notes.slice(last, at)
+    depth = 1
+  }
+  // 卡片没闭合：从它开始整段丢弃
+  return depth ? out : out + notes.slice(last)
+}
+
+/** 对一批组做卡片清理（页面渲染、页面内嵌数据、/data 接口共用） */
+export function scrubGroupCards<T extends { notes?: unknown }>(group: T, bookmarks: readonly { id?: unknown }[]): T {
+  if (typeof group?.notes !== 'string') return group
+  const shared = new Set((bookmarks || []).map((b) => String(b?.id)))
+  return { ...group, notes: scrubCards(group.notes, shared) }
 }
 
 // ── 渲染 ──
@@ -1056,7 +1097,10 @@ export function renderSharePage(
   appAssets = '',
   /** 链接段 /s/<shareId>：组分享 key，撞号时 ≠ group.id（20261208000005）；缺省沿用组 id */
   shareId: string = group.id,
+  /** 用到的标签名：随页面内嵌数据交给主应用，保存时认得出标签 */
+  attributeDefs: unknown[] = [],
 ): string {
+  group = scrubGroupCards(group, bookmarks)
   const dict = T[locale]
   const ogImage = `${appOrigin}/logo.png`
   const head = buildHead(dict, group, bookmarks, shareUrl, ogImage)
@@ -1065,7 +1109,7 @@ export function renderSharePage(
     type: 'group',
     // 主应用 stores/share.ts 用它与 URL 里的路由段比对，必须是链接段而非组 id
     id: shareId,
-    data: { group, bookmarks },
+    data: { group, bookmarks, attributeDefs },
   })};</script>`
   return [
     `<!DOCTYPE html>`,
@@ -1403,6 +1447,7 @@ function buildCategoryBody(
   shareUrl: string,
   appOrigin: string,
   layout: CatLayout = 'grid',
+  bmTotal = 0,
 ): string {
   const name = esc(deCipherText(dict, category.name) || dict.defaultCategoryName)
   const { groupCards, loose } = splitCategoryItems(groups, bookmarks)
@@ -1422,6 +1467,9 @@ function buildCategoryBody(
     `<span class="meta-tag">${esc(fill(pick(dict, 'catBookmarks', count), { n: count }))}</span>`,
     groupCount
       ? `<span class="meta-tag">${esc(fill(pick(dict, 'catGroups', groupCount), { m: groupCount }))}</span>`
+      : "",
+    bmTotal > (bookmarks || []).length
+      ? `<span class="meta-tag">${esc(fill(dict.catTruncated, { n: bmTotal, m: bookmarks.length }))}</span>`
       : "",
   ].join("")
   const cards = [
@@ -1521,7 +1569,11 @@ export function renderShareCategoryPage(
   locale: ShareLocale = 'zh-CN',
   layout: CatLayout = 'grid',
   appAssets = '',
+  /** 分类里的书签总数；大于实际下发条数时在页面上说明 */
+  total = 0,
+  attributeDefs: unknown[] = [],
 ): string {
+  groups = (groups || []).map((g) => scrubGroupCards(g, bookmarks))
   const dict = T[locale]
   const ogImage = `${appOrigin}/logo.png`
   const { groupCards, loose } = splitCategoryItems(groups, bookmarks)
@@ -1529,11 +1581,11 @@ export function renderShareCategoryPage(
     groupCards.reduce((s, e) => s + e.items.length, 0) +
     loose.reduce((s, c) => s + 1 + c.children.length, 0)
   const head = buildCategoryHead(dict, category, count, groupCards.length, shareUrl, ogImage)
-  const body = buildCategoryBody(dict, category, groups, bookmarks, shareId, shareUrl, appOrigin, layout)
+  const body = buildCategoryBody(dict, category, groups, bookmarks, shareId, shareUrl, appOrigin, layout, total)
   const initDataScript = `<script id="__SHARE_DATA__">window.__INITIAL_SHARE_DATA__=${serializeScriptData({
     type: 'category',
     id: shareId,
-    data: { category, groups, bookmarks },
+    data: { category, groups, bookmarks, attributeDefs },
   })};</script>`
   return [
     `<!DOCTYPE html>`,

@@ -30,6 +30,7 @@ function makePay() {
     startPolling: vi.fn((h?: PollHandlers | ((o: PaymentOrder) => void)) => {
       lastHandlers = typeof h === 'function' ? { onPaid: h } : h
     }),
+    restore: vi.fn(),
     stopPolling: vi.fn(),
     reset: vi.fn(),
   }
@@ -121,6 +122,24 @@ describe('usePurchaseCheckout', () => {
     expect(co.qrDataUrl.value).toBe('')
     expect(onCreateFailed).toHaveBeenCalledWith('unauthorized')
     expect(pay.startPolling).not.toHaveBeenCalled()
+  })
+
+  it('接着付旧订单：不重新下单，按原渠道展示原二维码；失败通知 onDead，过期不通知', async () => {
+    const { pay, handlers } = makePay()
+    const onDead = vi.fn(); const onCreated = vi.fn()
+    const co = usePurchaseCheckout({ pay: pay as never, getPlanId: () => 'p', renderQr: async (t) => 'img:' + t, onDead, onCreated })
+    const o = { ...order('old'), channel: 'alipay' as const }
+    await co.resume(o)
+    expect(pay.create).not.toHaveBeenCalled()
+    expect(onCreated).not.toHaveBeenCalled()
+    expect(pay.restore).toHaveBeenCalledWith(o)
+    expect([co.stage.value, co.selectedChannel.value, co.qrDataUrl.value]).toEqual(['paying', 'alipay', 'img:qr:old'])
+    handlers()!.onStop!('expired', null)
+    expect(onDead).not.toHaveBeenCalled()
+    await co.resume(o)
+    handlers()!.onStop!('failed', null)
+    expect(onDead).toHaveBeenCalledTimes(1)
+    co.dispose()
   })
 
   it('关闭（dispose）后在途下单结果被丢弃', async () => {

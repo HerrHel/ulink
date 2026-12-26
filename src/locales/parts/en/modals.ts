@@ -55,6 +55,7 @@ export const modalsEn = {
       aiLoginRequired: 'Sign in to use AI prefill (new users get free trial uses)',
       aiDailyExhausted: "Today's AI limit is reached; filled in the page title instead",
       aiMonthlyExhausted: "This month's AI uses are used up (resets on the 1st); filled in the page title instead",
+      aiAccountBanned: 'Your account is restricted and cannot use AI for now; filled in the page title instead',
       multiAccounts: 'History Accounts',
       parentSearchPlaceholder: 'Search by name or URL…',
     }, // BookmarkModal
@@ -191,6 +192,10 @@ export const modalsEn = {
       publicStatusOff: 'Currently private',
       publicDescOn: 'Anyone with this link can view it. The page is not indexed by search engines.',
       publicDescOff: 'Turn on to generate a private link that lets others view and save.',
+      passwordOptional: 'Access password (optional, 6+ characters)',
+      reopenNote: 'Links you sent out earlier work again once you turn this on, and any password set before still applies.',
+      imageNote: 'Images uploaded into notes have public direct links: passwords and unsharing do not protect them.',
+      catScope: 'The whole category is shared: {n} notes (with their text, except password-protected ones) and {m} bookmarks, including notes you never shared individually. Anything added later is shared too. Category links cannot have a password, and the page shows at most 500 bookmarks.',
       enableShare: 'Turn on link sharing',
       stopShare: 'Stop sharing',
       stopConfirm: 'Once stopped, this link will immediately stop working and become inaccessible. Are you sure?',

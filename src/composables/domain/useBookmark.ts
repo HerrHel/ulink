@@ -770,6 +770,8 @@ function _handleAiGate(gate: string | null | undefined, isManual: boolean): void
       toast(t('modal.bookmark.aiTrialExhausted'), false)
       if (isManual) useUIStore().openPurchase()
     }
+  } else if (gate === 'account_banned' && isManual) {
+    toast(t('modal.bookmark.aiAccountBanned'), false)
   } else if (gate === 'login_required' && isManual) {
     toast(t('modal.bookmark.aiLoginRequired'), false)
   } else if (gate === 'daily_exhausted' && isManual) {

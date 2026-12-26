@@ -36,7 +36,7 @@ async function seedEverything(uid: string) {
   await rpc(db, 'authenticated', uid, `set_my_timezone('Europe/Paris', true)`)
   await rpc(db, 'authenticated', uid, `audit_log_event('test.event', NULL, NULL, NULL)`)
   await su(db, `INSERT INTO error_logs (user_id, message) VALUES ($1, 'e')`, [uid])
-  await su(db, `INSERT INTO entitlements (user_id, plan_id) VALUES ($1, 'plus_monthly')`, [uid])
+  await su(db, `INSERT INTO entitlements (user_id, plan_id, expires_at) VALUES ($1, 'plus_monthly', now() + interval '30 days')`, [uid])
   await svc(`record_usage($1, 'ai.chars', 10, 'r', '2099-01')`, [uid])
   await su(db, `INSERT INTO ai_trial_usage (user_id, used) VALUES ($1, 3)`, [uid])
   await rpc(db, 'authenticated', uid, `ai_sync_push($1::jsonb, $2::jsonb)`, [
@@ -67,6 +67,29 @@ describe('注销 purge_user_data', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0].pay_payload).toBeNull()
     expect(rows[0].user_id).not.toContain(UID)
+  })
+
+  it('AI 试用：只留哈希与已用次数，重新登录后接着算，满 1 年删除', async () => {
+    const kept = () => su(db, `SELECT uid_hash, used FROM private.ai_trial_kept`)
+    const [row] = await kept() as { uid_hash: string; used: number }[]
+    expect(row.used).toBe(3)
+    expect(row.uid_hash).toMatch(/^[0-9a-f]{64}$/)
+
+    await makeUser(db, 'back-again')
+    await su(db, `INSERT INTO ai_trial_usage (user_id, used, limit_floor) VALUES ('back-again', 11, 12)`)
+    await svc(`purge_user_data('back-again')`)
+    expect(await su(db, `SELECT 1 FROM ai_trial_usage WHERE user_id = 'back-again'`)).toEqual([])
+    // 展示与扣次都接着原来的 11 / 12
+    expect(await rpc(db, 'authenticated', 'back-again', `my_ai_access()`)).toMatchObject({ used: 11, limit: 12, remaining: 1 })
+    expect(await svc(`consume_ai_access('back-again')`)).toMatchObject({ ok: true, used: 12 })
+    expect(await svc(`consume_ai_access('back-again')`)).toMatchObject({ ok: false, reason: 'trial_exhausted' })
+    // 再注销一次也不会变少
+    await svc(`purge_user_data('back-again')`)
+    expect(await svc(`consume_ai_access('back-again')`)).toMatchObject({ ok: false, reason: 'trial_exhausted' })
+
+    await su(db, `UPDATE private.ai_trial_kept SET kept_at = now() - interval '366 days' WHERE used = 12`)
+    await svc(`cleanup_expired_data(365, 0)`)
+    expect(await kept()).toHaveLength(1)
   })
 
   it('未登记豁免的表里不再有该用户任何一行', async () => {

@@ -73,6 +73,11 @@ describe('purchasePlans 纯计算模型', () => {
     expect(pickPlanSelection([], { effectivePlanId: 'free', preferCycle: null, currentCycle: 'yearly' })).toBeNull()
   })
 
+  it('对比表只列有对外名称的权益，内部上限与已停用的次数不出现', () => {
+    const cols = buildCompareCols([{ ...PLANS[0], features: { 'history.days': 7, 'vault.items.max': 5000, 'video.deep.daily': 2, 'video.extract.daily': 1 } }])
+    expect(buildCompareGroups(cols).flatMap((g) => g.rows.map((r) => r.key))).toEqual(['history.days', 'video.extract.daily'])
+  })
+
   it('对比表按前缀分组，未知前缀归入 sync', () => {
     const groups = buildCompareGroups(buildCompareCols(PLANS))
     expect(groups.map((g) => g.key)).toEqual(['sync', 'ai'])

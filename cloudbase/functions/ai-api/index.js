@@ -242,6 +242,7 @@ const server = http.createServer(async (req, res) => {
     // candidates 是纯 AI 能力：无访问权直接拒绝（402 = 需付费 / 试用用完；401 = 需登录）
     if (action === 'candidates' && !access.allowed) {
       const status = access.reason === 'login_required' ? 401
+        : access.reason === 'account_banned' ? 403
         : access.reason === 'quota_unavailable' ? 503
           : access.reason === 'daily_exhausted' || access.reason === 'monthly_exhausted' ? 429 : 402
       sendJson(res, status, { success: false, error: access.reason }, req)
@@ -291,12 +292,16 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    if (access.consumed && webRes.status >= 400) {
+    // 失败、或模型没给出任何可用网站（200 + success:false）都退还：用户什么也没拿到
+    const text = await webRes.text()
+    let ok = false
+    try { ok = webRes.status < 400 && JSON.parse(text).success === true } catch { /* 非 JSON 按失败处理 */ }
+    if (access.consumed && !ok) {
       const c = access.consumed
       access.consumed = null
       await refundAiAccess(db, uid, c, access)
     }
-    await writeWebResponse(webRes, res)
+    await writeWebResponse(new Response(text, { status: webRes.status, headers: webRes.headers }), res)
   } catch (err) {
     if (access && access.consumed && db) {
       await refundAiAccess(db, uid, access.consumed, access).catch(() => {})

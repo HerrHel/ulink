@@ -245,12 +245,24 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '20'
+          cache: npm
+      # 只为下面的资源上传脚本装依赖（CloudBase / COS SDK），不重新构建
+      - run: npm ci --ignore-scripts
       # 复用 lint-test 构建并经测试验证的产物，免去重复 npm ci 和 build
       - name: Download build dist
         uses: actions/download-artifact@v8
         with:
           name: dist-artifacts
           path: dist
+      # 网关不压缩响应，assets/ 由脚本预压成 Brotli 并设长期缓存后上传，再经线上网关核对
+      # （压缩格式、缓存头、内容）。核对不过即失败，此时入口还没上传，线上保持旧版本。
+      # 传完把 assets 移出 dist：否则下一步的 tcb hosting deploy 会用未压缩的原文件覆盖它们。
+      - name: Upload compressed assets
+        env:
+          CLOUDBASE_APIKEY: ${{ secrets.CLOUDBASE_APIKEY }}
+        run: |
+          node scripts/upload-hosting-assets.mjs
+          mv dist/assets "$RUNNER_TEMP/uploaded-assets"
       - name: Deploy to CloudBase hosting
         env:
           CLOUDBASE_APIKEY: ${{ secrets.CLOUDBASE_APIKEY }}
