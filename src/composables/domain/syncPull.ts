@@ -17,7 +17,7 @@ import { drainSyncOps, enqueueSyncOps, type SyncOp } from '../../stores/storage.
 import { _mergeIntoLocal, _deleteWithoutEcho, _permanentDeleteWithoutEcho } from './syncLocalMerge.js'
 import { _isPendingSync, _refreshQueued, markSyncBaseline } from './syncPending.js'
 import { countPendingSync } from './syncPush.js'
-import { _partitionRemoteDuplicates, _remoteTombstoneOps } from './syncDedup.js'
+import { _partitionRemoteDuplicates, _referencedBookmarkIds, _remoteTombstoneOps } from './syncDedup.js'
 import { recordSyncFailure, recordSyncSuccess, classifySyncError } from './syncCircuit.js'
 
 // 写盘失败后重拉可能得到相同的内存内容，仍须重试持久化再推进水位。
@@ -172,6 +172,7 @@ export async function pullChanges(full = false): Promise<boolean> {
     // initialSync pull 把 X 当新项 insert、push 又把 Y 上云 → 云端/本地各留一份重复。
     // 口径见 syncDedup.ts：候选重复必须以云端全量 ID 探测复核「本地项从未上云」才去重
     // ——本地项已在云端时，远端同键 insert 是多端各存一份的合法重复，绝不能动。
+    // 内容或账号有差别、或远端行被引用时不算候选，两份都留。
     // 探测失败 fail-closed：整类本轮不去重（宁留重复不误删）。
     const dupTombstoneOps: Array<Omit<SyncOp, 'id' | 'retries'>> = []
     const isUnsyncedLocal = (id: string) =>
@@ -188,8 +189,12 @@ export async function pullChanges(full = false): Promise<boolean> {
       cloudIdsCache.set(type, ids)
       return ids
     }
+    const referenced = _referencedBookmarkIds(
+      [...ds.bookmarks, ...(remotes.bookmark as Array<{ parentId?: string | null }>)],
+      [...ds.siblingGroups, ...(remotes.group as Array<{ bookmarkIds?: string[] }>)],
+    )
     for (const type of SYNC_ENTITY_ORDER) {
-      const { clean, candidates } = _partitionRemoteDuplicates(localByType[type], remotes[type], type)
+      const { clean, candidates } = _partitionRemoteDuplicates(localByType[type], remotes[type], type, referenced)
       if (!candidates.length) { remotes[type] = clean; continue }
       const cloudIds = await getCloudIds(type)
       // 探测失败或全部候选未确认：远端行原样保留（concat 回未确认候选）

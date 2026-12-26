@@ -203,7 +203,7 @@ describe('#12 enqueueSyncOps 返回 false → 中止本轮、保留游标', () =
     const syncStore = useSyncStore()
     syncStore.setLastSyncAt(1111)
     setSyncRemotePort(createMemorySyncPort({
-      sinceRows: { bookmarks: [remoteBm({ id: 'remote-1', url: 'https://dup.example' })] },
+      sinceRows: { bookmarks: [remoteBm({ id: 'remote-1', title: 't', url: 'https://dup.example' })] },
       allIds: { bookmarks: [] }, // 云端无 local-1 → 确认去重候选
     }))
     _ctl.enqueueFail = true

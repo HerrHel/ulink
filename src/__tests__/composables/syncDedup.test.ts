@@ -74,6 +74,29 @@ describe('_partitionRemoteDuplicates', () => {
     const r3 = _partitionRemoteDuplicates(local, [{ id: 'bm-y', url: 'https://a.com', deletedAt: 9 }], 'bookmark')
     expect(r3.candidates).toEqual([])
   })
+  const same = { url: 'https://a.com', title: 'A', username: 'u', notes: 'n', attributes: { x: true } }
+  const hit = (type: 'bookmark' | 'group', l: object, r: object, referenced?: Set<string>) =>
+    _partitionRemoteDuplicates([{ id: 'l', ...l }], [{ id: 'r', ...r }], type, referenced).candidates.length
+  it('内容一致才算重复；空值写法、排序、使用次数不算差别', () => {
+    expect(hit('bookmark', same, { ...same, password: '', parentId: null, categoryId: 'uncategorized', order: 9, useCount: 3 })).toBe(1)
+  })
+  it.each([
+    ['title', 'B'], ['username', 'v'], ['password', 'cHc='], ['notes', 'm'], ['icon', 'i'], ['iconDark', 'i'],
+    ['categoryId', 'c1'], ['parentId', 'p'], ['attributes', { y: true }], ['pinnedAt', 5],
+  ])('书签 %s 不同 → 两份都留（无论哪边有内容）', (f, v) => {
+    expect(hit('bookmark', same, { ...same, [f]: v })).toBe(0)
+    expect(hit('bookmark', { ...same, [f]: v }, same)).toBe(0)
+  })
+  it.each([['notes', '<p>x</p>'], ['bookmarkIds', ['b']], ['isPublic', true], ['pinnedAt', 5]])('组 %s 不同 → 两份都留', (f, v) => {
+    const g = { name: 'G', categoryId: 'c' }
+    expect(hit('group', g, g)).toBe(1)
+    expect(hit('group', g, { ...g, [f]: v })).toBe(0)
+  })
+  it('远端书签被组或子书签引用 → 两份都留；本机已有同 id → 按更新处理', () => {
+    expect(hit('bookmark', same, same, new Set(['r']))).toBe(0)
+    const { candidates, clean } = _partitionRemoteDuplicates([{ id: 'l', ...same }, { id: 'r', ...same }], [{ id: 'r', ...same }], 'bookmark')
+    expect([candidates.length, clean.length]).toEqual([0, 1])
+  })
   it('category/attribute 整类跳过', () => {
     const { candidates, clean } = _partitionRemoteDuplicates(local, [{ id: 'c1', name: '工具' }], 'category')
     expect(candidates).toEqual([])
@@ -161,7 +184,7 @@ function remoteBmRow(partial: Record<string, unknown> = {}) {
 function remoteGroupRow(partial: Record<string, unknown> = {}) {
   return {
     id: 'grp-online', user_id: 'user-pp', name: '腾讯云', category_id: CAT_UNCATEGORIZED,
-    icon: '', order: 0, is_expanded: false, attributes: {}, bookmark_ids: [],
+    icon: '', order: 0, is_expanded: false, attributes: { 'is-group': true }, bookmark_ids: [],
     notes: '', use_count: 0, is_public: false, updated_at_num: 9000, deleted_at: null,
     ...partial,
   }
@@ -187,7 +210,7 @@ describe('syncPull 离线重复去重集成', () => {
   it('离线重建的书签（dirty）撞远端同 URL 行 → 跳过插入 + 远端行墓碑入队，本地项保留并标脏', async () => {
     const ds = useDataStore()
     // 离线保存：本地新 ID、自动 dirty/_newIds（addBookmark 副作用）
-    ds.addBookmark(makeBm({ id: 'bm-offline', title: '腾讯云(离线)', url: 'https://cloud.tencent.com/' }) as any)
+    ds.addBookmark(makeBm({ id: 'bm-offline', title: '腾讯云', url: 'https://cloud.tencent.com/' }) as any)
     const port = createMemorySyncPort({
       sinceRows: {
         bookmarks: [remoteBmRow()],
@@ -213,7 +236,7 @@ describe('syncPull 离线重复去重集成', () => {
 
   it('本地项已上云（allIds 命中）→ 远端同 URL insert 是合法重复，不去重', async () => {
     const ds = useDataStore()
-    ds.addBookmark(makeBm({ id: 'bm-synced', url: 'https://cloud.tencent.com' }) as any)
+    ds.addBookmark(makeBm({ id: 'bm-synced', title: '腾讯云', url: 'https://cloud.tencent.com' }) as any)
     ds._dirtyIds.clear()
     ds._newIds.clear()
     const port = createMemorySyncPort({
@@ -233,7 +256,7 @@ describe('syncPull 离线重复去重集成', () => {
 
   it('刷新后内存 dirty 丢失但本地项未上云 → 仍去重，且本地项被标脏保证上云', async () => {
     const ds = useDataStore()
-    ds.addBookmark(makeBm({ id: 'bm-offline-reload', url: 'https://cloud.tencent.com' }) as any)
+    ds.addBookmark(makeBm({ id: 'bm-offline-reload', title: '腾讯云', url: 'https://cloud.tencent.com' }) as any)
     ds._dirtyIds.clear()
     ds._newIds.clear()
     const port = createMemorySyncPort({
@@ -287,7 +310,7 @@ describe('syncPull 离线重复去重集成', () => {
   it('云端 ID 探测失败 → fail-closed 不去重（远端行照常插入）', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const ds = useDataStore()
-    ds.addBookmark(makeBm({ id: 'bm-offline-err', url: 'https://cloud.tencent.com' }) as any)
+    ds.addBookmark(makeBm({ id: 'bm-offline-err', title: '腾讯云', url: 'https://cloud.tencent.com' }) as any)
     const port = createMemorySyncPort({
       sinceRows: {
         bookmarks: [remoteBmRow()],
