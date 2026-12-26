@@ -5,6 +5,7 @@
  *   POST /                  { action: 'create' | 'status' }   需 Authorization
  *   POST /notify/wechat     微信支付回调（RSA 验签 + AES-GCM 解密）
  *   POST /notify/alipay     支付宝回调（RSA2 验签，form-urlencoded）
+ *   POST /internal/reconcile 自动对账（仅 maintenance，HMAC 签名）
  *
  * 三条不可妥协的规矩：
  *   1. **金额只认服务端订单**：下单金额取 `plans.price_cents`，回调金额只用于校验，
@@ -24,6 +25,8 @@ const { parseAllowedOrigins, createCorsPolicy, sendJson, readRawBody: readRawBod
 const { isPayAction, parseCreateOrderRequest, parseStatusRequest } = require('./pay-contract.js')
 const wxpay = require('./lib/wxpay.js')
 const alipay = require('./lib/alipay.js')
+const { reconcileOrders } = require('./lib/reconcile.js')
+const { INTERNAL_HEADER, verifyInternal } = require('./internal-call.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || process.env.TCB_ENV || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
@@ -626,10 +629,38 @@ async function handleAlipayNotify(req, res) {
   sendText(res, ok ? 200 : 400, ok ? 'success' : 'failure')
 }
 
+/** 自动对账入口：只认同环境云函数的签名，不接受用户令牌 */
+async function handleReconcile(req, res) {
+  if (!verifyInternal(API_KEY, 'reconcile', req.headers[INTERNAL_HEADER])) {
+    sendJson(res, 403, { error: 'forbidden' })
+    return
+  }
+  const db = getDb()
+  const result = await reconcileOrders({
+    rpc: async (name, args) => {
+      const r = await db.rpc(name, args)
+      if (r.error) throw new Error(`${name}: ${r.error.message || r.error}`)
+      return r.data
+    },
+    query: (channel, orderId) => (channel === 'wechat' ? wxpay : alipay).queryOrder(orderId),
+  })
+  sendJson(res, 200, { ok: true, ...result })
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || ''
   const cors = corsHeaders(origin)
   const p = pathname(req)
+
+  if (p === '/internal/reconcile' && req.method === 'POST') {
+    try {
+      await handleReconcile(req, res)
+    } catch (e) {
+      console.error('[pay] reconcile unhandled:', e && e.message)
+      if (!res.headersSent) sendJson(res, 500, { error: 'internal_error' })
+    }
+    return
+  }
 
   // 回调端点：不走 CORS / Origin 校验（渠道服务端直连，没有 Origin）
   if (p === '/notify/wechat' || p === '/notify/alipay') {

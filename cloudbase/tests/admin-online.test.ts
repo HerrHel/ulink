@@ -39,6 +39,8 @@ beforeAll(async () => {
   await su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ('u3', now() + interval '1 day')`)
   await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, paid_at) VALUES
     ('o1','u1','plus_yearly',10800,'wechat','paid','k1',now()), ('c1','unassigned','plus_monthly',0,'redeem','pending','SECRETCODE',NULL)`)
+  await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, raw_callback) VALUES
+    ('x1','deleted:abc','plus_monthly',1500,'wechat','pending','kx1','{"unfulfilled":{"reason":"user_gone","channel_order_id":"T9","paid_cents":1500,"at":"2026-12-20T00:00:00Z"}}')`)
   await su(db, `INSERT INTO feedback_messages (message, contact, app_version) VALUES ('你好','','1')`)
   await su(db, `INSERT INTO error_logs (message, component) VALUES ('boom','x'), ('boom','x')`)
   await su(db, `INSERT INTO usage_ledger (user_id, metric, amount, period, kind) VALUES ('u1','ai.tokens.monthly',5,'t','settle')`)
@@ -115,6 +117,7 @@ describe('admin_read', () => {
       ['users', { offset: 2 }, { p_offset: 2 }],
       ['user', { uid: 'u1' }, { p_q: 'u1' }],
       ['orders', {}, {}],
+      ['orders', { filter: 'unfulfilled' }, { p_filter: 'unfulfilled' }],
       ['feedback', {}, {}],
       ['errors', {}, {}],
     ]

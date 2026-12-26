@@ -40,10 +40,14 @@ const channelName = map({ wechat: '微信', alipay: '支付宝', redeem: '兑换
 const statusName = map({ pending: '待支付', paid: '已支付', failed: '已关闭', refunded: '已退款' })
 const sourceName = map({ order: '购买', redeem: '兑换码', manual: '人工开通', trial: '试用' })
 const actionName = map({
-  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_refund: '登记退款', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
+  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_refund: '登记退款', admin_resolve: '标记异常收款已处理', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
   admin_login: '登录线上后台', admin_device: '线上后台新设备验证',
   order_create: '创建订单', order_status: '订单状态变化', ban_set: '封禁生效', ban_lift: '封禁解除', share_on: '开启分享', share_off: '关闭分享', share_password_set: '修改分享密码',
 })
+/** 收了钱却没法发货的原因（与 admin-core.ts 的 PAY_REASONS 对应） */
+const payReason = map({ user_gone: '付款时账号已注销，需要退款', refunded: '退款后又付了一笔，需要退款', amount_mismatch: '实付金额与订单不符，请核对后退款', already_permanent: '已是永久会员，多付了一笔，需要退款' })
+/** 对账每 10 分钟一次；超过 1 小时没跑完说明停了 */
+const reconcileStopped = (d) => !d.reconcile_at || Date.now() - new Date(d.reconcile_at) > 3600e3
 const metricName = map({ 'ai.tokens.monthly': 'AI token', 'ai.requests.monthly': 'AI 请求', 'ai.requests': 'AI 请求（计数）', 'ai.chars': 'AI 字符' })
 
 /** 封禁超过 50 年即视为长期 */
@@ -94,7 +98,12 @@ const pages = {
   overview: ['概览', async () => {
     const [{ data: d }, f] = await Promise.all([api('overview'), api('funnel').then((r) => r.data, () => null)])
     const stat = (name, value, extra) => h('div', { class: 'stat' }, name, h('b', {}, value), h('span', { class: 'muted small' }, extra))
-    return h('div', {}, h('div', { class: 'stats' },
+    return h('div', {},
+      d.unfulfilled > 0 && h('p', { class: 'error' }, `有 ${num(d.unfulfilled)} 笔收款需要处理。`,
+        h('button', { class: 'link', type: 'button', onclick: () => openPage('orders', 'unfulfilled') }, '去处理')),
+      d.uncertain > 0 && h('p', { class: 'error' }, `有 ${num(d.uncertain)} 笔订单一直查不到是否已付款，请到商户后台核对。`),
+      reconcileStopped(d) && h('p', { class: 'error' }, `自动对账没有在运行，最近一次：${time(d.reconcile_at)}。`),
+      h('div', { class: 'stats' },
       stat('注册用户', num(d.users), `近 7 天 +${num(d.new7)}，近 30 天 +${num(d.new30)}`),
       stat('用过云同步', num(d.sync_users), '云端有书签记录的账号'),
       stat('有效会员', num(d.pro), `${num(d.expiring)} 个在 7 天内到期`),
@@ -142,12 +151,17 @@ const pages = {
   }],
 
   orders: ['订单', async () => {
-    const { data, more } = await api('orders', { params: { offset: state.offset } })
-    return h('div', {}, table([
+    const { data, more } = await api('orders', { params: { filter: state.filter, offset: state.offset } })
+    const filter = h('select', { 'aria-label': '筛选', onchange: () => openPage('orders', filter.value) },
+      [['all', '全部订单'], ['unfulfilled', '待处理的收款']].map(([v, t]) => h('option', { value: v, selected: v === state.filter }, t)))
+    return h('div', {}, h('div', { class: 'bar' }, filter), table([
       ['下单时间', (r) => time(r.created_at)], ['用户', userLink], ['套餐', (r) => planName(r.plan_id)],
       ['金额', amount, 'num'], ['渠道', (r) => channelName(r.channel)], ['状态', (r) => statusName(r.status)],
+      ['待处理', (r) => r.unfulfilled ? h('div', {}, h('span', { class: 'tag bad' }, `${payReason(r.unfulfilled.reason)}（实付 ${r.unfulfilled.paid_cents == null ? '未知' : yuan(r.unfulfilled.paid_cents)}）`),
+        h('div', { class: 'muted small' }, `渠道单号 ${r.unfulfilled.channel_order_id || '—'}`),
+        h('button', { type: 'button', onclick: () => askResolve(r, load) }, '标记已处理')) : '', 'wrap'],
       ['', (r) => refundButton(r, load)],
-    ], data, '还没有订单'), pager(more))
+    ], data, state.filter === 'unfulfilled' ? '没有待处理的收款' : '还没有订单'), pager(more))
   }],
 
   feedback: ['反馈', async () => {
@@ -318,6 +332,15 @@ function askUnban(u, after) {
   })
 }
 
+function askResolve(o, after) {
+  ask({
+    title: '标记已处理', submit: '确认标记', name: 'resolve', after,
+    fields: h('p', {}, `这里只做标记，不会退款。请先在${channelName(o.channel)}商户后台处理完。`),
+    effect: () => '标记后不再提醒，订单状态和会员都不变。',
+    build: () => ({ orderId: o.id }),
+  })
+}
+
 function askRefund(o, after) {
   const left = o.amount_cents - o.refunded_cents
   const money = h('input', { type: 'number', min: 0.01, max: left / 100, step: 0.01, value: (left / 100).toFixed(2), required: true })
@@ -332,13 +355,15 @@ function askRefund(o, after) {
   })
 }
 
+function openPage(page, filter = 'all') {
+  Object.assign(state, { page, offset: 0, q: '', filter })
+  $('main').replaceChildren()
+  load()
+}
+
 // ── 启动 ────────────────────────────────────────────────
 for (const [key, [name]] of Object.entries(pages)) {
-  $('nav').append(h('button', { type: 'button', 'data-page': key, onclick: () => {
-    Object.assign(state, { page: key, offset: 0 })
-    $('main').replaceChildren()
-    load()
-  } }, name))
+  $('nav').append(h('button', { type: 'button', 'data-page': key, onclick: () => openPage(key) }, name))
 }
 $('refresh').addEventListener('click', load)
 api('meta').then(({ mode, label }) => {

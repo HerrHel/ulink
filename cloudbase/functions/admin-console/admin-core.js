@@ -32,6 +32,7 @@ __export(admin_core_exports, {
   readAdminConfig: () => readAdminConfig,
   readPasskey: () => readPasskey,
   seal: () => seal,
+  sendBillingAlerts: () => sendBillingAlerts,
   summarizeDevices: () => summarizeDevices,
   totpAt: () => totpAt,
   unseal: () => unseal,
@@ -364,6 +365,7 @@ var OPS = /* @__PURE__ */ new Map([
   ["unban", { title: "\u89E3\u9664\u5C01\u7981", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID") }) }],
   ["refund", { title: "\u767B\u8BB0\u9000\u6B3E", parse: (a) => ({ orderId: text(a.orderId, ID, "\u8BA2\u5355\u53F7"), cents: int(a.cents, 1, 1e8, "\u9000\u6B3E\u91D1\u989D\uFF08\u5206\uFF09") }) }],
   ["codes", { title: "\u521B\u5EFA\u5151\u6362\u7801", parse: (a) => ({ plan: text(a.plan, ID, "\u5957\u9910"), days: int(a.days, 1, 365, "\u6709\u6548\u671F"), codes: newCodes(int(a.count, 1, 10, "\u6570\u91CF")) }) }],
+  ["resolve", { title: "\u6807\u8BB0\u5F02\u5E38\u6536\u6B3E\u5DF2\u5904\u7406", parse: (a) => ({ orderId: text(a.orderId, ID, "\u8BA2\u5355\u53F7") }) }],
   ["void", { title: "\u4F5C\u5E9F\u5151\u6362\u7801", parse: (a) => ({ orderId: text(a.orderId, ID, "\u5151\u6362\u7801\u7F16\u53F7") }) }]
 ]);
 var REASONS = {
@@ -378,8 +380,36 @@ var REASONS = {
   invalid_refund_amount: "\u9000\u6B3E\u91D1\u989D\u4E0D\u5BF9",
   refund_exceeds_order: "\u7D2F\u8BA1\u9000\u6B3E\u8D85\u8FC7\u4E86\u8BA2\u5355\u91D1\u989D",
   plan_inactive: "\u8FD9\u4E2A\u5957\u9910\u5DF2\u505C\u7528",
+  not_unfulfilled: "\u8FD9\u7B14\u6536\u6B3E\u5DF2\u7ECF\u5904\u7406\u8FC7\u4E86",
   code_not_pending: "\u8FD9\u4E2A\u5151\u6362\u7801\u5DF2\u88AB\u4F7F\u7528\u3001\u5DF2\u4F5C\u5E9F\u6216\u5DF2\u8FC7\u671F"
 };
+var PAY_REASONS = {
+  user_gone: "\u4ED8\u6B3E\u65F6\u8D26\u53F7\u5DF2\u6CE8\u9500\uFF0C\u4F1A\u5458\u6CA1\u6CD5\u53D1\u653E\uFF0C\u9700\u8981\u9000\u6B3E",
+  refunded: "\u8BA2\u5355\u9000\u6B3E\u540E\u53C8\u6536\u5230\u4E00\u7B14\u4ED8\u6B3E\uFF0C\u9700\u8981\u9000\u6B3E",
+  amount_mismatch: "\u5B9E\u4ED8\u91D1\u989D\u4E0E\u8BA2\u5355\u4E0D\u7B26\uFF0C\u4F1A\u5458\u6CA1\u6709\u53D1\u653E\uFF0C\u8BF7\u6838\u5BF9\u540E\u9000\u6B3E",
+  already_permanent: "\u5BF9\u65B9\u5DF2\u662F\u6C38\u4E45\u4F1A\u5458\uFF0C\u591A\u4ED8\u4E86\u4E00\u7B14\uFF0C\u9700\u8981\u9000\u6B3E",
+  uncertain: "\u591A\u6B21\u67E5\u8BE2\u90FD\u6CA1\u67E5\u5230\u662F\u5426\u5DF2\u4ED8\u6B3E\uFF0C\u8BF7\u5230\u5546\u6237\u540E\u53F0\u6838\u5BF9"
+};
+async function sendBillingAlerts(ports, origin) {
+  const rows = await ports.rpc("list_billing_alerts", {});
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return 0;
+  const items = list.map((a, i) => [
+    `${i + 1}. ${PAY_REASONS[a.reason] ?? `\u65E0\u6CD5\u53D1\u8D27\uFF08${a.reason}\uFF09`}`,
+    `\u91D1\u989D\uFF1A${a.cents === null ? "\u672A\u77E5" : `${(a.cents / 100).toFixed(2)} \u5143`}\uFF08${a.channel === "wechat" ? "\u5FAE\u4FE1" : "\u652F\u4ED8\u5B9D"}\uFF09`,
+    `\u65F6\u95F4\uFF1A${new Date(a.at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}`,
+    `\u8BA2\u5355\u53F7\uFF1A${a.order_id}`,
+    a.channel_order_id && `\u6E20\u9053\u5355\u53F7\uFF1A${a.channel_order_id}`
+  ].filter(Boolean).join("\n"));
+  await ports.notify(
+    `\u4E0E\u94FE\uFF1A\u6709 ${list.length} \u7B14\u6536\u6B3E\u9700\u8981\u5904\u7406`,
+    `${items.join("\n\n")}
+
+\u7CFB\u7EDF\u4E0D\u4F1A\u81EA\u52A8\u9000\u6B3E\u3002\u8BF7\u5728\u5FAE\u4FE1\u6216\u652F\u4ED8\u5B9D\u5546\u6237\u540E\u53F0\u5904\u7406\uFF0C\u518D\u5230 ${origin} \u7684\u8BA2\u5355\u9875\u6807\u8BB0\u3002`
+  );
+  await ports.rpc("mark_billing_alerts", { p_keys: list.map((a) => a.key) });
+  return list.length;
+}
 var DAY = 864e5;
 var MASS = 50;
 function diagnose(d, nowMs) {
@@ -593,7 +623,7 @@ function createAdminHandler(c, ports, opts = {}) {
     const offset = b.offset === void 0 ? 0 : b.offset;
     const q = b.q === void 0 ? "" : b.q;
     const filter = b.filter === void 0 ? "all" : b.filter;
-    if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > 1e6 || typeof q !== "string" || q.length > 120 || !["all", "pro", "banned"].includes(String(filter))) {
+    if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > 1e6 || typeof q !== "string" || q.length > 120 || !["all", "pro", "banned", "unfulfilled"].includes(String(filter))) {
       return fail(400, "\u53C2\u6570\u4E0D\u5BF9");
     }
     const data = view === "codes" ? await rpc("admin_codes", { p_offset: offset }) : view === "diag" ? await rpc("admin_diag", { p_uid: q }) : await rpc("admin_read", { p_view: view, p_q: q, p_filter: filter, p_offset: offset });
@@ -692,6 +722,7 @@ function createGatewayAuth(d) {
   readAdminConfig,
   readPasskey,
   seal,
+  sendBillingAlerts,
   summarizeDevices,
   totpAt,
   unseal,

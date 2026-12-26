@@ -117,6 +117,35 @@ describe('支付宝查单兜底', () => {
   })
 })
 
+describe('对账入口与定时任务', () => {
+  it('没有签名、或用户令牌都进不来；定时任务能唤起并补发会员', async () => {
+    await makeUser(db, 'rec-1')
+    const o = await rpc<J>(db, 'service_role', null, `create_payment_order($1, 'plus_monthly', 'alipay', 30)`, ['rec-1'])
+    await su(db, `UPDATE orders SET created_at = now() - interval '10 minutes' WHERE id = $1`, [o.order_id])
+    outside = () => ({ alipay_trade_query_response: { code: '10000', trade_status: 'TRADE_SUCCESS', trade_no: 'T-rec', total_amount: '15.00' } })
+    expect((await post(pay, '/pay/internal/reconcile', 'rec-1', {})).status).toBe(403)
+
+    // 定时任务请求的是线上域名：这里把它转到本地的 pay，其余仍是假渠道
+    const channelFetch = globalThis.fetch
+    const paths: string[] = []
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      if (!String(url).startsWith('https://ulink.ren')) return channelFetch(url, init)
+      const path = String(url).slice('https://ulink.ren'.length)
+      paths.push(path)
+      return realFetch(`http://127.0.0.1:${(pay.address() as AddressInfo).port}${path}`, init)
+    }) as typeof fetch
+    try {
+      const { main_handler } = require(resolve('cloudbase/functions/maintenance/index.js')) as { main_handler: (e: J) => Promise<J> }
+      expect(await main_handler({ Type: 'Timer', TriggerName: 'billing-reconcile' })).toMatchObject({ ok: true, reconcile: { errors: 0 } })
+      expect(await su(db, `SELECT status FROM orders WHERE id = $1`, [o.order_id])).toEqual([{ status: 'paid' }])
+      expect(await su(db, `SELECT ran_at > now() - interval '1 minute' AS ok FROM private.billing_job`)).toEqual([{ ok: true }])
+      // 没有要查的订单：不再唤起
+      expect(await main_handler({ TriggerName: 'billing-reconcile' })).toEqual({ ok: true })
+      expect(paths).toEqual(['/pay/internal/reconcile'])
+    } finally { globalThis.fetch = channelFetch }
+  })
+})
+
 describe('下单复用', () => {
   it('同一设备 30 分钟内再点还是原订单，改价后按新价新建；换手机不给电脑版链接', async () => {
     await makeUser(db, 'r-buyer')

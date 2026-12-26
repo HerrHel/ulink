@@ -53,6 +53,8 @@ const one = (sql) => `SELECT row_to_json(t)::text AS j FROM (${sql}) t`
 /** 有效付费会员 */
 const PRO = (e) =>
   `(${e}.plan_id <> 'free' AND ${e}.status IN ('active','grace') AND (${e}.expires_at IS NULL OR ${e}.expires_at > now()))`
+/** 收了钱没法发货、还没处理的订单（口径见迁移 20261226000016） */
+const UNFULFILLED = 'private.unfulfilled_open(o.raw_callback, o.refunded_cents)'
 /** 北京时间本月起点 */
 const MONTH = `(date_trunc('month', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai')`
 
@@ -76,7 +78,10 @@ export const reads = {
       (SELECT coalesce(sum(amount), 0) FROM public.usage_ledger
         WHERE metric = 'ai.tokens.monthly' AND created_at >= ${MONTH}) AS ai_tokens_month,
       (SELECT count(*) FROM public.feedback_messages WHERE created_at > now() - interval '7 days') AS feedback7,
-      (SELECT count(*) FROM public.error_logs WHERE created_at > now() - interval '1 day') AS errors1`),
+      (SELECT count(*) FROM public.error_logs WHERE created_at > now() - interval '1 day') AS errors1,
+      (SELECT count(*) FROM public.orders o WHERE ${UNFULFILLED}) AS unfulfilled,
+      (SELECT count(*) FROM private.stuck_orders()) AS uncertain,
+      (SELECT ran_at FROM private.billing_job) AS reconcile_at`),
 
   users: ({ q = '', filter = 'all', offset: off } = {}) => {
     const where = []
@@ -123,11 +128,12 @@ export const reads = {
   },
 
   // 未兑换的兑换码也存在 orders 里，列表排除它们
-  orders: ({ offset: off } = {}) => list(`
+  orders: ({ filter = 'all', offset: off } = {}) => list(`
     SELECT o.id, o.user_id AS uid, u.email, o.plan_id, o.amount_cents, coalesce(o.refunded_cents, 0) AS refunded_cents,
-           o.channel, o.status, o.created_at, o.paid_at
+           o.channel, o.status, o.created_at, o.paid_at,
+           CASE WHEN ${UNFULFILLED} THEN o.raw_callback->'unfulfilled' END AS unfulfilled
       FROM public.orders o LEFT JOIN auth.users u ON u.sub = o.user_id
-     WHERE NOT (o.channel = 'redeem' AND o.status = 'pending')
+     WHERE NOT (o.channel = 'redeem' AND o.status = 'pending')${filter === 'unfulfilled' ? ` AND ${UNFULFILLED}` : ''}
      ORDER BY o.created_at DESC, o.id LIMIT ${PAGE + 1} OFFSET ${offset(off)}`),
 
   feedback: ({ offset: off } = {}) => list(`
@@ -208,6 +214,17 @@ export const writes = {
   v_detail := jsonb_build_object('note', ${reason});`)
   },
 
+  /** 异常收款处理完做标记：不动订单状态与会员 */
+  resolve: ({ orderId, note: n }, opId) => {
+    const o = id(orderId, '订单号')
+    const reason = note(n)
+    return write(opId, 'admin_resolve', '', `v_type := 'order'; v_object := ${o};
+  UPDATE public.orders o SET raw_callback = jsonb_set(o.raw_callback, '{unfulfilled,resolved_at}', to_jsonb(now()))
+   WHERE o.id = v_object AND ${UNFULFILLED}
+  RETURNING o.user_id, jsonb_build_object('reason', o.raw_callback #>> '{unfulfilled,reason}', 'note', ${reason}) INTO v_uid, v_detail;
+  IF NOT FOUND THEN RAISE EXCEPTION 'admin_not_unfulfilled'; END IF;`)
+  },
+
   /** 登记退款：不发起渠道退款，只留痕；全额时由 mark_order_refunded 扣掉该订单的天数 */
   refund: ({ orderId, cents, note: n }, opId) => {
     const o = id(orderId, '订单号')
@@ -231,6 +248,7 @@ const REASONS = {
   admin_already_permanent: '该用户已是永久会员，无需延长',
   admin_not_banned: '该用户当前没有被封禁',
   admin_order_not_found: '找不到这笔微信 / 支付宝订单',
+  admin_not_unfulfilled: '这笔收款已经处理过了',
   admin_refund_not_paid: '这笔订单不是已支付状态',
   admin_refund_invalid_refund_amount: '退款金额不对',
   admin_refund_refund_exceeds_order: '累计退款超过了订单金额',
