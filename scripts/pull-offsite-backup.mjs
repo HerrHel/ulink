@@ -21,6 +21,8 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 
 const KEEP_DAYS = 30
+// 本机最新一份超过这么多天就弹窗
+const STALE_DAYS = 3
 // 云端接口一次返回不了整份备份（9MB 实测报错），按字符分段取
 const CHUNK = Number(process.env.ULINK_BACKUP_CHUNK) || 500000
 const MAGIC = Buffer.from('ULBK1')
@@ -174,6 +176,22 @@ function pull() {
   prune()
 }
 
+/** 失败或云端停更时本机就没有新备份；只写日志没人看，弹窗提醒（1 小时后自动关） */
+function warnIfStale() {
+  const days = existsSync(DIR) ? readdirSync(DIR).map((f) => /^db-(\d{4}-\d{2}-\d{2})\.ulbk$/.exec(f)?.[1]).filter(Boolean).sort() : []
+  const newest = days.at(-1)
+  if (newest && Date.now() - Date.parse(newest) <= STALE_DAYS * 86400000) return
+  const msg = `与链本机备份超过 ${STALE_DAYS} 天没有更新（最新：${newest || '无'}）。查看 ${join(DIR, 'pull.log')}`
+  log(`提醒：${msg}`)
+  if (process.platform !== 'win32' || process.env.ULINK_BACKUP_NO_POPUP) return
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `$null = (New-Object -ComObject WScript.Shell).Popup('${msg.replace(/'/g, "''")}', 3600, 'ulink', 48)`], { stdio: 'ignore' })
+  } catch (e) {
+    log(`弹窗失败：${e.message}`)
+  }
+}
+
 function schedule() {
   if (process.platform !== 'win32') fail('--schedule 只支持 Windows')
   if (!existsSync(PUBLIC_KEY)) fail('先运行 --init')
@@ -197,7 +215,13 @@ try {
   else if (args.includes('--schedule')) schedule()
   else if (args.includes('--decrypt')) await decrypt(value('--decrypt'), value('--out'))
   else if (args.length) fail(`不认识的参数：${args.join(' ')}`)
-  else pull()
+  else {
+    try { pull() } catch (e) {
+      log(`✖ ${e.message}`)
+      process.exitCode = 1
+    }
+    warnIfStale()
+  }
 } catch (e) {
   log(`✖ ${e.message}`)
   process.exitCode = 1

@@ -32,7 +32,7 @@
  * 只碰 _restore_selftest 表，可随时执行，用于验证分片执行链路本身没坏。
  */
 import { execFile, execFileSync } from 'node:child_process'
-import { writeFileSync, mkdirSync, existsSync } from 'node:fs'
+import { writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { homedir } from 'node:os'
 
@@ -409,6 +409,35 @@ async function runSelfTest() {
 // 自检模式：只验证分片执行链路，不读取也不改动任何业务数据
 if (args.includes('--self-test')) {
   await runSelfTest()
+  process.exit(0)
+}
+
+// 导入本机异地备份（pull-offsite-backup --decrypt 的产物）：只往 db_backup 写一行，之后照常按 --day 恢复
+if (args.includes('--import')) {
+  const file = args[args.indexOf('--import') + 1]
+  const text = file && existsSync(file) ? readFileSync(file, 'utf8') : ''
+  let payload = null
+  try { payload = JSON.parse(text) } catch { /* 下面统一报错 */ }
+  if (!payload?.tables || !payload.exported_at) {
+    console.error('✖ --import 后面要跟解密出的备份 JSON 文件')
+    process.exit(1)
+  }
+  if (!yes) {
+    console.error('✖ --import 会往线上 db_backup 表写一行，确认后加 --yes')
+    process.exit(1)
+  }
+  // 与 fn_create_db_backup 一致：按北京日期落 day
+  const importDay = new Date(Date.parse(payload.exported_at) + 8 * 3600000).toISOString().slice(0, 10)
+  if (String(scalarStrict(`SELECT count(*) FROM public.db_backup WHERE day = '${importDay}';`, '检查同日备份')) !== '0') {
+    console.error(`✖ 库里已有 ${importDay} 的备份，不覆盖；直接用 --day ${importDay} 恢复`)
+    process.exit(1)
+  }
+  const q = `$f${makeTag()}$`
+  console.log(`上传 ${importDay} 的备份（约 ${(Buffer.byteLength(text) / 1024 / 1024).toFixed(1)}MB，可能要十几分钟）…`)
+  await execStagedInOneTx([
+    `INSERT INTO public.db_backup (day, bytes, row_counts, payload) SELECT '${importDay}', ${text.length}, p->'row_counts', p FROM (SELECT ${q}${text}${q}::jsonb AS p) s;`,
+  ], '导入备份')
+  console.log(`✔ 已导入。接着演练再执行：--day ${importDay} --apply --dry-run，然后 --day ${importDay} --apply --yes`)
   process.exit(0)
 }
 

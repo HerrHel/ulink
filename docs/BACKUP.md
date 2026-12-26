@@ -61,6 +61,25 @@ node scripts/pull-offsite-backup.mjs --schedule
 node scripts/pull-offsite-backup.mjs --decrypt "$env:USERPROFILE\ulink-backups\db-2026-12-26.ulbk" --out "$env:TEMP\ulink-backup.json"
 ```
 
-得到的是 `payload` 原文（含全部用户数据，用完删掉）。整库恢复脚本读的是库里的表，需先把它写回一张 `db_backup` 结构的表。
+得到的是 `payload` 原文（含全部用户数据，用完删掉）。库里数据和备份都没了时，先导入，再按整库恢复的流程走：
+
+```powershell
+node scripts/restore-db-backup.mjs --import "$env:TEMP\ulink-backup.json" --yes
+```
+
+```powershell
+node scripts/restore-db-backup.mjs --day 2026-12-26 --apply --dry-run
+```
+
+```powershell
+node scripts/restore-db-backup.mjs --day 2026-12-26 --apply --yes
+```
+
+- `--import` 只往 `db_backup` 写一行，同一天已有备份时拒绝；`--day` 用它打印出的日期。
+- 全新的云环境要先执行全部迁移，并用 `VITE_CLOUDBASE_ENV_ID` 指过去。登录账号不在备份里，新环境的账号 id 对不上，需要另行处理。
+- 导入的备份按日期轮转，超过 30 天的会在次日 03:00 被清掉，导入后当天恢复。
+- 本地库演练过整条链路（`cloudbase/tests/offsite-backup.test.ts`），没有在线上做过。
+
+本机最新一份超过 3 天时，每天运行的任务会弹窗提醒。
 
 账号注销的清除够不到这些副本，所以只保留 30 天。

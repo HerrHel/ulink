@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { makeUser, openDb, su } from './harness'
 
 const SCRIPT = resolve(__dirname, '../../scripts/pull-offsite-backup.mjs')
+const RESTORE = resolve(__dirname, '../../scripts/restore-db-backup.mjs')
 const U = 'drill-user'
 let db: PGlite
 let server: Server
@@ -62,11 +63,14 @@ afterAll(async () => {
   rmSync(home, { recursive: true, force: true })
 })
 
-function pull(passphrase: string, ...args: string[]) {
+const pull = (passphrase: string, ...args: string[]) => script(SCRIPT, passphrase, ...args)
+const restoreAll = (...args: string[]) => script(RESTORE, '', ...args)
+
+function script(path: string, passphrase: string, ...args: string[]) {
   return new Promise<{ code: number | null; out: string }>((done) => {
-    const p = spawn(process.execPath, [SCRIPT, ...args], {
+    const p = spawn(process.execPath, [path, ...args], {
       cwd: home,
-      env: { ...process.env, USERPROFILE: home, HOME: home, TCB_BIN: join(home, 'none'), VITE_CLOUDBASE_ENV_ID: 'drill-local', ULINK_BACKUP_DIR: join(home, 'backups'), ULINK_BACKUP_PASSPHRASE: passphrase, ULINK_BACKUP_CHUNK: '200', DRILL_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+      env: { ...process.env, USERPROFILE: home, HOME: home, TCB_BIN: join(home, 'none'), VITE_CLOUDBASE_ENV_ID: 'drill-local', ULINK_BACKUP_DIR: join(home, 'backups'), ULINK_BACKUP_PASSPHRASE: passphrase, ULINK_BACKUP_CHUNK: '200', ULINK_BACKUP_NO_POPUP: '1', DRILL_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
     })
     let out = ''
     p.stdout.on('data', (c) => { out += c })
@@ -104,12 +108,27 @@ describe('本机备份', () => {
     expect(backups()[0]).not.toContain('2000')
   })
 
-  it('下载到残缺内容时不保存', async () => {
+  it('库里数据和备份都没了：导入本机备份后整库恢复', async () => {
+    const plain = join(home, 'plain.json')
+    await su(db, 'DELETE FROM db_backup')
+    await su(db, 'DELETE FROM bookmarks')
+    expect((await restoreAll('--import', plain)).code).toBe(1)
+    const imported = await restoreAll('--import', plain, '--yes')
+    expect(imported.out).toContain('已导入')
+    expect((await restoreAll('--import', plain, '--yes')).out).toContain('不覆盖')
+    const day = imported.out.match(/--day (\d{4}-\d{2}-\d{2})/)![1]
+    const done = await restoreAll('--day', day, '--apply', '--yes')
+    expect(done.code, done.out).toBe(0)
+    expect(await su(db, 'SELECT title FROM bookmarks WHERE user_id = $1', [U])).toEqual([{ title: '秘密标题' }])
+  })
+
+  it('下载到残缺内容时不保存，且提醒没有新备份', async () => {
     await su(db, `UPDATE db_backup SET day = day - 1`)
     rmSync(join(dir(), backups()[0]))
     await su(db, `UPDATE db_backup SET payload = jsonb_set(payload, '{row_counts,bookmarks}', '9')`)
     const r = await pull('')
     expect(r.code).toBe(1)
+    expect(r.out).toContain('提醒')
     expect(backups()).toEqual([])
   })
 })
