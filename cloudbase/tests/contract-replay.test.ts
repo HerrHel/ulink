@@ -60,7 +60,7 @@ beforeAll(async () => {
   }
   // 旧数据：可空字段全空，书签清单里还留着已不存在的 id
   await su(db, `INSERT INTO sibling_groups (user_id, id, name, bookmark_ids, is_public) VALUES ($1, 'legacy', '旧组', '["gone"]', true)`, [A])
-  await su(db, `INSERT INTO sibling_groups (user_id, id, name, bookmark_ids, is_public, share_password_hash) VALUES ($1, 'locked', '加密组', '["b1"]', true, 'hash-ZZ')`, [A])
+  await su(db, `INSERT INTO sibling_groups (user_id, id, name, bookmark_ids, is_public, share_password_hash) VALUES ($1, 'locked', '加密组', '["b-locked-only"]', true, 'hash-ZZ')`, [A])
 })
 afterAll(async () => { await db?.close() })
 

@@ -28,6 +28,7 @@ __export(share_render_exports, {
   renderSharePage: () => renderSharePage,
   renderUnavailablePage: () => renderUnavailablePage,
   resolveGroupTitle: () => resolveGroupTitle,
+  scrubGroupCards: () => scrubGroupCards,
   serializeScriptData: () => serializeScriptData,
   shareGoUrl: () => shareGoUrl,
   stripTags: () => stripTags
@@ -2367,6 +2368,7 @@ var T = {
     catDesc: "{n} \u4E2A\u4E66\u7B7E \xB7 {m} \u4E2A\u7B14\u8BB0 \xB7 \u51ED\u4E13\u5C5E\u79C1\u6709\u94FE\u63A5\u8BBF\u95EE",
     catBookmarks: "{n} \u4E2A\u4E66\u7B7E",
     catGroups: "{m} \u4E2A\u7B14\u8BB0",
+    catTruncated: "\u5171 {n} \u4E2A\u4E66\u7B7E\uFF0C\u8FD9\u91CC\u53EA\u663E\u793A\u524D {m} \u4E2A",
     catExpand: "\u5C55\u5F00 / \u6536\u8D77\u7B14\u8BB0\u5185\u4E66\u7B7E",
     catGroupEmpty: "\u8FD9\u4E2A\u7B14\u8BB0\u8FD8\u6CA1\u6709\u4E66\u7B7E",
     catNoNotes: "\u6682\u65E0\u7B14\u8BB0",
@@ -2442,6 +2444,7 @@ var T = {
     catBookmarks: "{n} bookmarks",
     catBookmarks_one: "{n} bookmark",
     catGroups: "{m} notes",
+    catTruncated: "Showing the first {m} of {n} bookmarks",
     catGroups_one: "{m} note",
     catExpand: "Show / hide bookmarks in this note",
     catGroupEmpty: "No bookmarks in this note yet",
@@ -2635,7 +2638,8 @@ function sanitizeNotesHtml(html, bmMap) {
   }
   let icDepth = 0;
   let curCardBmId = null;
-  return out.replace(/<[^>]*>/g, (raw) => {
+  return out.replace(/<\/?[a-zA-Z](?:"[^"]*"|'[^']*'|[^"'<>])*>|</g, (raw) => {
+    if (raw === "<") return "&lt;";
     const m = raw.match(/^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]*)/);
     if (!m) return "";
     const close = !!m[1];
@@ -2707,6 +2711,34 @@ function sanitizeNotesHtml(html, bmMap) {
     }
     return attrs.length ? `<${tag} ${attrs.join(" ")}>` : `<${tag}>`;
   });
+}
+function scrubCards(notes, shared) {
+  let depth = 0;
+  let out = "";
+  let last = 0;
+  for (const m of notes.matchAll(/<(\/?)span\b(?:"[^"]*"|'[^']*'|[^"'<>])*>/gi)) {
+    const [raw, close] = m;
+    const at = m.index ?? 0;
+    if (depth) {
+      depth += close ? -1 : 1;
+      if (!depth) last = at + raw.length;
+      continue;
+    }
+    if (close) continue;
+    const cls = /\sclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(raw);
+    const id = /\sdata-bm-id\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(raw);
+    const bmId = id ? id[1] ?? id[2] ?? id[3] : "";
+    const isCard = !!cls && (cls[1] ?? cls[2] ?? cls[3]).split(/\s+/).includes("group-inline-card");
+    if (!isCard || !bmId || bmId.startsWith("ref:") || shared.has(bmId)) continue;
+    out += notes.slice(last, at);
+    depth = 1;
+  }
+  return depth ? out : out + notes.slice(last);
+}
+function scrubGroupCards(group, bookmarks) {
+  if (typeof group?.notes !== "string") return group;
+  const shared = new Set((bookmarks || []).map((b) => String(b?.id)));
+  return { ...group, notes: scrubCards(group.notes, shared) };
 }
 function resolveGroupTitle(dict, group) {
   const explicit = deCipherText(dict, group.name).trim();
@@ -3050,7 +3082,8 @@ function extractAppAssets(indexHtml) {
 function serializeScriptData(data) {
   return JSON.stringify(data).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 }
-function renderSharePage(group, bookmarks, shareUrl, appOrigin, locale = "zh-CN", appAssets = "", shareId = group.id) {
+function renderSharePage(group, bookmarks, shareUrl, appOrigin, locale = "zh-CN", appAssets = "", shareId = group.id, attributeDefs = []) {
+  group = scrubGroupCards(group, bookmarks);
   const dict = T[locale];
   const ogImage = `${appOrigin}/logo.png`;
   const head = buildHead(dict, group, bookmarks, shareUrl, ogImage);
@@ -3059,7 +3092,7 @@ function renderSharePage(group, bookmarks, shareUrl, appOrigin, locale = "zh-CN"
     type: "group",
     // 主应用 stores/share.ts 用它与 URL 里的路由段比对，必须是链接段而非组 id
     id: shareId,
-    data: { group, bookmarks }
+    data: { group, bookmarks, attributeDefs }
   })};</script>`;
   return [
     `<!DOCTYPE html>`,
@@ -3254,7 +3287,7 @@ function buildLayoutSwitch(dict, baseUrl, current) {
     `</div>`
   ].join("");
 }
-function buildCategoryBody(dict, category, groups, bookmarks, shareId, shareUrl, appOrigin, layout = "grid") {
+function buildCategoryBody(dict, category, groups, bookmarks, shareId, shareUrl, appOrigin, layout = "grid", bmTotal = 0) {
   const name = esc(deCipherText(dict, category.name) || dict.defaultCategoryName);
   const { groupCards, loose } = splitCategoryItems(groups, bookmarks);
   const bmMap = {};
@@ -3267,7 +3300,8 @@ function buildCategoryBody(dict, category, groups, bookmarks, shareId, shareUrl,
   const groupCount = groupCards.length;
   const tags = [
     `<span class="meta-tag">${esc(fill(pick(dict, "catBookmarks", count), { n: count }))}</span>`,
-    groupCount ? `<span class="meta-tag">${esc(fill(pick(dict, "catGroups", groupCount), { m: groupCount }))}</span>` : ""
+    groupCount ? `<span class="meta-tag">${esc(fill(pick(dict, "catGroups", groupCount), { m: groupCount }))}</span>` : "",
+    bmTotal > (bookmarks || []).length ? `<span class="meta-tag">${esc(fill(dict.catTruncated, { n: bmTotal, m: bookmarks.length }))}</span>` : ""
   ].join("");
   const cards = [
     ...groupCards.map((e, i) => buildGroupCard(dict, e, i, bmMap)),
@@ -3337,17 +3371,18 @@ function buildCategoryHead(dict, category, count, groupCount, shareUrl, ogImage)
     `<meta name="twitter:image" content="${esc(ogImage)}">`
   ].join("\n");
 }
-function renderShareCategoryPage(category, groups, bookmarks, shareId, shareUrl, appOrigin, locale = "zh-CN", layout = "grid", appAssets = "") {
+function renderShareCategoryPage(category, groups, bookmarks, shareId, shareUrl, appOrigin, locale = "zh-CN", layout = "grid", appAssets = "", total = 0, attributeDefs = []) {
+  groups = (groups || []).map((g) => scrubGroupCards(g, bookmarks));
   const dict = T[locale];
   const ogImage = `${appOrigin}/logo.png`;
   const { groupCards, loose } = splitCategoryItems(groups, bookmarks);
   const count = groupCards.reduce((s, e) => s + e.items.length, 0) + loose.reduce((s, c) => s + 1 + c.children.length, 0);
   const head = buildCategoryHead(dict, category, count, groupCards.length, shareUrl, ogImage);
-  const body = buildCategoryBody(dict, category, groups, bookmarks, shareId, shareUrl, appOrigin, layout);
+  const body = buildCategoryBody(dict, category, groups, bookmarks, shareId, shareUrl, appOrigin, layout, total);
   const initDataScript = `<script id="__SHARE_DATA__">window.__INITIAL_SHARE_DATA__=${serializeScriptData({
     type: "category",
     id: shareId,
-    data: { category, groups, bookmarks }
+    data: { category, groups, bookmarks, attributeDefs }
   })};</script>`;
   return [
     `<!DOCTYPE html>`,
@@ -3480,6 +3515,7 @@ function renderUnavailablePage(locale = "zh-CN") {
   renderSharePage,
   renderUnavailablePage,
   resolveGroupTitle,
+  scrubGroupCards,
   serializeScriptData,
   shareGoUrl,
   stripTags
