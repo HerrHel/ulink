@@ -120,7 +120,7 @@
             <div v-if="exportMenuOpen" class="sp-export-menu">
               <button class="sp-export-item" @click="onExport('json')">
                 <span class="sp-export-name">{{ t('settings.exportJson') }}</span>
-                <span class="sp-export-hint">{{ t('settings.exportJsonHint') }}</span>
+                <span class="sp-export-hint">{{ exportKeepSensitive ? t('settings.exportJsonHintFull') : t('settings.exportJsonHint') }}</span>
               </button>
               <button class="sp-export-item" @click="onExport('html')">
                 <span class="sp-export-name">{{ t('settings.exportHtml') }}</span>

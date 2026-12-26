@@ -12,6 +12,7 @@ export const programmaticEn = {
     raindropInvalid: 'Raindrop JSON is invalid or empty',
     jsonFormatUnrecognized: 'Unrecognized JSON format — please confirm the file was exported from ulink or Raindrop.io',
     otherCategory: 'Other',
+    exportVaultConfirm: 'This exports your private space to an unencrypted file that anyone holding it can read. Export?',
     exportHtmlTitle: 'ulink bookmarks export',
     exportHtmlH1: 'ulink bookmarks',
     noBookmarksInHtml: 'No bookmarks found in the HTML',

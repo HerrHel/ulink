@@ -40,7 +40,7 @@ import { pullChanges } from './syncPull.js'
 import { captureBeforeImport, rollbackImport, recordImport, undoLastImport, patchItem } from './importUndo.js'
 import { seedVariants } from './importSeed.js'
 import { createFolderCategories } from '../../lib/browserBookmarkImport.js'
-import { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseBookmarkHTMLWithFolders, parseCSV, resolveCsvColumns, validateImportData, importedTagName, CSV_CATEGORY_PREFIX, IMPORT_TAG_PREFIX } from '../../lib/importParse.js'
+import { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseBookmarkHTMLWithFolders, parseCSV, resolveCsvColumns, validateImportData, importedTagName, CSV_CATEGORY_PREFIX, IMPORT_TAG_PREFIX, escapeCsvFormula, joinCsvTags, decodeImportBytes } from '../../lib/importParse.js'
 export { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseCSV, resolveCsvColumns, validateImportData }
 import type { ParsedBookmarkHTML } from '../../lib/importParse.js'
 export type { CsvColumns } from '../../lib/importParse.js'
@@ -138,6 +138,20 @@ function _liveBookmarks(ds: ReturnType<typeof useDataStore>): Bookmark[] {
 }
 
 /**
+ * 私密空间里导出的是私密内容的明文文件，先说清楚再写。
+ * 返回 false 表示用户没同意（或确认期间已离开私密空间），没有生成文件。
+ */
+function _guardPrivate(write: () => void): boolean | Promise<boolean> {
+  const inVault = () => useUIStore().curSpace === 'vault'
+  if (!inVault()) { write(); return true }
+  return showConfirm(t('msg.exportVaultConfirm')).then(ok => {
+    if (!ok || !inVault()) return false
+    write()
+    return true
+  })
+}
+
+/**
  * 单独导出「一个分类及其全部书签与组」（LinkVault JSON，可再导入）。
  *
  * 内容：
@@ -151,6 +165,10 @@ function _liveBookmarks(ds: ReturnType<typeof useDataStore>): Bookmark[] {
  * 开启后原样保留（password 可能为 E2E 加密对象）。
  */
 export function exportCategory(catId: string) {
+  return _guardPrivate(() => _writeCategory(catId))
+}
+
+function _writeCategory(catId: string) {
   const ds = useDataStore()
   const cat = ds.categoryMap[catId]
   try {
@@ -200,6 +218,10 @@ export function _attrsToTags(ds: ReturnType<typeof useDataStore>, b: Bookmark): 
 
 /** LinkVault 完整备份（含组/分类/属性/加密元数据），其他设备恢复用 */
 export function exportData() {
+  return _guardPrivate(() => _writeData())
+}
+
+function _writeData() {
   const ds = useDataStore()
   try {
     const snapshot = ds._dataSnapshot() as Record<string, unknown>
@@ -231,6 +253,10 @@ export function exportData() {
 
 /** 导出为 Netscape Bookmark HTML，可导入 Chrome/Firefox/Edge。按分类组织目录。 */
 export function exportHTML() {
+  return _guardPrivate(() => _writeHTML())
+}
+
+function _writeHTML() {
   const ds = useDataStore()
   try {
     const live = _liveBookmarks(ds)
@@ -272,16 +298,20 @@ export function exportHTML() {
 
 /** 导出为 CSV（title,url,tags,notes,category），表格工具可读。不含账户密码。 */
 export function exportCSV() {
+  return _guardPrivate(() => _writeCSV())
+}
+
+function _writeCSV() {
   const ds = useDataStore()
   try {
     const live = _liveBookmarks(ds)
-    const esc = (s: string) => '"' + (s || '').replace(/"/g, '""') + '"'
+    const esc = (s: string) => '"' + escapeCsvFormula(s || '').replace(/"/g, '""') + '"'
     const rows = [['title', 'url', 'tags', 'notes', 'category', 'icon', 'created_at']]
     for (const b of live) {
       rows.push([
         esc(b.title || b.url),
         esc(b.url),
-        esc(_attrsToTags(ds, b).join(',')),
+        esc(joinCsvTags(_attrsToTags(ds, b))),
         esc(b.notes || ''),
         esc(ds.categoryMap[b.categoryId]?.name || ''),
         esc(b.icon || ''),
@@ -296,6 +326,10 @@ export function exportCSV() {
 
 /** 导出为 Raindrop.io 兼容 JSON（{ items: [...] }），与导入对称。不含账户密码。 */
 export function exportRaindrop() {
+  return _guardPrivate(() => _writeRaindrop())
+}
+
+function _writeRaindrop() {
   const ds = useDataStore()
   try {
     const live = _liveBookmarks(ds)
@@ -320,8 +354,8 @@ export function importData(file: File) {
   if (useUIStore().shareMode) return
   const reader = new FileReader()
   reader.onload = () => {
-    const content = reader.result as string
     try {
+      const content = decodeImportBytes(reader.result as ArrayBuffer)
       const fmt = detectFormat(file.name, content)
       if (fmt === 'json') {
         const data = JSON.parse(content)
@@ -363,7 +397,7 @@ export function importData(file: File) {
       }
     } catch (e) { toast(t('msg.importFailed', { msg: (e as Error).message }), false) }
   }
-  reader.readAsText(file)
+  reader.readAsArrayBuffer(file)
 }
 
 function _startRaindrop(data: unknown, title: string): void {

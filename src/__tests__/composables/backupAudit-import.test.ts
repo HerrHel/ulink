@@ -223,11 +223,11 @@ describe('通用格式', () => {
     await new Promise(r => setTimeout(r, 60))
   }
 
-  it('CSV 导出：以 = 开头的标题原样写出，表格软件会当公式执行', () => {
+  it('CSV 导出：以 = 开头的标题前面加单引号，表格软件当文字处理', () => {
     const ds = useDataStore()
     ds.appendBookmarks([bm('b1', { title: '=HYPERLINK("https://evil.example","点我")' })])
     exportCSV()
-    expect(downloads[0].split('\n')[1].startsWith('"=HYPERLINK')).toBe(true)
+    expect(downloads[0].split('\n')[1].startsWith(`"'=HYPERLINK`)).toBe(true)
   })
 
   it('CSV：账号、密码、层级、置顶、组都不在文件里；分类与标签能往返', () => {
@@ -239,18 +239,18 @@ describe('通用格式', () => {
     const rows = parseCSV(downloads[0])
     expect(rows.map(r => r.parentId)).toEqual([null, null])
     expect(rows[0].password).toBe('')
-    // 标签名含逗号时拆成两个
-    expect(Object.keys(rows[0].attributes)).toHaveLength(2)
+    // 标签名含逗号也不拆开
+    expect(Object.keys(rows[0].attributes)).toHaveLength(1)
   })
 
-  it('CSV 按非 UTF-8（GBK）保存时中文变乱码，且照样导入', async () => {
+  it('CSV 按 GBK 保存时中文照样认得出', async () => {
     // 「书签」的 GBK 字节
     const head = new TextEncoder().encode('title,url\n')
     const gbk = new Uint8Array([0xca, 0xe9, 0xc7, 0xa9])
     const tail = new TextEncoder().encode(',https://gbk.example\n')
     importData(new File([head, gbk, tail], 'a.csv'))
     await new Promise(r => setTimeout(r, 60))
-    expect(useDataStore().bookmarks[0].title).toContain('\uFFFD')
+    expect(useDataStore().bookmarks[0].title).toBe('书签')
   })
 
   it('HTML 导出再导入：分类只保留一层，父子层级丢失', () => {

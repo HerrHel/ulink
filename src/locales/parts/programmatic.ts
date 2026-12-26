@@ -8,6 +8,7 @@ export const programmaticZh = {
     raindropInvalid: 'Raindrop JSON 格式不正确或为空',
     jsonFormatUnrecognized: 'JSON 格式不识别，请确认是与链（ulink）或 Raindrop.io 导出文件',
     otherCategory: '其他',
+    exportVaultConfirm: '导出的是私密空间内容，文件是明文，拿到文件的人都能看。确定导出？',
     exportHtmlTitle: '与链 书签导出',
     exportHtmlH1: '与链 书签',
     noBookmarksInHtml: '未在 HTML 中找到书签',

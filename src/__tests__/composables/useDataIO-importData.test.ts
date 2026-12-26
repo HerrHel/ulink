@@ -13,17 +13,17 @@
  *     csv  → parseCSV → 空守卫 toast('CSV 文件为空或格式不正确') / importFromDataInternal(...,'CSV')
  *     null → toast('不支持的文件格式', false)
  *   外层 catch(e) → toast('导入失败：' + e.message, false)
- *   reader.readAsText(file)
+ *   reader.readAsArrayBuffer(file)
  *
  * 此前现状：dataIO.test.ts 仅测 detectFormat 路由纯函数（L380-442）+ validateImportData 专测文件。
  * importData 整段 FileReader onload 编排链路（5 子分支分发 + 4 空 guard toast + 外 catch toast
- * + readAsText 调用契约）零直接断言——此文件直锁。回归路径：
+ * + readAsArrayBuffer 调用契约）零直接断言——此文件直锁。回归路径：
  *   (1) 误删某分支（如 Raindrop Array.isArray&&data[0].link 分支）→ Raindrop 数组导出导入失败，
  *       此分支出厂写法含 `data[0]?.link` 巧妙兼容空数组与非对象首项，重构者易误并到 (b) items 分支或删，
  *       静默退化（用户 Raindrop 导入显示「JSON 格式不识别」误导）。
  *   (2) 误删空守卫（parse* 返 [] 仍走 importFromDataInternal）→ 合入空数据触发无 toast 反馈 + 浪费 store 写。
  *   (3) 误删外层 catch 或改文案 → 抛错时无 toast 用户看到静默失败。
- *   (4) 误改 readAsText 为 readAsArrayBuffer → FileReader.onerror 未实现分支，破坏文件读取触发。
+ *   (4) 误改 readAsArrayBuffer 为 readAsArrayBuffer → FileReader.onerror 未实现分支，破坏文件读取触发。
  *
  * 纯加测试零源改动：importData 已 export（useDataIO.ts:142），FileReader 用 vi.stubGlobal 注入可同步触发
  * onload 的桩。同模块内部直接调用的 validateImportData/parseRaindropJSON/parseBookmarkHTML/parseCSV/
@@ -76,14 +76,14 @@ import { importData } from '../../composables/domain/useDataIO.js'
 import type { AppData } from '../../types.js'
 
 // ── FileReader 桩：可同步触发 onload，content 由测试注入 ──
-// importData L143 `new FileReader()` + L145 reader.onload + L178 reader.readAsText(file)，
-// 真浏览器异步经 microtask，本桩在 readAsText 内同步 fire onload（够锁编排链，不测异步时序）。
+// importData L143 `new FileReader()` + L145 reader.onload + L178 reader.readAsArrayBuffer(file)，
+// 真浏览器异步经 microtask，本桩在 readAsArrayBuffer 内同步 fire onload（够锁编排链，不测异步时序）。
 class FileReaderStub {
   result: string | ArrayBuffer | null = ''
   onload: ((e: unknown) => void) | null = null
   onerror: ((e: unknown) => void) | null = null
-  readAsText(_file: File) {
-    this.result = __fileContent
+  readAsArrayBuffer(_file: File) {
+    this.result = new TextEncoder().encode(__fileContent).buffer
     // 同步触发 onload（importData L145 已绑 onload）
     if (this.onload) this.onload({ target: this } as unknown as Event)
   }
@@ -330,12 +330,12 @@ describe('useDataIO.importData 多格式分发 + 5 分支 toast 守卫编排护�
     expect(ds.bookmarks.length).toBe(before)
   })
 
-  // ═══ readAsText 调用契约 ═══
+  // ═══ readAsArrayBuffer 调用契约 ═══
 
-  it('readAsText 被 FileReader 调用触发 onload：FileReaderStub 收 file 且 onload 同步 fire', async () => {
+  it('readAsArrayBuffer 被 FileReader 调用触发 onload：FileReaderStub 收 file 且 onload 同步 fire', async () => {
     const content = JSON.stringify({ random: 1 })
     stubFileReader(content)
-    // 确认桩同步 fire 不会丢：toast 被调即间接证明 readAsText→onload 链通
+    // 确认桩同步 fire 不会丢：toast 被调即间接证明 readAsArrayBuffer→onload 链通
     importData(new File([content], 'x.json', { type: 'application/json' }))
     await vi.waitFor(() => expect(_toast.toastSpy).toHaveBeenCalled())
   })
