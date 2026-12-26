@@ -133,53 +133,38 @@ async function handleAuthed(req, res, action, body, cors) {
       return
     }
 
-    // 订单复用：检查是否在有效期内（剩余至少 3 分钟）已有同套餐同渠道 pending 订单，且已具备二维码
-    // 命中复用时直接返回已有二维码，无需重复调用渠道统一下单、不浪费限流配额、不刷库
-    try {
-      const minValidTime = new Date(Date.now() + 3 * 60 * 1000).toISOString()
-      const existing = await db
-        .from('orders')
-        .select('id, plan_id, amount_cents, currency, channel, pay_payload, expires_at')
-        .eq('user_id', uid)
-        .eq('plan_id', planId)
-        .eq('channel', channel)
-        .eq('status', 'pending')
-        .gt('expires_at', minValidTime)
-        .order('created_at', { ascending: false })
-        .limit(1)
+    const isMobile = parsed.value.isMobile || /Mobile|Android|iPhone|iPad/i.test(req.headers['user-agent'] || '')
 
-      const reuse = existing?.data?.[0]
-      const payload = reuse?.pay_payload
-      if (reuse && payload && (payload.qrCode || payload.payUrl)) {
-        let planName = ''
-        try {
-          const pr = await db.rpc('list_purchase_plans')
-          const found = (Array.isArray(pr.data) ? pr.data : []).find((p) => p.planId === planId)
-          if (found) planName = found.name
-        } catch { /* ignore */ }
-
-        sendJson(
-          res,
-          200,
-          {
-            ok: true,
-            orderId: reuse.id,
-            planId: reuse.plan_id,
-            planName: planName || fallbackPlanName(reuse.plan_id),
-            amountCents: reuse.amount_cents,
-            currency: reuse.currency,
-            channel: reuse.channel,
-            qrCode: payload.qrCode,
-            payUrl: payload.payUrl || null,
-            expiresAt: reuse.expires_at,
-            reused: true,
-          },
-          cors,
-        )
-        return
-      }
-    } catch (e) {
-      console.warn('[pay] check existing order failed, fallback to create new:', e.message)
+    // 订单复用：同套餐同渠道的未付订单还能付就直接返回原二维码，不重复调渠道、不耗限流配额。
+    // 封禁 / 下架 / 改价 / 换设备类型等能否复用的判断都在 find_reusable_order 里；查询失败按新建处理。
+    const found = await db.rpc('find_reusable_order', {
+      p_uid: uid,
+      p_plan_id: planId,
+      p_channel: channel,
+      p_mobile: isMobile,
+    }).catch((e) => ({ error: e }))
+    if (found.error) console.warn('[pay] check existing order failed, fallback to create new:', found.error.message || found.error)
+    const reuse = found.data
+    if (reuse && reuse.ok === true) {
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          orderId: reuse.order_id,
+          planId: reuse.plan_id,
+          planName: reuse.plan_name,
+          amountCents: reuse.amount_cents,
+          currency: reuse.currency,
+          channel: reuse.channel,
+          qrCode: reuse.qr_code,
+          payUrl: reuse.pay_url || null,
+          expiresAt: reuse.expires_at,
+          reused: true,
+        },
+        cors,
+      )
+      return
     }
 
     // 限流 fail-closed（真正新建订单时才消费限流计数）
@@ -228,7 +213,6 @@ async function handleAuthed(req, res, action, body, cors) {
           expireMinutes: ORDER_TTL_MIN,
         })
       } else {
-        const isMobile = parsed.value.isMobile || /Mobile|Android|iPhone|iPad/i.test(req.headers['user-agent'] || '')
         payResult = await alipay.createOrder({
           outTradeNo: order.order_id,
           subject: order.plan_name || 'ulink 订阅',
@@ -252,7 +236,7 @@ async function handleAuthed(req, res, action, body, cors) {
     // 前端（DB 里 pay_payload 为空 → 查单拿不到码、订单复用查询恒不命中而重复建单）。
     const attached = await db.rpc('attach_pay_payload', {
       p_order_id: order.order_id,
-      p_payload: { qrCode, payUrl, channel },
+      p_payload: { qrCode, payUrl, channel, mobile: isMobile },
       p_channel_order_id: null,
     })
     if (attached.error || attached.data?.ok === false) {

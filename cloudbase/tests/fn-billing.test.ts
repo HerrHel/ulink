@@ -117,6 +117,27 @@ describe('支付宝查单兜底', () => {
   })
 })
 
+describe('下单复用', () => {
+  it('同一设备 30 分钟内再点还是原订单，改价后按新价新建；换手机不给电脑版链接', async () => {
+    await makeUser(db, 'r-buyer')
+    const buy = async (isMobile = false) =>
+      (await post(pay, '/', 'r-buyer', { action: 'create', planId: 'plus_monthly', channel: 'alipay', isMobile })).body
+    const first = await buy()
+    expect(first).toMatchObject({ ok: true, amountCents: 1500 })
+    const again = await buy()
+    expect(again).toMatchObject({ ok: true, reused: true, orderId: first.orderId, qrCode: first.qrCode, payUrl: first.payUrl })
+    expect(again.planName).toBe(first.planName)
+
+    const phone = await buy(true)
+    expect(phone.orderId).not.toBe(first.orderId)
+    expect(phone.payUrl).not.toBe(first.payUrl)
+
+    await su(db, `UPDATE plans SET price_cents = 1800 WHERE id = 'plus_monthly'`)
+    expect(await buy()).toMatchObject({ ok: true, amountCents: 1800 })
+    await su(db, `UPDATE plans SET price_cents = 1500 WHERE id = 'plus_monthly'`)
+  })
+})
+
 describe('ai-api 找网站', () => {
   it('没有可用结果就退还，有结果才算 1 次', async () => {
     await makeUser(db, 'c-empty')

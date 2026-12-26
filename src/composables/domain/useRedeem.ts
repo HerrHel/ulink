@@ -184,7 +184,7 @@ export async function fetchMyEntitlement(): Promise<MyEntitlement> {
   }
 }
 
-export type RedeemError = 'invalid_code' | 'not_found' | 'already_used' | 'plan_inactive' | 'unauthorized' | 'rate_limited' | 'network' | 'not_configured'
+export type RedeemError = 'invalid_code' | 'not_found' | 'already_used' | 'plan_inactive' | 'already_permanent' | 'unauthorized' | 'rate_limited' | 'network' | 'not_configured'
 
 export interface RedeemResult {
   ok: boolean

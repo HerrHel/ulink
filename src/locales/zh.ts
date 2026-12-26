@@ -654,6 +654,7 @@ export const zh = {
     redeemErrNotFound: '兑换码不存在',
     redeemErrUsed: '兑换码已被使用',
     redeemErrInactive: '该套餐已下架',
+    redeemErrPermanent: '你已经是永久会员，兑换码未使用，可以留给别人',
     redeemErrAuth: '请先登录后再兑换',
     redeemErrRate: '尝试过于频繁，请稍后再试',
     redeemErrNetwork: '兑换失败，请重试',

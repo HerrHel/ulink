@@ -673,6 +673,7 @@ export const en = {
     redeemErrNotFound: 'Code not found',
     redeemErrUsed: 'This code has already been used',
     redeemErrInactive: 'This plan is no longer available',
+    redeemErrPermanent: 'You already have a lifetime membership. The code was not used, so you can give it to someone else',
     redeemErrAuth: 'Please sign in before redeeming',
     redeemErrRate: 'Too many attempts, please try again later',
     redeemErrNetwork: 'Redeem failed, please try again',

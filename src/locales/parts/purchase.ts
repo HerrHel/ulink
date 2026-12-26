@@ -202,6 +202,7 @@ export const purchaseZh = {
       unauthorized: '请先登录后再购买。',
       rate_limited: '操作过于频繁，请稍后再试。',
       plan_not_payable: '该套餐无需支付。',
+      already_permanent: '你已经是永久会员，无需再购买。',
       plan_not_found: '套餐不存在或已下架。',
       order_not_found: '订单不存在或已失效。',
       channel_error: '支付渠道异常，请稍后重试。',

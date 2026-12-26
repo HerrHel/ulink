@@ -193,6 +193,7 @@ export const purchaseEn = {
       unauthorized: 'Please sign in before purchasing.',
       rate_limited: 'Too many attempts. Please try again later.',
       plan_not_payable: 'This plan does not require payment.',
+      already_permanent: 'You already have a lifetime membership, so there is nothing to buy.',
       plan_not_found: 'Plan not found or no longer available.',
       order_not_found: 'Order not found or expired.',
       channel_error: 'Payment channel error. Please try again later.',

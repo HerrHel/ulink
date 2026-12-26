@@ -29,6 +29,7 @@ describe('RPC 可达性', () => {
     `attach_pay_payload('x', '{}', NULL)`,
     `get_payment_order('x', '${U}')`,
     `redeem_code('CODE', '${U}')`,
+    `find_reusable_order('${U}', 'plus_monthly', 'wechat', false)`,
     `resolve_entitlement('${U}')`,
     `reserve_quota('${U}', 'ai.tokens.monthly', 1, '2026-12', 'r')`,
     `settle_quota('r', 1, '2026-12')`,
@@ -262,5 +263,107 @@ describe('兑换码', () => {
     expect((await svc(`redeem_code('EXP-0001', 'r2')`)).reason).toBe('expired')
     const o = await svc(`create_payment_order($1, 'plus_monthly', 'wechat', 30)`, [U])
     expect((await svc(`redeem_code($1, 'r2')`, [String(o.order_id).toUpperCase()])).reason).toBe('not_found')
+  })
+})
+
+describe('永久会员', () => {
+  const makePermanent = async (uid: string) => {
+    await makeUser(db, uid)
+    await su(db, `INSERT INTO entitlements (user_id, plan_id, status, source, expires_at) VALUES ($1, 'plus_yearly', 'active', 'manual', NULL)
+                  ON CONFLICT (user_id) DO UPDATE SET plan_id = 'plus_yearly', status = 'active', source = 'manual', expires_at = NULL`, [uid])
+  }
+
+  it('下单与兑换都拒绝，兑换码不消耗', async () => {
+    await makePermanent('perm-1')
+    expect(await svc(`create_payment_order('perm-1', 'plus_monthly', 'wechat', 30)`)).toMatchObject({ ok: false, reason: 'already_permanent' })
+    await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key) VALUES ('perm-code', 'unredeemed', 'plus_monthly', 0, 'redeem', 'pending', 'PERM-CODE')`)
+    expect(await svc(`redeem_code('perm-code', 'perm-1')`)).toMatchObject({ ok: false, reason: 'already_permanent' })
+    expect((await order('perm-code')).status).toBe('pending')
+    expect((await ent('perm-1')).expires_at).toBeNull()
+    await makeUser(db, 'perm-friend')
+    expect(await svc(`redeem_code('perm-code', 'perm-friend')`)).toMatchObject({ ok: true })
+  })
+
+  it('成为永久会员前下的单又付了款：保持永久，并记为待人工退款', async () => {
+    await makeUser(db, 'perm-2')
+    const o = await svc(`create_payment_order('perm-2', 'plus_monthly', 'wechat', 30)`)
+    await makePermanent('perm-2')
+    expect(await svc(`settle_paid_order($1, 'wechat', 'tx-p2', 1500, '{}')`, [o.order_id])).toMatchObject({ ok: true, already_permanent: true })
+    expect(await ent('perm-2')).toMatchObject({ plan_id: 'plus_yearly', expires_at: null })
+    expect(await order(o.order_id as string)).toMatchObject({ status: 'paid', raw_callback: { unfulfilled: { reason: 'already_permanent', paid_cents: 1500 } } })
+  })
+})
+
+describe('收了钱却没法发货：订单上留痕', () => {
+  const unfulfilled = async (id: unknown) => ((await order(id as string)).raw_callback as J | null)?.unfulfilled as J | undefined
+
+  it('账号已注销、金额不符都会记录；重复通知只记第一次', async () => {
+    await makeUser(db, 'gone-1')
+    const o = await svc(`create_payment_order('gone-1', 'plus_monthly', 'alipay', 30)`)
+    await svc(`settle_paid_order($1, 'alipay', 'tx-g', 1, '{}')`, [o.order_id])
+    expect(await unfulfilled(o.order_id)).toMatchObject({ reason: 'amount_mismatch', paid_cents: 1 })
+    await svc(`purge_user_data('gone-1')`)
+    expect(await svc(`settle_paid_order($1, 'alipay', 'tx-g', 1500, '{}')`, [o.order_id])).toMatchObject({ ok: false, reason: 'user_gone' })
+    const first = await unfulfilled(o.order_id)
+    expect(first).toMatchObject({ reason: 'user_gone', channel_order_id: 'tx-g', paid_cents: 1500 })
+    await svc(`settle_paid_order($1, 'alipay', 'tx-g', 1500, '{}')`, [o.order_id])
+    expect(await unfulfilled(o.order_id)).toEqual(first)
+  })
+
+  it('已退款订单：同一笔的重复通知不算，另一笔到账才记录；正常发货不留记录', async () => {
+    await makeUser(db, 'ref-1')
+    const o = await svc(`create_payment_order('ref-1', 'plus_monthly', 'wechat', 30)`)
+    await svc(`settle_paid_order($1, 'wechat', 'tx-1', 1500, '{}')`, [o.order_id])
+    expect(await unfulfilled(o.order_id)).toBeUndefined()
+    await svc(`mark_order_refunded($1, 1500, '{}')`, [o.order_id])
+    await svc(`settle_paid_order($1, 'wechat', 'tx-1', 1500, '{}')`, [o.order_id])
+    expect(await unfulfilled(o.order_id)).toBeUndefined()
+    await svc(`settle_paid_order($1, 'wechat', 'tx-2', 1500, '{}')`, [o.order_id])
+    expect(await unfulfilled(o.order_id)).toMatchObject({ reason: 'refunded', channel_order_id: 'tx-2' })
+  })
+})
+
+describe('复用未付订单', () => {
+  const find = (uid: string, ch = 'wechat', mobile = false) => svc(`find_reusable_order($1, 'plus_monthly', $2, $3)`, [uid, ch, mobile])
+  const place = async (uid: string, ch = 'wechat', mobile = false) => {
+    await makeUser(db, uid)
+    const o = await svc(`create_payment_order($1, 'plus_monthly', $2, 30)`, [uid, ch])
+    await svc(`attach_pay_payload($1, $2::jsonb, NULL)`, [o.order_id, JSON.stringify({ qrCode: 'code', payUrl: null, channel: ch, mobile })])
+    return o.order_id
+  }
+
+  it('条件没变就复用；快过期、改价、下架、封禁、成为永久会员都不复用', async () => {
+    const id = await place('re-1')
+    expect(await find('re-1')).toMatchObject({ ok: true, order_id: id, amount_cents: 1500, qr_code: 'code' })
+    expect(await find('re-other')).toEqual({ ok: false })
+
+    await su(db, `UPDATE plans SET price_cents = 1800 WHERE id = 'plus_monthly'`)
+    expect(await find('re-1')).toEqual({ ok: false })
+    await su(db, `UPDATE plans SET price_cents = 1500, active = false WHERE id = 'plus_monthly'`)
+    expect(await find('re-1')).toEqual({ ok: false })
+    await su(db, `UPDATE plans SET active = true WHERE id = 'plus_monthly'`)
+    expect(await find('re-1')).toMatchObject({ ok: true })
+
+    await su(db, `UPDATE orders SET expires_at = now() + interval '2 minutes' WHERE id = $1`, [id])
+    expect(await find('re-1')).toEqual({ ok: false })
+    await su(db, `UPDATE orders SET expires_at = now() + interval '20 minutes' WHERE id = $1`, [id])
+
+    await su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ('re-1', now() + interval '1 day') ON CONFLICT (user_id) DO UPDATE SET banned_until = EXCLUDED.banned_until`)
+    const banned = await run(db, 'service_role', null, `SELECT find_reusable_order('re-1', 'plus_monthly', 'wechat', false)`)
+    expect(banned.error?.message).toContain('account_banned_until_')
+    await su(db, `UPDATE user_security SET banned_until = NULL WHERE user_id = 're-1'`)
+
+    await su(db, `INSERT INTO entitlements (user_id, plan_id, status, expires_at) VALUES ('re-1', 'plus_yearly', 'active', NULL)`)
+    expect(await find('re-1')).toEqual({ ok: false })
+  })
+
+  it('支付宝电脑端与手机端链接不通用；旧订单没有设备记录也不复用；微信不分设备', async () => {
+    const id = await place('re-2', 'alipay', false)
+    expect(await find('re-2', 'alipay', false)).toMatchObject({ ok: true })
+    expect(await find('re-2', 'alipay', true)).toEqual({ ok: false })
+    await su(db, `UPDATE orders SET pay_payload = pay_payload - 'mobile' WHERE id = $1`, [id])
+    expect(await find('re-2', 'alipay', false)).toEqual({ ok: false })
+    await place('re-3', 'wechat', false)
+    expect(await find('re-3', 'wechat', true)).toMatchObject({ ok: true })
   })
 })
