@@ -12,7 +12,7 @@ import type { DuplicateCluster } from './localClustering.js'
 import { pushUndoAction } from './siteUndoStack.js'
 import { trackFunnel } from '../funnel.js'
 import { t, tN } from '../../i18n/index.js'
-import { createBookmarkMerger } from './mergeBookmarks.js'
+import { createBookmarkMerger, preparePasswordCompare, previewMerge } from './mergeBookmarks.js'
 import { isNewCategoryId, createNewCategoryResolver } from './inboxNewCategory.js'
 import type { useDataStore } from '../../stores/data.js'
 import type { useAppStore } from '../../stores/app.js'
@@ -221,6 +221,7 @@ export function createDedupDraftDiff(params: {
 
   for (const group of duplicates) {
     const canonical = group.primary
+    const { url } = previewMerge(canonical, group.duplicates)
     for (const dup of group.duplicates) {
       if (!dup || !dup.id || dup.deletedAt) continue
       items.push({
@@ -229,7 +230,8 @@ export function createDedupDraftDiff(params: {
         changeType: 'remove',
         title: dup.title || dup.url,
         url: dup.url,
-        detail: t('ai.draftDiffMergeTo', { canonical: canonical.title || canonical.url }),
+        detail: t('ai.draftDiffMergeTo', { canonical: canonical.title || canonical.url })
+          + (url !== canonical.url && dup.url === url ? t('ai.draftDiffUseUrl') : ''),
         mergeIntoId: canonical.id,
         before: {
           categoryId: dup.categoryId,
@@ -277,6 +279,7 @@ export async function applyDraftDiff(
     prevCatId?: string
     prevParentId?: string | null
   }> = []
+  if (selectedItems.some((i) => i.mergeIntoId)) await preparePasswordCompare(ds.bookmarks)
   const merger = createBookmarkMerger(ds)
   let skippedCount = 0
   const revertGroupCatMap = new Map<string, string>()

@@ -438,6 +438,7 @@ export const aiZh = {
     draftDiffDedupTitle: '查重合并 · 虚拟演练草稿',
     draftDiffDedupSummary: '共检测到 {total} 项重复书签待清理合并',
     draftDiffMergeTo: '合并至主卡片「{canonical}」',
+    draftDiffUseUrl: '，网址改用这条的',
     draftDiffApplyButton: '确认应用所选变更',
     draftDiffNoneSelected: '未勾选任何变更项，已取消操作。',
     draftDiffMergeSkipped: '{n} 条没有合并：书签已改动、账号不同或尚未解锁。',

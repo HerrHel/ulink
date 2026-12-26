@@ -6,20 +6,24 @@
  */
 
 import { parseDedupIntent } from '../siteIntents.js'
-import { findDuplicateCandidates } from '../localClustering.js'
+import { findDuplicateCandidates, findNestedDuplicates } from '../localClustering.js'
+import { preparePasswordCompare } from '../mergeBookmarks.js'
 import { createDedupDraftDiff } from '../draftDiff.js'
 import { buildDraftDiffActionCard } from '../siteHitl.js'
 import { t, tN } from '../../../i18n/index.js'
 import type { SiteCommandBlock, SiteCommandBlockCtx, SiteCommandResult } from './types.js'
 
 // ── 6. 查重巡检 (/dedup, 查找重复书签) ──
-export const dedupBlock: SiteCommandBlock = (
+export const dedupBlock: SiteCommandBlock = async (
   ctx: SiteCommandBlockCtx,
-): SiteCommandResult | null => {
+): Promise<SiteCommandResult | null> => {
   const query = ctx.query
   const ds = ctx.ds
   if (parseDedupIntent(query)) {
+    await preparePasswordCompare(ds.bookmarks)
     const dups = findDuplicateCandidates(ds.bookmarks)
+    const nested = findNestedDuplicates(ds.bookmarks).length
+    const nestedNote = nested ? '\n' + tN('aiCmd.dedupNested', nested) : ''
     if (!dups || dups.length === 0) {
       return {
         handled: true,
@@ -28,7 +32,7 @@ export const dedupBlock: SiteCommandBlock = (
           { text: t('aiCmd.stepScanUrls'), done: true },
           { text: t('aiCmd.stepNoDupFound'), done: true },
         ],
-        reply: t('aiCmd.dedupClean'),
+        reply: t('aiCmd.dedupClean') + nestedNote,
       }
     }
     const dupCount = dups.reduce((acc, d) => acc + d.duplicates.length, 0)
@@ -60,7 +64,7 @@ export const dedupBlock: SiteCommandBlock = (
       ],
       // 逐条可勾选的预览，确认后才合并
       actionCard: buildDraftDiffActionCard(createDedupDraftDiff({ duplicates: dups })),
-      reply: lines.join('\n'),
+      reply: lines.join('\n') + nestedNote,
     }
   }
 

@@ -10,7 +10,7 @@ import { suggestCategory } from '../ai-classify.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { registrableDomain } from '../registrableDomain.js'
 import { samePageKey } from '../samePage.js'
-import { isMergeable, joinAccount, type Account } from './mergeBookmarks.js'
+import { isComparable, isMergeable, joinAccount, type Account } from './mergeBookmarks.js'
 
 export interface BookmarkCluster {
   id: string
@@ -421,6 +421,28 @@ export function findDuplicateCandidates(bookmarks: Bookmark[]): DuplicateCluster
     }
   }
   return results
+}
+
+/**
+ * 涉及子书签的重复：同一页、账号不冲突，且至少一条是子书签。只用来提示，不参与合并。
+ */
+export function findNestedDuplicates(bookmarks: Bookmark[]): Bookmark[][] {
+  const byPage = new Map<string, Bookmark[]>()
+  for (const b of bookmarks) {
+    if (!isComparable(b) || isOfficialBookmark(b)) continue
+    const key = samePageKey(b.url)
+    const list = byPage.get(key)
+    if (list) list.push(b)
+    else byPage.set(key, [b])
+  }
+  const out: Bookmark[][] = []
+  for (const list of byPage.values()) {
+    if (list.length < 2 || !list.some(b => b.parentId)) continue
+    const kids = list.filter(b => b.parentId)
+    const hit = list.filter(b => (b.parentId ? list : kids).some(o => o !== b && joinAccount(o, b)))
+    if (hit.length > 1) out.push(hit)
+  }
+  return out
 }
 
 /**

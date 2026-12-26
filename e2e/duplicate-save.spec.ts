@@ -77,6 +77,7 @@ async function importDuplicates(page: Page): Promise<Rows> {
     bm('乙', 'http://www.merge.example/x', { username: 'me', password: 'cHcx' }),
     bm('丙', 'https://merge.example/x?utm_source=a', { username: 'other', password: 'cHcy' }),
     bm('路由一', 'https://merge.example/#/a'), bm('路由二', 'https://merge.example/#/b'),
+    bm('己', 'https://sub.merge.example/'), bm('庚', 'https://sub.merge.example/#a', { parentId: '甲' }),
     bm('丁', 'https://two.merge.example/'), bm('戊', 'https://two.merge.example/#top', { notes: '戊备注' }),
   ]
   await page.locator('#importFile').setInputFiles({
@@ -85,7 +86,7 @@ async function importDuplicates(page: Page): Promise<Rows> {
   })
   const rows = () => page.evaluate(() => (JSON.parse(localStorage.getItem('linkvault_v2') || '{"bookmarks":[]}').bookmarks as Array<Record<string, string>>)
     .filter((b) => b.url.includes('merge.example') && !b.deletedAt).map((b) => `${b.title}|${b.username}|${b.notes}`).sort())
-  await expect.poll(rows).toHaveLength(7)
+  await expect.poll(rows).toHaveLength(9)
   await page.keyboard.press('Escape')
   return rows
 }
@@ -105,7 +106,7 @@ test('AI 合并重复：先出可勾选的预览，账号不同的留着，「�
   await expect(page.locator('.chat-draft-diff-card')).toBeVisible()
   expect(await rows()).toEqual(before)
   await page.getByRole('button', { name: '确认应用所选变更' }).click()
-  await expect.poll(rows).toHaveLength(5)
+  await expect.poll(rows).toHaveLength(7)
   expect(await rows()).toContainEqual(expect.stringMatching(/^甲\|(me|other)\|甲备注$/))
   await send('/undo')
   await expect.poll(rows).toEqual(before)
@@ -125,6 +126,7 @@ test('设置里的清理工具：改选保留项、取消一条、确认后合�
   await expect(panel.getByTestId('lv-dedup-group')).toHaveCount(2)
   await expect(panel).not.toContainText('路由一')
   await expect(panel).not.toContainText('cHcx')
+  await expect(panel.getByTestId('lv-dedup-nested')).toContainText('另有 1 组')
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/dedup.png` })
   await panel.getByRole('checkbox', { name: /合并「(甲|乙|丙)」/ }).uncheck()
   await panel.getByRole('button', { name: '改为保留这条' }).last().click()
@@ -133,7 +135,7 @@ test('设置里的清理工具：改选保留项、取消一条、确认后合�
   expect(await rows()).toEqual(before)
   await panel.getByTestId('lv-dedup-run').click()
   await ask.getByRole('button', { name: '确定', exact: true }).click()
-  await expect.poll(rows).toHaveLength(6)
+  await expect.poll(rows).toHaveLength(8)
   await page.keyboard.press('Escape')
   await expect(panel).toBeHidden()
   await expect(page.getByTestId('lv-settings-drawer')).toBeVisible()

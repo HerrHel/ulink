@@ -7,6 +7,7 @@
 
 import { parseHealthIntent } from '../siteIntents.js'
 import { calculateVaultHealth, countUncategorizedItems, isOfficialBookmark } from '../localClustering.js'
+import { preparePasswordCompare } from '../mergeBookmarks.js'
 import {
   buildHealthInboxCard,
   buildHealthDedupCard,
@@ -18,9 +19,9 @@ import type { ChatActionCard } from '../chatSessions.js'
 import type { SiteCommandBlock, SiteCommandBlockCtx, SiteCommandResult } from './types.js'
 
 // ── 9.1 全库资产体检中心 (/health, 资产体检) ──
-export const healthBlock: SiteCommandBlock = (
+export const healthBlock: SiteCommandBlock = async (
   ctx: SiteCommandBlockCtx,
-): SiteCommandResult | null => {
+): Promise<SiteCommandResult | null> => {
   const query = ctx.query
   const ds = ctx.ds
   if (parseHealthIntent(query)) {
@@ -31,6 +32,7 @@ export const healthBlock: SiteCommandBlock = (
       }
     }
 
+    await preparePasswordCompare(ds.bookmarks)
     const vault = calculateVaultHealth(
       ds.bookmarks,
       ds.categories,

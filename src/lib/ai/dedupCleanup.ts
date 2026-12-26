@@ -18,7 +18,8 @@ export interface DedupGroup {
   suggested: string
 }
 
-export interface MergeChoice { keep: Bookmark; remove: Bookmark[] }
+/** keepUrl：用户亲自改选了保留项，网址按那条的来 */
+export interface MergeChoice { keep: Bookmark; remove: Bookmark[]; keepUrl: boolean }
 
 export function listDuplicateGroups(bookmarks: Bookmark[]): DedupGroup[] {
   return findDuplicateCandidates(bookmarks).map(({ primary, duplicates }) => {
@@ -34,8 +35,8 @@ export const lastCleanup = shallowRef<{ count: number; space: string; revert: ()
 export function runCleanup(ds: Store, choices: MergeChoice[]): { merged: number; skipped: number } {
   const merger = createBookmarkMerger(ds)
   let merged = 0, skipped = 0
-  for (const { keep, remove } of choices) {
-    for (const dup of remove) if (merger.merge(keep, dup)) merged++; else skipped++
+  for (const { keep, remove, keepUrl } of choices) {
+    for (const dup of remove) if (merger.merge(keep, dup, keepUrl)) merged++; else skipped++
   }
   if (merged) lastCleanup.value = { count: merged, space: useUIStore().curSpace, revert: merger.revert }
   return { merged, skipped }

@@ -16,6 +16,7 @@ import {
 import { createTaskDagPlan } from '../../lib/ai/taskPlanner.js'
 import { createDedupDraftDiff } from '../../lib/ai/draftDiff.js'
 import { findDuplicateCandidates } from '../../lib/ai/localClustering.js'
+import { preparePasswordCompare } from '../../lib/ai/mergeBookmarks.js'
 import { buildDagPlanActionCard, buildDraftDiffActionCard } from '../../lib/ai/siteHitl.js'
 import { fetchPageContentViaJina } from '../../lib/ai/jinaReader.js'
 import {
@@ -318,6 +319,7 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
     } else if (call.name === 'preview_draft_diff') {
       const target = call.arguments?.target || 'inbox'
       if (target === 'dedup') {
+        await preparePasswordCompare(ds.bookmarks)
         const dups = findDuplicateCandidates(ds.bookmarks)
         const diffPayload = createDedupDraftDiff({ duplicates: dups })
         assistantTurn.actionCard = buildDraftDiffActionCard(diffPayload)

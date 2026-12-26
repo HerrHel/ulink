@@ -169,6 +169,8 @@ export const aiCmdEn = {
     stepScanUrls: 'Scan all links in the bookmark library',
     stepNoDupFound: 'Comparison found no duplicates',
     dedupClean: 'Your library is tidy — no duplicate links found.',
+    dedupNested: '{n} more sets involve nested bookmarks and are not merged. See Settings → Data & Maintenance → Clean up duplicates.',
+    dedupNested_one: '{n} more set involves nested bookmarks and is not merged. See Settings → Data & Maintenance → Clean up duplicates.',
     dedupReport: 'Duplicate scan: found {count} extra copies across {groups} duplicate link groups:',
     dedupReport_one: 'Duplicate scan: found {count} extra copy across {groups} duplicate link group:',
     untitled: 'Untitled',

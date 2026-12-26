@@ -9,9 +9,10 @@ import type { Bookmark, SiblingGroup } from '../../types.js'
 import type { useDataStore } from '../../stores/data.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { inlineCardHTML } from '../../composables/useInlineCard.js'
-import { isThreePartCipher, safeDecodePassword } from '../../crypto.js'
+import { decryptPasswordWithKey, isThreePartCipher, safeDecodePassword } from '../../crypto.js'
+import { useE2EStore } from '../../stores/e2e.js'
 import { EditorManager } from '../editor.js'
-import { sameValue } from '../fieldBase.js'
+import { fieldKey, sameValue } from '../fieldBase.js'
 import { hasCard, isPlainNotes, patchCards } from '../groupCards.js'
 import { samePageKey } from '../samePage.js'
 
@@ -25,8 +26,42 @@ const TRI_STATE = 'dark-invert'
 
 const isCipher = (v: unknown) => typeof v === 'string' && isThreePartCipher(v)
 
+/** 密文（或存储原文）→ 编号，编号相同即密码相同。只记编号，不留明文 */
+let passwordIds = new Map<string, number>()
+let idsRun = 0
+const storedKey = (p: Account['password']) => (typeof p === 'string' ? p : fieldKey('password', p))
+
+/**
+ * 同一个密码每次加密的结果都不同，比对前先在本机解开认一遍；没解锁或解不开的不登记，按「可能不同」处理。
+ * 查找、合并之前调用；之后改过的密码认不出来，同样按不同处理。
+ */
+export async function preparePasswordCompare(bookmarks: Bookmark[]): Promise<void> {
+  const run = ++idsRun
+  const key = useE2EStore().cryptoKey as CryptoKey | null
+  const pages = new Map<string, Bookmark[]>()
+  for (const b of bookmarks) {
+    if (!b.password || !isComparable(b)) continue
+    const page = samePageKey(b.url)
+    pages.set(page, [...(pages.get(page) || []), b])
+  }
+  const next = new Map<string, number>()
+  if (key) {
+    const seen = new Map<string, number>()
+    const todo = [...pages.values()].filter(l => l.length > 1 && l.some(b => typeof b.password !== 'string' || isCipher(b.password))).flat()
+    await Promise.all(todo.map(async ({ password }) => {
+      const plain = await decryptPasswordWithKey(password, key)
+      if (!plain) return
+      if (!seen.has(plain)) seen.set(plain, seen.size)
+      next.set(storedKey(password), seen.get(plain)!)
+    }))
+  }
+  if (run === idsRun) passwordIds = next
+}
+
 function samePassword(a: Account['password'], b: Account['password']): boolean {
   if (sameValue('password', a, b)) return true
+  const id = passwordIds.get(storedKey(a))
+  if (id !== undefined && id === passwordIds.get(storedKey(b))) return true
   return typeof a === 'string' && typeof b === 'string' && !isCipher(a) && !isCipher(b)
     && safeDecodePassword(a) === safeDecodePassword(b)
 }
@@ -40,10 +75,21 @@ export function joinAccount(a: Account, b: Account): Account | null {
   return { username: a.username, password: a.password || b.password }
 }
 
-/** 能否参与合并：子书签依附于卡片，未解锁的内容无法比对 */
-export function isMergeable(b: Bookmark | undefined): b is Bookmark {
-  return !!b && !b.deletedAt && !b.parentId && !!samePageKey(b.url)
-    && ![b.title, b.username, b.password, b.notes].some(isCipher)
+/** 能否拿来比对：未解锁的内容看不出是否相同 */
+export function isComparable(b: Bookmark | undefined): b is Bookmark {
+  return !!b && !b.deletedAt && !!samePageKey(b.url) && ![b.title, b.username, b.notes].some(isCipher)
+}
+
+/** 能否参与合并：子书签依附于上级卡片，只提示不合并 */
+export const isMergeable = (b: Bookmark | undefined): b is Bookmark => isComparable(b) && !b.parentId
+
+/** 同一页的两种写法里留哪个：优先 https，其次不带跟踪参数的 */
+function betterUrl(a: string, b: string): string {
+  const parse = (u: string) => { try { return new URL(u) } catch { return null } }
+  const x = parse(a), y = parse(b)
+  if (!y || (y.protocol !== 'https:' && x?.protocol === 'https:')) return a
+  if (!x || (y.protocol === 'https:' && x.protocol !== 'https:')) return b
+  return y.search.length < x.search.length ? b : a
 }
 
 /** 副本的备注已完整出现在主书签里才算重复（按整行比，「AI」不算包含在「AIGC」里） */
@@ -55,8 +101,9 @@ function joinNotes(a: string, b: string): string {
 }
 
 /** 主书签要补上的字段；没有变化的不列 */
-function fillPatch(main: Bookmark, dup: Bookmark, account: Account): Partial<Bookmark> {
+function fillPatch(main: Bookmark, dup: Bookmark, account: Account, keepUrl: boolean): Partial<Bookmark> {
   const next: Partial<Bookmark> = { ...account, notes: joinNotes(main.notes || '', dup.notes || '') }
+  if (!keepUrl) next.url = betterUrl(main.url, dup.url)
   if (dup.useCount) next.useCount = (main.useCount || 0) + dup.useCount
   if (!main.pinnedAt && dup.pinnedAt) next.pinnedAt = dup.pinnedAt
   if (!main.title?.trim() && dup.title) next.title = dup.title
@@ -74,18 +121,18 @@ function fillPatch(main: Bookmark, dup: Bookmark, account: Account): Partial<Boo
     k === 'attributes' ? JSON.stringify(v) !== JSON.stringify(main.attributes || {}) : !sameValue(k, v, cur[k])))
 }
 
-/** 依次并入后，保留的那条哪些字段会变（只看不改，给预览用） */
-export function filledFields(main: Bookmark, dups: Bookmark[]): string[] {
+/** 依次并入后，保留的那条哪些字段会变、网址是什么（只看不改，给预览用） */
+export function previewMerge(main: Bookmark, dups: Bookmark[], keepUrl = false): { fields: string[]; url: string } {
   const fields = new Set<string>()
   let cur = main
   for (const dup of dups) {
     const account = joinAccount(cur, dup)
     if (!account) continue
-    const patch = fillPatch(cur, dup, account)
+    const patch = fillPatch(cur, dup, account, keepUrl)
     for (const f of Object.keys(patch)) fields.add(f)
     cur = { ...cur, ...patch }
   }
-  return [...fields]
+  return { fields: [...fields], url: cur.url }
 }
 
 /** 把笔记里 from 的卡片换成 to；to 已有卡片时只去掉 from 的。编辑器开着就改编辑器，保留光标 */
@@ -182,14 +229,14 @@ export function createBookmarkMerger(ds: Store) {
   }
 
   return {
-    /** 把 dup 并入 main；现在已不满足合并条件时什么都不做，返回 false */
-    merge(mainRef: Bookmark, dupRef: Bookmark): boolean {
+    /** 把 dup 并入 main；现在已不满足合并条件时什么都不做，返回 false。keepUrl：用户指定了保留哪条，网址不换 */
+    merge(mainRef: Bookmark, dupRef: Bookmark, keepUrl = false): boolean {
       const main = live(mainRef.id) ?? mainRef, dup = live(dupRef.id) ?? dupRef
       if (main.id === dup.id || !isMergeable(main) || !isMergeable(dup)) return false
       if (samePageKey(main.url) !== samePageKey(dup.url)) return false
       const account = joinAccount(main, dup)
       if (!account) return false
-      const patch = fillPatch(main, dup, account)
+      const patch = fillPatch(main, dup, account, keepUrl)
       if ((patch.notes?.length ?? 0) > NOTES_MAX) return false
       const groups = (ds.siblingGroups || []).filter(g => !g.deletedAt
         && (g.bookmarkIds?.includes(dup.id) || (g.notes?.includes(dup.id) && hasCard(notesOf(g), dup.id))))

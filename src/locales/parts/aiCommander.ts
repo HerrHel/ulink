@@ -141,6 +141,7 @@ export const aiCmdZh = {
     stepScanUrls: '扫描书签库全部链接',
     stepNoDupFound: '比对未发现重复项',
     dedupClean: '书签库整洁，未发现重复链接。',
+    dedupNested: '另有 {n} 组重复涉及子书签，不会合并，可在「设置 → 数据与维护 → 清理重复书签」查看。',
     dedupReport: '查重检测：发现 {groups} 组重复链接（共 {count} 个多余副本）：',
     untitled: '无标题',
     dedupMainUrl: '   主链接: {url}',

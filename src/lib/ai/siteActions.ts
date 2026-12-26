@@ -19,7 +19,7 @@ import {
 import { CAT_UNCATEGORIZED, CAT_ALL, ATTR_IS_GROUP } from '../../config/constants.js'
 import { saveCandidate } from './candidateSave.js'
 import { samePageKey } from '../samePage.js'
-import { createBookmarkMerger } from './mergeBookmarks.js'
+import { createBookmarkMerger, preparePasswordCompare } from './mergeBookmarks.js'
 import { planInboxZero, inboxPlanMoveCount } from './inboxPlan.js'
 import { createNewCategoryResolver } from './inboxNewCategory.js'
 import { inlineCardHTML } from '../../composables/useInlineCard.js'
@@ -59,6 +59,7 @@ export async function mergeDuplicateBookmarks(
 ): Promise<{ mergedCount: number; message: string }> {
   const ds = context?.ds ?? useDataStore()
   const app = context?.app ?? useAppStore()
+  await preparePasswordCompare(ds.bookmarks)
   const dups = findDuplicateCandidates(ds.bookmarks)
   if (!dups || dups.length === 0) {
     return { mergedCount: 0, message: t('aiCmd.mergeNone') }

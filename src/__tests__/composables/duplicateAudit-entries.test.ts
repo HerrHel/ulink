@@ -30,8 +30,10 @@ import { useAiChat } from '../../composables/domain/useAiChat.js'
 import { executeManageBookmarks } from '../../lib/ai/agent/bookmarks.js'
 import { mergeDuplicateBookmarks } from '../../lib/ai/siteActions.js'
 import { createDedupDraftDiff, applyDraftDiff } from '../../lib/ai/draftDiff.js'
-import { findDuplicateCandidates } from '../../lib/ai/localClustering.js'
+import { findDuplicateCandidates, findNestedDuplicates } from '../../lib/ai/localClustering.js'
 import { popUndoAction, clearUndoStack } from '../../lib/ai/siteUndoStack.js'
+import { preparePasswordCompare } from '../../lib/ai/mergeBookmarks.js'
+import { useE2EStore } from '../../stores/e2e.js'
 import { samePageKey } from '../../lib/samePage.js'
 import { openSaveForPage } from '../../composables/useExtPanel.js'
 import { countRestoredDuplicates } from '../../components/modals/trashOps.js'
@@ -329,6 +331,66 @@ describe('合并重复书签', () => {
     ds.addBookmark(bm('main', URL_X, { username: 'me', password: enc('1') })); ds.addBookmark(bm('dup', URL_X, extra))
     await run('直接合并')
     expect(alive()).toHaveLength(2)
+  })
+
+  const newKey = () => crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+  const seal = async (plain: string, key: CryptoKey) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const b64 = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b as ArrayBuffer)))
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plain))
+    return { encrypted: true, data: b64(data), iv: b64(iv), salt: b64(crypto.getRandomValues(new Uint8Array(32))) }
+  }
+
+  it.each(kinds)('%s：已解锁时，密码加密后不同但其实一样的能合并，真不同或解不开的留着', async (kind) => {
+    const key = await newKey(), other = await newKey()
+    useE2EStore().setKey(key)
+    ds.addBookmark(bm('main', URL_X, { username: 'me', password: await seal('pw', key), useCount: 9 }))
+    ds.addBookmark(bm('same', URL_X, { username: 'me', password: await seal('pw', key) }))
+    ds.addBookmark(bm('plain', URL_X, { username: 'me', password: btoa('pw') }))
+    ds.addBookmark(bm('diff', URL_X, { username: 'me', password: await seal('pw2', key) }))
+    ds.addBookmark(bm('broken', URL_X, { username: 'me', password: await seal('pw', other) }))
+    // 预览入口（面板、/dedup）在列出之前先比对过密码
+    if (kind !== '直接合并') await preparePasswordCompare(ds.bookmarks)
+    await run(kind)
+    expect(alive().map(b => b.id).sort()).toEqual(['broken', 'diff', 'main'])
+  })
+
+  it('锁定后重新查找：加密密码不再当成相同', async () => {
+    const key = await newKey()
+    useE2EStore().setKey(key)
+    ds.addBookmark(bm('a', URL_X, { username: 'me', password: await seal('pw', key) }))
+    ds.addBookmark(bm('b', URL_X, { username: 'me', password: await seal('pw', key) }))
+    await preparePasswordCompare(ds.bookmarks)
+    expect(findDuplicateCandidates(ds.bookmarks)).toHaveLength(1)
+    useE2EStore().setKey(null)
+    await preparePasswordCompare(ds.bookmarks)
+    expect(findDuplicateCandidates(ds.bookmarks)).toHaveLength(0)
+  })
+
+  it.each([
+    ['https 优先', 'http://www.a.example/x', URL_X, URL_X],
+    ['已经是 https 就不换成 http', `${URL_X}?utm_source=a`, 'http://a.example/x', `${URL_X}?utm_source=a`],
+    ['去掉跟踪参数', `${URL_X}?utm_source=a`, URL_X, URL_X],
+    ['没有更好的就不动', `${URL_X}#top`, `${URL_X}/`, `${URL_X}#top`],
+  ])('保留的网址：%s，撤销后还原', async (_n, main, dup, want) => {
+    ds.addBookmark(bm('main', main, { useCount: 9 })); ds.addBookmark(bm('dup', dup))
+    await run('直接合并')
+    expect(ds.bookmarkMap.main.url).toBe(want)
+    await popUndoAction()!.revert()
+    expect(ds.bookmarkMap.main.url).toBe(main)
+  })
+
+  it('AI 预览里写明网址会改用哪条的', () => {
+    ds.addBookmark(bm('main', 'http://a.example/x', { useCount: 9 })); ds.addBookmark(bm('dup', URL_X))
+    expect(createDedupDraftDiff({ duplicates: findDuplicateCandidates(ds.bookmarks) }).items[0].detail).toContain('网址改用这条的')
+  })
+
+  it('涉及子书签的重复只列出来：账号冲突、不同页面、只有顶层的不算', () => {
+    ds.addBookmark(bm('p', 'https://p.example')); ds.addBookmark(bm('main', URL_X))
+    ds.addBookmark(bm('kid', `${URL_X}/`, { parentId: 'p' })); ds.addBookmark(bm('kid2', `${URL_X}/y`, { parentId: 'p' }))
+    ds.addBookmark(bm('u1', 'https://c.example', { username: 'a', parentId: 'p' })); ds.addBookmark(bm('u2', 'https://c.example', { username: 'b' }))
+    ds.addBookmark(bm('t1', 'https://d.example')); ds.addBookmark(bm('t2', 'https://d.example/'))
+    expect(findNestedDuplicates(ds.bookmarks).map(l => l.map(b => b.id).sort())).toEqual([['kid', 'main']])
   })
 
   it('加密的密码原样搬到没有密码的那条', async () => {

@@ -101,7 +101,7 @@ describe('draftDiff.ts — 虚拟演练草稿层', () => {
       }
 
       const ds: any = {
-        bookmarkMap: mockBookmarks,
+        bookmarkMap: mockBookmarks, bookmarks: Object.values(mockBookmarks),
         updateBookmark: vi.fn((id, patch) => {
           Object.assign(mockBookmarks[id], patch)
         }),
@@ -165,7 +165,7 @@ describe('draftDiff.ts — 虚拟演练草稿层', () => {
       }
       const groups: any[] = [{ id: 'g1', bookmarkIds: ['d1', 'x'], deletedAt: null }]
       const ds: any = {
-        bookmarkMap: mockBookmarks,
+        bookmarkMap: mockBookmarks, bookmarks: Object.values(mockBookmarks),
         siblingGroups: groups,
         updateBookmark: vi.fn((id, patch) => { Object.assign(mockBookmarks[id], patch) }),
         deleteBookmark: vi.fn((id) => { mockBookmarks[id].deletedAt = Date.now() }),

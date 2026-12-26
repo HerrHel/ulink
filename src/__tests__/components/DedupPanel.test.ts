@@ -23,7 +23,7 @@ let w: VueWrapper
 const $ = (sel: string) => document.querySelector<HTMLElement>(sel)!
 const $$ = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)]
 const alive = () => ds.bookmarks.filter(b => !b.deletedAt).map(b => b.id).sort()
-const open = () => { w = mount(DedupPanel, { attachTo: document.body }) }
+const open = async () => { w = mount(DedupPanel, { attachTo: document.body }); await flushPromises() }
 const click = async (el: HTMLElement) => { el.click(); await flushPromises() }
 
 beforeEach(() => {
@@ -40,9 +40,9 @@ beforeEach(() => {
 afterEach(() => w?.unmount())
 
 describe('DedupPanel', () => {
-  it('打开只是预览：列出每组、会补上什么，不显示密码，不改数据', () => {
+  it('打开只是预览：列出每组、会补上什么，不显示密码，不改数据', async () => {
     ds.addBookmark(bm('other', U, { username: 'you', password: 'eA==' }))
-    open()
+    await open()
     expect($$('[data-testid=lv-dedup-group]')).toHaveLength(2)
     const text = $('.dedup-group').textContent!
     expect(text).toContain('账号 me')
@@ -53,14 +53,14 @@ describe('DedupPanel', () => {
 
   it('确认前不动；取消确认也不动', async () => {
     confirmMock.mockResolvedValue(false)
-    open()
+    await open()
     await click($('[data-testid=lv-dedup-run]'))
     expect(confirmMock).toHaveBeenCalledOnce()
     expect(alive()).toHaveLength(4)
   })
 
   it('只合并勾选的，保留用户改选的那条；提示里和面板里都能撤回，且只撤一次', async () => {
-    open()
+    await open()
     await click($$('.dedup-group')[1].querySelector<HTMLElement>('input')!)
     await click($('.dedup-group').querySelector<HTMLElement>('button')!)
     expect($('.dedup-row.is-keep').textContent).toContain('dup')
@@ -75,7 +75,7 @@ describe('DedupPanel', () => {
   })
 
   it('全部取消时不能执行；全选恢复', async () => {
-    open()
+    await open()
     const all = $('.trash-batch-all input')
     await click(all)
     expect($('[data-testid=lv-dedup-run]')).toHaveProperty('disabled', true)
@@ -85,14 +85,14 @@ describe('DedupPanel', () => {
 
   it('确认期间书签被改成另一个账号：跳过并说明', async () => {
     confirmMock.mockImplementation(async () => { ds.updateBookmark('main', { username: 'you' }); ds.deleteBookmark('p1'); return true })
-    open()
+    await open()
     await click($('[data-testid=lv-dedup-run]'))
     expect(alive()).toEqual(['dup', 'main', 'p2'])
     expect(vi.mocked(toast).mock.lastCall![0]).toContain('2 条刚被改动过')
   })
 
   it('切到别的空间后不提供撤回', async () => {
-    open()
+    await open()
     await click($('[data-testid=lv-dedup-run]'))
     useUIStore().curSpace = 'vault' as never
     await flushPromises()
@@ -101,7 +101,7 @@ describe('DedupPanel', () => {
 
   it('没有重复时给出空状态；Esc 与返回键只关这一层', async () => {
     ds.deleteBookmark('dup'); ds.deleteBookmark('p1')
-    open()
+    await open()
     expect($('.trash-empty')).toBeTruthy()
     const outer = vi.fn()
     window.addEventListener('keydown', outer); window.addEventListener('popstate', outer)
@@ -110,5 +110,25 @@ describe('DedupPanel', () => {
     window.removeEventListener('keydown', outer); window.removeEventListener('popstate', outer)
     expect(w.emitted('close')).toHaveLength(2)
     expect(outer).not.toHaveBeenCalled()
+  })
+
+  it('保留的是 http 时说明会换成 https；用户亲自改选的，网址按那条的来', async () => {
+    ds.updateBookmark('main', { url: 'http://a.example/x' })
+    ds.updateBookmark('p1', { url: 'http://b.example' })
+    await open()
+    expect($('.dedup-group').textContent).toContain('网址会改为：https://a.example/x/')
+    await click($$('.dedup-group')[1].querySelector<HTMLElement>('button')!)
+    expect($$('.dedup-group')[1].textContent).not.toContain('网址会改为')
+    await click($('[data-testid=lv-dedup-run]'))
+    expect(ds.bookmarkMap.main.url).toBe('https://a.example/x/')
+    expect(ds.bookmarkMap.p1.url).toBe('http://b.example')
+  })
+
+  it('涉及子书签的重复单独列出上级是谁，合并时不动它', async () => {
+    ds.addBookmark(bm('爸', 'https://p.example')); ds.addBookmark(bm('kid', U, { parentId: '爸' }))
+    await open()
+    expect($('[data-testid=lv-dedup-nested]').textContent).toContain('在「爸」下面')
+    await click($('[data-testid=lv-dedup-run]'))
+    expect(ds.bookmarkMap.kid.deletedAt).toBeFalsy()
   })
 })

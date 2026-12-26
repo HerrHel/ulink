@@ -445,6 +445,7 @@ export const aiEn = {
     draftDiffDedupTitle: 'Deduplication · Staging Draft Diff',
     draftDiffDedupSummary: 'Detected {total} duplicate bookmarks to merge',
     draftDiffMergeTo: 'Merge into canonical card "{canonical}"',
+    draftDiffUseUrl: ', using this URL',
     draftDiffApplyButton: 'Apply Selected Changes',
     draftDiffNoneSelected: 'No items selected, operation cancelled.',
     draftDiffMergeSkipped: '{n} not merged: changed since the preview, different accounts, or still locked.',

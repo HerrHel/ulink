@@ -16,7 +16,7 @@
         </div>
         <div class="modal-body trash-body dedup-body">
           <p class="dedup-hint">{{ t('settings.dedupHint') }}</p>
-          <div v-if="!groups.length" class="trash-empty">{{ t('settings.dedupEmpty') }}</div>
+          <div v-if="ready && !groups.length" class="trash-empty">{{ t('settings.dedupEmpty') }}</div>
           <section v-for="g in groups" :key="g.key" class="dedup-group" data-testid="lv-dedup-group">
             <div v-for="b in g.items" :key="b.id" class="dedup-row" :class="{ 'is-keep': b.id === keepOf(g).id, 'is-off': isOff(g, b) }">
               <span v-if="b.id === keepOf(g).id" class="dedup-badge">{{ t('settings.dedupKeep') }}</span>
@@ -29,7 +29,15 @@
               <button v-if="b.id !== keepOf(g).id" type="button" class="btn btn-ghost btn-xs" @click="keep[g.key] = b.id">{{ t('settings.dedupKeepThis') }}</button>
             </div>
             <div v-if="addedOf(g)" class="dedup-added">{{ t('settings.dedupAdds', { fields: addedOf(g) }) }}</div>
+            <div v-if="newUrlOf(g)" class="dedup-added">{{ t('settings.dedupNewUrl', { url: newUrlOf(g) }) }}</div>
           </section>
+          <details v-if="nested.length" class="dedup-nested" :open="!groups.length" data-testid="lv-dedup-nested">
+            <summary>{{ tN('settings.dedupNested', nested.length) }}</summary>
+            <p class="dedup-hint">{{ t('settings.dedupNestedHint') }}</p>
+            <ul v-for="list in nested" :key="list[0].id">
+              <li v-for="b in list" :key="b.id">{{ nameOf(b) }}<span class="dedup-url"> · {{ placeOf(b) }}</span></li>
+            </ul>
+          </details>
         </div>
         <div v-if="groups.length || canUndo" class="modal-foot">
           <button v-if="canUndo" type="button" class="btn btn-secondary" data-testid="lv-dedup-undo" @click="undo()">{{ tN('settings.dedupUndo', lastCleanup!.count) }}</button>
@@ -41,7 +49,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { Bookmark } from '../../types.js'
 import { useDataStore } from '../../stores/data.js'
 import { useAppStore } from '../../stores/app.js'
@@ -49,7 +57,9 @@ import { useUIStore } from '../../stores/ui.js'
 import { useToastStore } from '../../stores/toast.js'
 import { toast, toastWithUndo, showConfirm } from '../../lib/toast.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
-import { filledFields } from '../../lib/ai/mergeBookmarks.js'
+import { preparePasswordCompare, previewMerge } from '../../lib/ai/mergeBookmarks.js'
+import { findNestedDuplicates } from '../../lib/ai/localClustering.js'
+import { useE2EStore } from '../../stores/e2e.js'
 import { lastCleanup, listDuplicateGroups, runCleanup, undoCleanup, type DedupGroup, type MergeChoice } from '../../lib/ai/dedupCleanup.js'
 import { t, tN } from '../../i18n/index.js'
 
@@ -59,7 +69,14 @@ const ds = useDataStore()
 const app = useAppStore()
 const ui = useUIStore()
 
-const groups = computed(() => listDuplicateGroups(ds.bookmarks))
+// 加密的密码要先解开认一遍才比得出来；期间书签或解锁状态变了就重来
+const ready = ref(0)
+watch([() => ds.bookmarks.map(b => b.password), () => useE2EStore().cryptoKey], async () => {
+  await preparePasswordCompare(ds.bookmarks)
+  ready.value++
+}, { immediate: true })
+const groups = computed(() => (ready.value ? listDuplicateGroups(ds.bookmarks) : []))
+const nested = computed(() => (ready.value ? findNestedDuplicates(ds.bookmarks) : []))
 /** 用户改选的保留项（组 → 书签 id）与取消勾选的书签 */
 const keep = reactive<Record<string, string>>({})
 const off = ref(new Set<string>())
@@ -71,7 +88,7 @@ const keepOf = (g: DedupGroup): Bookmark => {
 const isOff = (g: DedupGroup, b: Bookmark) => b.id !== keepOf(g).id && off.value.has(b.id)
 const choiceOf = (g: DedupGroup): MergeChoice => {
   const main = keepOf(g)
-  return { keep: main, remove: g.items.filter(b => b.id !== main.id && !off.value.has(b.id)) }
+  return { keep: main, keepUrl: !!keep[g.key], remove: g.items.filter(b => b.id !== main.id && !off.value.has(b.id)) }
 }
 const choices = computed(() => groups.value.map(choiceOf).filter(c => c.remove.length))
 const count = computed(() => choices.value.reduce((n, c) => n + c.remove.length, 0))
@@ -102,8 +119,17 @@ const FIELD_LABELS = computed((): Record<string, string> => ({
 /** 保留的那条会补上什么 */
 function addedOf(g: DedupGroup): string {
   const c = choiceOf(g)
-  return filledFields(c.keep, c.remove).map(f => FIELD_LABELS.value[f]).filter(Boolean).join(t('settings.dedupFieldSep'))
+  return previewMerge(c.keep, c.remove).fields.map(f => FIELD_LABELS.value[f]).filter(Boolean).join(t('settings.dedupFieldSep'))
 }
+/** 保留的那条会换成的网址；不换返回空 */
+function newUrlOf(g: DedupGroup): string {
+  const c = choiceOf(g)
+  const { url } = previewMerge(c.keep, c.remove, c.keepUrl)
+  return url === c.keep.url ? '' : url
+}
+const placeOf = (b: Bookmark) => (b.parentId && ds.bookmarkMap[b.parentId]
+  ? t('settings.dedupUnder', { name: nameOf(ds.bookmarkMap[b.parentId]) })
+  : t('settings.dedupTop'))
 
 const canUndo = computed(() => lastCleanup.value?.space === ui.curSpace)
 
@@ -166,4 +192,8 @@ onBeforeUnmount(() => {
 .dedup-title{font-size:var(--fs-sm);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dedup-url,.dedup-meta{font-size:var(--fs-2xs);color:var(--text-muted);overflow-wrap:anywhere}
 .dedup-added{font-size:var(--fs-2xs);color:var(--text-secondary);padding:6px 0;border-top:1px dashed var(--border-light)}
+.dedup-nested{font-size:var(--fs-sm);color:var(--text-secondary)}
+.dedup-nested summary{cursor:pointer;padding:6px 0}
+.dedup-nested .dedup-hint{margin:0 0 8px}
+.dedup-nested ul{margin:0 0 8px;padding:6px 10px 6px 26px;border:1px solid var(--border-light);border-radius:var(--radius-md);overflow-wrap:anywhere}
 </style>
