@@ -576,6 +576,7 @@ export const en = {
     shareManagement: 'Share Management',
     noPublicShares: 'No publicly shared content',
     publicSharesDesc: 'Manage all publicly shared notes and categories.',
+    shareStats: '{v} views · {f} saves in 30 days',
     stopAllShares: 'Stop All Sharing',
     stopAllSharesConfirm: 'Are you sure you want to stop all public shares? All existing links will immediately become invalid.',
     allSharesStopped: 'All shares have been stopped',

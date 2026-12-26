@@ -29,8 +29,8 @@ vi.mock('../../composables/domain/useDataShare.js', async (orig) => {
     forkPublicCategory: _share.forkPublicCategory,
   }
 })
-const _toast = vi.hoisted(() => ({ toast: vi.fn(), toastWithAction: vi.fn() }))
-vi.mock('../../lib/toast.js', () => ({ toast: _toast.toast, toastWithAction: _toast.toastWithAction }))
+const _toast = vi.hoisted(() => ({ toast: vi.fn(), toastWithAction: vi.fn(), showConfirm: vi.fn() }))
+vi.mock('../../lib/toast.js', () => ({ toast: _toast.toast, toastWithAction: _toast.toastWithAction, showConfirm: _toast.showConfirm }))
 
 const shared = {
   group: { id: 'gs1', name: '格式转换工具箱', notes: '<p>x</p>', bookmarkIds: ['b1'], categoryId: 'c1', isPublic: true },
@@ -58,6 +58,7 @@ beforeEach(() => {
   _share.forkPublicGroup.mockClear()
   _toast.toast.mockClear()
   _toast.toastWithAction.mockClear()
+  _toast.showConfirm.mockReset().mockResolvedValue(true)
 })
 
 afterEach(() => {
@@ -65,6 +66,16 @@ afterEach(() => {
 })
 
 describe('分享一键保存', () => {
+  it('?save=1 只弹确认框：点取消不写入，仍停在分享页', async () => {
+    _toast.showConfirm.mockResolvedValue(false)
+    const { share, ui } = await setup('/app?save=1#share/gs1', { isLoggedIn: true, loading: false })
+    await share.enter('gs1')
+    await flush()
+    expect(_toast.showConfirm).toHaveBeenCalledTimes(1)
+    expect(_share.forkPublicGroup).not.toHaveBeenCalled()
+    expect(ui.shareMode).not.toBeNull()
+  })
+
   it('已登录 + ?save=1：数据就绪即保存，剥掉 ?save=1，保存后打开存好的笔记，不出登录提示', async () => {
     const { share, ui } = await setup('/app?save=1#share/gs1', { isLoggedIn: true, loading: false })
     await share.enter('gs1')

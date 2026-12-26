@@ -121,7 +121,7 @@ describe('useDataShare.forkPublicGroup', () => {
     expect(ds.bookmarks.length).toBeGreaterThan(before)
   })
 
-  it('fork 去重跳过的书签不入组 bookmarkIds，避免悬空引用；fetch 漏拉的 bid 也不进组', async () => {
+  it('fork 时本机已有的书签由组引用本机那条；fetch 漏拉的 bid 不进组', async () => {
     __csMocks.fullSyncSpy.mockClear()
     const { forkPublicGroup } = await import('../../composables/domain/useDataShare.js')
     const { useDataStore } = await import('../../stores/data.js')
@@ -145,11 +145,12 @@ describe('useDataShare.forkPublicGroup', () => {
 
     await forkPublicGroup(group, bookmarks)
 
-    // 新组应只含 B_new 的实际入库 id，不含 B_dup(被去重)与 ghostB(漏拉)的映射
+    // 新组含本机已有的那条与新入库的 B_new，不含 ghostB(漏拉)
     const newGroup = ds.siblingGroups.find(g => g.name === 'G2')!
     expect(newGroup).toBeTruthy()
-    expect(newGroup.bookmarkIds).toHaveLength(1)
-    const newBmId = newGroup.bookmarkIds[0]
+    expect(newGroup.bookmarkIds).toHaveLength(2)
+    expect(newGroup.bookmarkIds[0]).toBe('localExisting')
+    const newBmId = newGroup.bookmarkIds[1]
     // 该 id 应确实存在于本地库（不悬空）
     expect(ds.bookmarkMap[newBmId]).toBeTruthy()
     expect(ds.bookmarkMap[newBmId].title).toBe('新')

@@ -22,6 +22,7 @@ async function importMany(page: Page) {
   const choose = page.getByTestId('lv-import-guide-choose')
   await choose.click({ timeout: 5000 })
   await (await chooser).setFiles({ name: 'bookmarks.html', mimeType: 'text/html', buffer: Buffer.from(HTML) })
+  await page.getByTestId('lv-import-confirm').click()
   await expect(page.locator('#cardGrid.virtual-scroll')).toBeVisible({ timeout: 15000 })
 }
 

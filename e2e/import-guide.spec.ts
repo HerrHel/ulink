@@ -21,6 +21,7 @@ test('电脑点导入先给步骤，选文件后导入，并引导再存几个',
     mimeType: 'text/html',
     buffer: Buffer.from('<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n<DT><A HREF="https://one.example.com/">站点一</A>\n</DL><p>'),
   })
+  await page.getByTestId('lv-import-confirm').click()
   await expect(banner).toHaveAttribute('data-kind', 'keepSaving', { timeout: 10000 })
   await expect(banner).toContainText('已存好 1 个')
   // 与示例书签同站也直接存成独立卡片，不弹选择

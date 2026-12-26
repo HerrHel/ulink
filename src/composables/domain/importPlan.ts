@@ -302,7 +302,8 @@ export function planGroups(
       // 网址重复被跳过的书签，笔记里的卡片指向本机那条
       notes: ctx.idMap ? remapNoteRefs(g.notes || '', ctx.idMap) : g.notes || '', updatedAt: g.updatedAt || Date.now(),
       useCount: g.useCount || 0,
-      isPublic: (g as { isPublic?: boolean }).isPublic || false,
+      // 备份里的「公开」标记不带进来：导入不等于同意重新公开
+      isPublic: false,
       pinnedAt: g.pinnedAt,
       deletedAt: g.deletedAt,
     })

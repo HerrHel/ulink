@@ -140,6 +140,12 @@ export const groupActions = {
   },
   restoreGroup(this: DataStoreThis, id: string) {
     if (_denyWrite()) return
+    // 从回收站回来一律不公开，想公开要再开一次（库端触发器同样处理）
+    const g = this._grpMap[id]
+    if (g?.isPublic) {
+      this._trackChange(id, 'isPublic')
+      g.isPublic = false
+    }
     this._restoreItem('sibling_groups', id)
     // r10-attr-restore B1：回填此组被删属性时抹掉的 attributes 键
     this._restoreAttrMemberships(id, 'group')

@@ -558,6 +558,7 @@ export const zh = {
     shareManagement: '公开分享管理',
     noPublicShares: '暂无公开分享的内容',
     publicSharesDesc: '集中管理名下所有已公开的书签笔记和分类。',
+    shareStats: '近 30 天浏览 {v} · 保存 {f}',
     stopAllShares: '全部停止公开',
     stopAllSharesConfirm: '确定要将所有已公开的笔记和分类全部撤回为私有吗？原链接将立即全部失效。',
     allSharesStopped: '已全部撤回为私有状态',
