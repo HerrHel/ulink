@@ -219,7 +219,7 @@ describe('persist', () => {
       expect(result!.bookmarks[0].title).toBe('测')
     })
 
-    it('loadFromIDB 损坏数据（bookmark 缺 url）应被 safeParse 拒，返回 null 走 localStorage 回退', async () => {
+    it('loadFromIDB 损坏数据（bookmark 缺 url）且没有完好缓存：保留该条、清空坏字段', async () => {
       // bookmark 缺 url → BookmarkSchema 校验失败。修复前直接 return idbData，坏字段入 store 致后续 NPE；
       // 修复后 safeParse 拒、返回 null，loadData 回退 localStorage（localStorage 自身也 safeParse 兜底 DEFAULTS）。
       const bad = {
@@ -229,7 +229,7 @@ describe('persist', () => {
       }
       _idbGet.mockResolvedValue(bad)
       const result = await persist.loadFromIDB()
-      expect(result).toBeNull()
+      expect(result!.bookmarks).toMatchObject([{ id: 'b1', title: '坏', url: '' }])
     })
 
     it('H18：含重复属性名的旧 IDB 数据经 loadFromIDB 在同一对象上去重生效（bookmark 属性 id 重映射不悬空）', async () => {

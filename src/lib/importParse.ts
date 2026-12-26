@@ -88,6 +88,30 @@ export function resolveCsvColumns(headers: string[]): CsvColumns {
   }
 }
 
+/** 表格软件会把 = + - @ 开头的单元格当公式执行，导出时前面加一个单引号，导入时去掉 */
+export const escapeCsvFormula = (s: string) => /^'*[=+\-@\t\r]/.test(s) ? `'${s}` : s
+const unescapeCsvFormula = (s: string) => /^'+[=+\-@\t\r]/.test(s) ? s.slice(1) : s
+
+/** 多个标签放进一个单元格；标签名里的分隔符用反斜杠转义，免得导回时被拆开 */
+export const joinCsvTags = (tags: string[]) => tags.map(tag => tag.replace(/[\\;|,]/g, '\\$&')).join(',')
+const splitCsvTags = (cell: string) =>
+  (cell.match(/(?:\\[\\;|,]|[^;|,])+/g) || []).map(tag => tag.replace(/\\([\\;|,])/g, '$1'))
+
+/**
+ * 导入文件的字节转文字。Excel 存出的 CSV 常是 GBK 或 UTF-16，按 UTF-8 读会乱码：
+ * 有 BOM 按 BOM；否则依次严格尝试 UTF-8、GB18030，都不行按西欧编码。
+ */
+export function decodeImportBytes(buffer: ArrayBuffer): string {
+  const head = new Uint8Array(buffer.slice(0, 3))
+  if (head[0] === 0xFF && head[1] === 0xFE) return new TextDecoder('utf-16le').decode(buffer)
+  if (head[0] === 0xFE && head[1] === 0xFF) return new TextDecoder('utf-16be').decode(buffer)
+  if (head[0] === 0xEF && head[1] === 0xBB && head[2] === 0xBF) return new TextDecoder().decode(buffer)
+  for (const encoding of ['utf-8', 'gb18030']) {
+    try { return new TextDecoder(encoding, { fatal: true }).decode(buffer) } catch { /* 换下一种 */ }
+  }
+  return new TextDecoder('windows-1252').decode(buffer)
+}
+
 export function parseCSV(text: string): Bookmark[] {
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1)
   const bookmarks: Bookmark[] = []
@@ -121,6 +145,7 @@ export function parseCSV(text: string): Bookmark[] {
   if (field || row.length) { row.push(field.trim()); if (row.some(f => f.length > 0)) lines.push(row) }
 
   if (lines.length < 2) return []
+  for (const cells of lines) cells.forEach((cell, i) => { cells[i] = unescapeCsvFormula(cell) })
 
   // 表头解析：alias → kind 表驱动，单次构建 idx，替代原地多次线性查找
   const { titleIdx, urlIdx, tagsIdx, notesIdx, categoryIdx, iconIdx, createdAtIdx } =
@@ -142,7 +167,7 @@ export function parseCSV(text: string): Bookmark[] {
     const createdMs = createdRaw ? Date.parse(createdRaw) : NaN
     const attributes: Record<string, boolean> = {}
     if (tags) {
-      for (const t of tags.split(/[;|,]/)) {
+      for (const t of splitCsvTags(tags)) {
         const tag = t.trim()
         if (tag) attributes[tagAttrId(tag)] = true
       }
