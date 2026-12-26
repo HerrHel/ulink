@@ -616,6 +616,8 @@ export const en = {
     legalSharing: 'Third-party Sharing List',
     legalRefund: 'Refund Policy',
     deleteAccount: 'Delete account',
+    deleteAccountPro: '⚠️ Your PRO membership has {n} days left (until {date}). It ends immediately when you delete the account and cannot be restored by signing up again. If you want a refund, request it before deleting.',
+    deleteAccountProForever: '⚠️ You have a lifetime PRO membership. It ends immediately when you delete the account and cannot be restored by signing up again.',
     deleteAccountDoing: 'Deleting…',
     deleteAccountConfirm:
       'Deleting your account will immediately erase all cloud data (bookmarks, notes, images, usage records). This cannot be undone. Order records are de-identified and kept for 3 years as required by law, then deleted. Continue?',
@@ -635,6 +637,7 @@ export const en = {
     txEmptyDesc: 'Transactions will appear here after upgrading to PRO, topping up, or redeeming codes',
     txTotal: 'Total {total}',
     txPerPage: '{n} / page',
+    txNoteCode: 'Code: {code}',
     txCopied: 'Order number copied',
     txRefresh: 'Refresh',
     currentPlan: 'Current plan',

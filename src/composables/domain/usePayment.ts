@@ -79,6 +79,13 @@ export function usePayment() {
     checking.value = false
   }
 
+  /** 接着付一笔已有的订单（刷新后找回的未完成订单） */
+  function restore(o: PaymentOrder) {
+    stopPolling()
+    error.value = null
+    order.value = o
+  }
+
   /** 下单：返回订单（含二维码），失败返回 null 并设置 error */
   async function create(planId: string, channel: PaymentChannel): Promise<PaymentOrder | null> {
     error.value = null
@@ -244,6 +251,7 @@ export function usePayment() {
     isPaid,
     expired,
     create,
+    restore,
     checkStatus,
     startPolling,
     stopPolling,

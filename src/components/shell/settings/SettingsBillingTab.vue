@@ -203,7 +203,7 @@
                   {{ formatTxStatus(tx.status, tx.statusLabel) }}
                 </span>
               </td>
-              <td class="sp-tx-cell-notes" :title="tx.notes || '-'">{{ tx.notes || '-' }}</td>
+              <td class="sp-tx-cell-notes" :title="txNote(tx)">{{ txNote(tx) }}</td>
             </tr>
           </tbody>
         </table>
@@ -253,6 +253,8 @@ import {
 
   type RedeemError,
 } from '../../../composables/domain/useRedeem.js'
+import type { TransactionItem } from '../../../composables/domain/useTransactions.js'
+import { planLabel } from '../../../lib/purchasePlans.js'
 import { t, useI18n } from '../../../i18n/index.js'
 import { useSettingsContext } from './settingsContext.js'
 import { useEntitlement, changeQuotaTimezone } from '../../../composables/domain/useEntitlement.js'
@@ -274,14 +276,20 @@ function formatTxType(type: string, fallback?: string): string {
 
 function formatTxChannel(channel: string, fallback?: string): string {
   const map: Record<string, string> = {
+    wechat: t('settings.txChannelWxpay'),
     wxpay: t('settings.txChannelWxpay'),
     alipay: t('settings.txChannelAlipay'),
     redeem: t('settings.txChannelRedeem'),
     gift: t('settings.txChannelGift'),
+    manual: t('settings.txChannelGift'),
   }
   return map[channel] || fallback || channel
 }
 
+/** 备注按界面语言在前端拼：兑换码显示码，其余显示套餐名 */
+function txNote(tx: TransactionItem): string {
+  return tx.redeemCode ? t('settings.txNoteCode', { code: tx.redeemCode }) : planLabel(tx.planId, tx.planName) || '-'
+}
 function formatTxStatus(status: string, fallback?: string): string {
   const map: Record<string, string> = {
     paid: t('settings.txStatusPaid'),
@@ -478,7 +486,7 @@ async function onRedeem() {
   try {
     const r = await redeemCode(code)
     if (r.ok) {
-      toast(t('settings.redeemSuccess', { plan: r.planName || '', date: r.expiresAt || '' }))
+      toast(t('settings.redeemSuccess', { plan: planLabel(r.planId || '', r.planName), date: formatExpiry(r.expiresAt || '') }))
       redeemInput.value = ''
       await refreshEntitlement()
       void fetchTransactions(1)

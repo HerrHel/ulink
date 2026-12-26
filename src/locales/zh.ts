@@ -597,6 +597,8 @@ export const zh = {
     legalSharing: '第三方个人信息共享清单',
     legalRefund: '退款政策',
     deleteAccount: '注销账号',
+    deleteAccountPro: '⚠️ 你的 PRO 会员还剩 {n} 天（到 {date}）。注销后会员立即失效，重新注册也不能恢复；如需退款，请先申请再注销。',
+    deleteAccountProForever: '⚠️ 你是永久 PRO 会员。注销后会员立即失效，重新注册也不能恢复。',
     deleteAccountDoing: '正在注销…',
     deleteAccountConfirm:
       '注销将立即删除云端的全部数据（书签、笔记、图片、用量记录），且无法恢复；订单记录依法去标识化保留 3 年后删除。确定要注销吗？',
@@ -616,6 +618,7 @@ export const zh = {
     txEmptyDesc: '升级 PRO、充值或兑换激活后，交易记录将在此展示',
     txTotal: '共 {total} 条',
     txPerPage: '{n} 条/页',
+    txNoteCode: '兑换码：{code}',
     txCopied: '已复制订单编号',
     txRefresh: '刷新记录',
     currentPlan: '当前方案',

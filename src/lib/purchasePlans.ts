@@ -60,6 +60,17 @@ export function isSamePlanTier(a?: string, b?: string): boolean {
   return norm(a) === norm(b)
 }
 
+/** 套餐名按界面语言显示；plans 表里的名称只有中文，未知档位（测试档等）才用它 */
+export function planLabel(planId: string, fallback?: string): string {
+  switch (planId.replace(/^plus_/, 'pro_')) {
+    case 'free': return t('purchase.freeTierTitle')
+    case 'pro_monthly': return t('purchase.card.planMonthly')
+    case 'pro_quarterly': return t('purchase.card.planQuarterly')
+    case 'pro_yearly': return t('purchase.card.planYearly')
+  }
+  return fallback || planId
+}
+
 /** 浏览器环境下是否允许展示测试档 */
 export function detectTestTierEnv(): boolean {
   return typeof window !== 'undefined' && (window.location.search.includes('test_plan=1') || window.location.hostname === 'localhost')
@@ -369,13 +380,16 @@ export interface CompareGroup {
 const COMPARE_GROUP_ORDER = ['sync', 'linkcheck', 'ai', 'video', 'api']
 
 export function buildCompareCols(plans: PlanRow[]): CompareCol[] {
-  return plans.map((p) => ({ id: p.planId, name: p.name, features: (p.features || {}) as Record<string, number> }))
+  return plans.map((p) => ({ id: p.planId, name: planLabel(p.planId, p.name), features: (p.features || {}) as Record<string, number> }))
 }
+
+/** 有对外名称的权益才进对比表：内部上限（如私密空间条数）和已停用的次数不展示 */
+const hasFeatureLabel = (k: string) => t(`purchase.features.${k}`) !== `purchase.features.${k}`
 
 /** feature 键按前缀分组（未知前缀归入 sync） */
 export function buildCompareGroups(cols: CompareCol[]): CompareGroup[] {
   const keys = new Set<string>()
-  for (const col of cols) for (const k of Object.keys(col.features)) keys.add(k)
+  for (const col of cols) for (const k of Object.keys(col.features)) if (hasFeatureLabel(k)) keys.add(k)
   const groups = new Map<string, string[]>()
   for (const k of keys) {
     const head = k.split('.')[0]

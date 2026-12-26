@@ -175,6 +175,8 @@ npm run admin -- --demo   # 本地临时库 + 假数据，练手用，不联网
 - 只监听 `127.0.0.1`、不部署；代码在 `scripts/admin/`，契约测试 `cloudbase/tests/admin-console.test.ts`。
 - 直连腾讯云 API，密钥取 `~/.config/.cloudbase/auth.json` 或环境变量 `TENCENTCLOUD_SECRETID` / `TENCENTCLOUD_SECRETKEY`；不依赖 `tcb` 登录状态。
 - 延长会员 / 封禁 / 解封 / 登记退款都要填原因，与 `audit_log`（`admin_*`）同一事务提交，按操作编号去重，断网重试不会重复生效。
+- 用户端找回未付完的订单（2026-12-26）：下单时本机记订单号 `lv_pay_pending`（随账号走，不存二维码），刷新、重新登录或再开收银台时先查单，
+  已付款就刷新会员并提示，还能付就给「继续支付」，不重新下单（`composables/domain/pendingOrder.ts`）。`orders.expires_at` 是付款截止时间，账单里不能当会员有效期显示。
 - 登记退款不会打款，仍需先在商户后台退款（见 §6.5）。封禁后不能使用 AI、购买或兑换会员、新开分享（2026-12-26 起 AI 与兑换也拦）；不拦登录，也不会关闭已公开的分享。
 - 下面的 SQL 供管理页不可用时手工执行。
 

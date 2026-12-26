@@ -83,9 +83,9 @@
             <!-- 其他错误（网络/服务暂时不可用） -->
             <div v-else-if="error" class="pur-qr-state pur-qr-error-state">
               <div class="pur-state-icon">✕</div>
-              <p class="pur-state-title">{{ t(`purchase.error.${error}`) || '创建订单失败' }}</p>
+              <p class="pur-state-title">{{ t(`purchase.error.${error}`) }}</p>
               <p v-if="error === 'network'" class="pur-state-desc pur-network-hint">
-                服务部署于国内上海节点，若开启了境外代理/VPN 可能导致直连超时，建议关闭代理或设为直连。
+                {{ t('purchase.networkHint') }}
               </p>
               <div class="pur-state-actions">
                 <button type="button" class="pur-btn-retry" @click="emit('retry')">
@@ -126,7 +126,7 @@
           </div>
           <div class="pur-summary-row sub">
             <span class="pur-summary-label">{{ t('purchase.billingCycle') }}</span>
-            <span class="pur-summary-val">1 {{ plan.periodLabel || '期' }}</span>
+            <span class="pur-summary-val">1 {{ plan.periodLabel }}</span>
           </div>
         </div>
 

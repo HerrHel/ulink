@@ -23,7 +23,7 @@ export type CheckoutStage = 'select' | 'paying' | 'done'
 
 type PaymentApi = Pick<
   ReturnType<typeof usePayment>,
-  'create' | 'startPolling' | 'stopPolling' | 'reset' | 'error'
+  'create' | 'restore' | 'startPolling' | 'stopPolling' | 'reset' | 'error'
 >
 
 export interface PurchaseCheckoutDeps {
@@ -34,6 +34,10 @@ export interface PurchaseCheckoutDeps {
   renderQr: (text: string) => Promise<string>
   /** 下单失败（error 已写入 pay.error）：由调用方决定 toast / 唤起登录 */
   onCreateFailed?: (error: PaymentError) => void
+  /** 下单成功（用于记住未完成订单） */
+  onCreated?: (order: PaymentOrder) => void
+  /** 订单已不可支付（失败 / 退款）；到点过期不触发，最后一刻可能已付款 */
+  onDead?: () => void
   /** 支付成功 */
   onPaid?: (order: PaymentOrder) => void
   /** 可注入时钟（测试用） */
@@ -106,8 +110,13 @@ export function usePurchaseCheckout(deps: PurchaseCheckoutDeps) {
       if (err) deps.onCreateFailed?.(err)
       return
     }
+    deps.onCreated?.(order)
+    await present(my, order)
+  }
 
-    const dataUrl = await deps.renderQr(order.qrCode)
+  /** 展示二维码并开始倒计时与轮询 */
+  async function present(my: number, order: PaymentOrder): Promise<void> {
+    const dataUrl = await deps.renderQr(order.qrCode || '')
     if (my !== attempt) return
     qrDataUrl.value = dataUrl
     startCountdown(order.expiresAt)
@@ -119,14 +128,27 @@ export function usePurchaseCheckout(deps: PurchaseCheckoutDeps) {
         stage.value = 'done'
         deps.onPaid?.(paid)
       },
-      onStop: () => {
+      onStop: (reason) => {
         if (my !== attempt) return
+        if (reason !== 'expired') deps.onDead?.()
         // failed / refunded / 过期：订单已不可支付，提示重新创建
         stopCountdown()
         expired.value = true
       },
     }
     pay.startPolling(handlers)
+  }
+
+  /** 接着付之前没付完的订单，不重新下单 */
+  async function resume(order: PaymentOrder): Promise<void> {
+    cancelInFlight()
+    const my = attempt
+    qrDataUrl.value = ''
+    expired.value = false
+    selectedChannel.value = order.channel
+    pay.restore(order)
+    stage.value = 'paying'
+    await present(my, order)
   }
 
   /** 从套餐卡片直接订阅 */
@@ -180,6 +202,7 @@ export function usePurchaseCheckout(deps: PurchaseCheckoutDeps) {
     countdown: readonly(countdown),
     expired: readonly(expired),
     submit,
+    resume,
     subscribe,
     changeChannel,
     backToSelect,
