@@ -113,6 +113,7 @@ export async function openDemo() {
       (VALUES ('visit', 40), ('first_save', 9), ('login_prompt', 6), ('auth_open', 4), ('purchase_open', 2),
       ('organize_plan', 5), ('organize_apply', 3), ('enrich_plan', 4), ('enrich_apply', 3), ('enrich_undo', 1)) v(e, n);
     INSERT INTO usage_ledger (user_id, metric, amount, period, kind) VALUES ('100001','ai.tokens.monthly',52340,'demo','settle');
+    INSERT INTO usage_ledger (user_id, metric, amount, period, kind) SELECT '100001','ai.chars',3000,'demo' || i,'reserve' FROM generate_series(1, 5) i;
     INSERT INTO feedback_messages (message, contact, app_version) VALUES ('<img src=x onerror=alert(1)> 希望支持批量改标签', 'user2@example.test', '1.1.3');
     -- 诊断演示：user1 大量存入后几乎删光，user2 彻底删光，user3 正常
     INSERT INTO bookmarks (id, user_id, title, url, notes, attributes, created_at, updated_at, deleted_at)

@@ -401,7 +401,7 @@ const EVENTS = {
   edit: (e) => `修改 ${num(e.n)} ${itemName(e.item)}`,
   trash: (e) => `把 ${num(e.n)} ${itemName(e.item)}移进回收站`,
   purge: (e) => `彻底删除 ${num(e.n)} ${itemName(e.item)}`,
-  ai: (e) => (e.item === 'charges' ? `扣 AI 次数 ${num(e.n)} 次` : `AI 请求 ${num(e.n)} 次`),
+  ai: (e) => (e.item === 'charges' ? `扣 AI 额度 ${num(e.n)} 次（一次提问扣 1 次）` : `向 AI 发出 ${num(e.n)} 个请求（一次提问可能发几个，不另外扣次）`),
   error: (e) => `报错${e.n > 1 ? ` ${num(e.n)} 次` : ''}`,
   order: (e) => `订单：${planName(e.note)}，${statusName(e.item)}`,
   feedback: () => '提交反馈',
