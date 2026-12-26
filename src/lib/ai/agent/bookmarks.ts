@@ -9,6 +9,7 @@ import { gid, favicon, domain, sanitizeHTML } from '../../../utils.js'
 import { isThreePartCipher } from '../../../crypto.js'
 import { attrSlug } from '../../../composables/domain/attrSlug.js'
 import { normalizeUrlForDedup } from '../localClustering.js'
+import { samePageKey } from '../../samePage.js'
 import { pushUndoAction } from '../siteUndoStack.js'
 import { toastWithUndo } from '../../toast.js'
 import { collectDescendantIds, sortBmIdsAncestorsFirst } from '../../../lib/collectSubIds.js'
@@ -34,6 +35,8 @@ export interface ManageBookmarksParams {
   targetParent?: string
   parentId?: string
   tags?: string[]
+  /** 库里已有同一页时仍再存一份（用户明确要求才传） */
+  allowDuplicate?: boolean
   reason?: string
 }
 
@@ -76,6 +79,16 @@ export async function executeManageBookmarks(
     const rawUrl = (params.url || '').trim()
     if (!rawUrl) return { success: false, message: '添加书签失败：未提供目标网址 URL。' }
     const validUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`
+
+    // 先查重再建标签，否则没存成也会留下空标签
+    const pageKey = samePageKey(validUrl)
+    const dup = pageKey && params.allowDuplicate !== true
+      ? ds.bookmarks.find((b: Bookmark) => !b.deletedAt && samePageKey(b.url) === pageKey)
+      : undefined
+    if (dup) {
+      const dupCat = ds.categoryMap[dup.categoryId]?.name || '未分类'
+      return { success: false, message: `书签库里已有这个网页「${dup.title || domain(dup.url)}」（归属「${dupCat}」），没有重复添加。如果确实需要，可以再存一份。` }
+    }
 
     const rawTitle = (params.title || '').trim() || domain(validUrl) || '新书签'
 

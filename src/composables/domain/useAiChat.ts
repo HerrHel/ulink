@@ -16,6 +16,7 @@ import { useDataStore } from '../../stores/data.js'
 import { useI18n } from '../../i18n/index.js'
 import { toast } from '../../lib/toast.js'
 import { saveCandidates } from '../../lib/ai/candidateSave.js'
+import { samePageKey } from '../../lib/samePage.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { saveAppData } from '../../stores/app.js'
 import { updateSession, resetSessionToDraft, type ChatTurn } from '../../lib/ai/chatSessions.js'
@@ -236,18 +237,38 @@ export function useAiChat(options: UseAiChatOptions = {}) {
     focusInput?.()
   }
 
+  const savedPages = computed(() => new Set(ds.bookmarks.filter(b => !b.deletedAt).map(b => samePageKey(b.url))))
+
+  /** 还能存的候选：没存过、书签库里没有同一页（单张卡存入的也在库里），同一批里也不重复 */
+  function unsavedCandidates(turn: ChatTurn) {
+    const seen = new Set<string>()
+    return (turn.candidates || []).filter(c => {
+      if (c.isAdded) return false
+      const key = samePageKey(c.url)
+      if (!key) return true
+      if (seen.has(key) || savedPages.value.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  }
+
   function hasUnaddedInTurn(turn: ChatTurn): boolean {
-    return !!turn.candidates?.some(c => !c.isAdded)
+    return unsavedCandidates(turn).length > 0
   }
 
   function addAllInTurn(turn: ChatTurn) {
     if (!turn.candidates || !turn.candidates.length) return
-    const pending = turn.candidates.filter(c => !c.isAdded)
+    const pending = unsavedCandidates(turn)
+    if (!pending.length) {
+      toast(t('ai.allInLibrary'))
+      return
+    }
+    const skipped = turn.candidates.filter(c => !c.isAdded).length - pending.length
     const count = saveCandidates(ds, pending).length
     if (count > 0) {
       for (const c of pending) c.isAdded = true
       saveAppData()
-      toast(t('ai.addedBatchSuccess', { n: count }), true)
+      toast(t(skipped ? 'ai.addedBatchSkipped' : 'ai.addedBatchSuccess', { n: count, skipped }), true)
     }
   }
 

@@ -365,20 +365,18 @@ export const ULINK_AGENT_TOOLS: AgentToolDefinition[] = [
         properties: {
           action: {
             type: 'string',
-            description: '动作',
             enum: ['add', 'update', 'move', 'delete', 'restore', 'set_parent', 'remove_parent', 'toggle_pin'],
           },
           target: {
             type: 'string',
-            description: '目标书签的名称 / 网址 / ID',
+            description: '目标书签的名称/网址/ID',
           },
           url: {
             type: 'string',
-            description: '网址（http:// 或 https://）',
+            description: '完整网址',
           },
           title: {
             type: 'string',
-            description: '标题',
           },
           notes: {
             type: 'string',
@@ -394,7 +392,7 @@ export const ULINK_AGENT_TOOLS: AgentToolDefinition[] = [
           },
           targetParent: {
             type: 'string',
-            description: '父书签的名称 / 网址 / ID',
+            description: '父书签的名称/网址/ID',
           },
           tags: {
             type: 'array',
@@ -402,6 +400,10 @@ export const ULINK_AGENT_TOOLS: AgentToolDefinition[] = [
               type: 'string',
             },
             description: '标签名列表',
+          },
+          allowDuplicate: {
+            type: 'boolean',
+            description: '已有同一网页仍再存一份，用户明确要求才传',
           },
         },
         required: ['action'],

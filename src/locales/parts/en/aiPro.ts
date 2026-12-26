@@ -30,6 +30,8 @@ export const aiEn = {
     emptyResultsHint: 'No matching sites found. Try adjusting preferences or changing keywords.',
     addAllDirect: 'Save All',
     addedBatchSuccess: 'Successfully saved {n} websites',
+    addedBatchSkipped: 'Saved {n}, skipped {skipped} duplicates',
+    allInLibrary: 'These sites are already in your bookmarks',
     quickAdd: 'Save',
     quickAddTooltip: 'Save to the bookmark library (category and tags matched automatically)',
     saved: 'Saved',

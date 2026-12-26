@@ -29,6 +29,8 @@ export const aiZh = {
     emptyResultsHint: '未找到符合偏好的匹配站点，建议尝试调整偏好或更换描述词。',
     addAllDirect: '一键全部存入',
     addedBatchSuccess: '成功存入 {n} 个精选网站',
+    addedBatchSkipped: '成功存入 {n} 个，跳过 {skipped} 个重复的',
+    allInLibrary: '这些网站都已在书签里，没有重复存入',
     quickAdd: '存入',
     quickAddTooltip: '直接存入书签库（自动匹配分类与标签）',
     saved: '已存入',
