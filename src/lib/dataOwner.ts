@@ -58,6 +58,8 @@ export const ACCOUNT_SCOPED_KEYS: readonly string[] = [
   'lv_sync_dead_deletes', 'lv_sync_dead_upserts', 'lv_sync_dirty_v1', 'lv_sync_baseline', 'lv_sync_group_base', 'lv_sync_cursor', 'lv_sync_locked_since',
   'lv_unsaved_v1',
   'lv_delGroupMems', 'lv_delAttrMems',
+  // 彻底删除过的条目（导入时换新 id）
+  'lv_purged_ids',
   // 加密 / 私密空间（校验值与生物识别包裹的是该账号的主密码）
   'lv_e2e_canary', 'lv_e2e_biometric', 'lv_e2e_bind_hint', 'lv_e2e_resend_names', 'lv_vault_canary', 'lv_vault_biometric',
   'lv_vault_sync', 'lv_ai_vault_sessions_v1', 'lv_ai_vault_sessions_v1.unreadable', 'lv_vault_residue_v1',

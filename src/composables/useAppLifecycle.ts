@@ -3,12 +3,15 @@
  * 从 useApp.js 拆分，职责单一：数据加载、UI 恢复、beforeunload 持久化。
  */
 import { onMounted, onUnmounted, watch } from 'vue'
+import { t, tN } from '../i18n/index.js'
+import { toastWithAction } from '../lib/toast.js'
+import { downloadFile, dateStamp } from '../lib/download.js'
 import { useDataStore, _flushPendingHist } from '../stores/data.js'
 import { useUIStore } from '../stores/ui.js'
 import { flushSaveAppData, debouncedSaveAppData } from '../stores/app.js'
 import { useMentionStore } from '../stores/overlay.js'
 import { detectShareRoute } from './domain/useDataShare.js'
-import { loadData, saveBeforeUnload, holdBase, isSavingMain, onTabMerged } from '../stores/persist.js'
+import { loadData, saveBeforeUnload, holdBase, isSavingMain, onTabMerged, takeDamageReport } from '../stores/persist.js'
 
 // A4: 分享路由回调，App.vue 注册以接收 share group ID
 let _onShareRoute: ((gid: string) => void) | null = null
@@ -83,6 +86,15 @@ export async function reloadFromOtherInstance(): Promise<void> {
   _merged = false
 }
 
+/** 启动时读到损坏数据：告诉用户，并给一个下载原始内容的按钮 */
+function notifyDataDamage(): void {
+  const d = takeDamageReport()
+  if (!d) return
+  const n = d.dropped + d.repaired
+  toastWithAction(n ? tN('msg.dataDamaged', n) : t('msg.dataUnreadable'), t('msg.dataDamagedDownload'),
+    () => downloadFile(`ulink-damaged-${dateStamp()}.json`, d.raw, 'application/json'), 30000)
+}
+
 export function useAppLifecycle() {
   const ds = useDataStore()
   const ui = useUIStore()
@@ -114,6 +126,7 @@ export function useAppLifecycle() {
       // 无论 load 成败都放行扩展保存门闩，避免永久挂起
       markDataReady()
     }
+    notifyDataDamage()
     ui.restoreUIState()
     // A4/C3: 检测公开分享路由（#share/<id>）
     const shareGid = detectShareRoute()

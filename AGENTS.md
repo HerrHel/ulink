@@ -96,6 +96,8 @@ Store 按"数据 / UI / 覆盖层 / 同步 / 安全"分多块，`app.ts` 为 Fac
 - **`stores/storage.ts`**：Dexie IndexedDB 封装，突破 localStorage 5MB 限制
 - **`stores/migrations.ts`**：旧格式兼容，在加载时自动执行
 
+**坏数据与导入（2026-12-26）**：本地数据校验不过时**不得回落成示例数据**——完好缓存优先，否则只修补 / 去掉坏记录（`lib/salvage.ts`），原始内容另存 IDB `linkvault_corrupt:<owner>:<时间>` 并提示下载；私密空间仍按原规则直接报错。导入备份：回收站条目仍进回收站；云端彻底删过的 id（墓园 + 本机 `lv_purged_ids`）换新 id（`_remapPurgedIds`），新增导入路径走 `_runImport`。
+
 ### Composables 层
 
 composables 按职责分三组：
