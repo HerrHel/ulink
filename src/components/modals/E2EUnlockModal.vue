@@ -145,6 +145,7 @@ import { useE2E, clearCanaryQueryError } from '../../composables/domain/useE2E.j
 import { showConfirm, toast, toastWithAction } from '../../lib/toast.js'
 import { recoveryKeyEmptyError, newPasswordLengthError, newPasswordMismatchError, oldPasswordEmptyError } from './validatePwResetInput.js'
 import { t } from '../../i18n/index.js'
+import { useE2EStore } from '../../stores/e2e.js'
 import { useUIStore, type E2EUnlockInitialMode } from '../../stores/ui.js'
 import { safeGetItem, safeSetItem } from '../../lib/storageSafe.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
@@ -263,7 +264,8 @@ async function onUnlock() {
   const ok = await e2e.unlock(masterPw.value)
   // await 期间用户可能已点遮罩取消（watch 负向分支已推进 _pwGen）
   if (localGen !== _pwGen) {
-    if (ok) e2e.lock?.()
+    // 取消只锁当前页：e2e.lock() 是「主动锁定」，会让其他标签页一起锁
+    if (ok) useE2EStore().lock()
     loading.value = false
     return
   }
@@ -372,7 +374,8 @@ async function onBiometricUnlock() {
   const ok = await e2e.unlock(pw)
   // 二次 await 后再判一次 gen：unlock 期间用户也可能取消
   if (localGen !== _bioGen) {
-    if (ok) e2e.lock?.()
+    // 取消只锁当前页：e2e.lock() 是「主动锁定」，会让其他标签页一起锁
+    if (ok) useE2EStore().lock()
     bioLoading.value = false
     return
   }

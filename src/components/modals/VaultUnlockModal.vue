@@ -102,6 +102,7 @@ import { I } from '../../config/icons.js'
 import { useVault } from '../../composables/domain/useVault.js'
 import { recoveryKeyEmptyError, newPasswordLengthError, newPasswordMismatchError } from './validatePwResetInput.js'
 import { t } from '../../i18n/index.js'
+import { useVaultStore } from '../../stores/vault.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 import { toast } from '../../lib/toast.js'
 
@@ -219,7 +220,8 @@ async function onUnlock() {
   const ok = await vault.unlockVault(masterPw.value)
   // await 期间用户可能已点遮罩取消（watch 负向分支已推进 _pwGen）
   if (localGen !== _pwGen) {
-    if (ok) vault.lockVault?.()
+    // 取消只锁当前页：lockVault() 是「主动锁定」，会让其他标签页一起锁
+    if (ok) useVaultStore().lock()
     loading.value = false
     return
   }
@@ -231,7 +233,7 @@ async function onUnlock() {
   // 旧版校验串刚升级、缺恢复密钥包装：趁密码还在，请用户补绑一次（可跳过，下次解锁再问）
   const needBind = await vault.needsRecoveryBinding()
   loading.value = false
-  if (localGen !== _pwGen) return
+  if (localGen !== _pwGen) { useVaultStore().lock(); return }
   if (needBind) {
     mode.value = 'bind'
     return
@@ -291,7 +293,8 @@ async function onBiometricUnlock() {
   const ok = await vault.unlockVault(pw)
   // 二次 await 后再判一次 gen：unlockVault 期间用户也可能取消
   if (localGen !== _bioGen) {
-    if (ok) vault.lockVault?.()
+    // 取消只锁当前页：lockVault() 是「主动锁定」，会让其他标签页一起锁
+    if (ok) useVaultStore().lock()
     bioLoading.value = false
     return
   }

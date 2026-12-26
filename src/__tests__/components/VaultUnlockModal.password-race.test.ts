@@ -59,6 +59,7 @@ vi.mock('../../config/icons.js', () => ({
   I: { password: '<svg/>', lock: '<svg/>', eye: '<svg/>', eyeOff: '<svg/>' },
 }))
 
+import { useVaultStore } from '../../stores/vault.js'
 import VaultUnlockModal from '../../components/modals/VaultUnlockModal.vue'
 
 function mountComp() {
@@ -118,6 +119,7 @@ describe('VaultUnlockModal onUnlock 密码路径跨取消 await 窗口 orphan em
     await nextTick()
 
     // 4. 后续 unlockVault resolve 成功（模拟弱网数秒后 server 通过）
+    const localLock = vi.spyOn(useVaultStore(), 'lock')
     const resolve = (unlockVaultMock as any)._resolve as (v: boolean) => void
     resolve(true)
     await flushAfterResolve()
@@ -126,7 +128,8 @@ describe('VaultUnlockModal onUnlock 密码路径跨取消 await 窗口 orphan em
     // await unlockVault 后 `if (localGen !== _pwGen) return` 短路 → 不 emit('unlocked')
     // 红绿门：stash 源码（删 _pwGen 守门）后此处应为 truthy（emit 触发）证明复现 bug
     expect(w.emitted('unlocked'), '取消后 emit(unlocked) 不应触发').toBeFalsy()
-    expect(lockVaultMock, '取消后但在途 unlock 成功，必须主动调用 lockVault 归还锁定态').toHaveBeenCalled()
+    expect(localLock, '取消后但在途解锁成功，必须把当前页锁回去').toHaveBeenCalled()
+    expect(lockVaultMock, '取消不是主动锁定，不能连带锁其他标签页').not.toHaveBeenCalled()
 
     w.unmount()
   })

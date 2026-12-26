@@ -63,6 +63,7 @@ vi.mock('../../lib/toast.js', () => ({
   showConfirm: showConfirmMock,
 }))
 
+import { useE2EStore } from '../../stores/e2e.js'
 import E2EUnlockModal from '../../components/modals/E2EUnlockModal.vue'
 
 function mountComp(initialMode: 'unlock' | 'reset' | 'changePw' = 'unlock') {
@@ -118,13 +119,15 @@ describe('E2EUnlockModal onUnlock 密码路径跨取消 await 窗口 orphan emit
     await nextTick()
     await nextTick()
 
+    const localLock = vi.spyOn(useE2EStore(), 'lock')
     const resolve = (unlockMock as any)._resolve as (v: boolean) => void
     resolve(true)
     await flushAfterResolve()
 
     // 修复后：watch 负向分支已推进 _pwGen → onUnlock 的 localGen 失效 → 短路 → 不 emit('unlocked')
     expect(w.emitted('unlocked'), '取消后 emit(unlocked) 不应触发').toBeFalsy()
-    expect(lockMock, '取消后但在途 unlock 成功，必须主动调用 lock 归还锁定态').toHaveBeenCalled()
+    expect(localLock, '取消后但在途解锁成功，必须把当前页锁回去').toHaveBeenCalled()
+    expect(lockMock, '取消不是主动锁定，不能连带锁其他标签页').not.toHaveBeenCalled()
 
     w.unmount()
   })
