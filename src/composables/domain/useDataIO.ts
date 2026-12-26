@@ -212,7 +212,7 @@ export function exportData() {
       //（放在 downloadFile 之前，保持「数据已导出」为最后一次 toast）。
       const bms = snapshot.bookmarks as Bookmark[] | undefined
       if (bms?.some(b => b.username || b.password || b.notes)) {
-        toast(t('settings.exportKeepSensitiveHint'), false)
+        toast(t('settings.exportSensitiveWarn'), false)
       }
     }
     downloadFile('linkvault-backup-' + dateStamp() + '.json',

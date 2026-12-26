@@ -224,12 +224,30 @@
           <span class="sp-row-desc">{{ t('settings.masterKeySecurityDesc') }}</span>
         </div>
         <div class="sp-row-ctrl">
-          <button class="btn btn-ghost btn-sm" data-testid="lv-e2e-changepw-btn" @click.stop="onOpenE2EChangePw">
+          <button class="btn btn-ghost btn-sm" data-testid="lv-e2e-changepw-btn" @click.stop="onOpenE2EMode('changePw')">
             <span aria-hidden="true" v-html="I.edit"></span> {{ t('settings.changeMasterPassword') }}
           </button>
           <button v-if="e2e.isBiometricEnrolled.value" class="btn btn-ghost btn-sm text-danger" data-testid="lv-e2e-biometric-remove" @click.stop="onRemoveBiometric">
             {{ t('settings.removeBiometric') }}
           </button>
+        </div>
+      </div>
+      <div v-if="e2eUnlocked && e2e.recoveryState.value === 'unbound'" class="sp-card-row">
+        <div class="sp-row-meta">
+          <span class="sp-row-title">{{ t('e2e.bindTitle') }}</span>
+          <span class="sp-row-desc">{{ t('e2e.bindDesc') }}</span>
+        </div>
+        <div class="sp-row-ctrl">
+          <button class="btn btn-secondary btn-sm" data-testid="lv-e2e-bind-btn" @click.stop="onOpenE2EMode('bind')">{{ t('e2e.bindSubmit') }}</button>
+        </div>
+      </div>
+      <div v-if="e2eUnlocked && e2e.lostKeys.value" class="sp-card-row">
+        <div class="sp-row-meta">
+          <span class="sp-row-title">{{ t('e2e.recoverTitle') }}</span>
+          <span class="sp-row-desc">{{ t('e2e.recoverDesc') }}</span>
+        </div>
+        <div class="sp-row-ctrl">
+          <button class="btn btn-secondary btn-sm" data-testid="lv-e2e-recover-btn" @click.stop="onOpenE2EMode('recover')">{{ t('e2e.recoverSubmit') }}</button>
         </div>
       </div>
     </div>
@@ -268,7 +286,7 @@ import SettingsExtCredentialsCard from './SettingsExtCredentialsCard.vue'
 import SettingsExtWebAssistCard from './SettingsExtWebAssistCard.vue'
 /** 设置面板 ·「账号与安全（登录 / 同步状态 / 资料编辑 / 端到端加密 / 注销）」标签页。共享实例经 settingsContext 注入，见该文件说明。 */
 import { computed, ref, reactive } from 'vue'
-import { useUIStore } from '../../../stores/ui.js'
+import { useUIStore, type E2EUnlockInitialMode } from '../../../stores/ui.js'
 import { I } from '../../../config/icons.js'
 import { toast, showConfirm } from '../../../lib/toast.js'
 import { purgeAccount } from '../../../composables/domain/useAccountDeletion.js'
@@ -457,10 +475,10 @@ function onRemoveBiometric() { e2e.removeBiometric(); toast(t('settings.biometri
 
 function onOpenE2ESetup() { uiStore.modals.e2eSetup = true; uiStore.panels.settings = false }
 
-function onOpenE2EUnlock() { uiStore.e2eUnlockInitialMode = 'unlock'; uiStore.modals.e2eUnlock = true; uiStore.panels.settings = false }
+function onOpenE2EUnlock() { onOpenE2EMode('unlock') }
 
-function onOpenE2EChangePw() {
-  uiStore.e2eUnlockInitialMode = 'changePw'
+function onOpenE2EMode(mode: E2EUnlockInitialMode) {
+  uiStore.e2eUnlockInitialMode = mode
   uiStore.modals.e2eUnlock = true
   uiStore.panels.settings = false
 }

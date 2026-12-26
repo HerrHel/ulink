@@ -24,7 +24,7 @@
  *
  * 本模块不得 import persist / app 等上层 store（persist 依赖本模块做写入围栏）。
  */
-import { idbGet, idbSet, drainSyncOps, replaceAllSyncOps, type SyncOp } from '../stores/storage.js'
+import { idbRead, idbSet, drainSyncOps, replaceAllSyncOps, type SyncOp } from '../stores/storage.js'
 import { safeGetItem, safeSetItem, safeRemoveItem, safeJsonParse } from './storageSafe.js'
 
 export const K_DATA_OWNER = 'lv_data_owner'
@@ -55,12 +55,12 @@ const VAULT_KEY = 'linkvault_vault_v1'
 export const ACCOUNT_SCOPED_KEYS: readonly string[] = [
   MAIN_KEY, VAULT_KEY,
   // 同步状态
-  'lv_sync_dead_deletes', 'lv_sync_dead_upserts', 'lv_sync_dirty_v1', 'lv_sync_baseline', 'lv_sync_group_base', 'lv_sync_cursor',
+  'lv_sync_dead_deletes', 'lv_sync_dead_upserts', 'lv_sync_dirty_v1', 'lv_sync_baseline', 'lv_sync_group_base', 'lv_sync_cursor', 'lv_sync_locked_since',
   'lv_unsaved_v1',
   'lv_delGroupMems', 'lv_delAttrMems',
   // 加密 / 私密空间（校验值与生物识别包裹的是该账号的主密码）
-  'lv_e2e_canary', 'lv_e2e_biometric', 'lv_vault_canary', 'lv_vault_biometric',
-  'lv_vault_sync',
+  'lv_e2e_canary', 'lv_e2e_biometric', 'lv_e2e_bind_hint', 'lv_vault_canary', 'lv_vault_biometric',
+  'lv_vault_sync', 'lv_ai_vault_sessions_v1', 'lv_vault_residue_v1',
   // AI 个人数据
   'lv_ai_profile', 'lv_ai_habits', 'lv_ai_graph_v1', 'lv_ai_note_suggestions',
   'lv_ai_ambient_v1', 'lv_ai_query_expand_v1', 'lv_ai_sessions_v1', 'lv_ai_cur_session_v1',
@@ -169,7 +169,7 @@ function _countItems(main: unknown): number {
 }
 
 export async function readStash(owner: string): Promise<StashPayload | null> {
-  const v = await idbGet(STASH_PREFIX + owner)
+  const v = await idbRead(STASH_PREFIX + owner)
   return v && typeof v === 'object' && (v as StashPayload).v === 1 ? (v as StashPayload) : null
 }
 
@@ -190,13 +190,15 @@ function _scopedLsKeys(): string[] {
   return out
 }
 
+/** 任何一项读失败都抛错中止：收进空值再清现场，那份数据就没了 */
 async function _captureLive(owner: string): Promise<StashPayload> {
   const ls: Record<string, string> = {}
   for (const k of _scopedLsKeys()) {
     const v = safeGetItem(k)
     if (v !== null) ls[k] = v
   }
-  const [main, vault, ops] = await Promise.all([idbGet(MAIN_KEY), idbGet(VAULT_KEY), drainSyncOps()])
+  const [main, vault, ops] = await Promise.all([idbRead(MAIN_KEY), idbRead(VAULT_KEY), drainSyncOps()])
+  if (ops.failed) throw new Error('sync queue read failed')
   return { v: 1, owner, savedAt: Date.now(), main: main ?? null, vault: vault ?? null, ops, ls }
 }
 
@@ -242,7 +244,15 @@ export async function initDataOwner(): Promise<void> {
   if (j) {
     if (j.stage === 'loading') {
       // from 已安全入仓：重做目标账号的载入
-      const stash = await readStash(j.to)
+      let stash: StashPayload | null
+      try {
+        stash = await readStash(j.to)
+      } catch (e) {
+        // 读不出目标账号的数据：保持换仓态（写入围栏关闭），日志留着下次启动再试
+        console.error('[dataOwner] 读取目标账号分仓失败，下次启动时重试:', e)
+        _instanceOwner = getDataOwner()
+        return
+      }
       await _restoreLive(stash)
       _setOwner(j.to)
     } else {
@@ -281,7 +291,9 @@ export async function ensureOwnerFor(userId: string): Promise<EnsureOwnerResult>
   // 整体换仓：先关所有实例的写入围栏
   safeSetItem(K_OWNER_JOURNAL, JSON.stringify({ from, to: userId, stage: 'stashing' } satisfies Journal))
   _setOwner(SWITCHING)
+  let target: StashPayload | null
   try {
+    target = await readStash(userId)
     const live = await _captureLive(from)
     if (!(await idbSet(STASH_PREFIX + from, live))) throw new Error('stash write failed')
     const idx = readStashIndex()
@@ -296,7 +308,6 @@ export async function ensureOwnerFor(userId: string): Promise<EnsureOwnerResult>
     return 'failed'
   }
 
-  const target = await readStash(userId)
   if (target) safeRemoveItem(K_SEED_PENDING)
   else safeSetItem(K_SEED_PENDING, userId)
   const ok = await _restoreLive(target)

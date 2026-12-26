@@ -96,10 +96,14 @@ export async function idbSet(key: string, value: unknown, guard?: WriteGuard): P
   }
 }
 
+/** 读失败时抛错。「读不到」会被当成空库写回去的地方必须用它，不能用 idbGet */
+export async function idbRead(key: string): Promise<any | null> {
+  return (await db.data.get(key))?.value ?? null
+}
+
 export async function idbGet(key: string): Promise<any | null> {
   try {
-    const row = await db.data.get(key)
-    return row?.value ?? null
+    return await idbRead(key)
   } catch (e) {
     console.warn('[IDB] get error:', e)
     return null

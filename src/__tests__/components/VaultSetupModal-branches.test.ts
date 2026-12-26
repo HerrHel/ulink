@@ -341,7 +341,7 @@ describe('VaultSetupModal downloadPDF', () => {
     await gotoStep2(w)
     await nextTick()
     await w.vm.downloadPDF()
-    expect(generateRecoveryKeyPDFMock).toHaveBeenCalledWith('RK-1234-5678-ABCD')
+    expect(generateRecoveryKeyPDFMock).toHaveBeenCalledWith('RK-1234-5678-ABCD', 'vault')
     w.unmount()
   })
 })

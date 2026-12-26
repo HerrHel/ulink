@@ -23,7 +23,7 @@ export function isVaultAccessError(e: unknown): boolean {
 }
 import { STORAGE_KEY, STORAGE_KEY_VAULT, DEFAULTS, buildSeedDefaults } from '../config/constants.js'
 import { runMigrations, CURRENT_SCHEMA_VERSION } from './migrations.js'
-import { acknowledgeSnapshot, idbGet, idbSet } from './storage.js'
+import { acknowledgeSnapshot, idbGet, idbRead, idbSet } from './storage.js'
 import { mirrorDirty, rememberDirty } from './dirtyPersist.js'
 import { isWriteAllowed } from '../lib/dataOwner.js'
 import { AppDataSchema } from '../schemas.js'
@@ -372,7 +372,10 @@ let _stored: { meta: SaveMeta; pending?: string } = { meta: metaOf(null) }
 export async function loadFromIDB(space: Space = 'main'): Promise<AppData | null> {
   const idbKey = _keyOf(space, 'idb')
   try {
-    let idbData = await idbGet(idbKey)
+    // 私密空间读失败必须报错：返回 null 会被当成空库，随后的保存就把原有内容盖掉了
+    let idbData = space === 'vault'
+      ? await idbRead(idbKey).catch(() => { throw new VaultDecryptError() })
+      : await idbGet(idbKey)
     let fromEnvelope = false
     if (space === 'vault' && isVaultEnvelope(idbData)) {
       const dk = getVaultKeyForPersist()

@@ -20,6 +20,8 @@
  *   （多设备收敛，P2 上云需要）。v1 升级拿不到恢复密钥，wrapped_rk 缺失，解锁弹窗随后请用户补绑一次。
  * - 私密数据集里 username / password 仍是全局 E2E 密文（双层），不做特殊处理。
  */
+import { randomRecoveryKey } from '../../lib/masterKey.js'
+import { notifyLocked } from '../../lib/crossInstance.js'
 import { computed } from 'vue'
 import { useAuth } from './useAuth.js'
 import { useVaultStore } from '../../stores/vault.js'
@@ -33,7 +35,7 @@ import {
   encryptSnapshot, decryptSnapshot, type VaultDataKey, type WrappedKey,
 } from '../../lib/vaultCrypto.js'
 import * as persist from '../../stores/persist.js'
-import { idbGet, idbSet } from '../../stores/storage.js'
+import { idbRead, idbSet } from '../../stores/storage.js'
 import { STORAGE_KEY_VAULT } from '../../config/constants.js'
 
 const LOCAL_CANARY_KEY = 'lv_vault_canary'
@@ -69,16 +71,6 @@ function _removeLocalCanary() {
 }
 
 // ── Recovery Key 工具（与 useE2E 同实现） ──
-function _generateRandomKey(length: number): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  const arr = crypto.getRandomValues(new Uint8Array(length))
-  return Array.from(arr).map(b => chars[b % chars.length]).join('')
-}
-
-function _formatRecoveryKey(raw: string): string {
-  return raw.match(/.{1,4}/g)?.join('-') || raw
-}
-
 function _parseRecoveryKey(formatted: string): string {
   return formatted.replace(/-/g, '').toUpperCase()
 }
@@ -88,23 +80,8 @@ function _parseRecoveryKey(formatted: string): string {
  * 登录用户的保险柜 canary 额外存 Supabase user_security.vault_canary 列用于多设备共享。
  * 与 useE2E 的 master_canary 列分离。
  */
-function _getCanaryData(): Promise<Record<string, unknown> | null> {
-  const local = _readLocalCanary()
-  if (local) return Promise.resolve(local)
-  try {
-    const auth = useAuth()
-    if (!auth || !auth.user) return Promise.resolve(null)
-    const userId = auth.user?.id
-    if (!userId) return Promise.resolve(null)
-    return Promise.resolve(dbFrom('user_security')
-      .select('vault_canary')
-      .eq('user_id', userId)
-      .maybeSingle())
-      .then(res => res.data?.vault_canary as Record<string, unknown> ?? null)
-      .catch(() => null)
-  } catch {
-    return Promise.resolve(null)
-  }
+async function _getCanaryData(): Promise<Record<string, unknown> | null> {
+  return _readLocalCanary() ?? (await _getCloudCanary()) ?? null
 }
 
 async function _saveCanaryData(canaryData: Record<string, unknown>): Promise<boolean> {
@@ -126,23 +103,24 @@ async function _saveCanaryData(canaryData: Record<string, unknown>): Promise<boo
   }
 }
 
-/**
- * 云端写失败必须上报：2026-12-09 发现线上 user_security 缺 vault_canary 列，已登录用户设置私密空间
- * 每次失败，但这里原先静默返回 false，error_logs 里没有任何记录。只报错误码与消息，不带 canary 内容。
- */
-/** 只读云端校验串（忽略本地），v1 升级时用来判断其他设备是否已升级过 */
-async function _getCloudCanary(): Promise<Record<string, unknown> | null> {
+/** 只读云端校验串（忽略本地）。null = 确实没有或未登录；undefined = 查询失败，不能当成没有 */
+async function _getCloudCanary(): Promise<Record<string, unknown> | null | undefined> {
   try {
     const userId = useAuth()?.user?.id
     if (!userId) return null
     const res = await dbFrom('user_security').select('vault_canary').eq('user_id', userId).maybeSingle()
+    if (res?.error) return undefined
     const v = (res as { data?: { vault_canary?: unknown } | null })?.data?.vault_canary
     return v && typeof v === 'object' ? v as Record<string, unknown> : null
   } catch {
-    return null
+    return undefined
   }
 }
 
+/**
+ * 云端写失败必须上报：2026-12-09 发现线上 user_security 缺 vault_canary 列，已登录用户设置私密空间
+ * 每次失败，但这里原先静默返回 false，error_logs 里没有任何记录。只报错误码与消息，不带 canary 内容。
+ */
 /**
  * 本地优先保存：本地写成功即算成功，云端尽力（失败上报）。用于 v1→v2 就地升级与补绑恢复密钥——
  * P1 的数据只在本机，能否解开取决于本机校验串；云端稍后再推不影响本机可用性。
@@ -161,7 +139,7 @@ async function _saveCanaryLocalFirst(canaryData: Record<string, unknown>): Promi
 
 type CanaryV2 = Record<string, unknown> & { v: 2; kid: string; wrapped_pw: WrappedKey; wrapped_rk?: WrappedKey }
 
-function _isV2(c: Record<string, unknown> | null): c is CanaryV2 {
+function _isV2(c: Record<string, unknown> | null | undefined): c is CanaryV2 {
   return !!c && c.v === 2 && typeof c.kid === 'string' && c.kid.length > 0 && isWrappedKey(c.wrapped_pw)
 }
 
@@ -263,6 +241,8 @@ export function useVault() {
   /** 设置数据密钥到 Store（同步进 vaultKeyRing）并启动定时器 */
   function _setKey(dk: VaultDataKey) {
     vaultStore.setKey(dk)
+    // 先置解锁态再起倒计时，反过来倒计时不会启动
+    vaultStore.setUnlocked(true)
     vaultStore.resetLockTimer()
   }
 
@@ -278,13 +258,17 @@ export function useVault() {
 
   /** 生成 Recovery Key（在设置保险柜主密码前调用） */
   function generateRecoveryKey(): string {
-    const raw = _generateRandomKey(24)
-    return _formatRecoveryKey(raw)
+    return randomRecoveryKey()
   }
 
   /** 设置保险柜主密码（首次）：生成 VDEK、包装、保存 v2 校验串，并把旧版明文私密数据就地加密 */
-  async function setupVaultPassword(password: string, recoveryKey?: string): Promise<boolean | 'cancelled'> {
+  async function setupVaultPassword(password: string, recoveryKey?: string): Promise<boolean | 'cancelled' | 'exists' | 'offline'> {
     const gen = _setupGen
+    // 云端已有或查不到时不设置：覆盖后，其他设备上的私密内容就再也打不开了
+    const cloud = await _getCloudCanary()
+    if (gen !== _setupGen) return 'cancelled'
+    if (cloud === undefined) return 'offline'
+    if (cloud) { vaultStore.setEnabled(true); return 'exists' }
     const vdek = await generateVdek()
     if (gen !== _setupGen) return 'cancelled'
     let canaryData: CanaryV2
@@ -344,7 +328,8 @@ export function useVault() {
       }
       kid = canaryData.kid
     } else {
-      const existing = await idbGet(VAULT_IDB_KEY)
+      let existing: unknown
+      try { existing = await idbRead(VAULT_IDB_KEY) } catch { return false }
       if (isVaultEnvelope(existing)) {
         if (!opts.acceptDataLoss) return 'needs_data_loss_confirm'
         orphan = existing
@@ -365,6 +350,8 @@ export function useVault() {
     }
     if (gen !== _setupGen) return 'cancelled'
 
+    // 旧密文先挪到旁路键保留（以后想起旧密码仍有机会取回）；没保存成功就不换密钥
+    if (orphan && !(await idbSet(`${VAULT_IDB_KEY}.orphan.${Date.now()}`, orphan))) return false
     const prevLocalCanary = _readLocalCanary()
     const ok2 = await _saveCanaryData(nextCanary)
     if (gen !== _setupGen) {
@@ -378,11 +365,8 @@ export function useVault() {
       return false
     }
 
-    if (orphan) {
-      // 旧密文挪到旁路键保留（以后若想起旧密码仍有机会取回），主键清空以免与新密钥不匹配
-      await idbSet(`${VAULT_IDB_KEY}.orphan.${Date.now()}`, orphan)
-      await idbSet(VAULT_IDB_KEY, null)
-    }
+    // 主键清空以免与新密钥不匹配
+    if (orphan) await idbSet(VAULT_IDB_KEY, null)
 
     vaultStore.setEnabled(true)
     _setKey(dk)
@@ -498,6 +482,7 @@ export function useVault() {
   /** 锁定保险柜（清除内存中的密钥 + 停止所有定时器）。离开私密空间或超时时调用。 */
   function lockVault() {
     vaultStore.lock()
+    notifyLocked('vault')
   }
 
   // ── 指纹解锁方法（Facade 转发 + Store 同步）──

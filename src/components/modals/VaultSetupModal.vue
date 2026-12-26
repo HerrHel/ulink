@@ -151,6 +151,8 @@ async function onComplete() {
     if (localGen !== _setupGen) return
     // 层二：setupVaultPassword 返回 'cancelled'（取消时写路径内 _saveCanaryData 后也被终止）
     if (ok === 'cancelled') return
+    if (ok === 'exists') { error.value = t('vaultModal.setupExists'); return }
+    if (ok === 'offline') { error.value = t('vaultModal.setupOffline'); return }
     if (!ok) { error.value = t('e2e.setupFailed'); return }
     step.value = 3
   } finally {
@@ -159,7 +161,7 @@ async function onComplete() {
 }
 
 function downloadPDF() {
-  generateRecoveryKeyPDF(recoveryKey.value)
+  generateRecoveryKeyPDF(recoveryKey.value, 'vault')
 }
 
 async function copyKey() {

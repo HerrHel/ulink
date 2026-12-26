@@ -2,9 +2,11 @@
  * useSyncHistory — 版本历史管理（本地 + 云端合并）
  * C2：本地用户也支持历史版本，本地用 IndexedDB 留底，云端登录用户合并去重。
  */
+import { isThreePartCipher, isUnreadablePassword } from '../../crypto.js'
 import { dbFrom } from '../../lib/dbApi.js'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
+import { useE2EStore } from '../../stores/e2e.js'
 import { saveAppData } from '../../stores/app.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { useAuth } from './useAuth.js'
@@ -135,9 +137,9 @@ export async function restoreFromHistory(historyId: number, itemId: string, item
   // 未解锁/未启用时 decryptItem 透传原文（明文历史无密文字段），无影响。
   const e2e = useE2ECipher()
   const e2eType: EntityType = itemType  // 'bookmark' | 'group' 同 EntityType 子集
-  const plain = (e2e.isE2EEnabled.value && e2e.isUnlocked.value)
-    ? (await e2e.decryptItem(e2eType, histData as Record<string, unknown>).catch(() => histData) as Record<string, unknown>)
-    : histData
+  const plain: Record<string, unknown> = { ...((e2e.isE2EEnabled.value && e2e.isUnlocked.value)
+    ? await e2e.decryptItem(e2eType, histData as Record<string, unknown>).catch(() => histData)
+    : histData) }
 
   // 已软删的条目不能直接 restore——updateGroup/updateBookmark 只改字段不清 deletedAt，
   // return true 误报成功但用户看不到恢复结果（组/书签仍在回收站）。
@@ -149,6 +151,14 @@ export async function restoreFromHistory(historyId: number, itemId: string, item
   } else {
     const b = ds.bookmarkMap[itemId]
     if (!b || b.deletedAt) return false
+  }
+
+  // 历史里的密文用现在的钥匙打不开（很早以前改过主密码等）：保留当前值，不能把能用的换成打不开的
+  const cur = (itemType === 'group' ? ds.groupMap[itemId] : ds.bookmarkMap[itemId]) as unknown as Record<string, unknown>
+  const key = useE2EStore().cryptoKey as CryptoKey | null
+  if (key && await isUnreadablePassword(plain.password as Bookmark['password'], key)) plain.password = cur.password
+  for (const f of ['title', 'url', 'username', 'notes', 'name']) {
+    if (typeof plain[f] === 'string' && isThreePartCipher(plain[f])) plain[f] = cur[f]
   }
 
   if (itemType === 'bookmark') {

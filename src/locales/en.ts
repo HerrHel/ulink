@@ -540,7 +540,7 @@ export const en = {
     e2eUnlocked: 'Unlocked',
     e2eLocked: 'Locked',
     e2eDisabled: 'Disabled',
-    e2eHint: 'When enabled, username and password fields are encrypted; titles, URLs, notes and other content still sync as plain text',
+    e2eHint: 'Usernames and passwords are encrypted on this device before upload; titles, URLs, notes and other content still sync as plain text. Usernames are not encrypted on this device',
     e2eHintLocalOnly: ' (stored locally; available across devices after signing in)',
     enableEncryption: 'Enable encryption',
     biometricUnlock: 'Fingerprint unlock',
@@ -584,7 +584,8 @@ export const en = {
     exportCsvHint: 'No accounts or passwords · .csv',
 
     exportKeepSensitive: 'Keep sensitive data in exports',
-    exportKeepSensitiveHint: 'When on, exported files include usernames and passwords',
+    exportKeepSensitiveHint: 'When off, usernames and passwords are left out, and full backups also leave out notes. When on, usernames and notes are exported as plain text; passwords protected by a master password stay encrypted and need that same master password after import',
+    exportSensitiveWarn: 'This backup contains plain-text usernames and notes. Keep it safe',
     exportSensitiveOn: 'Exports will keep sensitive data',
     exportSensitiveOff: 'Exports will strip sensitive data',
     historyMax: 'Keep history versions',

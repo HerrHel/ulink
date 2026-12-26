@@ -98,7 +98,7 @@ vi.mock('../../stores/persist.js', () => ({
   saveData: vi.fn(async () => true),
   isVaultAccessError: () => false,
 }))
-vi.mock('../../stores/storage.js', () => ({ idbGet: vi.fn(async () => null), idbSet: vi.fn(async () => true) }))
+vi.mock('../../stores/storage.js', () => ({ idbGet: vi.fn(async () => null), idbRead: vi.fn(async () => null), idbSet: vi.fn(async () => true) }))
 
 const { reportErrorSpy } = vi.hoisted(() => ({ reportErrorSpy: vi.fn() }))
 vi.mock('../../lib/errorReporter.js', () => ({ reportError: reportErrorSpy }))

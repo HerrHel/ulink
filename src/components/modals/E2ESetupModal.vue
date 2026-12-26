@@ -52,6 +52,7 @@
               <input type="checkbox" data-testid="lv-e2e-setup-saved" v-model="saved"> {{ t('e2e.iSavedRecoveryKey') }}
             </label>
           </div>
+          <div v-if="error" class="e2e-error">{{ error }}</div>
         </div>
 
         <div v-else-if="step === 3" class="e2e-step">
@@ -159,7 +160,8 @@ async function onComplete() {
     if (localGen !== _setupGen) return
     // 层二：setupMasterPassword 返回 'cancelled'（取消时写路径内 _saveCanaryData 后也被终止）
     if (ok === 'cancelled') return
-    if (!ok) { error.value = t('e2e.setupFailed'); return }
+    if (ok === 'exists') { error.value = t('e2e.setupExists'); return }
+    if (!ok) { error.value = e2e.canaryQueryError?.value ? t('e2e.canaryQueryError') : t('e2e.setupFailed'); return }
     step.value = 3
   } finally {
     if (localGen === _setupGen) loading.value = false

@@ -331,7 +331,7 @@ describe('E2EUnlockModal onChangePw 路径分支', () => {
     await btn.trigger('click')
     await flush()
     expect(showConfirmMock, 'cloudCanaryStale=true 应弹 showConfirm 引导').toHaveBeenCalledTimes(1)
-    expect(showConfirmMock).toHaveBeenCalledWith(expect.stringContaining('云端同步失败'))
+    expect(showConfirmMock).toHaveBeenCalledWith(expect.stringContaining('暂时没能同步到云端'))
     expect(w.emitted('unlocked'), 'showConfirm 后仍 emit unlocked').toBeTruthy()
     w.unmount()
   })
@@ -347,7 +347,7 @@ describe('E2EUnlockModal onChangePw 路径分支', () => {
     const btn = w.findAll('button').find((b) => /修改主密码/.test(b.text()))!
     await btn.trigger('click')
     await flush()
-    expect(w.vm.error).toBe('修改失败：旧密码错误或重加密/同步异常，已保持原密码')
+    expect(w.vm.error).toContain('修改失败')
     expect(w.emitted('unlocked')).toBeFalsy()
     expect(showConfirmMock).not.toHaveBeenCalled()
     w.unmount()

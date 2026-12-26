@@ -122,12 +122,22 @@ describe('generateRecoveryKeyPDF（D1-10 护栏）', () => {
     const html = downloadFileMock.mock.calls[0][1] as string
     expect(html).toContain('@media print')
     // footer 区有生成时间：非空且含中横线时间分隔
-    expect(html).toMatch(/生成时间：[^<]+与链 端到端加密恢复密钥/)
+    expect(html).toMatch(/生成时间：[^<]+与链 恢复密钥/)
   })
 
   it('空 key 边界：不抛，key-value 区为空串（向后兼容，不强行拒空）', () => {
     expect(() => generateRecoveryKeyPDF('')).not.toThrow()
     const html = downloadFileMock.mock.calls[0][1] as string
     expect(keyValueInner(html)).toBe('')
+  })
+
+  it('私密空间与端到端加密的说明各自对应，且不露出标签源码和未替换的占位符', () => {
+    generateRecoveryKeyPDF('K', 'vault')
+    generateRecoveryKeyPDF('K')
+    const [vault, e2e] = downloadFileMock.mock.calls.map(c => c[1] as string)
+    expect(vault).toContain('私密空间的恢复密钥')
+    expect(vault).not.toContain('忘记主密码时')
+    expect(e2e).toContain('找回已存的账号和密码')
+    for (const html of [vault, e2e]) expect(html).not.toMatch(/&lt;strong|\{brand\}|recoveryKey\./)
   })
 })

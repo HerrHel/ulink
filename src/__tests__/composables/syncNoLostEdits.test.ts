@@ -567,6 +567,7 @@ describe('设置 / 修改主密码不丢排队中的删除', () => {
     await queueDelete()
     ds.bookmarks.push(back)
     ds._syncMaps()
+    ds._markDirty('x'); ds._newIds.add('x')
     await change.修改主密码(e2e)
     expect(cloud.tables.bookmarks.has('x')).toBe(true)
     expect(await drainSyncOps()).toHaveLength(0)

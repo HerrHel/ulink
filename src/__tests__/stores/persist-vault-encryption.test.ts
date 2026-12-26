@@ -25,6 +25,7 @@ import type { AppData } from '../../types.js'
 const mem = vi.hoisted(() => new Map<string, unknown>())
 vi.mock('../../stores/storage.js', () => ({
   idbGet: vi.fn(async (k: string) => (mem.has(k) ? structuredClone(mem.get(k)) : null)),
+  idbRead: vi.fn(async (k: string) => (mem.has(k) ? structuredClone(mem.get(k)) : null)),
   idbSet: vi.fn(async (k: string, v: unknown) => { mem.set(k, structuredClone(v)); return true }),
 }))
 

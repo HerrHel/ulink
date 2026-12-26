@@ -274,15 +274,16 @@ describe('useE2E.changeMasterPassword 数据层重加密', () => {
     expect(plain).toBe('legacy-password')
   }, 15000)
 
-  it('IDB 写失败：回滚 _setKey(oldKey)、store 还原原密文引用、canary 未改', async () => {
+  it('IDB 写失败：返回 false，旧钥匙与 canary 复原，密码密文还原、旧钥匙仍可读', async () => {
     const e2e = useE2E()
     const ds = useDataStore()
     await e2e.setupMasterPassword('old-master-pw')
     const oldKey = _e2eState.cryptoKey!
-    const cipherNotes = await encrypt('私密笔记', oldKey)
+    const [salt, iv, data] = (await encrypt('p@ss', oldKey)).split('.')
+    const sealedPw = { encrypted: true, salt, iv, data }
     ds.addBookmark({
-      id: 'b1', title: 't', url: 'https://a.example', username: '', password: '',
-      notes: cipherNotes, icon: '', categoryId: CAT_UNCATEGORIZED, parentId: null,
+      id: 'b1', title: 't', url: 'https://a.example', username: '', password: { ...sealedPw },
+      notes: '', icon: '', categoryId: CAT_UNCATEGORIZED, parentId: null,
       order: 0, useCount: 0, attributes: {}, isExpanded: false, createdAt: 1, updatedAt: 1,
     } as any)
     const canaryBefore = localCanary()
@@ -292,8 +293,7 @@ describe('useE2E.changeMasterPassword 数据层重加密', () => {
 
     const ok = await e2e.changeMasterPassword('', 'new-master-pw-9')
     expect(ok).toBe(false)
-    // store 还原：notes 仍是旧密文（非明文）
-    expect(ds.bookmarkMap['b1'].notes).toBe(cipherNotes)
+    expect(ds.bookmarkMap['b1'].password).toEqual(sealedPw)
     // canary 未改
     expect(localCanary()).toEqual(canaryBefore)
     // cryptoKey 复位为 oldKey
@@ -354,12 +354,12 @@ describe('useE2E.changeMasterPassword 数据层重加密', () => {
     expect(ok).toBe(false)
   }, 15000)
 
-  it('updatedAt 被 bump（保证远端 isRemoteNewer）', async () => {
+  it('只更新换过密文的条目：带账号的书签时间前移，无关的组不动', async () => {
     const e2e = useE2E()
     const ds = useDataStore()
     await e2e.setupMasterPassword('old-master-pw')
     ds.addBookmark({
-      id: 'b1', title: 't', url: 'https://a.example', username: '', password: '',
+      id: 'b1', title: 't', url: 'https://a.example', username: 'u', password: '',
       notes: '', icon: '', categoryId: CAT_UNCATEGORIZED, parentId: null,
       order: 0, useCount: 0, attributes: {}, isExpanded: false, createdAt: 1, updatedAt: 100,
     } as any)
@@ -371,7 +371,7 @@ describe('useE2E.changeMasterPassword 数据层重加密', () => {
     const ok = await e2e.changeMasterPassword('', 'new-master-pw-9')
     expect(ok).toBe(true)
     expect(ds.bookmarkMap['b1'].updatedAt).toBeGreaterThan(100)
-    expect(ds.groupMap['g1'].updatedAt).toBeGreaterThan(100)
+    expect(ds.groupMap['g1'].updatedAt).toBe(100)
   }, 15000)
 
   it('未登录场景：_reencryptCloudPush 早退不崩，changePw 仍成功落本地', async () => {

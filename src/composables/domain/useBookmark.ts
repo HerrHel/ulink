@@ -19,7 +19,7 @@ import { isPrivateUrl } from '../../lib/ai/urlGuard.js'
 import { isAiEnabled } from '../../lib/ai/aiEnabled.js'
 import { useEntitlement, refreshAiAccessSoon } from './useEntitlement.js'
 import type { SmartIntakeResult } from '../../lib/ai/smartIntake.js'
-import { safeDecodePassword, safeBtoa, encrypt, decryptPasswordWithKey, isThreePartCipher } from '../../crypto.js'
+import { safeDecodePassword, safeBtoa, encrypt, decryptPasswordWithKey, isUnreadablePassword, isThreePartCipher } from '../../crypto.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import type { Bookmark, EncryptedPassword } from '../../types.js'
 import { isDataHydrated } from '../../lib/dataReady.js'
@@ -478,6 +478,7 @@ export async function saveBm() {
         return
       }
       if (!await confirmUrlEdit(bmForm.id, url)) return
+      if (orig && !bmForm.password && await isUnreadablePassword(orig.password, useE2EStore().cryptoKey as CryptoKey)) data.password = orig.password
       ds.updateBookmark(bmForm.id, data)
       toast(t('msg.bookmarkUpdated'))
     } else {

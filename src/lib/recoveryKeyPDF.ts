@@ -7,7 +7,8 @@ import { esc } from '../utils.js'
 import { downloadFile, dateStamp } from './download.js'
 import { t, getLocale } from '../i18n/index.js'
 
-export function generateRecoveryKeyPDF(recoveryKey: string) {
+export function generateRecoveryKeyPDF(recoveryKey: string, kind: 'e2e' | 'vault' = 'e2e') {
+  const vault = kind === 'vault'
   // 与全站 HTML 转义一致（含单引号），避免局部实现漂移
   const safeKey = esc(recoveryKey)
   const brand = t('app.brand')
@@ -36,7 +37,7 @@ export function generateRecoveryKeyPDF(recoveryKey: string) {
 </head>
 <body>
   <h1>${esc(t('recoveryKey.title'))}</h1>
-  <p class="subtitle">${esc(t('recoveryKey.subtitle'))}</p>
+  <p class="subtitle">${esc(vault ? t('recoveryKey.subtitleVault') : t('recoveryKey.subtitle'))}</p>
 
   <div class="key-box">
     <div class="key-label">${esc(t('e2e.recoveryKeyLabel'))}</div>
@@ -46,8 +47,8 @@ export function generateRecoveryKeyPDF(recoveryKey: string) {
   <div class="warning">
     <h3>${esc(t('recoveryKey.warningTitle'))}</h3>
     <ul>
-      <li>${esc(t('recoveryKey.warning1'))}</li>
-      <li>${esc(t('recoveryKey.warning2'))}</li>
+      <li>${esc(vault ? t('recoveryKey.warning1Vault') : t('recoveryKey.warning1'))}</li>
+      <li>${esc(vault ? t('recoveryKey.warning2Vault') : t('recoveryKey.warning2'))}</li>
       <li>${esc(t('recoveryKey.warning3'))}</li>
       <li>${esc(t('recoveryKey.warning4'))}</li>
       <li>${esc(t('recoveryKey.warning5'))}</li>
@@ -57,23 +58,18 @@ export function generateRecoveryKeyPDF(recoveryKey: string) {
   <div class="section">
     <h2>${esc(t('recoveryKey.usageTitle'))}</h2>
     <p>
-      <strong>${esc(t('recoveryKey.forgotPwLabel'))}</strong>${esc(t('recoveryKey.forgotPwBody'))}
+      <strong>${esc(vault ? t('recoveryKey.forgotPwLabelVault') : t('recoveryKey.forgotPwLabel'))}</strong>${esc(vault ? t('recoveryKey.forgotPwBodyVault') : t('recoveryKey.forgotPwBody'))}
     </p>
-    <p style="margin-top:8px;color:#856404">
+    ${vault ? '' : `<p style="margin-top:8px">
       <strong>${esc(t('recoveryKey.noteLabel'))}</strong>${esc(t('recoveryKey.noteBody'))}
-    </p>
-    <p style="margin-top:8px">
-      <strong>${esc(t('recoveryKey.newDeviceLabel'))}</strong>${esc(t('recoveryKey.newDeviceBody'))}
-    </p>
+    </p>`}
   </div>
 
   <div class="section">
     <h2>${esc(t('recoveryKey.securityTitle'))}</h2>
     <p>
-      ${esc(t('recoveryKey.security1'))}<br>
-      ${esc(t('recoveryKey.security2'))}<br>
-      ${esc(t('recoveryKey.security3'))}<br>
-      ${esc(t('recoveryKey.security4'))}
+      ${esc(vault ? t('recoveryKey.security1Vault') : t('recoveryKey.security1'))}<br>
+      ${esc(vault ? t('recoveryKey.security2Vault') : t('recoveryKey.security2'))}
     </p>
   </div>
 

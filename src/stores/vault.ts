@@ -12,6 +12,7 @@
  */
 import { ref, shallowRef, readonly } from 'vue'
 import { defineStore } from 'pinia'
+import { createAutoLock } from '../lib/autoLock.js'
 import { useUndoStore } from './undo.js'
 import { useUIStore } from './ui.js'
 import { setVaultKey, retireVaultKey } from '../lib/vaultKeyRing.js'
@@ -33,9 +34,7 @@ export const useVaultStore = defineStore('vault', () => {
   const LOCK_TIMEOUT = 5 * 60 * 1000 // 5 分钟无操作自动锁定（区别于全局 15 分钟）
   const PRE_LOCK_DELAY = 60 * 1000 // 页面后台后 60s 锁定
 
-  let _lockTimer: ReturnType<typeof setTimeout> | null = null
-  let _preLockTimer: ReturnType<typeof setTimeout> | null = null
-  let _visibilityHandler: (() => void) | null = null
+  const _auto = createAutoLock({ idleMs: LOCK_TIMEOUT, hiddenMs: PRE_LOCK_DELAY, isUnlocked: () => isVaultUnlocked.value, lock })
 
   function setEnabled(v: boolean) { isVaultEnabled.value = v }
   function setUnlocked(v: boolean) { isVaultUnlocked.value = v }
@@ -46,35 +45,11 @@ export const useVaultStore = defineStore('vault', () => {
     setVaultKey(dk)
   }
 
-  /** 启动无操作自动锁定计时器（每次解锁/操作后调用重置） */
-  function resetLockTimer() {
-    if (_lockTimer) clearTimeout(_lockTimer)
-    if (!isVaultUnlocked.value) { _lockTimer = null; return }
-    _lockTimer = setTimeout(() => { lock() }, LOCK_TIMEOUT)
-  }
-
-  /** 启动/重启可见性监听（页面隐藏后台过久自动锁定） */
-  function initVisibilityLock() {
-    if (typeof document === 'undefined') return
-    if (_visibilityHandler) return // 防止重复注册
-    _visibilityHandler = () => {
-      if (document.visibilityState === 'hidden') {
-        _preLockTimer = setTimeout(() => { lock() }, PRE_LOCK_DELAY)
-      } else {
-        if (_preLockTimer) { clearTimeout(_preLockTimer); _preLockTimer = null }
-      }
-    }
-    document.addEventListener('visibilitychange', _visibilityHandler)
-  }
-
-  /** 移除可见性监听 */
-  function destroyVisibilityLock() {
-    if (_visibilityHandler) {
-      document.removeEventListener('visibilitychange', _visibilityHandler)
-      _visibilityHandler = null
-    }
-    if (_preLockTimer) { clearTimeout(_preLockTimer); _preLockTimer = null }
-  }
+  /** 重新开始无操作倒计时（每次解锁/操作后调用） */
+  const resetLockTimer = _auto.touch
+  /** 页面隐藏过久、休眠唤醒后自动锁定 */
+  const initVisibilityLock = _auto.watch
+  const destroyVisibilityLock = _auto.unwatch
 
   /**
    * 按需解锁（不切换空间）：如「移入私密空间」在锁定态需要密钥。打开解锁框并等待结果；
@@ -101,15 +76,13 @@ export const useVaultStore = defineStore('vault', () => {
     retireVaultKey()
     try { if (useUIStore().curSpace === 'vault') useUndoStore().clearAllStacks() } catch { /* ignore */ }
     isVaultUnlocked.value = false
-    if (_lockTimer) { clearTimeout(_lockTimer); _lockTimer = null }
-    if (_preLockTimer) { clearTimeout(_preLockTimer); _preLockTimer = null }
+    _auto.stop()
   }
 
   /** 清空所有定时器（用于组件卸载等清理场景） */
   function cleanup() {
-    destroyVisibilityLock()
-    if (_lockTimer) { clearTimeout(_lockTimer); _lockTimer = null }
-    if (_preLockTimer) { clearTimeout(_preLockTimer); _preLockTimer = null }
+    _auto.unwatch()
+    _auto.stop()
   }
 
   return {

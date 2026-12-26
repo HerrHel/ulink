@@ -8,6 +8,7 @@ vi.mock('../stores/storage.js', async (importOriginal) => {
   return {
     ...m,
     idbGet: async (k: string) => (_mem.has(k) ? structuredClone(_mem.get(k)) : null),
+    idbRead: async (k: string) => (_mem.has(k) ? structuredClone(_mem.get(k)) : null),
     idbSet: async (k: string, v: unknown) => { _mem.set(k, structuredClone(v)); return true },
   }
 })

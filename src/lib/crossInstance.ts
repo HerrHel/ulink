@@ -63,6 +63,24 @@ export function onOtherInstanceSaved(cb: (msg: DataSavedMessage) => void): () =>
   return () => ch.removeEventListener('message', handler)
 }
 
+export type LockTarget = 'e2e' | 'vault'
+
+/** 用户手动锁定后调用：其他标签页一起锁。超时自动锁定不通知，别的标签页可能正在用 */
+export function notifyLocked(target: LockTarget): void {
+  try { channel()?.postMessage({ type: 'locked', target, from: INSTANCE_ID }) } catch { /* 通道已关闭 */ }
+}
+
+export function onOtherInstanceLocked(cb: (target: LockTarget) => void): () => void {
+  const ch = channel()
+  if (!ch) return () => {}
+  const handler = (e: MessageEvent) => {
+    const d = e.data as { type?: unknown; target?: unknown; from?: unknown } | null
+    if (d?.type === 'locked' && d.from !== INSTANCE_ID && (d.target === 'e2e' || d.target === 'vault')) cb(d.target)
+  }
+  ch.addEventListener('message', handler)
+  return () => ch.removeEventListener('message', handler)
+}
+
 /** 仅测试用 */
 export function __resetCrossInstanceForTest(): void {
   try { _channel?.close() } catch { /* ignore */ }

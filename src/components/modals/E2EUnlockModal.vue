@@ -2,7 +2,7 @@
   <div class="modal-mask" role="dialog" aria-modal="true" :aria-label="t('e2e.unlockData')" :class="{ open }" @mousedown="onMaskMouseDown" @click="onMaskClick">
     <div class="modal modal-sm">
       <div class="modal-head">
-        <span class="modal-title"><span aria-hidden="true" v-html="I.password" class="sp-icon"></span> {{ mode === 'reset' ? t('e2e.resetMasterPassword') : mode === 'changePw' ? t('settings.changeMasterPassword') : t('e2e.unlockData') }}</span>
+        <span class="modal-title"><span aria-hidden="true" v-html="I.password" class="sp-icon"></span> {{ mode === 'bind' ? t('e2e.bindTitle') : mode === 'recover' ? t('e2e.recoverTitle') : mode === 'reset' ? t('e2e.resetMasterPassword') : mode === 'changePw' ? t('settings.changeMasterPassword') : t('e2e.unlockData') }}</span>
       </div>
       <div class="modal-body">
         <!-- 解锁模式 -->
@@ -67,6 +67,21 @@
           <div class="e2e-link" @click="enterUnlock">← {{ t('e2e.backToUnlock') }}</div>
         </template>
 
+        <!-- 补绑恢复密钥 / 找回旧主密码加密的内容：都只要输入一项 -->
+        <template v-if="mode === 'bind' || mode === 'recover'">
+          <div class="e2e-info">
+            <p>{{ mode === 'bind' ? t('e2e.bindIntro') : t('e2e.recoverIntro') }}</p>
+          </div>
+          <div class="form-group">
+            <label class="form-label">{{ mode === 'bind' ? t('e2e.recoveryKeyLabel') : t('e2e.oldMasterPwLabel') }}</label>
+            <div class="pw-input-wrap">
+              <input :type="showRk ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-secret" v-model="secret" :placeholder="mode === 'bind' ? 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX' : t('e2e.oldMasterPwPlaceholder')" @keydown.enter="onSecret" autocomplete="off">
+              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showRk = !showRk" v-html="showRk ? I.eyeOff : I.eye"></button>
+            </div>
+          </div>
+          <div v-if="error" class="e2e-error">{{ error }}</div>
+        </template>
+
         <!-- 修改主密码模式 -->
         <template v-if="mode === 'changePw'">
           <div class="e2e-info">
@@ -111,6 +126,10 @@
           <button class="btn btn-primary" :disabled="!canReset || loading" @click="onReset">{{ loading ? t('e2e.resetting') : t('e2e.resetMasterPassword') }}</button>
           <button class="btn btn-secondary" :disabled="loading" @click="onCancel">{{ t('common.cancel') }}</button>
         </template>
+        <template v-if="mode === 'bind' || mode === 'recover'">
+          <button class="btn btn-primary" data-testid="lv-e2e-secret-submit" :disabled="!secret.trim() || loading" @click="onSecret">{{ loading ? t('e2e.verifying') : mode === 'bind' ? t('e2e.bindSubmit') : t('e2e.recoverSubmit') }}</button>
+          <button class="btn btn-secondary" :disabled="loading" @click="onCancel">{{ t('common.cancel') }}</button>
+        </template>
         <template v-if="mode === 'changePw'">
           <button class="btn btn-primary" data-testid="lv-e2e-changepw-submit" :disabled="!canChangePw || loading" @click="onChangePw">{{ loading ? t('e2e.reencrypting') : t('settings.changeMasterPassword') }}</button>
           <button class="btn btn-secondary" @click="onCancel">{{ t('common.cancel') }}</button>
@@ -123,18 +142,23 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { I } from '../../config/icons.js'
 import { useE2E, clearCanaryQueryError } from '../../composables/domain/useE2E.js'
-import { showConfirm } from '../../lib/toast.js'
+import { showConfirm, toast, toastWithAction } from '../../lib/toast.js'
 import { recoveryKeyEmptyError, newPasswordLengthError, newPasswordMismatchError, oldPasswordEmptyError } from './validatePwResetInput.js'
 import { t } from '../../i18n/index.js'
+import { useUIStore, type E2EUnlockInitialMode } from '../../stores/ui.js'
+import { safeGetItem, safeSetItem } from '../../lib/storageSafe.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 
-const props = defineProps<{ open: boolean; initialMode?: 'unlock' | 'reset' | 'changePw' }>()
+const props = defineProps<{ open: boolean; initialMode?: E2EUnlockInitialMode }>()
 const emit = defineEmits<{ close: []; unlocked: [] }>()
 
+const BIND_HINT = 'lv_e2e_bind_hint'
 const e2e = useE2E()
-const mode = ref<'unlock' | 'reset' | 'changePw'>(props.initialMode ?? 'unlock')
+const ui = useUIStore()
+const mode = ref<E2EUnlockInitialMode>(props.initialMode ?? 'unlock')
 const masterPw = ref('')
 const recoveryKey = ref('')
+const secret = ref('')
 const newPw = ref('')
 const newPw2 = ref('')
 const oldPw = ref('')
@@ -186,6 +210,7 @@ watch(() => props.open, (isOpen) => {
     mode.value = props.initialMode ?? 'unlock'
     masterPw.value = ''
     recoveryKey.value = ''
+    secret.value = ''
     newPw.value = ''
     newPw2.value = ''
     oldPw.value = ''
@@ -219,6 +244,16 @@ function enterUnlock() {
   error.value = ''
 }
 
+/** 老用户的恢复密钥还不能找回密码：解锁后提醒一次，之后在设置里可随时绑定 */
+function hintBind() {
+  if (e2e.recoveryState?.value !== 'unbound' || safeGetItem(BIND_HINT)) return
+  safeSetItem(BIND_HINT, '1')
+  toastWithAction(t('e2e.bindHint'), t('e2e.bindSubmit'), () => {
+    ui.e2eUnlockInitialMode = 'bind'
+    ui.modals.e2eUnlock = true
+  }, 12000)
+}
+
 async function onUnlock() {
   if (loading.value) return
   // 代际 token 防跨取消 await 窗口 orphan emit：watch 负向分支会推进 _pwGen 让旧 await 短路
@@ -236,6 +271,7 @@ async function onUnlock() {
   if (ok) {
     emit('unlocked')
     emit('close')
+    hintBind()
   } else {
     error.value = t('e2e.masterPwWrong')
   }
@@ -258,11 +294,27 @@ async function onReset() {
   if (localGen !== _pwGen) { loading.value = false; return }
   loading.value = false
   if (ok) {
+    if (e2e.lostKeys?.value) toast(t('e2e.resetLostToast'), false)
     emit('unlocked')
     emit('close')
   } else {
-    error.value = t('e2e.resetFailed')
+    error.value = e2e.canaryQueryError?.value ? t('e2e.canaryQueryError') : t('e2e.resetFailed')
   }
+}
+
+async function onSecret() {
+  const value = secret.value.trim()
+  if (loading.value || !value) return
+  const localGen = ++_pwGen
+  const bind = mode.value === 'bind'
+  loading.value = true
+  error.value = ''
+  const ok = bind ? await e2e.bindRecoveryKey(value) : await e2e.recoverLostKey(secret.value)
+  if (localGen !== _pwGen) return
+  loading.value = false
+  if (!ok) { error.value = bind ? t('e2e.bindFailed') : t('e2e.recoverFailed'); return }
+  toast(bind ? t('e2e.bindDone') : t('e2e.recoverDone'), true)
+  emit('close')
 }
 
 async function onChangePw() {
@@ -285,9 +337,7 @@ async function onChangePw() {
   loading.value = false
   if (ok) {
     if (e2e.cloudCanaryStale.value) {
-      // 本机重加密成功，但 canary 云端写失败：其他设备仍持旧 canary/旧主密码，解不开
-      // 本设备 push 的新 key 密文 → 业务数据对它们永久不可读。引导用户在其他设备用
-      // Recovery Key 走「重置主密码」（清空重建空库），把"永久丢失卡死"降级为"需重置"。
+      // 云端暂时没写上：会自动补传，补上之前加密内容不会上云，其他设备仍用旧主密码
       await showConfirm(
         t('e2e.changePwCloudStaleConfirm')
       )

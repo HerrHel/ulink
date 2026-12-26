@@ -56,7 +56,7 @@ import { useE2EStore } from '../../stores/e2e.js'
 import { useUIStore } from '../../stores/ui.js'
 import { saveAppData } from '../../stores/app.js'
 import { fixUrl, domain, displayText } from '../../utils.js'
-import { safeDecodePassword, safeBtoa, encrypt, decryptPasswordWithKey, isThreePartCipher } from '../../crypto.js'
+import { safeDecodePassword, safeBtoa, encrypt, decryptPasswordWithKey, isUnreadablePassword, isThreePartCipher } from '../../crypto.js'
 import type { EncryptedPassword } from '../../types.js'
 import { confirmUrlEdit } from '../../composables/domain/useBookmark.js'
 import { useE2E } from '../../composables/domain/useE2E.js'
@@ -225,6 +225,7 @@ async function doSave(): Promise<void> {
   }
 
   if (!await confirmUrlEdit(props.childId, url)) return
+  if (orig && !form.password && await isUnreadablePassword(orig.password, e2eStore.cryptoKey as CryptoKey)) storedPassword = orig.password
 
   ds.updateBookmark(props.childId, {
     title, url,

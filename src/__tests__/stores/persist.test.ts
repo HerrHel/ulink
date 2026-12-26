@@ -14,9 +14,11 @@ import type { AppData } from '../../types.js'
 //  - idbGet 可控，用于「合法/损坏数据」分支验证。
 vi.mock('../../stores/storage.js', () => ({
   idbGet: vi.fn(async () => null),
+  idbRead: vi.fn(async () => null),
   idbSet: vi.fn(async () => true),
 }))
 const _idbGet = vi.mocked(await import('../../stores/storage.js')).idbGet
+const _idbRead = vi.mocked(await import('../../stores/storage.js')).idbRead
 const _idbSet = vi.mocked(await import('../../stores/storage.js')).idbSet
 
 describe('persist', () => {
@@ -26,6 +28,7 @@ describe('persist', () => {
     // 每个测试重置 idbGet/idbSet 到 mock 工厂默认（null / true），防止上一测试
     // 临时改的 mockResolvedValueOnce 残留污染下一测试的断言。
     _idbGet.mockReset(); _idbGet.mockResolvedValue(null)
+    _idbRead.mockReset(); _idbRead.mockResolvedValue(null)
     _idbSet.mockReset(); _idbSet.mockResolvedValue(true)
   })
 
@@ -377,8 +380,8 @@ describe('persist', () => {
       expect(localStorage.getItem(STORAGE_KEY_VAULT)).toBeNull()
     })
 
-    it('loadFromIDB("vault") 按 vault key 读取（idbGet 收到 vault key）', async () => {
-      _idbGet.mockImplementation(async (key: string) => {
+    it('loadFromIDB("vault") 按 vault key 读取（idbRead 收到 vault key）', async () => {
+      _idbRead.mockImplementation(async (key: string) => {
         // 仅 vault key 命中，主页 key 返回 null — 证明物理隔离
         if (key === 'linkvault_vault_v1') return { bookmarks: [{ id: 'v1', title: '私密', url: 'x', username: '', password: '', notes: '', icon: '', categoryId: 'uncategorized', parentId: null, order: 0, useCount: 0, attributes: {}, isExpanded: false, createdAt: 1, updatedAt: 1 }], siblingGroups: [], categories: [], customAttributes: [] }
         return null

@@ -18,6 +18,7 @@ import type { AppData } from '../../types.js'
 
 vi.mock('../../stores/storage.js', () => ({
   idbGet: vi.fn(async () => null),
+  idbRead: vi.fn(async () => null),
   idbSet: vi.fn(async () => true),
   localHistoryKey: vi.fn(() => 'lv_hist_test'),
 }))

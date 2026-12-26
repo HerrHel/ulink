@@ -130,17 +130,23 @@ function _base64ToBuf(b64: string): Uint8Array {
 
 /**
  * PBKDF2 从主密码派生 AES-256 密钥
+ * @param onRaw 需要把钥匙放进钥匙串时取原始字节（见 lib/masterKey.ts）；钥匙对象本身始终不可导出
  * @param iterations 可选迭代数——密文生成时的值（升级常量后旧密文需用其原始值才能解。
  *   见 PBKDF2_DEFAULT_ITERATIONS 注释）。未传则用当前默认常量，等价于历史行为。
  */
-export async function deriveKey(masterPassword: string, salt: Uint8Array | ArrayLike<number> | Record<string, number>, iterations: number = PBKDF2_ITERATIONS): Promise<CryptoKey> {
+export async function deriveKey(masterPassword: string, salt: Uint8Array | ArrayLike<number> | Record<string, number>, iterations: number = PBKDF2_ITERATIONS, onRaw?: (raw: ArrayBuffer) => void): Promise<CryptoKey> {
   if (!salt) throw new Error('deriveKey: salt is required')
   const saltBytes = salt instanceof Uint8Array ? salt : new Uint8Array(Array.isArray(salt) ? salt : Object.values(salt))
   if (saltBytes.length === 0) throw new Error('deriveKey: salt must not be empty')
   const keyMaterial = await crypto.subtle.importKey(
-    'raw', _bs(_toBuffer(typeof masterPassword === 'string' && masterPassword.length > 512 ? masterPassword.slice(0, 512) : (masterPassword || ''))), 'PBKDF2', false, ['deriveKey'],
+    'raw', _bs(_toBuffer(typeof masterPassword === 'string' && masterPassword.length > 512 ? masterPassword.slice(0, 512) : (masterPassword || ''))), 'PBKDF2', false, onRaw ? ['deriveBits'] : ['deriveKey'],
   )
   const it = typeof iterations === 'number' && Number.isFinite(iterations) && iterations > 0 ? Math.floor(iterations) : PBKDF2_ITERATIONS
+  if (onRaw) {
+    const raw = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: _bs(saltBytes), iterations: it, hash: 'SHA-256' }, keyMaterial, 256)
+    onRaw(raw)
+    return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+  }
   return crypto.subtle.deriveKey(
     { name: 'PBKDF2', salt: _bs(saltBytes), iterations: it, hash: 'SHA-256' },
     keyMaterial,
@@ -148,6 +154,36 @@ export async function deriveKey(masterPassword: string, salt: Uint8Array | Array
     false,
     ['encrypt', 'decrypt'],
   )
+}
+
+/** 改主密码前用过的旧钥匙（见 lib/masterKey.ts）：当前钥匙打不开时依次尝试 */
+const _oldKeys = new WeakMap<CryptoKey, readonly CryptoKey[]>()
+export const setOldKeys = (key: CryptoKey, olds: readonly CryptoKey[]): void => { _oldKeys.set(key, olds) }
+export const getOldKeys = (key: CryptoKey): readonly CryptoKey[] => _oldKeys.get(key) ?? []
+
+/** 解开一段密文；当前钥匙与旧钥匙都打不开则抛错 */
+async function _open(ivB64: string, dataB64: string, key: CryptoKey): Promise<string> {
+  const iv = _bs(_base64ToBuf(ivB64))
+  const data = _bs(_base64ToBuf(dataB64))
+  try {
+    return _fromBuffer(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data))
+  } catch (e) {
+    for (const old of getOldKeys(key)) {
+      try { return _fromBuffer(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, old, data)) } catch { /* 试下一把 */ }
+    }
+    throw e
+  }
+}
+
+/** 这段密文是否就是用当前钥匙（而不是旧钥匙）加密的 */
+export async function isCurrentCipher(ciphertext: string, key: CryptoKey): Promise<boolean> {
+  const [, iv, data] = ciphertext.split('.')
+  try {
+    await crypto.subtle.decrypt({ name: 'AES-GCM', iv: _bs(_base64ToBuf(iv)) }, key, _bs(_base64ToBuf(data)))
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** AES-256-GCM 加密，返回 base64 编码的 salt:iv:ciphertext */
@@ -176,14 +212,7 @@ export async function decrypt(ciphertext: string, key: CryptoKey): Promise<strin
   if (!isThreePartCipher(ciphertext)) return ciphertext
   const parts = ciphertext.split('.')
   try {
-    const iv = new Uint8Array(_base64ToBuf(parts[1]))
-    const data = _base64ToBuf(parts[2])
-    const decrypted = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: _bs(iv) },
-      key,
-      _bs(data),
-    )
-    return _fromBuffer(decrypted)
+    return await _open(parts[1], parts[2], key)
   } catch {
     return ciphertext
   }
@@ -209,18 +238,17 @@ export async function decryptForDisplay(ciphertext: string, key: CryptoKey): Pro
   if (!isThreePartCipher(ciphertext)) return ciphertext
   const parts = ciphertext.split('.')
   try {
-    const iv = new Uint8Array(_base64ToBuf(parts[1]))
-    const data = _base64ToBuf(parts[2])
-    const decrypted = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: _bs(iv) },
-      key,
-      _bs(data),
-    )
-    return _fromBuffer(decrypted)
+    return await _open(parts[1], parts[2], key)
   } catch {
     // GCM 认证失败 / base64 非法 / key 不匹配 —— 一律返 ''，绝不回吐密文给 UI。
     return ''
   }
+}
+
+/** 密码是密文、却用手里的钥匙打不开。表单里它显示为空，保存时必须沿用原值，不能当成用户清空了 */
+export async function isUnreadablePassword(stored: string | EncryptedPassword | null | undefined, key: CryptoKey | null): Promise<boolean> {
+  const cipher = typeof stored === 'string' ? isThreePartCipher(stored) : !!stored?.encrypted
+  return cipher && (await decryptPasswordWithKey(stored, key)) === ''
 }
 
 /** 生成 canary 明文（用于验证主密码是否正确） */
@@ -301,14 +329,7 @@ export async function decryptPasswordWithKey(
     // crypto.subtle.decrypt 并 catch 返 ''，不复用 decrypt 的降级。base64 解析亦在 try 内——
     // 损坏盐/iv 的非法 base64 同样 catch 返空，不抛 InvalidCharacterError 污染展示。
     try {
-      const iv = new Uint8Array(_base64ToBuf(stored.iv))
-      const data = _base64ToBuf(stored.data)
-      const decrypted = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: _bs(iv) },
-        cryptoKey,
-        _bs(data),
-      )
-      return _fromBuffer(decrypted)
+      return await _open(stored.iv, stored.data, cryptoKey)
     } catch {
       return ''
     }

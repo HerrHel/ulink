@@ -8,6 +8,7 @@
  */
 import { ref, shallowRef, readonly } from 'vue'
 import { defineStore } from 'pinia'
+import { createAutoLock } from '../lib/autoLock.js'
 
 export const useE2EStore = defineStore('e2e', () => {
   const isE2EEnabled = ref(false)
@@ -37,9 +38,7 @@ export const useE2EStore = defineStore('e2e', () => {
   const LOCK_TIMEOUT = 15 * 60 * 1000 // 15 分钟无操作自动锁定
   const PRE_LOCK_DELAY = 60 * 1000 // 页面后台后 60s 锁定
 
-  let _lockTimer: ReturnType<typeof setTimeout> | null = null
-  let _preLockTimer: ReturnType<typeof setTimeout> | null = null
-  let _visibilityHandler: (() => void) | null = null
+  const _auto = createAutoLock({ idleMs: LOCK_TIMEOUT, hiddenMs: PRE_LOCK_DELAY, isUnlocked: () => isUnlocked.value, lock })
 
   function setEnabled(v: boolean) { isE2EEnabled.value = v }
   function setUnlocked(v: boolean) { isUnlocked.value = v }
@@ -49,42 +48,17 @@ export const useE2EStore = defineStore('e2e', () => {
 
   function setCloudCanaryStale(v: boolean) { cloudCanaryStale.value = v }
 
-  /** 启动无操作自动锁定计时器（每次解锁/操作后调用重置） */
-  function resetLockTimer() {
-    if (_lockTimer) clearTimeout(_lockTimer)
-    if (!isUnlocked.value) { _lockTimer = null; return }
-    _lockTimer = setTimeout(() => { lock() }, LOCK_TIMEOUT)
-  }
-
-  /** 启动/重启可见性监听（页面隐藏后台过久自动锁定） */
-  function initVisibilityLock() {
-    if (typeof document === 'undefined') return
-    if (_visibilityHandler) return // 防止重复注册
-    _visibilityHandler = () => {
-      if (document.visibilityState === 'hidden') {
-        _preLockTimer = setTimeout(() => { lock() }, PRE_LOCK_DELAY)
-      } else {
-        if (_preLockTimer) { clearTimeout(_preLockTimer); _preLockTimer = null }
-      }
-    }
-    document.addEventListener('visibilitychange', _visibilityHandler)
-  }
-
-  /** 移除可见性监听 */
-  function destroyVisibilityLock() {
-    if (_visibilityHandler) {
-      document.removeEventListener('visibilitychange', _visibilityHandler)
-      _visibilityHandler = null
-    }
-    if (_preLockTimer) { clearTimeout(_preLockTimer); _preLockTimer = null }
-  }
+  /** 重新开始无操作倒计时（每次解锁/操作后调用） */
+  const resetLockTimer = _auto.touch
+  /** 页面隐藏过久、休眠唤醒后自动锁定 */
+  const initVisibilityLock = _auto.watch
+  const destroyVisibilityLock = _auto.unwatch
 
   /** 锁定：清除密钥 + 停止所有定时器 + 通知清空等待解锁队列 */
   function lock() {
     cryptoKey.value = null
     isUnlocked.value = false
-    if (_lockTimer) { clearTimeout(_lockTimer); _lockTimer = null }
-    if (_preLockTimer) { clearTimeout(_preLockTimer); _preLockTimer = null }
+    _auto.stop()
     if (pendingUnlock.value.length > 0) {
       const pending = pendingUnlock.value.splice(0)
       for (const resolve of pending) {
@@ -95,9 +69,8 @@ export const useE2EStore = defineStore('e2e', () => {
 
   /** 清空所有定时器（用于组件卸载等清理场景） */
   function cleanup() {
-    destroyVisibilityLock()
-    if (_lockTimer) { clearTimeout(_lockTimer); _lockTimer = null }
-    if (_preLockTimer) { clearTimeout(_preLockTimer); _preLockTimer = null }
+    _auto.unwatch()
+    _auto.stop()
   }
 
   return {

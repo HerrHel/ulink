@@ -13,6 +13,7 @@ import { unlockVaultForTest, decryptStoredVault, VAULT_IDB_KEY } from '../helper
 const _mem = vi.hoisted(() => new Map<string, unknown>())
 vi.mock('../../stores/storage.js', () => ({
   idbGet: vi.fn(async (k: string) => (_mem.has(k) ? structuredClone(_mem.get(k)) : null)),
+  idbRead: vi.fn(async (k: string) => (_mem.has(k) ? structuredClone(_mem.get(k)) : null)),
   idbSet: vi.fn(async (k: string, v: unknown) => { _mem.set(k, structuredClone(v)); return true }),
   localHistoryKey: vi.fn(() => 'lv_history_test'),
 }))

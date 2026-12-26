@@ -526,7 +526,7 @@ export const zh = {
     e2eUnlocked: '已解锁',
     e2eLocked: '已锁定',
     e2eDisabled: '未开启',
-    e2eHint: '开启后账号与密码字段将加密存储，标题、网址、笔记等其余内容仍以明文同步',
+    e2eHint: '账号与密码在本机加密后再上传，标题、网址、笔记等其余内容仍以明文同步。账号名在本机不加密',
     e2eHintLocalOnly: '（本机存储，登录云端后可跨设备）',
     enableEncryption: '开启加密',
     biometricUnlock: '指纹解锁',
@@ -568,7 +568,8 @@ export const zh = {
     exportCsvHint: '不含账户密码 · .csv',
 
     exportKeepSensitive: '导出保留敏感内容',
-    exportKeepSensitiveHint: '开启后导出文件包含用户名与密码',
+    exportKeepSensitiveHint: '关闭时不导出账号和密码，完整备份也不含备注。开启后一并导出：账号和备注是明文，设过主密码的密码仍是密文，导入后要用当时的主密码才能打开',
+    exportSensitiveWarn: '备份里有明文账号和备注，请妥善保管',
     exportSensitiveOn: '导出将保留敏感内容',
     exportSensitiveOff: '导出将剔除敏感内容',
     historyMax: '历史版本保留',

@@ -21,6 +21,7 @@ const _mem = vi.hoisted(() => new Map<string, unknown>())
 const _idbFail = vi.hoisted(() => ({ on: false }))
 vi.mock('../../stores/storage.js', () => ({
   idbGet: vi.fn(async (k: string) => (_mem.has(k) ? structuredClone(_mem.get(k)) : null)),
+  idbRead: vi.fn(async (k: string) => (_mem.has(k) ? structuredClone(_mem.get(k)) : null)),
   idbSet: vi.fn(async (k: string, v: unknown) => { if (_idbFail.on) return false; _mem.set(k, structuredClone(v)); return true }),
   localHistoryKey: vi.fn(() => 'lv_history_test'),
 }))

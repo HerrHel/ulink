@@ -24,6 +24,8 @@ import { _markPendingSync, _clearPendingSync, rememberDeadDelete, forgetDeadDele
 // 死信修改记录放在 syncPending（首屏共享包）：合并与冲突模块要用，直接引本文件会把整条推送链拉进首屏
 export { rememberDeadUpsert, forgetDeadUpsert, isDeadUpsert, clearAllDeadUpserts, __resetDeadUpserts, type DeadUpsertEntry } from './syncPending.js'
 import { recordSyncFailure, recordSyncSuccess, classifySyncError } from './syncCircuit.js'
+import { canPushCipher, flushPendingCanary } from './masterCanary.js'
+import { isThreePartCipher } from '../../crypto.js'
 import { isSyncAllowedFor } from '../../lib/dataOwner.js'
 import { acknowledgeDirty } from '../../stores/persist.js'
 import { dirtyRevision, persistDirty } from '../../stores/dirtyPersist.js'
@@ -89,6 +91,13 @@ export function _opNeedsUnlock(op: SyncOp): boolean {
   // op.data._changedFields（真实变更字段）判定，避免全量 patch 携带未改动 username
   // 时把仅移动/改标题的变更误判为需解锁。
   return _fieldsNeedUnlock(type, op.data as Record<string, unknown>, (op.data as Record<string, unknown>)._changedFields as string[] | null)
+}
+
+/** 该 op 会把用主密码加密的内容写上云（账号、密码） */
+function _carriesCipher(op: SyncOp): boolean {
+  if (op.action !== 'upsert' || op.table !== 'bookmarks' || !op.data) return false
+  const pw = op.data.password as { encrypted?: boolean } | string | null | undefined
+  return _opNeedsUnlock(op) || (carriesField(op.data, 'password') && (typeof pw === 'string' ? isThreePartCipher(pw) : !!pw?.encrypted))
 }
 
 /** 脱敏 op.data 用于日志输出：复用 ENCRYPT_FIELDS 单一来源确定每类型敏感字段，
@@ -393,6 +402,7 @@ export async function pushFromQueue(): Promise<boolean> {
   const e2eGuard = useE2ECipher()
   const isLocked = e2eGuard.isE2EEnabled.value && !e2eGuard.isUnlocked.value
 
+  if (e2eGuard.isE2EEnabled.value) await flushPendingCanary()
   const rawOps = await drainSyncOps()
   if (!stillCurrent()) return false
   if (rawOps.failed) return false
@@ -447,6 +457,12 @@ export async function pushFromQueue(): Promise<boolean> {
         }
       }
     }
+    // 云端主密码校验数据还没跟上、或已被其他设备换掉：加密内容先留在队列里
+    if (e2eGuard.isE2EEnabled.value) {
+      const cipher = rawOps.filter(o => !conflictIds.has(o.itemId) && !lockedItemKeys.has(`${o.table}:${o.itemId}`) && _carriesCipher(o))
+      if (cipher.length && !(await canPushCipher())) for (const op of cipher) lockedItemKeys.add(`${op.table}:${op.itemId}`)
+      if (!stillCurrent()) return false
+    }
     const historyItems: Array<{ id: string; type: string; data: Record<string, unknown> }> = []
     const histE2e = useE2ECipher()
     const existingByType: Record<'bookmark' | 'group', (id: string) => unknown> = {
@@ -458,7 +474,7 @@ export async function pushFromQueue(): Promise<boolean> {
         const type = tableToEntityType[op.table as TableName]
         if (type !== 'bookmark' && type !== 'group') continue
         const itemKey = `${op.table}:${op.itemId}`
-        if (isLocked && lockedItemKeys.has(itemKey)) continue
+        if (lockedItemKeys.has(itemKey)) continue
         // 死信补推且之后没有新编辑：首次推送时已记过这一版，重复记会挤掉真正的历史版本
         const dead = listDeadUpserts().find(d => opKey(d) === itemKey)
         const existing = existingByType[type](op.itemId) as { updatedAt?: number } | undefined
@@ -546,7 +562,7 @@ export async function pushFromQueue(): Promise<boolean> {
         continue
       }
       if (!op.data) continue
-      if (isLocked && lockedItemKeys.has(`${op.table}:${op.itemId}`)) continue
+      if (lockedItemKeys.has(`${op.table}:${op.itemId}`)) continue
 
       const data = { ...op.data }
       const changedFields = data._changedFields as string[] | null

@@ -17,7 +17,9 @@ export function onShareRoute(cb: (gid: string) => void) { _onShareRoute = cb }
 // E1 门闩实现见 lib/dataReady；此处 re-export 便于 App 与其它入口使用
 export { whenDataReady, isDataHydrated } from '../lib/dataReady.js'
 import { markDataReady, isDataHydrated } from '../lib/dataReady.js'
-import { onOtherInstanceSaved } from '../lib/crossInstance.js'
+import { useE2EStore } from '../stores/e2e.js'
+import { useVaultStore } from '../stores/vault.js'
+import { onOtherInstanceLocked, onOtherInstanceSaved } from '../lib/crossInstance.js'
 import { initDataOwner, isWriteAllowed, requestReload, watchOwnerChanges } from '../lib/dataOwner.js'
 import { restoreDirty, currentDirty } from '../stores/dirtyPersist.js'
 import { promptAmbiguousStashes } from './domain/useAccountStash.js'
@@ -209,6 +211,10 @@ export function useAppLifecycle() {
     // 避免两边各持旧内存快照、后保存的一方把对方刚写的内容整份覆盖（见 lib/crossInstance.ts）。
     cleanups.push(onTabMerged(() => { _merged = true; void reloadFromOtherInstance() }))
     cleanups.push(onOtherInstanceSaved(() => { void reloadFromOtherInstance() }))
+    cleanups.push(onOtherInstanceLocked((target) => {
+      if (target === 'e2e') useE2EStore().lock()
+      else useVaultStore().lock()
+    }))
 
     initCardTags()
     useMentionStore().hide()

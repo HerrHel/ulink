@@ -12,7 +12,7 @@
             <p><strong>{{ t('e2e.followDetected') }}</strong></p>
             <p v-html="t('e2e.followBody')"></p>
           </div>
-          <div class="form-group">
+          <div v-if="needOld" class="form-group">
             <label class="form-label">{{ t('e2e.currentDeviceMasterPwLabel') }}</label>
             <div class="pw-input-wrap">
               <input :type="showOld ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-follow-old" v-model="oldPw" :placeholder="t('e2e.oldMasterPwPlaceholder')" @keydown.enter="onFollow">
@@ -24,13 +24,6 @@
             <div class="pw-input-wrap">
               <input :type="showNew ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-follow-new" v-model="newPw" :placeholder="t('e2e.newMasterPwShortPlaceholder')" @keydown.enter="onFollow">
               <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showNew = !showNew" v-html="showNew ? I.eyeOff : I.eye"></button>
-            </div>
-          </div>
-          <div class="form-group">
-            <label class="form-label">{{ t('e2e.confirmNewPwLabel') }}</label>
-            <div class="pw-input-wrap">
-              <input :type="showNew2 ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-follow-new2" v-model="newPw2" :placeholder="t('e2e.confirmNewPwPlaceholder')" @keydown.enter="onFollow">
-              <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showNew2 = !showNew2" v-html="showNew2 ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>
@@ -84,10 +77,10 @@ const isUpgraded = computed(() => ui.modals.e2eCanaryConflictUpgraded)
 const busy = ref(false)
 const oldPw = ref('')
 const newPw = ref('')
-const newPw2 = ref('')
+/** 云端钥匙串里没有本机这把时才要问旧主密码（那台设备还是旧版本） */
+const needOld = ref(false)
 const showOld = ref(false)
 const showNew = ref(false)
-const showNew2 = ref(false)
 const error = ref('')
 const loading = ref(false)
 
@@ -96,10 +89,9 @@ watch(() => props.open, (isOpen) => {
     busy.value = false
     oldPw.value = ''
     newPw.value = ''
-    newPw2.value = ''
+    needOld.value = false
     showOld.value = false
     showNew.value = false
-    showNew2.value = false
     error.value = ''
     loading.value = false
   }
@@ -110,16 +102,18 @@ function close() { if (loading.value || busy.value) return; emit('close') }
 /** 升级模式：跟随其他设备的主密码修改（同步迁移本机数据到同一把新 key） */
 async function onFollow() {
   if (loading.value) return
-  if (!oldPw.value) { error.value = t('e2e.enterCurrentDevicePw'); return }
+  if (needOld.value && !oldPw.value) { error.value = t('e2e.enterCurrentDevicePw'); return }
   if (newPw.value.length < 8) { error.value = t('e2e.newMasterPwTooShort'); return }
-  if (newPw.value !== newPw2.value) { error.value = t('e2e.newPwMismatch'); return }
   loading.value = true
   error.value = ''
   try {
     const ok = await e2e.followMasterPasswordChange(oldPw.value, newPw.value)
-    if (!ok) { error.value = t('e2e.followFailed'); return }
-    // 迁移后本机 canary 已切到云端新值，用新主密码完成解锁（key 已在内存，此处确认解锁态 + 补解密 store）
-    await e2e.unlock(newPw.value)
+    if (ok === 'wrong-new') { error.value = t('e2e.followWrongNew'); return }
+    if (!ok) {
+      error.value = needOld.value ? t('e2e.followFailed') : t('e2e.enterCurrentDevicePw')
+      needOld.value = true
+      return
+    }
     emit('close')
     toast(t('e2e.followedToast'), true)
   } finally {

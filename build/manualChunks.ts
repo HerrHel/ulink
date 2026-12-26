@@ -71,10 +71,12 @@ export function manualChunks(id: string): string | undefined {
   const norm = id.replace(/\\/g, '/')
   // 同一操作流程中的小型异步视图共用依赖，避免为每个弹窗单独生成加载清单。
   if (/\/components\/modals\/(?:E2E\w+|Vault\w+|SetPassword)Modal\.vue/.test(norm)) return 'security-dialogs'
+  // 与弹窗同包：弹窗开着时改密 / 重置所需代码必定已下载，断网也不会卡住
+  if (/\/src\/(?:composables\/domain\/e2eKeyOps|lib\/masterRecovery)\.ts$/.test(norm)) return 'security-dialogs'
   if (/\/components\/modals\/(?:Category|Attribute|GroupEdit|Choice|Confirm)Modal\.vue/.test(norm)) return 'edit-dialogs'
   if (/\/components\/overlays\/(?:ContextMenu|ActionSheet|AddPopover|BatchPopover)\.vue/.test(norm)) return 'action-menus'
-  // 只依赖 Vue/Pinia 的首屏状态，保持独立于业务数据和异步面板。
-  if (/\/src\/stores\/(undo|e2e|extPanel|overlay)\.ts$/.test(norm)) return 'base-stores'
+  // 只依赖 Vue/Pinia 的首屏状态与本地存储封装，保持独立于业务数据和异步面板。
+  if (/\/src\/stores\/(undo|e2e|vault|sync|storage|vaultHistory|extPanel|overlay)\.ts$/.test(norm) || norm.endsWith('/src/composables/domain/e2eCipher.ts')) return 'base-stores'
   if (
     norm.endsWith('/src/crypto.ts') ||
     // 主页和私密同步共用同一个小型 Web Locks 封装。
@@ -82,6 +84,7 @@ export function manualChunks(id: string): string | undefined {
     // 这些轻量工具已在首屏静态依赖中，合并避免各占一个请求。
     norm.endsWith('/src/lib/storageSafe.ts') ||
     norm.endsWith('/src/lib/collectSubIds.ts') ||
+    norm.endsWith('/src/lib/clone.ts') ||
     norm.endsWith('/src/lib/secureContext.ts') ||
     norm.endsWith('/src/lib/dataReady.ts') ||
     norm.endsWith('/src/lib/ai/urlGuard.ts') ||
@@ -104,12 +107,14 @@ export function manualChunks(id: string): string | undefined {
     norm.endsWith('/src/lib/searchCore/text.ts') ||
     // 扩展纯协议层：首屏（useExtPanel）与多个懒加载扩展子分包共用，归入 core-shared 避免拆出微小 chunk。
     norm.endsWith('/src/lib/extPanel.ts') ||
+    // 主密码与私密空间的基础件：首屏的数据层、锁定状态与懒加载弹窗共用，单独成包会多出 5 个首屏请求
+    /\/src\/lib\/(?:masterKey|vaultCrypto|vaultKeyRing|privateSpace|autoLock|syncResolvedConflicts|ai\/aiEnabled)\.ts$/.test(norm) ||
     // 纯函数，首屏「分享到与链」与新建书签都要同步用到
     norm.endsWith('/src/lib/sharedLink.ts')
   ) {
     return 'core-shared'
   }
   // 同步编排与推拉链都在首屏静态依赖里：合成一个包，既不并进 app 主分包，也不拆出多个首屏请求
-  if (/\/src\/composables\/domain\/(?:sync(?:Push|Pull|Dedup|Circuit|LocalMerge|MergeCore|PortCore|RemotePort(?:\.cloudbase)?)|useCloudSync|useSync(?:Realtime|Mapping|History|Conflict))\.ts$/.test(norm)) return 'sync-core'
+  if (/\/src\/composables\/domain\/(?:sync(?:Push|Pull|Dedup|Circuit|LocalMerge|MergeCore|PortCore|RemotePort(?:\.cloudbase)?)|useCloudSync|useSync(?:Realtime|Mapping|History|Conflict)|masterCanary)\.ts$/.test(norm)) return 'sync-core'
   return undefined
 }

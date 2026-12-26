@@ -7,7 +7,7 @@ import {
   __resetCrossInstanceForTest,
   isDataSavedMessage,
   notifyDataSaved,
-  onOtherInstanceSaved,
+  onOtherInstanceSaved, onOtherInstanceLocked, notifyLocked,
 } from '../../lib/crossInstance'
 
 const flush = () => new Promise((r) => setTimeout(r, 20))
@@ -59,5 +59,21 @@ describe('notifyDataSaved / onOtherInstanceSaved', () => {
     expect(got).toHaveLength(1)
     expect(got[0]).toMatchObject({ type: 'saved', space: 'main', from: INSTANCE_ID })
     listener.close()
+  })
+
+  it('手动锁定会通知其他标签页；别的标签页锁定时收得到', async () => {
+    const other = new BroadcastChannel('linkvault-data')
+    const got: unknown[] = []
+    other.onmessage = (e) => got.push(e.data)
+    const cb = vi.fn()
+    const off = onOtherInstanceLocked(cb)
+    notifyLocked('vault')
+    other.postMessage({ type: 'locked', target: 'e2e', from: 'other' })
+    other.postMessage({ type: 'locked', target: '乱写', from: 'other' })
+    await flush()
+    expect(got).toEqual([{ type: 'locked', target: 'vault', from: INSTANCE_ID }])
+    expect(cb.mock.calls).toEqual([['e2e']])
+    off()
+    other.close()
   })
 })

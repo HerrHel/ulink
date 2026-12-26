@@ -27,6 +27,7 @@ import { unlockVaultForTest, decryptStoredVault, VAULT_IDB_KEY } from '../helper
 const _idbStore: Record<string, any> = {}
 vi.mock('../../stores/storage.js', () => ({
   idbGet: vi.fn(async (key: string) => _idbStore[key] ?? null),
+  idbRead: vi.fn(async (key: string) => _idbStore[key] ?? null),
   idbSet: vi.fn(async (key: string, val: any) => { _idbStore[key] = val; return true }),
   localHistoryKey: vi.fn(() => 'lv_history_test'),
 }))

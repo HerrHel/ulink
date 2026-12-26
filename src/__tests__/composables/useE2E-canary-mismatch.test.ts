@@ -262,8 +262,10 @@ describe('followMasterPasswordChange — 跟随其他设备的主密码修改（
     const ok = await useE2E().followMasterPasswordChange('old-master', 'new-master')
 
     expect(ok).toBe(true)
-    // 本地 canary = 云端原样（含 prev_*），与设备 A 完全一致 → _sameCanary 通过不再误报
-    expect(JSON.parse(localStorage.getItem(E2E_CANARY_KEY) || '{}')).toEqual(cloud)
+    // 校验数据与设备 A 一致，另把本机旧钥匙并进钥匙串
+    const saved = JSON.parse(localStorage.getItem(E2E_CANARY_KEY) || '{}')
+    expect(saved).toMatchObject(cloud)
+    expect(saved.keys).toHaveLength(1)
     // 本机数据已用新 key（与 A 同一把）重加密：新 key 能解出原文
     const storedPw = ds.bookmarks[0].password as unknown as { encrypted: true; data: string; iv: string; salt: string }
     await expect(decryptPasswordWithKey(storedPw, keyB)).resolves.toBe('secret-pw')
@@ -297,7 +299,10 @@ describe('adoptCloudCanary — 统一主密码（切到云端 canary）', () => 
     const ok = await useE2E().adoptCloudCanary()
 
     expect(ok).toBe(true)
-    expect(JSON.parse(localStorage.getItem(E2E_CANARY_KEY) || '{}')).toEqual(cloud)
+    // 换成云端那份，本机原来的留作找回
+    const saved = JSON.parse(localStorage.getItem(E2E_CANARY_KEY) || '{}')
+    expect(saved).toMatchObject(cloud)
+    expect(saved.lost).toEqual([local])
     expect(_e2eState.isE2EEnabled).toBe(true)
     expect(_e2eState.isUnlocked).toBe(false)
     expect(_e2eState.cryptoKey).toBeNull()
