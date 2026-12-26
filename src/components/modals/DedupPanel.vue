@@ -57,7 +57,7 @@ import { useUIStore } from '../../stores/ui.js'
 import { useToastStore } from '../../stores/toast.js'
 import { toast, toastWithUndo, showConfirm } from '../../lib/toast.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
-import { preparePasswordCompare, previewMerge } from '../../lib/ai/mergeBookmarks.js'
+import { preparePasswordCompare, previewMerge, revertNote } from '../../lib/ai/mergeBookmarks.js'
 import { findNestedDuplicates } from '../../lib/ai/localClustering.js'
 import { useE2EStore } from '../../stores/e2e.js'
 import { lastCleanup, listDuplicateGroups, runCleanup, undoCleanup, type DedupGroup, type MergeChoice } from '../../lib/ai/dedupCleanup.js'
@@ -145,11 +145,12 @@ async function run() {
   toastWithUndo(tN('settings.dedupDone', merged) + note, () => undo(done))
 }
 
-function undo(which = lastCleanup.value) {
-  const n = undoCleanup(which)
-  if (n === null) return
+async function undo(which = lastCleanup.value) {
+  const done = await undoCleanup(which)
+  if (done === undefined) return
+  if (!done) { toast(revertNote(done), false); return }
   app.save()
-  toast(tN('settings.dedupUndone', n))
+  toast(tN('settings.dedupUndone', done.restored) + revertNote(done))
 }
 
 // 面板叠在设置上面：Esc 与手机返回键只关这一层

@@ -153,7 +153,7 @@ describe('draftDiff.ts — 虚拟演练草稿层', () => {
       const undoAction = popUndoAction()
       expect(undoAction).not.toBeNull()
 
-      undoAction?.revert()
+      await undoAction?.revert()
       expect(mockBookmarks.bm1.categoryId).toBe('old_cat')
       expect(mockBookmarks.bm3.deletedAt).toBeNull()
     })
@@ -171,6 +171,7 @@ describe('draftDiff.ts — 虚拟演练草稿层', () => {
         deleteBookmark: vi.fn((id) => { mockBookmarks[id].deletedAt = Date.now() }),
         restoreBookmark: vi.fn((id) => { mockBookmarks[id].deletedAt = null }),
         updateGroup: vi.fn((id, patch) => { Object.assign(groups[0], patch) }),
+        _trackChange: vi.fn(),
       }
       const app: any = { save: vi.fn() }
       const payload: any = {

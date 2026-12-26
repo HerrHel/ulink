@@ -98,6 +98,7 @@ describe('siteCommander — 站内指令调度器 (In-App Agent CLI)', () => {
         if (bm) Object.assign(bm, changes)
       }),
       updateGroup: vi.fn(),
+      _trackChange: vi.fn(),
       emptyTrash: vi.fn(),
     }
 

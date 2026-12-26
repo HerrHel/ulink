@@ -3,6 +3,8 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { gotoAppSignedIn, installCloudBaseSession } from './helpers/cloudbaseSession'
+import { bookmarkRow, createCloudBaseBackend } from './helpers/cloudbaseMock'
+import { card, isProd, newDevice, syncNow } from './helpers/cloudbaseDevice'
 
 test.beforeEach(async ({ page }) => {
   await page.route('https://api.xinac.net/**', (route) => route.abort())
@@ -153,4 +155,40 @@ test('设置里的清理工具：改选保留项、取消一条、确认后合�
   await panel.getByTestId('lv-dedup-undo').click()
   await expect.poll(rows).toEqual(before)
   await expect(panel.getByTestId('lv-dedup-group')).toHaveCount(2)
+})
+
+test('两台设备：甲在清理面板合并，乙同步后只剩一条且内容齐全；甲撤回，乙也恢复两条', async ({ browser }) => {
+  test.skip(!isProd, '同步链路只在生产构建上跑')
+  test.setTimeout(120000)
+  const backend = createCloudBaseBackend()
+  const at = Date.now() - 60000
+  backend.seed('bookmarks', { ...bookmarkRow('m1', '保留甲', 'http://two-dev.example/x', at), use_count: 9 })
+  backend.seed('bookmarks', { ...bookmarkRow('m2', '副本乙', 'https://two-dev.example/x', at), username: 'me', notes: '副本备注' })
+  const a = await newDevice(browser, backend), b = await newDevice(browser, backend)
+  try {
+    for (const d of [a, b]) for (const t of ['保留甲', '副本乙']) await expect(card(d.page, t)).toBeVisible({ timeout: 15000 })
+    await a.page.getByTestId('lv-btn-settings').click()
+    await a.page.getByTestId('settings-tab-data').click()
+    await a.page.getByTestId('lv-dedup-open').click()
+    const panel = a.page.getByTestId('lv-dedup-panel')
+    await expect(panel).toContainText('网址会改为：https://two-dev.example/x')
+    await panel.getByTestId('lv-dedup-run').click()
+    await a.page.getByRole('dialog', { name: '确认操作' }).getByRole('button', { name: '确定', exact: true }).click()
+    // 合并后不必手动同步，会自动上传
+    await expect.poll(() => !!backend.row('bookmarks', 'm2')?.deleted_at, { timeout: 20000 }).toBe(true)
+    expect(backend.row('bookmarks', 'm1')).toMatchObject({ url: 'https://two-dev.example/x', username: 'me', notes: '副本备注' })
+    await syncNow(b.page)
+    await expect(card(b.page, '副本乙')).toHaveCount(0, { timeout: 15000 })
+    await expect(card(b.page, '保留甲')).toBeVisible()
+
+    await panel.getByRole('button', { name: /撤回上次合并/ }).click()
+    await expect.poll(() => backend.row('bookmarks', 'm2')?.deleted_at ?? null, { timeout: 20000 }).toBeNull()
+    await expect.poll(() => backend.row('bookmarks', 'm1')?.username || '', { timeout: 20000 }).toBe('')
+    await syncNow(b.page)
+    await expect(card(b.page, '副本乙')).toBeVisible({ timeout: 15000 })
+    expect(backend.row('bookmarks', 'm1')).toMatchObject({ url: 'http://two-dev.example/x' })
+    for (const d of [a, b]) await expect(d.page.getByTestId('lv-conflict-banner')).toHaveCount(0)
+  } finally {
+    await Promise.all([a, b].map(d => d.context.close()))
+  }
 })

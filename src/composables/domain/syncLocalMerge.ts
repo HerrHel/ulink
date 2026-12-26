@@ -14,9 +14,10 @@ import {
 import { _getUserId } from './useSyncHistory.js'
 import { getGroupBase, mergeMembers, sameMembers, settleGroupBase, withoutGroupBase } from '../../lib/groupMembers.js'
 import { isPlainNotes, patchCards, pickCards } from '../../lib/groupCards.js'
-import { fieldHash, mergeAttributes, sameField, sameValue } from '../../lib/fieldBase.js'
+import { fieldHash, MERGED_AWAY, mergeAttributes, sameField, sameValue } from '../../lib/fieldBase.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { entityTypeToTable } from './syncMappingTables.js'
+import { resolveConflict } from './useSyncConflict.js'
 import { cloneDeep } from '../../lib/clone.js'
 import { EditorManager } from '../../lib/editor.js'
 import type { EntityType, SiblingGroup } from '../../types.js'
@@ -322,6 +323,25 @@ function adoptSettled(ds: DataStore, type: EntityType, l: Row, r: Row): boolean 
   return true
 }
 
+/**
+ * 组名单里去掉本机刚删除的书签（他端同时把它放进了组时会留下），返回是否有改动。
+ * 照常标脏上云，并记下原来的组，从回收站还原时放回去。只由删除它的这台、趁删除还没上云时清：
+ * 他端删的不能跟着清，否则那边恢复后回不到组里。正在问用户的也不动。
+ */
+export function dropDeletedMembers(ds: DataStore): boolean {
+  let changed = false
+  for (const g of ds.siblingGroups) {
+    const ids = g.bookmarkIds || []
+    const dead = g.deletedAt ? [] : ids.filter(id => ds.bookmarkMap[id]?.deletedAt && (ds._dirtyIds.has(id) || _isPendingSync(id)) && !useSyncStore().getConflict(id, 'bookmark'))
+    if (!dead.length) continue
+    for (const id of dead) ds._deletedGroupMemberships.set(id, [...new Set([...(ds._deletedGroupMemberships.get(id) || []), g.id])])
+    ds.updateGroup(g.id, { bookmarkIds: without(ids, dead) })
+    changed = true
+  }
+  if (changed) ds._persistDeletedGroupMemberships()
+  return changed
+}
+
 /** 智能合并：远端 → 本地（decision → store 副作用）
  *  onWrite：可选回调，每当本次 merge 实际向本地写入/插入/删除/复活一项时调用，
  *  供调用方（syncPull）据此跳过空 pull 的 saveAppData 落盘。不调用 = 本次无本地变更。
@@ -379,7 +399,12 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
     const unsynced = lItem && syncedAt > 0 ? unsyncedOf(ds, type, lItem as Row) : null
     if (unsynced && unsynced !== 'whole') {
       const res = mergeUnsynced(ds, type, lItem as Row, rItem as Row, unsynced)
-      if (res === 'conflict') { raiseConflict(lItem!, rItem); onWrite?.() }
+      if (res === 'conflict') {
+        raiseConflict(lItem!, rItem)
+        // 本机把它并进了别的书签，他端同时在改它：直接留下他端那版。两台反向合并时让用户逐条选，可能两条都删掉
+        if (lItem!.deletedAt && !rItem.deletedAt && unsynced.fields.has(MERGED_AWAY)) resolveConflict(rItem.id, false, type)
+        onWrite?.()
+      }
       else {
         // 他端改成了一致的内容，不再需要用户决定
         if (syncStore.getConflict(rItem.id, type)) syncStore.removeConflict(rItem.id, type)

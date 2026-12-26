@@ -496,6 +496,8 @@ export const zh = {
     dedupSkipped: '，{n} 条刚被改动过，没有合并',
     dedupUndo: '撤回上次合并（{n} 条）',
     dedupUndone: '已撤回，还原了 {n} 条书签',
+    dedupUndoKept: '；{n} 条已在其他设备上彻底删除，补过来的内容仍保留',
+    dedupUndoOffline: '暂时连不上云端，联网后再撤回',
     checkDeadLinks: '检测死链',
     view: '查看',
     autoDeadCheckWeekly: '自动定时巡检（每周）',

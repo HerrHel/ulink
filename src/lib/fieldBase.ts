@@ -10,6 +10,9 @@ import { noteText } from './groupCards.js'
 /** 某一项改过的字段；base = 各字段改动前的指纹。挂在集合上，清除标记时一并消失 */
 export type TrackedFields = Set<string> & { base?: Record<string, string> }
 
+/** 改动记录里的标记（不是真字段，不会上云）：这条是合并重复时删掉的 */
+export const MERGED_AWAY = 'mergedAway'
+
 /** 规整为可比较的字符串：本机与云端对「空」、密码、属性键顺序的写法不同，不能算改动 */
 export function fieldKey(field: string, v: unknown): string {
   if (!v || (field === 'categoryId' && v === 'uncategorized')) return ''

@@ -14,7 +14,7 @@ import { entityTypeToTable, SYNC_ENTITY_ORDER } from './syncMappingTables.js'
 import { _getUserId } from './useSyncHistory.js'
 import { getSyncRemotePort } from './syncRemotePort.js'
 import { drainSyncOps, enqueueSyncOps, type SyncOp } from '../../stores/storage.js'
-import { _mergeIntoLocal, _deleteWithoutEcho, _permanentDeleteWithoutEcho } from './syncLocalMerge.js'
+import { _mergeIntoLocal, _deleteWithoutEcho, dropDeletedMembers, _permanentDeleteWithoutEcho } from './syncLocalMerge.js'
 import { _isPendingSync, _refreshQueued, markSyncBaseline } from './syncPending.js'
 import { countPendingSync } from './syncPush.js'
 import { _partitionRemoteDuplicates, _referencedBookmarkIds, _remoteTombstoneOps } from './syncDedup.js'
@@ -428,6 +428,7 @@ export async function pullChanges(full = false): Promise<boolean> {
     // 回推，避免乱序持续到下次 reload；AppNav 另有渲染层置顶兜底。
     ds._normalizeCategoryOrders()
     ds._syncMaps()
+    if (dropDeletedMembers(ds)) localChanged = true
     // 仅本次 pull 实际改写本地时落盘：空 pull（远端无新变更、无对账删除）跳过 IDB 写，
     // 避免 realtime/visible 高频触发的增量 pull 每次都无效落盘。lastSyncAt 仍推进，
     // 标记本次对账点；本地数据未变则无需持久化。

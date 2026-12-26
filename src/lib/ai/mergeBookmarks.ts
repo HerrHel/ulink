@@ -11,8 +11,14 @@ import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { inlineCardHTML } from '../../composables/useInlineCard.js'
 import { decryptPasswordWithKey, isThreePartCipher, safeDecodePassword } from '../../crypto.js'
 import { useE2EStore } from '../../stores/e2e.js'
+import { useUIStore } from '../../stores/ui.js'
+import { _getUserId } from '../../composables/domain/useSyncHistory.js'
+import { _isPendingSync } from '../../composables/domain/syncPending.js'
+import { getSyncRemotePort } from '../../composables/domain/syncRemotePort.js'
+import { t, tN } from '../../i18n/index.js'
+import { isSyncAllowedFor } from '../dataOwner.js'
 import { EditorManager } from '../editor.js'
-import { fieldKey, sameValue } from '../fieldBase.js'
+import { fieldKey, MERGED_AWAY, sameValue } from '../fieldBase.js'
 import { hasCard, isPlainNotes, patchCards } from '../groupCards.js'
 import { samePageKey } from '../samePage.js'
 
@@ -163,8 +169,30 @@ function swapCard(gid: string, html: string, from: string, to: Bookmark): string
 
 const notesOf = (g: SiblingGroup) => (isPlainNotes(g.notes) && EditorManager.getContentHTML(g.id)) || g.notes || ''
 
+/**
+ * 这些书签里，哪些已在其他设备上彻底删除：云端不会再收回它们，还原了也留不住。
+ * 查不到（离线等）返回 null；都还没上传过的不用查，别的设备还不知道这次合并。
+ */
+async function purgedElsewhere(ds: Store, ids: string[]): Promise<Set<string> | null> {
+  const uid = _getUserId()
+  if (!uid || !isSyncAllowedFor(uid) || useUIStore().curSpace !== 'main') return new Set()
+  const local = ids.every(id => ds._dirtyIds.has(id) || _isPendingSync(id))
+  try {
+    const { data, error } = await getSyncRemotePort().selectGraveyardIds(uid)
+    if (!error) return new Set((data || []).filter(r => r.table_name === 'bookmarks').map(r => r.item_id))
+  } catch { /* 按查不到处理 */ }
+  return local ? new Set() : null
+}
+
+/** restored：还原了几条；kept：副本已在别处彻底删除、补过来的内容原样留着的有几条 */
+export interface RevertResult { restored: number; kept: number }
+
+/** 撤回结果里要补充的话；查不到云端情况时整句就是它 */
+export const revertNote = (r: RevertResult | null): string =>
+  !r ? t('settings.dedupUndoOffline') : r.kept ? tN('settings.dedupUndoKept', r.kept) : ''
+
 export function createBookmarkMerger(ds: Store) {
-  const undos: Array<() => boolean> = []
+  const undos: Array<{ id: string; undo: () => boolean }> = []
   const live = (id: string) => ds.bookmarkMap[id]
   const group = (id: string) => ds.siblingGroups.find(g => g.id === id && !g.deletedAt)
 
@@ -250,9 +278,12 @@ export function createBookmarkMerger(ds: Store) {
       const kids = (ds.bookmarks || []).filter(b => !b.deletedAt && b.parentId === dup.id).map(b => b.id)
       for (const id of kids) ds.updateBookmark(id, { parentId: main.id })
       ds.deleteBookmark(dup.id)
+      // 只给同步看：这次删除是合并带来的，其他设备同时改过这条就让它留下（见 syncLocalMerge）
+      ds._trackChange(dup.id, MERGED_AWAY, '')
 
-      undos.push(() => {
+      undos.push({ id: dup.id, undo: () => {
         ds.restoreBookmark(dup.id)
+        ds._changedFields.get(dup.id)?.delete(MERGED_AWAY)
         // 副本已被彻底删除：主书签里那份是唯一的了，不能再撤
         if (!live(dup.id) || live(dup.id).deletedAt) return false
         for (const id of kids) {
@@ -262,14 +293,21 @@ export function createBookmarkMerger(ds: Store) {
         undoFill(main.id, before, patch)
         for (const undo of groupUndos) undo()
         return true
-      })
+      } })
       return true
     },
-    /** 倒着撤销，返回还原了几条 */
-    revert(): number {
-      let n = 0
-      while (undos.length) if (undos.pop()!()) n++
-      return n
+    /** 倒着撤销。连不上云端、无法确认副本还在不在时什么都不做，返回 null，可以稍后再撤 */
+    async revert(): Promise<RevertResult | null> {
+      const space = useUIStore().curSpace
+      const gone = undos.length ? await purgedElsewhere(ds, undos.map(u => u.id)) : new Set<string>()
+      if (!gone || useUIStore().curSpace !== space) return null
+      const out: RevertResult = { restored: 0, kept: 0 }
+      while (undos.length) {
+        const { id, undo } = undos.pop()!
+        if (!gone.has(id) && undo()) out.restored++
+        else out.kept++
+      }
+      return out
     },
   }
 }

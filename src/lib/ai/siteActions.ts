@@ -19,7 +19,7 @@ import {
 import { CAT_UNCATEGORIZED, CAT_ALL, ATTR_IS_GROUP } from '../../config/constants.js'
 import { saveCandidate } from './candidateSave.js'
 import { samePageKey } from '../samePage.js'
-import { createBookmarkMerger, preparePasswordCompare } from './mergeBookmarks.js'
+import { createBookmarkMerger, preparePasswordCompare, revertNote } from './mergeBookmarks.js'
 import { planInboxZero, inboxPlanMoveCount } from './inboxPlan.js'
 import { createNewCategoryResolver } from './inboxNewCategory.js'
 import { inlineCardHTML } from '../../composables/useInlineCard.js'
@@ -30,7 +30,7 @@ import {
   buildInboxZeroConfirmMessage,
   buildHealConfirmMessage,
 } from './siteHitl.js'
-import { pushUndoAction } from './siteUndoStack.js'
+import { pushUndoAction, type UndoableAction } from './siteUndoStack.js'
 import { toastWithUndo } from '../toast.js'
 import { attrSlug } from '../../composables/domain/attrSlug.js'
 import { t, tN } from '../../i18n/index.js'
@@ -80,15 +80,17 @@ export async function mergeDuplicateBookmarks(
   if (mergedCount === 0) return { mergedCount, message: t('aiCmd.mergeNone') }
 
   app.save()
-  pushUndoAction({
+  const action: UndoableAction = {
     type: 'merge_dedup',
     description: tN('aiCmd.undoMergeDesc', mergedCount),
-    revert: () => {
-      const n = merger.revert()
+    revert: async () => {
+      const done = await merger.revert()
+      if (!done) { pushUndoAction(action); return revertNote(done) }
       app.save()
-      return tN('aiCmd.undoMergeRevert', n)
+      return tN('aiCmd.undoMergeRevert', done.restored) + revertNote(done)
     },
-  })
+  }
+  pushUndoAction(action)
 
   return {
     mergedCount,

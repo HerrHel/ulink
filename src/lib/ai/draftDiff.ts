@@ -9,10 +9,10 @@
 
 import type { Bookmark, Category, SiblingGroup } from '../../types.js'
 import type { DuplicateCluster } from './localClustering.js'
-import { pushUndoAction } from './siteUndoStack.js'
+import { pushUndoAction, type UndoableAction } from './siteUndoStack.js'
 import { trackFunnel } from '../funnel.js'
 import { t, tN } from '../../i18n/index.js'
-import { createBookmarkMerger, preparePasswordCompare, previewMerge } from './mergeBookmarks.js'
+import { createBookmarkMerger, preparePasswordCompare, previewMerge, revertNote } from './mergeBookmarks.js'
 import { isNewCategoryId, createNewCategoryResolver } from './inboxNewCategory.js'
 import type { useDataStore } from '../../stores/data.js'
 import type { useAppStore } from '../../stores/app.js'
@@ -355,11 +355,12 @@ export async function applyDraftDiff(
     const kind = STAT_KIND[payload.actionName]
     if (kind) trackFunnel(`${kind}_apply`)
     app.save()
-    pushUndoAction({
+    const action: UndoableAction = {
       type: 'draft_diff_apply',
       description: tN('ai.undoDraftDiffDesc', appliedCount),
-      revert: () => {
-        const unmerged = merger.revert()
+      revert: async () => {
+        const unmerged = await merger.revert()
+        if (!unmerged) { pushUndoAction(action); return revertNote(unmerged) }
         // 1. 先恢复所有已删书签，确保后续恢复子级关系时父书签已处于存活态
         for (const item of revertMap) {
           if (item.action === 'restore_delete') {
@@ -385,9 +386,10 @@ export async function applyDraftDiff(
         enricher?.revert()
         if (kind) trackFunnel(`${kind}_undo`)
         app.save()
-        return tN('ai.undoDraftDiffRevert', unmerged + revertMap.length + revertGroupCatMap.size + (enricher?.count() ?? 0))
+        return tN('ai.undoDraftDiffRevert', unmerged.restored + revertMap.length + revertGroupCatMap.size + (enricher?.count() ?? 0)) + revertNote(unmerged)
       },
-    })
+    }
+    pushUndoAction(action)
   }
 
   payload.applied = true

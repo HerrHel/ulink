@@ -7,7 +7,7 @@ import type { Bookmark } from '../../types.js'
 import type { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { findDuplicateCandidates } from './localClustering.js'
-import { createBookmarkMerger } from './mergeBookmarks.js'
+import { createBookmarkMerger, type RevertResult } from './mergeBookmarks.js'
 
 type Store = ReturnType<typeof useDataStore>
 
@@ -30,7 +30,7 @@ export function listDuplicateGroups(bookmarks: Bookmark[]): DedupGroup[] {
 }
 
 /** 最近一次清理，面板关掉再开也能撤回；刷新页面后失效（仍可从回收站恢复） */
-export const lastCleanup = shallowRef<{ count: number; space: string; revert: () => number } | null>(null)
+export const lastCleanup = shallowRef<{ count: number; space: string; revert: () => Promise<RevertResult | null> } | null>(null)
 
 export function runCleanup(ds: Store, choices: MergeChoice[]): { merged: number; skipped: number } {
   const merger = createBookmarkMerger(ds)
@@ -42,9 +42,11 @@ export function runCleanup(ds: Store, choices: MergeChoice[]): { merged: number;
   return { merged, skipped }
 }
 
-/** 撤回指定的那次清理（默认最近一次）；已撤回过、或已切到别的空间时返回 null */
-export function undoCleanup(run = lastCleanup.value): number | null {
-  if (!run || run !== lastCleanup.value || run.space !== useUIStore().curSpace) return null
+/** 撤回指定的那次清理（默认最近一次）；已撤回过、或已切到别的空间时返回 undefined，暂时撤不了返回 null */
+export async function undoCleanup(run = lastCleanup.value): Promise<RevertResult | null | undefined> {
+  if (!run || run !== lastCleanup.value || run.space !== useUIStore().curSpace) return undefined
   lastCleanup.value = null
-  return run.revert()
+  const done = await run.revert()
+  if (!done && !lastCleanup.value) lastCleanup.value = run
+  return done
 }
