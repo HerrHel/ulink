@@ -2,8 +2,8 @@
 // fake-indexeddb/auto 注入内存版 indexedDB（须先于任何 Dexie 使用加载），
 // 让直接走真实 storage.js 的测试拿到可持久的假库，不再报错。
 import 'fake-indexeddb/auto'
-import { setActivePinia, createPinia } from 'pinia'
-import { vi, beforeEach } from 'vitest'
+import { setActivePinia, createPinia, getActivePinia } from 'pinia'
+import { vi, beforeEach, afterEach } from 'vitest'
 import { __resetSyncCircuit } from '../composables/domain/syncCircuit.js'
 
 const localStorageMock = (() => {
@@ -39,6 +39,17 @@ beforeEach(async () => {
   // 防止某些测试调 setLocale('en-US') 后下一个测试默认跑到了 en。
   localStorageMock.setItem('lv_locale', 'zh-CN')
   vi.clearAllMocks()
+})
+
+// 上一例留下的防抖保存（300ms）若跨到下一例才触发，旧 store 的 action 会把「当前 Pinia」切回旧实例，
+// 下一例在 await 之后再取 store 就拿到旧数据（慢机器上偶发红）。用例结束即取消。
+// 直接从 Pinia 注册表取，不 import data store（理由同上：不能抢先加载真实 Dexie）。
+afterEach(() => {
+  const stores = (getActivePinia() as unknown as { _s?: Map<string, { _saveTimer?: ReturnType<typeof setTimeout> | null }> } | undefined)?._s
+  const data = stores?.get('data')
+  if (!data?._saveTimer) return
+  clearTimeout(data._saveTimer)
+  data._saveTimer = null
 })
 
 export { localStorageMock }

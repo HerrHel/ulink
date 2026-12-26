@@ -322,10 +322,10 @@ describe('menuConfig — buildLongPressItems', () => {
     const items = buildLongPressItems('card', 'b1')
     expect(items.some(i => i.label === '设为私密')).toBe(false)
     items.find(i => i.label === '移回主页')?.action()
-    await vi.waitFor(() => expect(mocks.moveOutOfVault).toHaveBeenCalledWith({ bookmarks: ['b1'] }), { timeout: 5000 })
+    await vi.waitFor(() => expect(mocks.moveOutOfVault).toHaveBeenCalledWith({ bookmarks: ['b1'] }))
     expect(mocks.moveBookmarksToVault).not.toHaveBeenCalled()
     dispatchMenuAction('cat', ACTIONS.MOVE_TO_SPACE, 'c-tools')
-    await vi.waitFor(() => expect(mocks.moveOutOfVault).toHaveBeenCalledWith({ category: 'c-tools' }), { timeout: 5000 })
+    await vi.waitFor(() => expect(mocks.moveOutOfVault).toHaveBeenCalledWith({ category: 'c-tools' }))
     expect(buildLongPressItems('cat', 'all').some(i => i.label === '移回主页')).toBe(false)
   })
 
