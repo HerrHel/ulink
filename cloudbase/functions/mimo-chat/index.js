@@ -678,6 +678,11 @@ const server = http.createServer(async (req, res) => {
           return
         }
         const a = charge.data || {}
+        if (a.reason === 'banned') {
+          logEvent('warn', 'account_banned', { status: 403, errorKind: 'account_banned' })
+          sendJson(res, 403, { error: 'account_banned', message: '账号已被限制，暂时不能使用 AI 功能。如有疑问请在设置里提交反馈。' }, cors)
+          return
+        }
         if (a.ok !== true && a.tier === 'pro') {
           // scope=monthly：每月次数（PRO 主限额）用完；否则为每日防滥用上限。次数取自返回值，不写死
           const monthly = a.scope === 'monthly'

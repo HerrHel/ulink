@@ -524,7 +524,9 @@ describe('写操作', () => {
     const seen = JSON.stringify([await su(db, `SELECT * FROM audit_log`), ports.notify.mock.calls, list])
     for (const c of codes) expect(seen).not.toContain(c)
 
-    expect(await rpc('redeem_code', { p_code: codes[0], p_uid: 'u3' })).toMatchObject({ ok: true })
+    // u3 封禁中：不能兑换，码不消耗
+    expect(await rpc('redeem_code', { p_code: codes[0], p_uid: 'u3' })).toMatchObject({ ok: false, reason: 'banned' })
+    expect(await rpc('redeem_code', { p_code: codes[0], p_uid: 'fresh-redeemer' })).toMatchObject({ ok: true })
     const idOf = (c: string) => mine.find((x) => x.tail === c.slice(4))!.id
     expect((await write('void', { orderId: idOf(codes[0]) })).status).toBe(409)
     expect((await write('void', { orderId: idOf(codes[1]) })).status).toBe(200)
