@@ -25,8 +25,8 @@ describe('PRO AI 月额度文案', () => {
 
   it('落地页不手抄月度额度（真源是 plans 表 / 迁移里的 ai.tokens.monthly）', () => {
     // 2026-11-25 起落地页只做免费 / PRO 定性对比，额度数字一律不写，避免调额度后落地页落后
-    const sql = read('cloudbase/migrations/20261124000001_pro_ai_tokens_monthly.sql')
-    expect(Number(/'\{ai\.tokens\.monthly\}',\s*'(\d+)'/.exec(sql)?.[1])).toBe(3_000_000)
+    const sql = read('cloudbase/migrations/20261227000002_pro_ai_quota_1000.sql')
+    expect(Number(/'ai\.tokens\.monthly',\s*(\d+)/.exec(sql)?.[1])).toBe(6_000_000)
     expect(read('about.html')).not.toMatch(/每月\s*\d+\s*万字/)
     expect(read('public/landing.js')).not.toMatch(/\d+M chars/)
   })
