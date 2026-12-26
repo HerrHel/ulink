@@ -17,6 +17,8 @@ export interface PreviewRequest {
   /** 上次确认时数据已经变了 */
   changed?: boolean
   purgeUnchecked?: boolean
+  /** 没拉到云端最新数据 */
+  offline?: boolean
   /** 加密内容怎么处理的说明 */
   secretLines?: string[]
   describe: (mode: FolderMode) => ImportPreview
@@ -24,6 +26,8 @@ export interface PreviewRequest {
 
 export interface PreviewAnswer {
   folderMode: FolderMode
+  /** 重新拉取云端后再给一次清单 */
+  retry?: boolean
   restore: RestoreRef[]
   /** 用户看到的那份清单的指纹 */
   signature: string

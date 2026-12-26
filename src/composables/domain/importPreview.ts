@@ -20,6 +20,8 @@ export interface ImportPreview {
   differing: number
   duplicate: PreviewRow[]
   renewed: number
+  /** 会被备份内容换掉的示例条目 */
+  replaced: PreviewRow[]
   damaged: number
   incomplete: PreviewRow[]
   truncated: number
@@ -86,18 +88,19 @@ export function buildImportPreview(data: Partial<AppData>, local: LocalData, pur
     differing,
     duplicate: plan.bookmarks.duplicate.map(d => row(d.item as unknown as Item)),
     renewed: all.filter(x => plan.renewed.has(x.id)).length,
+    replaced: plan.replaced.map(r => ({ title: r.title })),
     damaged: damaged + invalid,
     incomplete: (plan.bookmarks.incomplete as unknown as Item[]).map(row),
     truncated: source.filter(x => (x.notes?.length || 0) > NOTES_LIMIT).length,
     orphaned: source.filter(x => addedIds.has(x.id) && !x.deletedAt && gone.has(x.categoryId || '')).length,
     restoresE2E: !!(data as { __e2eCanary?: unknown }).__e2eCanary && !safeGetItem('lv_e2e_canary'),
     restoresVault: !!(data as { __vaultCanary?: unknown }).__vaultCanary && !safeGetItem('lv_vault_canary'),
-    importCount: all.length,
+    importCount: all.length + plan.replaced.length,
   }
   // 不含 ID：部分格式每次解析都生成新 ID
   const signature = JSON.stringify([
     view.add, view.trashed.length, view.restorable.map(r => `${r.table}:${r.id}`), view.existing.length,
-    view.differing, view.duplicate.length, view.renewed, view.damaged, view.incomplete.length, view.orphaned,
+    view.differing, view.replaced.length, view.duplicate.length, view.renewed, view.damaged, view.incomplete.length, view.orphaned,
   ])
   return { ...view, signature }
 }

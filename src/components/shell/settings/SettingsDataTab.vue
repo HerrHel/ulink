@@ -60,7 +60,7 @@
         <div class="sp-row-meta">
           <span class="sp-row-title">{{ t('importGuide.undo.title') }}</span>
           <span class="sp-row-desc">
-            {{ t('importGuide.undo.desc', { source: undo.source, date: new Date(undo.at).toLocaleDateString(), n: undo.added.length + undo.restored.length }) }}
+            {{ t('importGuide.undo.desc', { source: undo.source, date: new Date(undo.at).toLocaleDateString(), n: undoCount(undo) }) }}
             <a v-if="undo.snapshot" class="sp-ext-guide" href="#" data-testid="lv-import-snapshot" @click.prevent="downloadPreImport">{{ t('importGuide.undo.download') }}</a>
           </span>
         </div>
@@ -161,7 +161,7 @@ import { useExtPanelStore } from '../../../stores/extPanel.js'
 // 静态引入：「导入」要在点击处理里同步发消息，外壳借这次点击申请读取书签权限
 import { requestBrowserBookmarks } from '../../../composables/useExtBrowserTools.js'
 import { exportData, exportHTML, exportCSV, getExportKeepSensitive, setExportKeepSensitive } from '../../../composables/domain/useDataIO.js'
-import { readUndo, undoLastImport, downloadPreImport } from '../../../composables/domain/importUndo.js'
+import { readUndo, undoCount, undoLastImport, downloadPreImport } from '../../../composables/domain/importUndo.js'
 import { pushNavState } from '../../../composables/interaction/useKeyboardOps.js'
 import { I } from '../../../config/icons.js'
 import { EDGE_ADDON_URL } from '../../../config/urls.js'

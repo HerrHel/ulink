@@ -11,6 +11,7 @@ import { normalizeSyncUrl } from './syncDedup.js' // 缺陷11：导入与同步�
 import { newBookmarkId } from '../../lib/newId.js'
 import { remapNoteRefs } from '../../lib/noteRefs.js'
 import type { AppData, Bookmark, Category, CustomAttribute, SiblingGroup, TableName } from '../../types.js'
+import { planSeedReplacements, type Replacement } from './importSeed.js'
 
 type ImportSet = Pick<AppData, 'categories' | 'bookmarks' | 'customAttributes' | 'siblingGroups'>
 
@@ -45,6 +46,8 @@ export interface ImportPlan {
   groups: Planned<SiblingGroup>
   /** 之前彻底删除过、换了新 ID 的 */
   renewed: Set<string>
+  /** 用备份内容替换没改过的示例条目 */
+  replaced: Replacement[]
 }
 
 const byId = <T extends { id: string }>(items: T[]) => new Map(items.map(x => [x.id, x]))
@@ -296,7 +299,8 @@ export function planGroups(
       isExpanded: g.isExpanded || false,
       attributes: g.attributes || {},
       bookmarkIds: liveBookmarkIds,
-      notes: g.notes || '', updatedAt: g.updatedAt || Date.now(),
+      // 网址重复被跳过的书签，笔记里的卡片指向本机那条
+      notes: ctx.idMap ? remapNoteRefs(g.notes || '', ctx.idMap) : g.notes || '', updatedAt: g.updatedAt || Date.now(),
       useCount: g.useCount || 0,
       isPublic: (g as { isPublic?: boolean }).isPublic || false,
       pinnedAt: g.pinnedAt,
@@ -317,10 +321,16 @@ export function planImport(data: Partial<AppData>, local: LocalData, purged: Set
   const attributes = planAttributes(local.customAttributes, set.customAttributes)
   // 本机已删除的分类不承接新条目，归入未分类
   const categoryIds = new Set([...local.categories.filter(c => !c.deletedAt), ...categories.add].map(c => c.id))
-  const bookmarks = planBookmarks(local.bookmarks, set.bookmarks, { categoryIds, nextOrder: local.nextOrder, purged })
-  // 导入组沿用原成员 ID，不能把仅 URL 相同的本地书签自动加入导入组。
-  const groups = planGroups(local.siblingGroups, set.siblingGroups, {
-    categoryIds, bookmarks: byId([...local.bookmarks, ...bookmarks.add]),
+  const idMap = new Map<string, string>()
+  const bookmarks = planBookmarks(local.bookmarks, set.bookmarks, { categoryIds, nextOrder: local.nextOrder, purged, idMap })
+  // 成员里网址重复被跳过的，改指向本机同网址那条，否则导入的笔记会丢成员
+  const all = [...local.bookmarks, ...bookmarks.add]
+  const groups = planGroups(local.siblingGroups, set.siblingGroups, { categoryIds, bookmarks: byId(all), idMap })
+  const replaced = planSeedReplacements(local, set, {
+    categoryIds, idMap, liveBookmarks: new Set(all.filter(b => !b.deletedAt).map(b => b.id)),
   })
-  return { categories, attributes, bookmarks, groups, renewed }
+  const swapped = new Set(replaced.map(r => r.id))
+  bookmarks.existing = bookmarks.existing.filter(b => !swapped.has(b.id))
+  groups.existing = groups.existing.filter(g => !swapped.has(g.id))
+  return { categories, attributes, bookmarks, groups, renewed, replaced }
 }

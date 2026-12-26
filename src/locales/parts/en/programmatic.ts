@@ -35,6 +35,8 @@ export const programmaticEn = {
     importedTrashed_one: '{n} item back into Trash',
     importedRestored: '{n} items restored from Trash',
     importedRestored_one: '{n} item restored from Trash',
+    importedReplaced: '{n} sample items updated',
+    importedReplaced_one: '{n} sample item updated',
     dataDamaged: '{n} damaged records on this device; the original data was saved',
     dataDamaged_one: '{n} damaged record on this device; the original data was saved',
     dataUnreadable: 'Data on this device could not be read; the original was saved',

@@ -91,19 +91,18 @@ describe('1. 回收站里的条目挡住导入恢复', () => {
 })
 
 describe('4. 书签按网址去重后，导入的组丢成员', () => {
-  it('组只剩空壳，笔记里的书签卡片仍指向不存在的 id，提示里没有说明', () => {
+  it('组成员和笔记里的卡片改指向本机同网址的书签', () => {
     const ds = useDataStore()
     ds.addBookmark(bm('local', { url: 'https://same.example' }))
 
     importFromDataInternal(backup({
       bookmarks: [bm('old', { url: 'https://same.example' })],
-      siblingGroups: [grp('g1', ['old'], { notes: '<div data-bookmark-id="old">卡片</div>' })],
+      siblingGroups: [grp('g1', ['old'], { notes: '<div data-bm-id="old">卡片</div>' })],
     }), '备份')
 
-    expect(ds.groupMap.g1.bookmarkIds).toEqual([])
-    expect(ds.groupMap.g1.notes).toContain('data-bookmark-id="old"')
+    expect(ds.groupMap.g1.bookmarkIds).toEqual(['local'])
+    expect(ds.groupMap.g1.notes).toContain('data-bm-id="local"')
     expect(ds.bookmarkMap.old).toBeUndefined()
-    expect(toasts.join()).not.toMatch(/跳过|成员/)
   })
 })
 

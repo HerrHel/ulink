@@ -4,6 +4,7 @@
     <div v-else-if="view && req" class="modal modal-sm" data-testid="lv-import-preview">
       <div class="modal-body ip-body">
         <h3 class="ip-title">{{ heading }}</h3>
+        <p v-if="req.offline" class="ip-warn" role="alert">{{ t('importGuide.preview.offline') }}</p>
         <p v-if="req.changed" class="ip-warn" role="alert">{{ t('importGuide.preview.changed') }}</p>
         <p v-if="req.purgeUnchecked" class="ip-warn">{{ t('importGuide.preview.purgeUnchecked') }}</p>
         <p v-if="req.note" class="ip-line">{{ req.note }}</p>
@@ -52,9 +53,10 @@
         <button v-if="!hasWork" class="btn btn-primary" data-testid="lv-import-ok" @click="cancel">{{ t('importGuide.preview.ok') }}</button>
         <template v-else>
           <button class="btn btn-secondary" data-testid="lv-import-cancel" @click="cancel">{{ t('common.cancel') }}</button>
-          <button class="btn btn-primary" data-testid="lv-import-confirm" @click="confirm">
-            {{ total ? t('importGuide.preview.confirm', { n: total }) : t('importGuide.preview.confirmPlain') }}
+          <button :class="['btn', req.offline ? 'btn-secondary' : 'btn-primary']" data-testid="lv-import-confirm" @click="confirm">
+            {{ req.offline ? t('importGuide.preview.anyway') : total ? t('importGuide.preview.confirm', { n: total }) : t('importGuide.preview.confirmPlain') }}
           </button>
+          <button v-if="req.offline" class="btn btn-primary" data-testid="lv-import-retry" @click="retry">{{ t('importGuide.preview.retry') }}</button>
         </template>
       </div>
     </div>
@@ -103,6 +105,7 @@ const sections = computed(() => {
   const existingLabel = t('importGuide.preview.existing', { n: v.existing.length })
     + (v.differing ? ` · ${t('importGuide.preview.differing', { n: v.differing })}` : '')
   return [
+    { label: t('importGuide.preview.replaced', { n: v.replaced.length }), rows: v.replaced },
     { label: t('importGuide.preview.trashed', { n: v.trashed.length }), rows: v.trashed },
     { label: existingLabel, rows: v.existing },
     { label: t('importGuide.preview.duplicate', { n: v.duplicate.length }), rows: v.duplicate },
@@ -138,6 +141,7 @@ function toggleAll() {
   picked.value = new Set(picked.value.size === all.length ? [] : all)
 }
 
+function retry() { req.value?.resolve({ folderMode: mode.value, restore: [], signature: '', retry: true }) }
 function cancel() { secret.value?.resolve('cancel'); req.value?.resolve(null) }
 function confirm() {
   const v = view.value!

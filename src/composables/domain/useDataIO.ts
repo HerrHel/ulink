@@ -36,7 +36,9 @@ import { summarizeAgainstStore } from './folderImportChoice.js'
 import { askImportPreview, type FolderMode, type RestoreRef } from '../../stores/importPreview.js'
 import { buildImportPreview } from './importPreview.js'
 import { prepareSecrets, type SecretResult } from './importSecrets.js'
-import { captureBeforeImport, rollbackImport, recordImport, undoLastImport } from './importUndo.js'
+import { pullChanges } from './syncPull.js'
+import { captureBeforeImport, rollbackImport, recordImport, undoLastImport, patchItem } from './importUndo.js'
+import { seedVariants } from './importSeed.js'
 import { createFolderCategories } from '../../lib/browserBookmarkImport.js'
 import { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseBookmarkHTMLWithFolders, parseCSV, resolveCsvColumns, validateImportData, importedTagName, CSV_CATEGORY_PREFIX, IMPORT_TAG_PREFIX } from '../../lib/importParse.js'
 export { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseCSV, resolveCsvColumns, validateImportData }
@@ -453,6 +455,15 @@ function _secretLines(s: SecretResult): string[] {
   ].filter(Boolean)
 }
 
+/** 先把云端最新数据拉下来，免得拿旧的本机数据对照、把云端的新内容盖掉 */
+async function _pullFirst(): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 15000) })
+  const ok = await Promise.race([pullChanges().catch(() => false), timeout])
+  clearTimeout(timer)
+  return ok
+}
+
 /**
  * 所有导入入口：先给预览，确认后才写入。取消不留任何改动。
  * 本机数据归属某个账号时，先问云端哪些 id 已经彻底删过。
@@ -465,8 +476,9 @@ export async function previewAndImport(req: ImportRequest): Promise<void> {
   const owner = getDataOwner()
   const moved = () => useUIStore().curSpace !== space || getDataOwner() !== owner
   const ask = !!owner && owner !== UNKNOWN_OWNER && space === 'main'
-  const cloud = ask ? await _fetchCloudPurged(owner) : null
-  const purged = new Set([...readPurged(), ...(cloud || [])])
+  let online = !ask || await _pullFirst()
+  let cloud = ask ? await _fetchCloudPurged(owner) : null
+  const purged = () => new Set([...readPurged(), ...(cloud || [])])
 
   // 有密文时先处理主密码，之后预览和写入用的都是处理过的数据
   const raw = req.build('folders') as Partial<AppData> & { __e2eCanary?: unknown }
@@ -476,10 +488,11 @@ export async function previewAndImport(req: ImportRequest): Promise<void> {
     bookmarks: new Set(local.bookmarks.map(x => x.id)), siblingGroups: new Set(local.siblingGroups.map(x => x.id)),
     categories: new Set(local.categories.map(x => x.id)), customAttributes: new Set(local.customAttributes.map(x => x.id)),
   }
-  const secrets = await prepareSecrets(raw, theirs, (kind, id) => known[kind].has(id))
+  // 示例条目可能被备份内容替换，它们带的密文也要处理
+  const secrets = await prepareSecrets(raw, theirs, (kind, id) => known[kind].has(id) && !seedVariants().has(id))
   if (!secrets || moved()) return
   const build = (mode: FolderMode) => secrets.apply(req.build(mode))
-  const describe = (mode: FolderMode) => buildImportPreview(build(mode), _localData(ds), purged, req.damaged)
+  const describe = (mode: FolderMode) => buildImportPreview(build(mode), _localData(ds), purged(), req.damaged)
   const secretLines = _secretLines(secrets)
 
   let changed = false
@@ -488,9 +501,15 @@ export async function previewAndImport(req: ImportRequest): Promise<void> {
     // 查询或预览期间换了空间或账号：放弃，避免导进别处
     if (moved()) return
     answer = await askImportPreview({
-      title: req.title, folders: req.folders, note: req.note, secretLines, changed, purgeUnchecked: ask && !cloud, describe,
+      title: req.title, folders: req.folders, note: req.note, secretLines, changed, offline: !online, purgeUnchecked: ask && online && !cloud, describe,
     })
     if (!answer || moved()) return
+    if (answer.retry) {
+      online = await _pullFirst()
+      cloud = await _fetchCloudPurged(owner)
+      changed = false
+      continue
+    }
     // 看预览的时候数据变了（同步、另一个标签页）：给新清单让用户再确认
     if (describe(answer.folderMode).signature === answer.signature) break
     changed = true
@@ -621,6 +640,7 @@ export function applyImport(ds: DataStore, plan: ImportPlan) {
     attrs: _applyAttributes(ds, plan.attributes),
     bms: _applyBookmarks(ds, plan.bookmarks),
     groups: _applyGroups(ds, plan.groups),
+    replaced: plan.replaced.map(r => patchItem(ds, r.table, r.id, r.patch)).length,
   }
 }
 
@@ -682,7 +702,7 @@ export function importFromDataInternal(
   const purged = new Set([...readPurged(), ...(opts.cloudPurged || [])])
   const plan = planImport(data, _localData(ds), purged)
 
-  const { cats, attrs, bms, groups } = applyImport(ds, plan)
+  const { cats, attrs, bms, groups, replaced } = applyImport(ds, plan)
 
   const saved = saveAppData()
   const notify = opts.notify || toast
@@ -693,7 +713,7 @@ export function importFromDataInternal(
   const trashed = total - live(cats) - live(bms) - live(groups) - live(attrs)
   const suffix = (skipped ? tN('msg.importSkippedSuffix', skipped) : '')
     + (opts.purgeUnchecked ? t('msg.importPurgeUnchecked') : '')
-  if (total === 0 && !opts.restored) {
+  if (total === 0 && !opts.restored && !replaced) {
     notify(t('msg.importAllExists', { source }) + suffix)
   } else {
     const parts: string[] = []
@@ -702,6 +722,7 @@ export function importFromDataInternal(
     if (live(groups)) parts.push(tN('msg.importedGroups', live(groups)))
     if (live(attrs)) parts.push(tN('msg.importedAttributes', live(attrs)))
     if (trashed) parts.push(tN('msg.importedTrashed', trashed))
+    if (replaced) parts.push(tN('msg.importedReplaced', replaced))
     if (opts.restored) parts.push(tN('msg.importedRestored', opts.restored))
     notify(t('msg.importSummary', { source, list: parts.join(t('msg.listSeparator')) }) + suffix)
     markOrganizePending(live(bms))

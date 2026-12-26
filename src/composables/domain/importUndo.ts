@@ -19,6 +19,7 @@ import { ATTR_IS_GROUP } from '../../config/constants.js'
 import { t } from '../../i18n/index.js'
 import type { RestoreRef } from '../../stores/importPreview.js'
 import type { ImportPlan } from './importPlan.js'
+import { itemFingerprint as fingerprint } from '../../lib/itemFingerprint.js'
 import type { AppData } from '../../types.js'
 
 const KEY = 'lv_import_undo'
@@ -36,6 +37,8 @@ export interface UndoRecord {
   snapshot: boolean
   added: Mark[]
   restored: Mark[]
+  /** 被备份内容换掉的示例条目及其原值 */
+  replaced?: Array<Mark & { prev: Record<string, unknown> }>
 }
 
 type DataStore = ReturnType<typeof useDataStore>
@@ -44,24 +47,22 @@ const listOf = (ds: DataStore, table: Table): Item[] => ({
   bookmarks: ds.bookmarks, sibling_groups: ds.siblingGroups,
 }[table] as unknown as Item[])
 
-const FIELDS = ['title', 'name', 'url', 'username', 'password', 'notes', 'categoryId', 'parentId', 'attributes', 'bookmarkIds', 'color', 'isPublic', 'pinnedAt']
-
-/** 用户会改的那些字段的指纹；空值的几种写法视为相同 */
-function fingerprint(item: Item): number {
-  const norm = (v: unknown): unknown => {
-    if (!v || (Array.isArray(v) && !v.length)) return ''
-    if (typeof v !== 'object' || Array.isArray(v)) return v
-    const entries = Object.entries(v as object).filter(([, x]) => x).sort(([a], [b]) => a.localeCompare(b))
-    return entries.length ? entries : ''
-  }
-  const text = JSON.stringify(FIELDS.map(k => norm(item[k])))
-  let h = 2166136261
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619)
-  return h >>> 0
-}
-
 const modified = (item: Item, m: Mark) =>
   !(m.u !== undefined && item.updatedAt === m.u) && fingerprint(item) !== m.fp
+
+export const undoCount = (r: UndoRecord) => r.added.length + r.restored.length + (r.replaced?.length || 0)
+
+/** 改现有条目：先记下改了哪些字段，同步才按字段合并 */
+export function patchItem(ds: DataStore, table: Table, id: string, patch: Record<string, unknown>): void {
+  const list = listOf(ds, table)
+  const i = list.findIndex(x => x.id === id)
+  if (i < 0) return
+  for (const field of Object.keys(patch)) ds._trackChange(id, field)
+  list[i] = { ...list[i], ...patch, updatedAt: Date.now() }
+  const map = (table === 'bookmarks' ? ds._bmMap : ds._grpMap) as unknown as Record<string, Item>
+  map[id] = list[i]
+  ds._markDirty(id)
+}
 
 export function readUndo(): UndoRecord | null {
   const r = safeJsonParse<UndoRecord | null>(safeGetItem(KEY), null)
@@ -137,9 +138,10 @@ export async function recordImport(
     id: r.id,
     deletedAt: (before.data[keyOf[r.table]] as Array<{ id: string; deletedAt?: number }>).find(x => x.id === r.id)?.deletedAt,
   }]))
-  if (!added.length && !back.length) return null
+  const replaced = plan.replaced.flatMap(r => marks(r.table, [{ id: r.id }]).map(m => ({ ...m, prev: r.prev })))
+  if (!added.length && !back.length && !replaced.length) return null
   const snapshot = space === 'main' && await idbSet(SNAPSHOT_PREFIX + getDataOwner(), before.data)
-  const record: UndoRecord = { at: Date.now(), source, space, snapshot, added, restored: back }
+  const record: UndoRecord = { at: Date.now(), source, space, snapshot, added, restored: back, replaced }
   safeSetItem(KEY, JSON.stringify(record))
   return record
 }
@@ -154,7 +156,7 @@ export async function undoLastImport(): Promise<boolean> {
     toast(t(record.space === 'vault' ? 'importGuide.undo.inVault' : 'importGuide.undo.inMain'), false)
     return false
   }
-  const count = record.added.length + record.restored.length
+  const count = undoCount(record)
   if (!await showConfirm(t('importGuide.undo.confirm', { n: count }))) return false
   // 确认框开着时可能换了空间，或已经在别处撤过
   if (useUIStore().curSpace !== record.space || readUndo()?.at !== record.at) return false
@@ -163,6 +165,15 @@ export async function undoLastImport(): Promise<boolean> {
   const find = (m: Mark) => listOf(ds, m.table).find(x => x.id === m.id)
   const remove = new Map<string, Mark>()
   let kept = 0
+  // 先换回示例原值，下面判断「还在用」时看的是换回后的引用
+  let reverted = 0
+  for (const m of record.replaced || []) {
+    const item = find(m)
+    if (!item) continue
+    if (modified(item, m)) { kept++; continue }
+    patchItem(ds, m.table, m.id, m.prev)
+    reverted++
+  }
   for (const m of record.added) {
     const item = find(m)
     if (!item) continue
@@ -224,7 +235,7 @@ export async function undoLastImport(): Promise<boolean> {
   clearSearchCache()
   if (await saveAppData() === false) return false
   await clearUndo()
-  toast(t('importGuide.undo.done', { n: remove.size + trashedBack }) + (kept ? t('importGuide.undo.kept', { n: kept }) : ''))
+  toast(t('importGuide.undo.done', { n: remove.size + trashedBack + reverted }) + (kept ? t('importGuide.undo.kept', { n: kept }) : ''))
   return true
 }
 

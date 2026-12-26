@@ -69,7 +69,7 @@ describe('完整备份里的回收站内容', () => {
 })
 
 describe('换到一台新设备（本机已有示例数据）', () => {
-  it('改过的示例条目恢复不了：同 id 的示例原样挡住备份', () => {
+  it('本机没改过的示例换成备份里改过的内容', () => {
     const ds = useDataStore()
     const seed = cloneDeep(buildSeedDefaults())
     const load = () => {
@@ -87,9 +87,10 @@ describe('换到一台新设备（本机已有示例数据）', () => {
     load() // 新设备首次打开
     importFromDataInternal(file, '备份')
 
-    expect(ds.groupMap[g.id].notes).not.toContain('我自己写的内容')
-    expect(ds.bookmarkMap[b.id].title).not.toBe('我改的名字')
-    expect(toasts.join()).toContain('所有数据已存在')
+    expect(ds.groupMap[g.id].notes).toContain('我自己写的内容')
+    expect(ds.bookmarkMap[b.id].title).toBe('我改的名字')
+    expect(ds.bookmarkMap[b.id].notes).toBe('我加的备注')
+    expect(toasts.join()).toContain('2 项示例内容已更新')
   })
 })
 
