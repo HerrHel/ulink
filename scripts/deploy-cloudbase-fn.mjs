@@ -12,10 +12,10 @@
  *   node scripts/deploy-cloudbase-fn.mjs report-error
  *   node scripts/deploy-cloudbase-fn.mjs report-error --path /api/report-error
  */
-import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readFileSync, writeFileSync, existsSync, rmSync, mkdtempSync } from 'node:fs'
+import { resolve, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 
 const TCB_BIN =
@@ -147,32 +147,49 @@ const MAINTENANCE_TRIGGERS = [
   { name: 'daily-maintenance', cron: '0 0 3 * * * *', label: '每日备份' }, // 7 位，北京时间 03:00
   { name: 'billing-reconcile', cron: '0 */10 * * * * *', label: '自动对账' }, // 函数按触发器名区分任务
 ]
-function ensureTrigger({ name: TRIGGER, cron: CRON, label }) {
-  try {
+/**
+ * ⚠️ `tcb fn trigger create` 写入的是函数的**整套**触发器，不是追加：逐个创建时后一个会删掉前一个
+ * （2026-12-26 实测，部署后只剩一个）。所以缺任何一个都经临时 cloudbaserc.json 一次写入全部，写完回读核对。
+ */
+function ensureTriggers() {
+  const missing = () => {
     const raw = String(tcb(ROOT, ['fn', 'detail', 'maintenance', '--json']) || '')
-    const parsed = JSON.parse(raw)
+    const parsed = JSON.parse(raw.slice(raw.indexOf('{')))
     const info = parsed.data || parsed
-    const list = Array.isArray(info.Triggers) ? info.Triggers : []
-    if (list.some((t) => t && t.TriggerName === TRIGGER)) {
-      console.log(`✔ ${label}触发器 ${TRIGGER} 已存在`)
-      return
-    }
-    console.log(`⚠ 未找到${label}触发器 ${TRIGGER}，正在创建…`)
-  } catch (e) {
-    console.log('⚠ 查询触发器失败，尝试直接创建：', String((e && e.message) || e).slice(0, 120))
+    const names = (Array.isArray(info.Triggers) ? info.Triggers : []).map((t) => t && t.TriggerName)
+    return MAINTENANCE_TRIGGERS.filter((t) => !names.includes(t.name))
   }
+  let lost = MAINTENANCE_TRIGGERS
   try {
-    tcb(ROOT, ['fn', 'trigger', 'create', 'maintenance', '--trigger-name', TRIGGER, '--cron', CRON])
-    console.log(`✔ 已创建${label}触发器 ${TRIGGER}（${CRON}）`)
+    lost = missing()
   } catch (e) {
-    const out = String((e && (e.stdout || e.message)) || e)
-    // 已存在不算失败（并发部署 / CLI 判定差异）
-    if (/exist|已存在|duplicate/i.test(out)) {
-      console.log(`✔ ${label}触发器 ${TRIGGER} 已存在`)
-      return
-    }
-    throw e
+    console.log('⚠ 查询触发器失败，直接整套写入：', String((e && e.message) || e).slice(0, 120))
   }
+  if (lost.length === 0) {
+    console.log('✔ 定时触发器已齐全')
+    return
+  }
+  console.log(`⚠ 缺少触发器 ${lost.map((t) => t.name).join('、')}，正在整套写入…`)
+  const dir = mkdtempSync(join(tmpdir(), 'lv-trigger-'))
+  try {
+    writeFileSync(join(dir, 'cloudbaserc.json'), JSON.stringify({
+      version: '2.0',
+      envId,
+      functions: [{
+        name: 'maintenance',
+        triggers: MAINTENANCE_TRIGGERS.map((t) => ({ name: t.name, type: 'timer', config: t.cron })),
+      }],
+    }))
+    tcb(dir, ['fn', 'trigger', 'create', 'maintenance'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  const still = missing()
+  if (still.length > 0) {
+    console.error(`✖ 触发器写入后仍缺：${still.map((t) => t.name).join('、')}`)
+    process.exit(1)
+  }
+  console.log(`✔ 已写入定时触发器 ${MAINTENANCE_TRIGGERS.map((t) => `${t.name}（${t.label}）`).join('、')}`)
 }
 
 /** 在 tcb 工作目录跑命令；cwd 决定它在哪找 scf_bootstrap / cloudbaserc.json */
@@ -638,7 +655,7 @@ if (!envOnly && !isEventFn) {
 
 // ── 4) maintenance：确保定时触发器存在（丢失会让备份 / 对账静默停摆）──
 if (!envOnly && fnName === 'maintenance') {
-  MAINTENANCE_TRIGGERS.forEach(ensureTrigger)
+  ensureTriggers()
 }
 
 console.log(`\n访问地址: https://${envId}.service.tcloudbase.com${httpPath}`)
