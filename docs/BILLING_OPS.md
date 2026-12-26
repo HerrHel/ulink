@@ -41,10 +41,10 @@ node scripts/deploy-cloudbase-fn.mjs share-admin
 node scripts/deploy-cloudbase-fn.mjs account
 ```
 
-`maintenance` 是**事件型**定时任务函数（每日 03:00 备份 + 清理），已纳入统一部署脚本支持：
+`maintenance` 是**事件型**定时任务函数（每日 03:00 备份 + 清理；每 10 分钟自动对账，见 §6.5），已纳入统一部署脚本支持：
 
 ```bash
-# 部署 maintenance 并自动确保 daily-maintenance 定时触发器（0 0 3 * * * *）
+# 部署 maintenance 并自动确保两个定时触发器：daily-maintenance（0 0 3 * * * *）、billing-reconcile（0 */10 * * * * *）
 node scripts/deploy-cloudbase-fn.mjs maintenance
 ```
 
@@ -248,14 +248,23 @@ SELECT public.mark_order_refunded('<order_id>', <cents>, '{"operator":"手工退
 
 账号已注销、订单已退款后又到账、金额不符、永久会员多付这几种情况不会发货，原因写在该订单的
 `raw_callback.unfulfilled`（`reason` / `channel_order_id` / `paid_cents` / `at`，同一笔只记第一次）。
-目前没有自动通知，管理后台也还没显示，需要时查：
+每 10 分钟检查一次，有新的就发一封邮件给 `ADMIN_EMAIL`（同一笔只发一次）；两个管理后台的概览会显示待处理笔数。
 
-```sql
-SELECT id, channel, status, raw_callback -> 'unfulfilled' AS detail
-  FROM public.orders WHERE raw_callback ? 'unfulfilled' ORDER BY created_at DESC;
-```
+处理：在商户后台退款 → 后台「订单 → 待处理的收款」点「标记已处理」。系统不会自动退款。
+永久会员多付的那笔，也可以直接「登记退款」，退足后自动算处理完。
 
 永久会员（`expires_at` 为空）下单、兑换会被直接拒绝（`already_permanent`），兑换码不消耗。
+
+### 自动对账（2026-12-26，迁移 `20261226000016`）
+
+`maintenance` 的触发器 `billing-reconcile` 每 10 分钟跑一次：有未结清的微信 / 支付宝订单就唤起 `pay` 的
+`/pay/internal/reconcile` 逐笔查渠道，已付款的走 `settle_paid_order` 补发会员；有新的异常收款就唤起 `admin-console` 发邮件。
+两个内部入口用 `CLOUDBASE_APIKEY` 做 HMAC 签名（`cloudbase/_shared/internal-call.ts`），没有新增环境变量；轮换该密钥时三个函数要一起更新。
+
+- 下单 2 小时内每轮都查，之后每小时一次，到付款期限过后满 24 小时为止（支付宝的时限从打开收银台起算，会晚于本地过期）。
+- 查不到结果时不关单；连续 6 次查不到会发邮件，请到商户后台核对。
+- 后台概览出现「自动对账没有在运行」：超过 1 小时没有一轮完整跑完。先看 `maintenance` 的触发器与日志。
+- 停用：删除触发器 `billing-reconcile`。渠道通知和收银台查单不受影响。
 
 ## 7. 回滚
 

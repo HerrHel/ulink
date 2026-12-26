@@ -4,6 +4,8 @@
  * 职责：清理超过保留期的错误日志（默认 365 天，对应隐私政策 §5.3 的「最长 12 个月」承诺），
  *      并可选清理回收站中的软删除数据（默认关闭，与隐私政策「不设自动过期」的表述一致）。
  *
+ * 另有触发器 billing-reconcile（每 10 分钟）只跑自动对账与异常收款提醒，见 runBilling。
+ *
  * 事件型函数（非 HTTP）：由 CloudBase 定时触发器调用。
  * 推荐部署方式（仓库根目录执行，全自动注入配置并幂等创建 7 位北京时间 03:00 定时触发器）：
  *   node scripts/deploy-cloudbase-fn.mjs maintenance
@@ -14,6 +16,7 @@
  */
 
 const cloudbase = require('@cloudbase/node-sdk')
+const { INTERNAL_HEADER, signInternal } = require('./internal-call.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
@@ -48,6 +51,47 @@ async function backupDatabase(db) {
     throw new Error('fn_create_db_backup: ' + String(r.error.message || r.error))
   }
   return r.data
+}
+
+/** 与 scripts/deploy-cloudbase-fn.mjs 里创建的触发器同名 */
+const BILLING_TRIGGER = 'billing-reconcile'
+const SITE = 'https://ulink.ren'
+
+/**
+ * 自动对账 + 异常收款提醒。渠道密钥只在 pay、发信账号只在 admin-console，
+ * 这里只负责按时唤起；没有要办的事就不唤起。
+ */
+async function runBilling() {
+  if (!ENV_ID || !API_KEY) throw new Error('not_configured')
+  const db = cloudbase.init({ env: ENV_ID, accessKey: API_KEY }).rdb()
+  const job = async (finished) => {
+    const r = await db.rpc('billing_job', { p_finished: finished })
+    if (r.error) throw new Error('billing_job: ' + String(r.error.message || r.error))
+    return r.data || {}
+  }
+  const call = async (path, purpose) => {
+    const res = await fetch(SITE + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', [INTERNAL_HEADER]: signInternal(API_KEY, purpose) },
+      body: '{}',
+      signal: AbortSignal.timeout(25000),
+    })
+    const body = await res.json().catch(() => null)
+    if (!res.ok || !body || body.ok !== true) throw new Error(`${purpose}: HTTP ${res.status}`)
+    return body
+  }
+
+  const result = {}
+  const errors = []
+  const step = async (name, run) => {
+    try { result[name] = await run() } catch (e) { errors.push(String((e && e.message) || e)) }
+  }
+  if ((await job(false)).orders > 0) await step('reconcile', () => call('/pay/internal/reconcile', 'reconcile'))
+  // 对账失败也要发提醒：两件事互不影响
+  if ((await job(false)).alerts > 0) await step('alerts', () => call('/admin-console', 'billing-alerts'))
+  if (errors.length) throw new Error(errors.join(' | '))
+  await job(true)
+  return { ok: true, ...result }
 }
 
 async function runCleanup() {
@@ -137,7 +181,7 @@ async function runCleanup() {
 // 定时触发器入口（导出名保持 main_handler 不变）
 exports.main_handler = async (event, context) => {
   try {
-    const result = await runCleanup()
+    const result = event && event.TriggerName === BILLING_TRIGGER ? await runBilling() : await runCleanup()
     console.log('[maintenance] done:', JSON.stringify(result))
     return result
   } catch (e) {

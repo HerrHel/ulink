@@ -71,7 +71,7 @@ const statusName = map({ pending: '待支付', paid: '已支付', failed: '已�
 const sourceName = map({ order: '购买', redeem: '兑换码', manual: '人工开通', trial: '试用' })
 const metricName = map({ 'ai.tokens.monthly': 'AI token', 'ai.requests.monthly': 'AI 请求', 'ai.requests': 'AI 请求（计数）', 'ai.chars': 'AI 字符' })
 const actionName = map({
-  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_refund: '登记退款', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
+  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_refund: '登记退款', admin_resolve: '标记异常收款已处理', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
   admin_login: '登录线上后台', admin_device: '线上后台新设备验证', order_create: '创建订单', order_status: '订单状态变化',
   ban_set: '封禁生效', ban_lift: '封禁解除', share_on: '开启分享', share_off: '关闭分享', share_password_set: '修改分享密码',
 })
@@ -214,10 +214,10 @@ const state = { page: 'overview', items: null, more: false, q: '', filter: 'all'
 
 /** 看过的页面先显示旧内容再更新；只在内存里，退出即清空 */
 const cache = new Map()
-const cacheKey = () => (state.page === 'users' ? `users|${state.filter}|${state.q}` : state.page)
+const cacheKey = () => (['users', 'orders'].includes(state.page) ? `${state.page}|${state.filter}|${state.q}` : state.page)
 
 function go(page, { q = '', filter = 'all' } = {}) {
-  if (page === 'users') Object.assign(state, { q, filter })
+  Object.assign(state, { q, filter })
   state.page = page
   $('main').replaceChildren()
   scrollTo(0, 0)
@@ -228,14 +228,24 @@ function go(page, { q = '', filter = 'all' } = {}) {
 const codeState = map({ unused: '未使用', used: '已使用', void: '已作废', expired: '已过期' })
 const canRefund = (o) => o.status === 'paid' && ['wechat', 'alipay'].includes(o.channel)
 
+/** 收了钱却没法发货的原因（与 admin-core.ts 的 PAY_REASONS 对应） */
+const payReason = map({ user_gone: '付款时账号已注销，需要退款', refunded: '退款后又付了一笔，需要退款', amount_mismatch: '实付金额与订单不符，请核对后退款', already_permanent: '已是永久会员，多付了一笔，需要退款' })
+/** 对账每 10 分钟一次；超过 1 小时没跑完说明停了 */
+const reconcileStopped = (d) => !d.reconcile_at || Date.now() - new Date(d.reconcile_at) > 3600e3
+
 /** siblings：同一用户的全部订单，登记退款时用来提示还有哪些有效订单 */
 function orderCard(o, showUser, siblings = []) {
-  const open = showUser && o.email
+  // 待处理的卡片里有按钮，整张卡片就不能再是按钮
+  const open = showUser && o.email && !o.unfulfilled
   return h(open ? 'button' : 'div', { class: 'box', ...(open && { type: 'button', onclick: () => openUser(o.uid) }) },
     line(h('span', { class: 'name' }, `${planName(o.plan_id)} ${yuan(o.amount_cents)}`),
       h('span', { class: o.status === 'paid' ? 'good' : 'muted' }, statusName(o.status))),
     showUser && h('div', {}, o.email || (o.uid === 'unassigned' ? '没有人使用的兑换码' : '已注销或未知用户')),
     small(`${channelName(o.channel)}，${showUser ? ago(o.created_at) : time(o.created_at)}`, o.refunded_cents ? `，已退 ${yuan(o.refunded_cents)}` : ''),
+    o.unfulfilled && h('div', { class: 'bad' }, payReason(o.unfulfilled.reason)),
+    o.unfulfilled && small(`实付 ${o.unfulfilled.paid_cents == null ? '未知' : yuan(o.unfulfilled.paid_cents)}，${time(o.unfulfilled.at)}，渠道单号 ${o.unfulfilled.channel_order_id || '未知'}`),
+    o.unfulfilled && h('div', { class: 'acts' }, h('button', { type: 'button', onclick: () => openOp('resolve', o) }, '标记已处理'),
+      o.email && h('button', { type: 'button', onclick: () => openUser(o.uid) }, '看用户')),
     !showUser && canRefund(o) && h('div', { class: 'acts' }, h('button', { type: 'button', onclick: () => openOp('refund', { ...o, siblings }) }, '登记退款')))
 }
 
@@ -285,7 +295,13 @@ const PAGES = {
   overview: { name: '概览', render: (d) => {
     const stat = (name, value, extra, to, opts) => h(to ? 'button' : 'div', { class: 'box', ...(to && { type: 'button', onclick: () => go(to, opts) }) },
       to ? line(h('span', {}, name), h('span', { class: 'muted', 'aria-hidden': 'true' }, '›')) : name, h('b', {}, value), small(extra))
-    return h('div', {}, passkeyTip(), h('div', { class: 'stats' },
+    const warn = (text, act) => h('div', { class: 'box tip' }, h('span', { class: 'bad' }, text), act && h('div', { class: 'acts' }, act))
+    return h('div', {}, passkeyTip(),
+      d.unfulfilled > 0 && warn(`有 ${num(d.unfulfilled)} 笔收款需要处理`,
+        h('button', { type: 'button', class: 'strong', onclick: () => go('orders', { filter: 'unfulfilled' }) }, '去处理')),
+      d.uncertain > 0 && warn(`有 ${num(d.uncertain)} 笔订单一直查不到是否已付款，请到商户后台核对`),
+      reconcileStopped(d) && warn(`自动对账没有在运行，最近一次：${d.reconcile_at ? time(d.reconcile_at) : '还没有'}`),
+      h('div', { class: 'stats' },
       stat('注册用户', num(d.users), `7 天 +${num(d.new7)}，30 天 +${num(d.new30)}`, 'users'),
       stat('有效会员', num(d.pro), `${num(d.expiring)} 个 7 天内到期`, 'users', { filter: 'pro' }),
       stat('本月收入', yuan(d.income_month), `累计 ${yuan(d.income_total)}`, 'orders'),
@@ -304,7 +320,9 @@ const PAGES = {
     line(h('span', { class: 'name' }, u.email || '无邮箱账号'),
       u.banned_until ? h('span', { class: 'bad' }, '封禁中') : h('span', { class: u.pro ? 'good' : 'muted' }, u.pro ? 'PRO' : '免费')),
     small(`${num(u.bookmarks)} 个书签，${ago(u.created_at)}注册`)) },
-  orders: { name: '订单', empty: '还没有订单', card: (o) => orderCard(o, true) },
+  orders: { name: '订单', empty: '没有订单',
+    top: () => state.filter === 'unfulfilled' && h('button', { type: 'button', class: 'more create', onclick: () => go('orders') }, '只显示待处理的收款，点这里看全部订单'),
+    card: (o) => orderCard(o, true) },
   codes: { name: '兑换码', empty: '还没有兑换码',
     top: () => h('button', { type: 'button', class: 'primary create', onclick: () => openOp('codes', {}) }, '创建兑换码'),
     card: (c) => h('div', { class: 'box' },
@@ -347,7 +365,7 @@ async function load({ quiet = false, append = false } = {}) {
     put(spec, h('p', { class: 'empty' }, '加载中…'))
   }
   try {
-    const args = page === 'users' ? { q: state.q, filter: state.filter } : {}
+    const args = page === 'users' ? { q: state.q, filter: state.filter } : page === 'orders' ? { filter: state.filter } : {}
     const r = await api(page, { ...args, offset: append ? state.items.length : 0 })
     if (mine !== generation || stage !== 'ok') return
     state.items = append ? [...state.items, ...r.data] : r.data
@@ -567,6 +585,10 @@ const OPS = {
     },
     say: (o, v, a) => `登记退款 ${yuan(a.cents)}（${planName(o.plan_id)}，${channelName(o.channel)}${a.cents === o.amount_cents - o.refunded_cents ? '，全额，会扣掉这笔的天数' : ''}）`,
     done: (r) => `已登记退款 ${yuan(r.detail.cents)}${refundEffect(r.detail)}` },
+  resolve: { title: '标记已处理', submit: '确认标记', notes: ['已在商户后台退款', '已核对，无需退款'],
+    hint: '这里只做标记，不会退款。请先在微信或支付宝商户后台处理完。订单状态和会员都不变。',
+    fields: () => ({}), args: (o) => ({ orderId: o.id }),
+    say: (o) => `把这笔 ${planName(o.plan_id)} 的收款标记为已处理，以后不再提醒`, done: () => '已标记' },
   codes: { title: '创建兑换码', submit: '确认创建', note: '用途', notes: ['送朋友', '活动赠送', '补偿', '测试'],
     fields: () => ({ plan: choice('套餐', PLANS), count: choice('数量', [1, 3, 5, 10].map((n) => [n, `${n} 个`])), days: choice('多久内有效', dayChoices([7, 30, 90, 365]), { value: 30 }) }),
     args: (_, v) => v,

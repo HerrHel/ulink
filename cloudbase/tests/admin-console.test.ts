@@ -146,4 +146,14 @@ describe('封禁与退款', () => {
     expect(await daysLeft('u3')).toBeLessThanOrEqual(0)
     expect((await post('refund', { orderId: 'c1', cents: 1 })).status).toBe(409)
   })
+  it('异常收款：可筛选，标记一次后消失，没有异常的订单不能标记', async () => {
+    await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, raw_callback) VALUES
+      ('x1','u3','plus_monthly',1500,'wechat','failed','kx1','{"unfulfilled":{"reason":"amount_mismatch","paid_cents":1}}')`)
+    const ids = async () => (await get('orders?filter=unfulfilled')).json.data.map((o: J) => o.id)
+    expect(await ids()).toEqual(['x1'])
+    expect((await post('resolve', { orderId: 'x1' })).status).toBe(200)
+    expect(await ids()).toEqual([])
+    expect((await post('resolve', { orderId: 'x1' })).status).toBe(409)
+    expect((await post('resolve', { orderId: 'o1' })).status).toBe(409)
+  })
 })
