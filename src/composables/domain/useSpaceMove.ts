@@ -30,6 +30,10 @@ import { toast } from '../../lib/toast.js'
 import { t, tN } from '../../i18n/index.js'
 import { cloneDeep } from '../../lib/clone.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
+import { localHistoryKey } from '../../stores/storage.js'
+import { appendVaultHistory } from '../../stores/vaultHistory.js'
+import { isVaultEnvelope } from '../../lib/vaultCrypto.js'
+import { safeGetItem, safeJsonParse, safeSetItem } from '../../lib/storageSafe.js'
 import type { AppData, Bookmark, SiblingGroup, Category } from '../../types.js'
 
 /** 私密空间空库时的初始空数据集 */
@@ -76,6 +80,32 @@ export function _mergeById<T extends { id: string }>(existing: T[], incoming: T[
   return out
 }
 
+/** 同一条在私密空间已有副本时被替下的那一版 */
+interface Superseded { id: string; data: Record<string, unknown>; history: string | null }
+
+/**
+ * 并入书签 / 组。私密空间已有同一条时留较新的一版（回收站里的旧副本不算），
+ * 另一版放进它的版本历史，两边的内容都找得回来。
+ */
+function _mergeItems<T extends Bookmark | SiblingGroup>(existing: T[], incoming: T[], old: Superseded[]): T[] {
+  const byId = new Map(existing.map(x => [x.id, x]))
+  for (const it of incoming) {
+    const had = byId.get(it.id)
+    if (!had) { byId.set(it.id, it); continue }
+    const keepHad = !had.deletedAt && (had.updatedAt || 0) > (it.updatedAt || 0)
+    const [win, lose] = keepHad ? [had, it] : [it, had]
+    const next: Bookmark | SiblingGroup = { ...win }
+    // 保留它在私密空间里的位置
+    if (!had.deletedAt && it.categoryId === CAT_UNCATEGORIZED) next.categoryId = had.categoryId
+    if ('bookmarkIds' in next && !had.deletedAt) {
+      next.bookmarkIds = [...new Set([...(had as SiblingGroup).bookmarkIds, ...(it as SiblingGroup).bookmarkIds])]
+    }
+    byId.set(it.id, next as T)
+    if (JSON.stringify(lose) !== JSON.stringify(win)) old.push({ id: it.id, data: _clean(lose as unknown as Record<string, unknown>), history: safeGetItem(localHistoryKey(it.id)) })
+  }
+  return [...byId.values()]
+}
+
 /** 收集这些书签引用到的 customAttribute id（书签/组的 attributes 键名） */
 export function _attrIdsUsed(bms: Bookmark[], groups: SiblingGroup[]): Set<string> {
   const ids = new Set<string>()
@@ -97,9 +127,10 @@ async function _persistIntoVault(
   toVaultBookmarks: Bookmark[],
   toVaultGroups: SiblingGroup[],
   toVaultCategories: Category[],
+  old: Superseded[],
 ): Promise<AppData | null> {
-  vault.bookmarks = _mergeById(vault.bookmarks, toVaultBookmarks)
-  vault.siblingGroups = _mergeById(vault.siblingGroups, toVaultGroups)
+  vault.bookmarks = _mergeItems(vault.bookmarks, toVaultBookmarks, old)
+  vault.siblingGroups = _mergeItems(vault.siblingGroups, toVaultGroups, old)
   // 分类：若私密空间尚无目标分类则并入手动分类（CAT_UNCATEGORIZED/CAT_ALL 是虚拟常量不进 state.categories）
   const realCats = toVaultCategories.filter(c => c.id !== CAT_UNCATEGORIZED && c.id !== 'all')
   vault.categories = _mergeById(vault.categories, realCats)
@@ -166,13 +197,23 @@ export function useSpaceMove() {
   }
 
   /** 写入私密空间并释放临时解锁；失败时提示并返回 false（调用方不得再从主页删除） */
-  async function _commitIntoVault(...args: Parameters<typeof _persistIntoVault>): Promise<boolean> {
+  async function _commitIntoVault(vault: AppData, bms: Bookmark[], groups: SiblingGroup[], cats: Category[]): Promise<boolean> {
+    _old = []
     try {
-      const saved = await _persistIntoVault(...args)
+      const saved = await _persistIntoVault(vault, bms, groups, cats, _old)
       if (!saved) toast(t('vaultModal.moveSaveFailed'), false)
       return !!saved
     } finally {
       _release()
+    }
+  }
+
+  let _old: Superseded[] = []
+  /** 从主页删除会清掉同 id 的版本历史，所以删完再把私密那份放回并追加被替下的一版 */
+  async function _keepSuperseded(): Promise<void> {
+    for (const o of _old.splice(0)) {
+      if (isVaultEnvelope(safeJsonParse(o.history, null))) safeSetItem(localHistoryKey(o.id), o.history!)
+      await appendVaultHistory(o.id, { id: Date.now(), data: o.data, created_at: new Date().toISOString() }, uiStore.historyMax || 10)
     }
   }
 
@@ -242,6 +283,7 @@ export function useSpaceMove() {
     for (const id of allIds) dataStore.permanentDeleteBookmark(id)
     dataStore._syncMaps()
     // 落主页数据集
+    await _keepSuperseded()
     await useDataStoreSave()
     toast(tN('msg.movedToVault', bms.length) + (groupsFull.length ? tN('msg.movedGroupsSuffix', groupsFull.length) : ''))
   }
@@ -310,6 +352,7 @@ export function useSpaceMove() {
       uiStore.curCat = 'all'
     }
     dataStore._syncMaps()
+    await _keepSuperseded()
     await useDataStoreSave()
     toast(t('msg.categoryMovedToVault', { name: cat.name, bookmarks: bms.length, groups: groups.length }))
   }
@@ -362,6 +405,7 @@ export function useSpaceMove() {
     for (const g of groupsRaw) dataStore.permanentDeleteGroup(g.id, { keepImages: true })
     for (const id of descendantIds) dataStore.permanentDeleteBookmark(id)
     dataStore._syncMaps()
+    await _keepSuperseded()
     await useDataStoreSave()
     toast(t('msg.groupsMovedToVault', { groups: groups.length, bookmarks: bms.length }))
   }

@@ -344,6 +344,8 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
     protectedIds?: ReadonlySet<string>
     /** 上次拉取之后才写进云端的行：即使修改时间更早（他端时钟慢），也是更新的内容 */
     freshIds?: ReadonlySet<string>
+    /** 这一行有本机锁着看不懂的改动，没能合并 */
+    onLocked?: (id: string) => void
   },
 ) {
   const allowFullAbsentDelete = opts?.allowFullAbsentDelete !== false
@@ -373,6 +375,7 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
     const lItem = localMap.get(rItem.id) ?? null
     // 云端已被他端改过的，本机「写过什么」的记录随之作废
     for (const f of _writtenFields(rItem.id)) _isOwnWrite(rItem.id, f, fieldHash(f, (rItem as Row)[f]))
+    if (lItem && Object.keys(rItem).some(k => isLockedValue(k, (rItem as Row)[k]) && (lItem as Row)[k] !== (rItem as Row)[k])) opts?.onLocked?.(rItem.id)
     const unsynced = lItem && syncedAt > 0 ? unsyncedOf(ds, type, lItem as Row) : null
     if (unsynced && unsynced !== 'whole') {
       const res = mergeUnsynced(ds, type, lItem as Row, rItem as Row, unsynced)

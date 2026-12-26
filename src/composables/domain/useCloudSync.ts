@@ -15,6 +15,7 @@ import { t } from '../../i18n/index.js'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { ensureOwnerFor, getDataOwner, isSyncAllowedFor, requestReload, takeSeedPending } from '../../lib/dataOwner.js'
+import { useE2EStore } from '../../stores/e2e.js'
 import { useSyncStore } from '../../stores/sync.js'
 import {
   enqueueSyncOps, syncOpsCount, clearAllSyncOps, drainSyncOps, resetSyncOpRetries, type SyncOp,
@@ -123,7 +124,7 @@ export function useCloudSync() {
         ids: new Set(ops.filter(o => o.table === entityTypeToTable[type] && o.action === 'upsert' && !o.data?._isNew).map(o => o.itemId)),
       })).filter(x => x.ids.size)
       const port = getSyncRemotePort()
-      const since = syncStore.pullSince()
+      const since = syncStore.pullSince(useE2EStore().isUnlocked)
       const results = await Promise.all(types.map(x => port.selectSince(entityTypeToTable[x.type], userId, since)))
       if (!current()) return false
       if (results.some(r => r.error)) {

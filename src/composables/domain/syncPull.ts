@@ -41,8 +41,9 @@ export async function pullChanges(full = false): Promise<boolean> {
   try {
     const startedAt = Date.now()
     const startedMono = performance.now()
-    const since = full ? 0 : syncStore.pullSince()
-    const freshFrom = syncStore.freshSince()
+    const unlocked = useE2ECipher().isUnlocked.value
+    const since = full ? 0 : syncStore.pullSince(unlocked)
+    const freshFrom = syncStore.freshSince(unlocked)
     const port = getSyncRemotePort()
 
     // 三批查询并行发出。软删批次与（full 时的）全量 ID 对账必须在 _mergeIntoLocal
@@ -262,6 +263,13 @@ export async function pullChanges(full = false): Promise<boolean> {
     const stillCurrent = () => ui.curSpace === 'main' && _getUserId() === userId && isSyncAllowedFor(userId)
     if (!stillCurrent()) return false
     let localChanged = false
+    // 锁定时跳过的他端改动：解锁后要重读，否则游标越过后再也看不到
+    let lockedAt = unlocked ? 0 : syncStore.lockedSince()
+    const onLocked = (type: EntityType) => (id: string) => {
+      const row = (sinceResults[SYNC_ENTITY_ORDER.indexOf(type)].data as Array<{ id: string; updated_at?: string }>).find(r => r.id === id)
+      const at = Date.parse(row?.updated_at ?? '')
+      if (!unlocked && freshByType[type].has(id) && at) lockedAt = lockedAt ? Math.min(lockedAt, at) : at
+    }
     /** 本轮由全量对账推断软删的 id（墓碑重申须排除，见下） */
     const reconciledThisRound = new Set<string>()
     for (const type of SYNC_ENTITY_ORDER) {
@@ -273,8 +281,9 @@ export async function pullChanges(full = false): Promise<boolean> {
             allowFullAbsentDelete: allowReconcile[type] && !queueBackedUp,
             protectedIds: remoteAllIds?.[type],
             freshIds: freshByType[type],
+            onLocked: onLocked(type),
           }
-          : { freshIds: freshByType[type] },
+          : { freshIds: freshByType[type], onLocked: onLocked(type) },
       )
     }
 
@@ -430,6 +439,7 @@ export async function pullChanges(full = false): Promise<boolean> {
     // 长拉取期间已读页上的新写入由下一轮覆盖。
     syncStore.setLastSyncAt(startedAt)
     syncStore.advancePull(sinceResults.flatMap(r => (r.data ?? []) as Array<{ updated_at?: unknown }>), startedMono, receivedMono)
+    syncStore.setLockedSince(lockedAt)
     markSyncBaseline(userId)
     syncStore.setSyncStatus('success')
     syncStore.setSyncErrorKind(null)

@@ -124,6 +124,14 @@ composables 按职责分三组：
 2. **E2E 加密（P2）** — PBKDF2（600K iterations）密钥派生 + AES-256-GCM 加密/解密，`encrypt`/`decrypt` 返回 salt:iv:ciphertext 格式
 3. **密码迁移** — `encryptPassword` 生成 EncryptedPassword 对象，`autoMigratePassword` 自动识别 3 种格式（EncryptedPassword 对象 → 解密、base64 字符串 → 解码、空 → 返回空）
 
+**主密码与私密空间的规则（2026-12-26）**
+- **旧钥匙不扔**：主密码派生的旧钥匙由新钥匙锁好放进校验数据的 `keys`（`lib/masterKey.ts`，读写与云端比对在 `domain/masterCanary.ts`），所以改密码后历史版本、私密空间里的旧密文仍能打开。设置 / 改密 / 重置在 `domain/e2eKeyOps.ts`、恢复密钥在 `lib/masterRecovery.ts`，两者与安全弹窗同包，不进首屏。上传密文前过 `canPushCipher()`：本机主密码落后于云端时密文留在队列。
+- **读失败不等于没有**：私密空间、换仓、校验数据一律用会抛错的 `idbRead` 或三态返回，读不到就中止，不得当空数据覆盖。
+- **私密空间不留明文**：是否在私密空间看 `lib/privateSpace.ts`。版本历史（`stores/vaultHistory.ts`）与 AI 对话（`lv_ai_vault_sessions_v1`）落盘前加密；AI 学习、检索派生缓存、死链记录不收私密内容。AI 默认不发送，每次进入后先经 `ai/privateAi.ts` 询问。新增会落盘或外发书签内容的功能必须先判断这里。
+- **锁定时跳过的他端改动**记在 `lv_sync_locked_since`，解锁后从那里重新拉取。
+- **自动锁定**：两个 store 共用 `lib/autoLock.ts`，按时钟判断（休眠后定时器不可靠）；手动锁定经 `crossInstance.notifyLocked` 通知其他标签页，超时锁定不通知。
+- 账号名只在上云前加密，本机是明文；界面与恢复密钥文件的说明须与此一致。
+
 ### EditorManager
 
 `src/lib/editor.ts` 维护编辑器注册表 `_editors`。GroupEditor.vue 在 onMounted 时注册 TipTap 实例，EditorManager 提供格式化命令（bold/heading/list/taskList/color）和内容操作。Group 的 `notes` 字段存储 TipTap HTML。

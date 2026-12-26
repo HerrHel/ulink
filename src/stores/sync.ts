@@ -6,7 +6,7 @@
  * 统一归入此 Store，消除 singleton composable 模式带来的测试状态泄漏。
  */
 import { clearResolvedConflicts } from '../lib/syncResolvedConflicts.js'
-import { safeGetItem, safeSetItem } from '../lib/storageSafe.js'
+import { safeGetItem, safeRemoveItem, safeSetItem } from '../lib/storageSafe.js'
 import { ref, readonly } from 'vue'
 import { defineStore } from 'pinia'
 // 仅类型引入（运行时零依赖，不产生 store↔composable 循环）
@@ -27,6 +27,7 @@ export const PULL_OVERLAP_MS = 2 * 60 * 1000
 
 /** 拉取进度落盘：刷新后仍从头拉，只用来认出「上次拉取之后才写进云端」的行。随账号换仓 */
 const CURSOR_KEY = 'lv_sync_cursor'
+const LOCKED_KEY = 'lv_sync_locked_since'
 
 export const useSyncStore = defineStore('sync', () => {
   // ── 主同步状态 ──
@@ -74,9 +75,16 @@ export const useSyncStore = defineStore('sync', () => {
   function setSyncErrorKind(v: SyncErrorKind | null) { syncErrorKind.value = v }
   function setLastSyncAt(v: number) { lastSyncAt.value = v }
   /** 本轮增量拉取的起点；0 表示全部拉取 */
-  function pullSince() { return Math.max(0, pullCursor - PULL_OVERLAP_MS) }
+  function pullSince(again = false) { return Math.max(0, _from(pullCursor, again) - PULL_OVERLAP_MS) }
+  /** 锁定时有些云端改动看不懂（账号名是密文）只能跳过，记下其中最早的写入时间；解锁后（again）从那里重读 */
+  const lockedSince = () => Number(safeGetItem(LOCKED_KEY)) || 0
+  function setLockedSince(at: number) { if (at) safeSetItem(LOCKED_KEY, String(at)); else safeRemoveItem(LOCKED_KEY) }
+  const _from = (cursor: number, again: boolean) => {
+    const at = again && cursor ? lockedSince() : 0
+    return at ? Math.min(cursor, at - 1) : cursor
+  }
   /** 此后写进云端的行，本机都还没见过；0 = 不知道 */
-  function freshSince() { return Math.max(0, (pullCursor || Number(safeGetItem(CURSOR_KEY)) || 0) - PULL_OVERLAP_MS) }
+  function freshSince(again = false) { return Math.max(0, _from(pullCursor || Number(safeGetItem(CURSOR_KEY)) || 0, again) - PULL_OVERLAP_MS) }
   /** 整轮拉取成功后推进：startedMono = 本轮发起时的 performance.now()，receivedMono = 收到数据时的 */
   function advancePull(rows: ReadonlyArray<{ updated_at?: unknown }>, startedMono: number, receivedMono: number) {
     let at = serverClock ? serverClock.at + receivedMono - serverClock.mono : 0
@@ -175,7 +183,7 @@ export const useSyncStore = defineStore('sync', () => {
     isReencrypting: readonly(isReencrypting),
 
     // 可写 actions
-    setSyncStatus, setSyncError, setSyncErrorKind, setLastSyncAt, pullSince, freshSince, advancePull, setAutoSync,
+    setSyncStatus, setSyncError, setSyncErrorKind, setLastSyncAt, pullSince, freshSince, advancePull, lockedSince, setLockedSince, setAutoSync,
     setPendingCount, setPendingLockedCount, setRealtimeStatus, setReencrypting,
     resetSyncState,
     addConflict, removeConflict, getConflict, clearConflicts,
