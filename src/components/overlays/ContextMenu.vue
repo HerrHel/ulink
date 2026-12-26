@@ -17,7 +17,7 @@ import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
 import { useContextMenuStore } from '../../stores/contextMenu.js'
 import { ACTIONS, ATTR_IS_GROUP } from '../../config/constants.js'
-import { MENU_RULES, MENU_ITEMS, dispatchMenuAction, canAddSub } from '../../lib/menuConfig.js'
+import { MENU_RULES, MENU_ITEMS, dispatchMenuAction, canAddSub, spaceMoveLabel } from '../../lib/menuConfig.js'
 import { t } from '../../i18n/index.js'
 
 const ctx = useContextMenuStore()
@@ -54,8 +54,9 @@ const visibleItems = computed(() => {
   // 上一个「实际显示」项的分组：按可见项比较，被过滤掉的项不会留下孤立或连续的分隔线
   let lastGroup: number | undefined
   for (const entry of rules) {
-    // 私密空间内不显示「移入私密空间」（已经在私密空间）
-    if (entry.action === ACTIONS.MOVE_TO_SPACE && uiStore.curSpace !== 'main') continue
+    // 私密空间内这一项是「移回主页」，虚拟分类没有
+    const move = entry.action === ACTIONS.MOVE_TO_SPACE && spaceMoveLabel(ctx.id)
+    if (move === '') continue
     // 私密空间内不显示「分享分类」（分享=公开；入口仅主页）
     if (entry.action === ACTIONS.SHARE_CATEGORY && uiStore.curSpace !== 'main') continue
     // 虚拟分类（全部/未分类）不显示「分享分类」「导出分类」
@@ -64,7 +65,7 @@ const visibleItems = computed(() => {
     // 添加子网站仅顶层书签（子书签无此能力）
     if (entry.action === ACTIONS.ADD_SUB && !canAddSub(ctx.id)) continue
     if (ctx.type === 'attr' && ctx.id === ATTR_IS_GROUP) continue
-    let text = t(entry.label || MENU_ITEMS[entry.action]?.label || entry.action)
+    let text = t(move || entry.label || MENU_ITEMS[entry.action]?.label || entry.action)
     // 动态标签：置顶/取消置顶
     if (entry.action === ACTIONS.PIN) {
       const isPinned = ctx.type === 'card'

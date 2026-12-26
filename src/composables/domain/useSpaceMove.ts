@@ -42,7 +42,7 @@ function _emptyVault(): AppData {
 }
 
 /** deep clone + 去掉 _脏字段（书签可能带 _changedFields 等运行时态，不进私密数据集） */
-function _clean<T extends Record<string, unknown>>(item: T): T {
+export function _clean<T extends Record<string, unknown>>(item: T): T {
   const copy = cloneDeep(item) as Record<string, unknown>
   for (const k of Object.keys(copy)) {
     if (k.startsWith('_')) delete copy[k]

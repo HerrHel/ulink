@@ -18,7 +18,8 @@ import { setPrivateSpace } from '../lib/privateSpace.js'
 import { dropRetiredVaultKey, isVaultKeyActive } from '../lib/vaultKeyRing.js'
 import { VaultKeyMismatchError, VaultLockedError } from '../lib/vaultCrypto.js'
 
-let _switchingSpaceTarget: Space | null = null
+/** to：正在切往的空间；held：跨空间搬数据进行中，切换要等它做完（见 useSpaceOut.ts） */
+export const spaceGate: { to?: Space | null; held?: Promise<unknown> | null } = {}
 
 export const ioActions = {
   loadFromStorage(this: DataStoreThis) {
@@ -108,9 +109,10 @@ export const ioActions = {
     // 数组仍是主页数据的半切换态，后续 save 可能把主页数据写进私密空间键。
     if (ui.shareMode) return
     const cur = ui.curSpace
-    if (cur === space || _switchingSpaceTarget === space) return
-    _switchingSpaceTarget = space
+    if (cur === space || spaceGate.to === space) return
+    spaceGate.to = space
     try {
+    if (spaceGate.held) await spaceGate.held
     // 取消防抖保存定时器与在途本地历史，防止主/私密空间交错落盘
     if (this._saveTimer) {
       clearTimeout(this._saveTimer)
@@ -248,7 +250,7 @@ export const ioActions = {
     // 私密空间键）。退出分享态的唯一路径是 share.ts 的 _teardown，它会 shadowClear()。
     // 保留这行会让后续读者误以为「影子数据在这里被清理」，故删除。
     } finally {
-      _switchingSpaceTarget = null
+      spaceGate.to = null
     }
   },
 

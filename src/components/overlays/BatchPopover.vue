@@ -12,9 +12,9 @@
       <button v-if="showVaultOption" class="bmp-item bmp-item-vault"
               @click="onMoveToVault">
         <span class="bmp-item-icon" style="color: var(--vault-color)">
-          <span v-html="I.lock"></span>
+          <span v-html="inVault ? I.back : I.lock"></span>
         </span>
-        <span>{{ t('vault.privateSpace') }}</span>
+        <span>{{ inVault ? t('ctx.moveToMain') : t('vault.privateSpace') }}</span>
       </button>
     </div>
     <div class="bmp-new">
@@ -34,7 +34,7 @@ import { useBatchMoveStore } from '../../stores/overlay.js'
 import { I, getCategoryIcon } from '../../config/icons.js'
 import { addNewCategory, displayText } from '../../utils.js'
 import { batchMoveToCat } from '../../composables/domain/useBatch.js'
-import { moveBatchSelectedToVault } from '../../composables/domain/useSpaceMove.js'
+import { moveBatchAcross } from '../../lib/menuConfig.js'
 import { t } from '../../i18n/index.js'
 
 const store = useAppStore()
@@ -44,7 +44,8 @@ const bmStore = useBatchMoveStore()
 const newCatName = ref('')
 
 const categories = computed(() => store.selectableCategories)
-const showVaultOption = computed(() => vaultStore.isVaultEnabled && uiStore.curSpace === 'main')
+const inVault = computed(() => uiStore.curSpace === 'vault')
+const showVaultOption = computed(() => vaultStore.isVaultEnabled && (!inVault.value || uiStore.batchSelected.length > 0))
 
 function onMoveToCat(catId: string) {
   batchMoveToCat(catId)
@@ -53,7 +54,7 @@ function onMoveToCat(catId: string) {
 }
 
 async function onMoveToVault() {
-  await moveBatchSelectedToVault([...uiStore.batchSelected])
+  await moveBatchAcross([...uiStore.batchSelected])
   bmStore.hide()
 }
 

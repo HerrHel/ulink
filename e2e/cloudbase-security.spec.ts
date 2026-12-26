@@ -150,6 +150,61 @@ test.describe('CloudBase 加密与私密空间（仅 prod 构建）', () => {
     expectNoLeak(backend.dump())
   })
 
+  test('移入私密空间后再移回主页：云端和另一台设备都重新看得到，刷新后还在', async ({ browser }) => {
+    const backend = createCloudBaseBackend()
+    const a = await newDevice(browser, backend, 'A')
+    const b = await newDevice(browser, backend, 'B')
+    devices.push(a, b)
+    const TITLE = 'E2E放错的书签'
+    await createBookmark(a.page, TITLE, 'https://move-back.example.com/')
+    await syncNow(a.page)
+    await expect.poll(() => liveTitles(backend), { timeout: 15000 }).toContain(TITLE)
+    const oldId = String(backend.live('bookmarks').find((r) => r.title === TITLE)!.id)
+
+    await a.page.locator('#btnManageCats').click()
+    await a.page.getByTestId('btnVaultEntry').click()
+    await a.page.getByTestId('lv-vault-setup-password').fill(VAULT_PW)
+    await a.page.getByTestId('lv-vault-setup-password2').fill(VAULT_PW)
+    await a.page.getByTestId('lv-vault-setup-next').click()
+    await a.page.locator('.check-chip').filter({ hasText: '我已保存恢复密钥' }).click()
+    await a.page.getByTestId('lv-vault-setup-confirm').click()
+    await a.page.getByTestId('lv-vault-setup-done').click({ timeout: 30000 })
+    await a.page.keyboard.press('Escape')
+
+    await (await openCtx(a.page, TITLE)).locator('[data-action="moveToSpace"]').click()
+    await expect(card(a.page, TITLE)).toHaveCount(0, { timeout: 10000 })
+    await syncNow(a.page)
+    await expect.poll(() => backend.row('bookmarks', oldId), { timeout: 15000 }).toBeUndefined()
+    await syncNow(b.page)
+    await expect(card(b.page, TITLE)).toHaveCount(0, { timeout: 15000 })
+
+    await a.page.locator('#btnManageCats').click()
+    await a.page.getByTestId('btnVaultEntry').click()
+    const unlock = a.page.getByTestId('lv-vault-unlock-password')
+    if (await unlock.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await unlock.fill(VAULT_PW)
+      await a.page.getByTestId('lv-vault-unlock-submit').click()
+    }
+    await expect(a.page.getByTestId('btnBackToMain')).toBeVisible({ timeout: 15000 })
+    const menu = await openCtx(a.page, TITLE)
+    const item = menu.locator('[data-action="moveToSpace"]')
+    await expect(item).toHaveText('移回主页')
+    await item.click()
+    await expect(a.page.getByText('把 1 个书签、0 个笔记移回主页？')).toBeVisible()
+    await a.page.locator('.modal-mask.open').getByRole('button', { name: /^(确定|确认)$/ }).click()
+    await expect(card(a.page, TITLE)).toHaveCount(0, { timeout: 10000 })
+
+    await a.page.getByTestId('btnBackToMain').click()
+    await expect(card(a.page, TITLE)).toBeVisible({ timeout: 10000 })
+    await syncNow(a.page)
+    await expect.poll(() => liveTitles(backend), { timeout: 15000 }).toContain(TITLE)
+    expect(backend.row('bookmarks', oldId)).toBeUndefined()
+    await syncNow(b.page)
+    await expect(card(b.page, TITLE)).toBeVisible({ timeout: 15000 })
+    await a.page.reload()
+    await expect(card(a.page, TITLE)).toBeVisible({ timeout: 15000 })
+  })
+
   test('私密空间默认不上云，开启后仅同步密文，另一设备解锁后取回', async ({ browser }) => {
     const backend = createCloudBaseBackend()
     const a = await newDevice(browser, backend, 'A')

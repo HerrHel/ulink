@@ -27,7 +27,19 @@ import { showConfirm } from './toast.js'
 import { t } from '../i18n/index.js'
 
 // 低频操作，点到才加载，不进首屏
-const loadSpaceMove = () => import('../composables/domain/useSpaceMove.js').then((m) => m.useSpaceMove())
+const spaceIn = () => import('../composables/domain/useSpaceMove.js')
+const spaceOut = () => import('../composables/domain/useSpaceOut.js')
+const loadSpaceMove = () => spaceIn().then((m) => m.useSpaceMove())
+
+
+/** 多选：在主页是移入私密空间，在私密空间里是移回主页 */
+export const moveBatchAcross = async (ids: string[]) => useUIStore().curSpace === 'vault'
+  ? (await spaceOut()).moveBatchOutOfVault(ids)
+  : (await spaceIn()).moveBatchSelectedToVault(ids)
+
+/** 「设为私密」在私密空间里变成「移回主页」；虚拟分类移不出来，返回空 */
+export const spaceMoveLabel = (id: string) =>
+  useUIStore().curSpace === 'main' ? 'ctx.moveToSpace' : id === CAT_ALL || id === CAT_UNCATEGORIZED ? '' : 'ctx.moveToMain'
 
 export interface MenuEntry {
   action: string
@@ -185,11 +197,12 @@ export function buildLongPressItems(
       continue
     }
     if (entry.action === ACTIONS.ADD_SUB && !canAddSub(id)) continue
-    if (entry.action === ACTIONS.MOVE_TO_SPACE && !isMain) continue
+    const move = entry.action === ACTIONS.MOVE_TO_SPACE && spaceMoveLabel(id)
+    if (move === '') continue
     // 私密空间内不显示「分享分类」（分享=公开；入口仅主页）
     if (entry.action === ACTIONS.SHARE_CATEGORY && !isMain) continue
     if (entry.action === ACTIONS.SHARE_CATEGORY && (id === CAT_ALL || id === CAT_UNCATEGORIZED)) continue
-    let label = t(entry.label || MENU_ITEMS[entry.action]?.label || entry.action)
+    let label = t(move || entry.label || MENU_ITEMS[entry.action]?.label || entry.action)
     if (entry.action === ACTIONS.PIN) {
       const pinned = type === 'card' ? !!ds.bookmarkMap[id]?.pinnedAt : !!ds.groupMap[id]?.pinnedAt
       label = pinned ? t('ctx.unpin') : t('ctx.pin')
@@ -207,6 +220,10 @@ export function buildLongPressItems(
 export function dispatchMenuAction(type: string, action: string, id: string) {
   const dataStore = useDataStore()
   const ui = useUIStore()
+  if (action === ACTIONS.MOVE_TO_SPACE && ui.curSpace === 'vault') {
+    void spaceOut().then((m) => m.moveOutOfVault(type === 'card' ? { bookmarks: [id] } : type === 'group' ? { groups: [id] } : { category: id }))
+    return
+  }
   if (type === 'card') {
     if (action === ACTIONS.COPY_URL) {
       const bm = dataStore.bookmarkMap[id]

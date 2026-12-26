@@ -136,6 +136,7 @@ export const zh = {
     unpin: '取消置顶',
     moveToCat: '移动到',
     moveToSpace: '设为私密',
+    moveToMain: '移回主页',
     multiSelect: '多选',
     detail: '查看详情',
     shareGroup: '分享笔记',

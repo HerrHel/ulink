@@ -14,9 +14,9 @@
         <button v-if="showVaultOption" class="bmp-item bmp-item-vault"
                 @click="onMoveToVault">
           <span class="bmp-item-icon" style="color: var(--vault-color)">
-            <span v-html="I.lock"></span>
+            <span v-html="inVault ? I.back : I.lock"></span>
           </span>
-          <span>{{ t('vault.privateSpace') }}</span>
+          <span>{{ inVault ? t('ctx.moveToMain') : t('vault.privateSpace') }}</span>
         </button>
       </div>
       <div class="bmp-new">
@@ -43,14 +43,15 @@ import { useUIStore } from '../../stores/ui.js'
 import { useVaultStore } from '../../stores/vault.js'
 import { I, getCategoryIcon } from '../../config/icons.js'
 import { addNewCategory, displayText } from '../../utils.js'
-import { moveBatchSelectedToVault } from '../../composables/domain/useSpaceMove.js'
+import { moveBatchAcross } from '../../lib/menuConfig.js'
 import { t } from '../../i18n/index.js'
 
 const store = useActionSheetStore()
 const uiStore = useUIStore()
 const vaultStore = useVaultStore()
 
-const showVaultOption = computed(() => vaultStore.isVaultEnabled && uiStore.curSpace === 'main')
+const inVault = computed(() => uiStore.curSpace === 'vault')
+const showVaultOption = computed(() => vaultStore.isVaultEnabled && (!inVault.value || uiStore.batchSelected.length > 0))
 
 // FIX(repro): 分类选择器列表最新分类排末尾，被折叠区裁掉看不到——
 // 打开分类模式时滚动到底部让最新分类立即可见（与 BatchPopover 同源修复）
@@ -69,7 +70,7 @@ function onAddNewCat() {
 }
 
 async function onMoveToVault() {
-  await moveBatchSelectedToVault([...uiStore.batchSelected])
+  await moveBatchAcross([...uiStore.batchSelected])
   store.hide()
 }
 </script>

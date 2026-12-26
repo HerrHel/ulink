@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   shareCategory: vi.fn(),
   exportCategory: vi.fn(),
   moveBookmarksToVault: vi.fn(),
+  moveOutOfVault: vi.fn(),
   moveGroupsToVault: vi.fn(),
   moveCategoryToVault: vi.fn(),
   toggleBatchMode: vi.fn(),
@@ -60,6 +61,7 @@ vi.mock('../../composables/domain/useDataShare.js', () => ({
 vi.mock('../../composables/domain/useDataIO.js', () => ({
   exportCategory: mocks.exportCategory,
 }))
+vi.mock('../../composables/domain/useSpaceOut.js', () => ({ moveOutOfVault: mocks.moveOutOfVault }))
 vi.mock('../../composables/domain/useSpaceMove.js', () => ({
   useSpaceMove: () => ({
     moveBookmarksToVault: mocks.moveBookmarksToVault,
@@ -315,10 +317,16 @@ describe('menuConfig — buildLongPressItems', () => {
     expect(items.some(i => i.label === '置顶')).toBe(false)
   })
 
-  it('私密空间（vault）：MOVE_TO_SPACE 被过滤', () => {
+  it('私密空间（vault）：「设为私密」变成「移回主页」，虚拟分类没有这一项', async () => {
     ui.curSpace = 'vault'
     const items = buildLongPressItems('card', 'b1')
     expect(items.some(i => i.label === '设为私密')).toBe(false)
+    items.find(i => i.label === '移回主页')?.action()
+    await vi.waitFor(() => expect(mocks.moveOutOfVault).toHaveBeenCalledWith({ bookmarks: ['b1'] }))
+    expect(mocks.moveBookmarksToVault).not.toHaveBeenCalled()
+    dispatchMenuAction('cat', ACTIONS.MOVE_TO_SPACE, 'c-tools')
+    await vi.waitFor(() => expect(mocks.moveOutOfVault).toHaveBeenCalledWith({ category: 'c-tools' }))
+    expect(buildLongPressItems('cat', 'all').some(i => i.label === '移回主页')).toBe(false)
   })
 
   it('main 空间：MOVE_TO_SPACE 保留且 action 走 dispatch', async () => {

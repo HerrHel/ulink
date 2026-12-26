@@ -135,6 +135,7 @@ export const en = {
     unpin: 'Unpin',
     moveToCat: 'Move to',
     moveToSpace: 'Make private',
+    moveToMain: 'Move back to home',
     multiSelect: 'Multi-select',
     detail: 'View details',
     shareGroup: 'Share note',
