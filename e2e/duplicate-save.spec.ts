@@ -86,6 +86,7 @@ async function importDuplicates(page: Page): Promise<Rows> {
     name: 'b.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify({ bookmarks, siblingGroups: [], categories: [], customAttributes: [] })),
   })
+  await page.getByTestId('lv-import-confirm').click()
   const rows = () => page.evaluate(() => (JSON.parse(localStorage.getItem('linkvault_v2') || '{"bookmarks":[]}').bookmarks as Array<Record<string, string>>)
     .filter((b) => b.url.includes('merge.example') && !b.deletedAt).map((b) => `${b.title}|${b.username}|${b.notes}`).sort())
   await expect.poll(rows).toHaveLength(9)

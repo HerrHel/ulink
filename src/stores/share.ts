@@ -34,7 +34,7 @@ import { setTitle, setMetaByAttr, setCanonical, setJsonLd, cleanupInjectedHead }
 import { buildItemListJsonLd } from '../views/buildItemListJsonLd.js'
 import { deriveShareUrl } from '../views/deriveShareUrl.js'
 import { APP_CANONICAL_BASE } from '../config/urls.js'
-import { toast, toastWithAction } from '../lib/toast.js'
+import { toast, toastWithAction, showConfirm } from '../lib/toast.js'
 import { CAT_ALL } from '../config/constants.js'
 import { dbRpc } from '../lib/dbApi.js'
 import { t, tN } from '../i18n/index.js'
@@ -43,7 +43,7 @@ import { markGuestShareSaved } from '../lib/retentionPrompts.js'
 import type { Bookmark, Category, SiblingGroup } from '../types.js'
 
 type ForkPayload =
-  | { kind: 'group'; group: SiblingGroup; bookmarks: Bookmark[] }
+  | { kind: 'group'; group: SiblingGroup; bookmarks: Bookmark[]; attributeDefs?: PublicCategoryData['attributeDefs'] }
   | { kind: 'category'; data: PublicCategoryData }
 
 /**
@@ -192,6 +192,8 @@ export const useShareStore = defineStore('share', () => {
   const category = ref<Category | null>(null)
   const groups = ref<SiblingGroup[]>([])
   const bookmarks = ref<Bookmark[]>([])
+  /** 分享带来的标签名，保存时用 */
+  let attributeDefs: PublicCategoryData['attributeDefs']
 
   /** 进入分享态前的视图状态，退出时还原（不让用户自己的视图被分享态带偏） */
   const uiSnapshot = ref<{ curCat: string; focusedGroupId: string | null; searchQuery: string; layoutMode?: LayoutMode } | null>(null)
@@ -211,6 +213,7 @@ export const useShareStore = defineStore('share', () => {
     category.value = null
     groups.value = []
     bookmarks.value = []
+    attributeDefs = undefined
     error.value = ''
   }
 
@@ -296,6 +299,7 @@ export const useShareStore = defineStore('share', () => {
     const winData = typeof window !== 'undefined' ? (window as unknown as { __INITIAL_SHARE_DATA__?: InitialShareData }).__INITIAL_SHARE_DATA__ : null
     if (winData) {
       if (catId && winData.type === 'category' && winData.id === catId && winData.data?.category) {
+        attributeDefs = winData.data.attributeDefs
         category.value = winData.data.category
         groups.value = (winData.data.groups || []).map(normalizeSharedGroup)
         bookmarks.value = (winData.data.bookmarks || []).map((b) =>
@@ -314,6 +318,7 @@ export const useShareStore = defineStore('share', () => {
         return
       }
       if (!catId && winData.type === 'group' && winData.id === route && winData.data?.group) {
+        attributeDefs = winData.data.attributeDefs
         group.value = normalizeSharedGroup(winData.data.group)
         bookmarks.value = (winData.data.bookmarks || []).map((b) =>
           normalizeSharedBookmark(b, group.value!.categoryId),
@@ -338,6 +343,7 @@ export const useShareStore = defineStore('share', () => {
           error.value = t('shareView.notFound')
           return
         }
+        attributeDefs = data.attributeDefs
         category.value = data.category
         groups.value = (data.groups || []).map(normalizeSharedGroup)
         // 书签的 categoryId 归一到影子分类，卡片上取分类名时才不会查到访问者自己的分类
@@ -357,6 +363,7 @@ export const useShareStore = defineStore('share', () => {
           error.value = t('shareView.notFound')
           return
         }
+        attributeDefs = data.attributeDefs
         group.value = normalizeSharedGroup(data.group)
         bookmarks.value = (data.bookmarks || []).map((b) =>
           normalizeSharedBookmark(b, group.value!.categoryId),
@@ -394,11 +401,11 @@ export const useShareStore = defineStore('share', () => {
       if (!category.value) return null
       return {
         kind: 'category',
-        data: { category: category.value, groups: groups.value, bookmarks: bookmarks.value },
+        data: { category: category.value, groups: groups.value, bookmarks: bookmarks.value, attributeDefs },
       }
     }
     if (!group.value) return null
-    return { kind: 'group', group: group.value, bookmarks: bookmarks.value }
+    return { kind: 'group', group: group.value, bookmarks: bookmarks.value, attributeDefs }
   }
 
   /** 分享转化计数（「保存」真正完成）：best-effort，失败静默，绝不影响保存流程 */
@@ -427,7 +434,18 @@ export const useShareStore = defineStore('share', () => {
     if (loading.value || error.value || !_payload()) return
     const auth = useAuth()
     if (auth.loading) return
-    void fork()
+    void _confirmAutosave(route)
+  }
+
+  /**
+   * ?save=1 只是一个链接参数，谁都能拼出来：写进访客的库之前必须让人点一下确认。
+   * 取消则留在分享页，仍可自己点「保存」。
+   */
+  async function _confirmAutosave(route: string): Promise<void> {
+    _autosaveRoute = ''
+    const seq = _enterSeq
+    const ok = await showConfirm(t('shareView.saveConfirm', { name: subjectName.value, n: bookmarks.value.length }))
+    if (ok && seq === _enterSeq && _currentRoute() === route) await fork()
   }
 
   async function fork() {
@@ -448,7 +466,8 @@ export const useShareStore = defineStore('share', () => {
         // 保存完直接停在存好的分类上
         if (catId) { ui.focusedGroupId = null; ui.curCat = catId }
       } else {
-        const gid = await forkPublicGroup(payload.group, payload.bookmarks, { quiet: guest })
+        const gid = await forkPublicGroup(payload.group, payload.bookmarks,
+          payload.attributeDefs?.length ? { quiet: guest, attributeDefs: payload.attributeDefs } : { quiet: guest })
         // 保存完直接打开存好的笔记（而不是回到访客原来的视图，让人找不到存去了哪）
         if (gid) { ui.curCat = CAT_ALL; ui.focusedGroupId = gid }
       }

@@ -531,6 +531,7 @@ test.describe('批量补齐备注和标签（mock）', () => {
     })
     await gotoAppSignedIn(page, cb)
     await page.locator('#importFile').setInputFiles({ name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
+    await page.getByTestId('lv-import-confirm').click()
     await expectPersisted(page, 'enrich119.example.com')
     await page.keyboard.press('Escape')
     await openAiPanel(page)

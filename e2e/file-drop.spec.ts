@@ -87,6 +87,7 @@ test.describe('从系统拖入文件', () => {
     const confirm = page.locator('.modal-mask.open .confirm-msg')
     await expect(confirm).toContainText('bookmarks.html')
     await page.locator('.modal-mask.open .btn-danger').click()
+    await page.getByTestId('lv-import-confirm').click()
 
     await page.waitForFunction(
       () => (localStorage.getItem('linkvault_v2') || '').includes('drop-import-e2e.example.com'),

@@ -22,21 +22,16 @@ export async function setGroupPublic(gid: string, isPublic: boolean): Promise<bo
   const userId = _getUserId()
   if (!userId) return false
   const ds = useDataStore()
-  const g = ds.groupMap[gid]
-  if (!g) return false
-  ds.updateGroup(gid, { isPublic })
-  saveAppData()
+  if (!ds.groupMap[gid]) return false
+  // 先写云端、成功了才改本地：界面显示的分享状态必须是云端的真实状态
   try {
     const { error } = await dbFrom('sibling_groups')
       .update({ is_public: isPublic }).eq('id', gid).eq('user_id', userId)
     if (error) { console.warn('[share] setGroupPublic failed:', error); return false }
-    if (isPublic && !(await _confirmPublic(gid, userId))) {
-      // 库端触发器拒绝（账号被封禁，20261201000006 审计 F-04）→ 回滚本地态并报失败。
-      // 同 gid 撞号不再被拒：库端改发带后缀的分享 key（20261208000005）
-      ds.updateGroup(gid, { isPublic: false })
-      saveAppData()
-      return false
-    }
+    // 云端没有这一行（还没同步上去）或库端触发器拒绝（账号被封禁）时，更新不报错但并没有公开
+    if (isPublic && !(await _confirmPublic(gid, userId))) return false
+    ds.updateGroup(gid, { isPublic })
+    saveAppData()
     // 公开后立刻取到本组的分享 key，调用方随即要拼链接（key 永久不变，缓存一次即可）
     if (isPublic) await resolveGroupShareKey(gid)
     return true
@@ -47,8 +42,8 @@ export async function setGroupPublic(gid: string, isPublic: boolean): Promise<bo
 }
 
 /**
- * 公开后读回库里的 is_public：只有明确读到 false 才判定被拒；
- * 读回失败（网络 / 旧后端）不推翻刚成功的写入，保持原有行为。
+ * 公开后读回库里的 is_public：读到 false 或根本没有这一行都算没公开；
+ * 读回失败（网络）不推翻刚成功的写入。
  */
 async function _confirmPublic(gid: string, userId: string): Promise<boolean> {
   try {
@@ -57,8 +52,8 @@ async function _confirmPublic(gid: string, userId: string): Promise<boolean> {
       .eq('id', gid)
       .eq('user_id', userId)
       .maybeSingle()
-    if (error || !data) return true
-    return (data as { is_public?: boolean }).is_public !== false
+    if (error) return true
+    return !!data && (data as { is_public?: boolean }).is_public !== false
   } catch {
     return true
   }
@@ -111,8 +106,18 @@ export function _resetGroupShareKeysForTest(): void {
 }
 
 /** 把 RPC / share-ssr 返回的 { group, bookmarks } 转成本地模型（两条取数路径共用） */
-function _parsePublicGroupPayload(data: unknown): { group: SiblingGroup; bookmarks: Bookmark[] } | null {
-  const payload = data as { group?: RemoteGroupRow; bookmarks?: RemoteBookmarkRow[] } | null
+/** 分享里用到的标签名（编号 → 名称） */
+export interface SharedAttributeDef { id: string; name: string }
+export type PublicGroupData = { group: SiblingGroup; bookmarks: Bookmark[]; attributeDefs?: SharedAttributeDef[] }
+
+export function parseAttributeDefs(raw: unknown): SharedAttributeDef[] {
+  return (Array.isArray(raw) ? raw : []).filter(
+    (d): d is SharedAttributeDef => typeof d?.id === 'string' && typeof d?.name === 'string' && !!d.id && !!d.name,
+  )
+}
+
+function _parsePublicGroupPayload(data: unknown): PublicGroupData | null {
+  const payload = data as { group?: RemoteGroupRow; bookmarks?: RemoteBookmarkRow[]; attribute_defs?: unknown } | null
   if (!payload || !payload.group) return null
   const group = fromRemoteGroup(payload.group)
   if (!group) return null
@@ -120,7 +125,8 @@ function _parsePublicGroupPayload(data: unknown): { group: SiblingGroup; bookmar
     .map(fromRemoteBookmark)
     .filter(Boolean)
     .map(b => ({ ...b!, username: '', password: '' })) as Bookmark[]
-  return { group, bookmarks }
+  const attributeDefs = parseAttributeDefs(payload.attribute_defs)
+  return attributeDefs.length ? { group, bookmarks, attributeDefs } : { group, bookmarks }
 }
 
 /**
@@ -129,7 +135,7 @@ function _parsePublicGroupPayload(data: unknown): { group: SiblingGroup; bookmar
  * 同源请求 /s/<gid>/data 会自动带上，由 share-ssr 验票后返回内容。
  * 只在同源（生产 ulink.ren）时有意义；开发环境 / 跨源直接跳过。
  */
-async function _fetchUnlockedGroup(gid: string): Promise<{ group: SiblingGroup; bookmarks: Bookmark[] } | null> {
+async function _fetchUnlockedGroup(gid: string): Promise<PublicGroupData | null> {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return null
   let shareOrigin = ''
   try { shareOrigin = new URL(SHARE_BASE).origin } catch { return null }
@@ -149,7 +155,7 @@ async function _fetchUnlockedGroup(gid: string): Promise<{ group: SiblingGroup; 
 
 export async function fetchPublicGroup(
   gid: string,
-): Promise<{ group: SiblingGroup; bookmarks: Bookmark[] } | null> {
+): Promise<PublicGroupData | null> {
   if (!isValidShareGroupId(gid)) return null
   // D2：RPC 调用加 fetch 超时，避免后端挂起时一直转圈。该版本 supabase-js 的 rpc 便捷方法
   // 不在类型/运行时转发 AbortSignal，故用 Promise.race：超时即 reject 明确错误，由外层
@@ -182,6 +188,7 @@ export interface PublicCategoryData {
   category: Category
   groups: SiblingGroup[]
   bookmarks: Bookmark[]
+  attributeDefs?: SharedAttributeDef[]
 }
 
 /** 分享 id 路由前缀（detectShareRoute 编码用）：`cat:<share_id>` → 分类分享 */
@@ -227,6 +234,7 @@ export async function fetchPublicCategory(shareId: string): Promise<PublicCatego
           category?: { id: string; name: string; icon?: string; color?: string }
           groups?: RemoteGroupRow[]
           bookmarks?: RemoteBookmarkRow[]
+          attribute_defs?: unknown
         }
         if (!payload.category) return null
         const category: Category = {
@@ -243,7 +251,8 @@ export async function fetchPublicCategory(shareId: string): Promise<PublicCatego
           .map(fromRemoteBookmark)
           .filter((b): b is Bookmark => !!b)
           .map(b => ({ ...b, username: '', password: '' }))
-        return { category, groups, bookmarks }
+        const attributeDefs = parseAttributeDefs(payload.attribute_defs)
+        return attributeDefs.length ? { category, groups, bookmarks, attributeDefs } : { category, groups, bookmarks }
       })(),
       timeout,
     ])
@@ -259,12 +268,14 @@ export async function getCategoryShareId(categoryId: string): Promise<string | n
   if (!userId || !categoryId) return null
   try {
     const { data, error } = await dbFrom('public_category_shares')
-      .select('id')
+      .select('id, disabled_at')
       .eq('category_id', categoryId)
       .eq('user_id', userId)
       .maybeSingle()
     if (error || !data) return null
-    return (data as { id: string }).id || null
+    // 停用的记录（分类进过回收站）不算公开，重新开启时沿用原链接
+    const row = data as { id: string; disabled_at?: string | null }
+    return row.disabled_at ? null : row.id || null
   } catch (err) {
     console.warn('[share] getCategoryShareId error:', err)
     return null
@@ -297,10 +308,12 @@ export async function fetchUserCategoryShares(): Promise<Array<{ id: string; cat
   if (!userId) return []
   try {
     const { data, error } = await dbFrom('public_category_shares')
-      .select('id, category_id')
+      .select('id, category_id, disabled_at')
       .eq('user_id', userId)
     if (error || !data) return []
-    return data as Array<{ id: string; category_id: string }>
+    return (data as Array<{ id: string; category_id: string; disabled_at?: string | null }>)
+      .filter(r => !r.disabled_at)
+      .map(({ id, category_id }) => ({ id, category_id }))
   } catch (err) {
     console.warn('[share] fetchUserCategoryShares error:', err)
     return []
@@ -326,15 +339,44 @@ export async function deleteAllPublicCategoryShares(): Promise<boolean> {
   }
 }
 
+/** 近 30 天的访问与保存次数，键为 `g:<链接段>` / `c:<分享 id>`；取不到返回空表 */
+export async function fetchMyShareStats(): Promise<Record<string, { views: number; saves: number }>> {
+  const out: Record<string, { views: number; saves: number }> = {}
+  if (!_getUserId()) return out
+  try {
+    const { data, error } = await dbRpc('get_my_share_stats', { p_days: 30 })
+    if (error || !Array.isArray(data)) return out
+    for (const row of data as Array<{ share_kind: string; share_id: string; event: string; total: number | string }>) {
+      const item = (out[`${row.share_kind}:${row.share_id}`] ||= { views: 0, saves: 0 })
+      if (row.event === 'view') item.views += Number(row.total) || 0
+      else if (row.event === 'fork') item.saves += Number(row.total) || 0
+    }
+  } catch (err) {
+    console.warn('[share] fetchMyShareStats error:', err)
+  }
+  return out
+}
+
 /** 一键停止当前用户所有公开分享（包括所有公开组与公开分类） */
 export async function stopAllUserShares(): Promise<boolean> {
+  const userId = _getUserId()
+  if (!userId) return false
   const ds = useDataStore()
   let allOk = true
-  // 1. 关闭所有公开组（包含软删存量，确保云端彻底关闭）
-  const publicGroups = ds.siblingGroups.filter(g => g.isPublic)
-  for (const g of publicGroups) {
-    const ok = await setGroupPublic(g.id, false)
-    if (!ok) allOk = false
+  // 1. 关闭公开组：按云端的实际状态整批关（含回收站里的、别的设备刚开而本机还没同步到的）
+  try {
+    const { error } = await dbFrom('sibling_groups')
+      .update({ is_public: false }).eq('user_id', userId).eq('is_public', true)
+    if (error) {
+      console.warn('[share] stopAllUserShares groups failed:', error)
+      allOk = false
+    } else {
+      for (const g of ds.siblingGroups.filter(x => x.isPublic)) ds.updateGroup(g.id, { isPublic: false })
+      saveAppData()
+    }
+  } catch (err) {
+    console.warn('[share] stopAllUserShares groups error:', err)
+    allOk = false
   }
   // 2. 清空所有公开分类
   const catOk = await deleteAllPublicCategoryShares()

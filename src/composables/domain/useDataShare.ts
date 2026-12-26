@@ -9,13 +9,15 @@ import { toast } from '../../lib/toast.js'
 import { copyToClipboard, isValidShareGroupId } from '../../utils.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { useCloudSync } from './useCloudSync.js'
+import { remapNoteRefs } from '../../lib/noteRefs.js'
+export { remapNoteRefs }
 import {
   setGroupPublic, fetchPublicGroup, resolveGroupShareKey,
   upsertPublicCategoryShare, fetchPublicCategory,
   getCategoryShareId, deletePublicCategoryShare,
   fetchUserCategoryShares, deleteAllPublicCategoryShares, stopAllUserShares,
   CATEGORY_SHARE_PATH, CATEGORY_SHARE_PREFIX,
-  type PublicCategoryData
+  type PublicCategoryData, type SharedAttributeDef
 } from './syncShare.js'
 import { SHARE_BASE } from '../../config/urls.js'
 import { newId as genId } from '../../lib/newId.js'
@@ -169,27 +171,70 @@ export function parseCategoryShareRoute(route: string): string | null {
 // ── Fork 公开组到自己库（A5）──
 
 /**
- * 把组笔记里内联卡片引用的旧 id 换成本地 id。
- *
- * 笔记（TipTap HTML）用 `data-bm-id="<书签id>"` 引用书签、`data-bm-id="ref:<组id>"` 引用组。
- * fork 时书签 / 组都换了新 id，不同步改写的话这些卡片全都解析不到 → 显示「（已删除）」。
- * 映射不到的引用保持原样（编辑器照旧按已删除占位，保留恢复的可能）。
+ * 分享里的标签编号换成本地的：同名标签直接用本机那个，没有的按原名新建。
+ * 返回改写 attributes 的函数（没带定义的键原样保留）。
  */
-export function remapNoteRefs(
-  notes: string,
-  bmIds: Map<string, string>,
-  groupIds: Map<string, string> = new Map(),
-): string {
-  if (!notes || notes.indexOf('data-bm-id') === -1) return notes
-  return notes.replace(/data-bm-id="([^"]*)"/g, (m, id: string) => {
-    if (id.startsWith('ref:')) {
-      const g = groupIds.get(id.slice(4))
-      return g ? `data-bm-id="ref:${g}"` : m
+function _importSharedTags(defs: SharedAttributeDef[] | undefined) {
+  const ds = useDataStore()
+  const map = new Map<string, string>()
+  for (const d of defs || []) {
+    // 页面内嵌数据没经过校验：缺字段或是历史密文的跳过
+    if (!d?.id || typeof d.name !== 'string' || !d.name || isThreePartCipher(d.name)) continue
+    let local = ds.customAttributes.find(a => !a.deletedAt && a.name === d.name)?.id
+    if (!local) {
+      local = ds.customAttributes.some(a => a.id === d.id) ? genId('attr') : d.id
+      ds.addAttribute({ id: local, name: d.name, type: 'boolean' })
     }
-    const b = bmIds.get(id)
-    return b ? `data-bm-id="${b}"` : m
-  })
+    map.set(d.id, local)
+  }
+  return <T extends { attributes?: Record<string, boolean> }>(item: T): T => (map.size && item.attributes
+    ? { ...item, attributes: Object.fromEntries(Object.entries(item.attributes).map(([k, v]) => [map.get(k) ?? k, v])) }
+    : item)
 }
+
+/**
+ * 把分享里的书签写进本地库。已有的不重复写：网址完全相同直接认本机那条；
+ * 只差锚点 / 协议 / www 的，仅当分享里只有一条指向该页面时才认，否则几条都写入，一条不丢。
+ * 返回新写入的书签与「分享里的旧 id → 本地 id」。
+ */
+function _importSharedBookmarks(incoming: Bookmark[], idMap: ReadonlyMap<string, string>) {
+  const ds = useDataStore()
+  const byUrl = new Map<string, string>()
+  const byKey = new Map<string, string>()
+  for (const e of ds.bookmarks) {
+    if (e.deletedAt || !e.url) continue
+    if (!byUrl.has(e.url)) byUrl.set(e.url, e.id)
+    const key = samePageKey(e.url)
+    if (key && !byKey.has(key)) byKey.set(key, e.id)
+  }
+  const sharedCount = new Map<string, number>()
+  for (const url of new Set(incoming.map(b => b.url))) {
+    const key = samePageKey(url)
+    if (key) sharedCount.set(key, (sharedCount.get(key) || 0) + 1)
+  }
+  const oldIds = new Map<string, string>()
+  for (const [oldId, newId] of idMap) oldIds.set(newId, oldId)
+  const oldToLocal = new Map<string, string>()
+  const actualAdded: Bookmark[] = []
+  for (const b of incoming) {
+    const key = samePageKey(b.url)
+    let local = b.url ? byUrl.get(b.url) ?? (sharedCount.get(key) === 1 ? byKey.get(key) : undefined) : undefined
+    if (!local) {
+      ds.addBookmark(b)
+      actualAdded.push(b)
+      local = b.id
+      if (b.url) byUrl.set(b.url, b.id)
+    }
+    const oldId = oldIds.get(b.id)
+    if (oldId) oldToLocal.set(oldId, local)
+  }
+  return { actualAdded, oldToLocal }
+}
+
+function _localMemberIds(ids: readonly string[] | undefined, oldToLocal: ReadonlyMap<string, string>): string[] {
+  return [...new Set((ids || []).map(id => oldToLocal.get(id)).filter((id): id is string => !!id))]
+}
+
 
 /**
  * 本地是否已经存过这篇分享笔记：同名、未删除，且分享里的每个收录书签（按 URL）都已在这个组里。
@@ -223,7 +268,10 @@ export function findSavedGroupCopy(group: SiblingGroup, bookmarks: Bookmark[]): 
 }
 
 /** 返回新建组的本地 id（调用方据此在保存后直接打开这篇笔记）；已存过则直接返回已有那份的 id */
-export async function forkPublicGroup(group: SiblingGroup, bookmarks: Bookmark[], opts: { quiet?: boolean } = {}): Promise<string> {
+export async function forkPublicGroup(
+  group: SiblingGroup, bookmarks: Bookmark[],
+  opts: { quiet?: boolean; attributeDefs?: SharedAttributeDef[] } = {},
+): Promise<string> {
   const ds = useDataStore()
   const sync = useCloudSync()
   const now = Date.now()
@@ -234,6 +282,8 @@ export async function forkPublicGroup(group: SiblingGroup, bookmarks: Bookmark[]
     if (!opts.quiet) toast(t('msg.forkAlreadySaved', { name: saved.name }))
     return saved.id
   }
+
+  const localTags = _importSharedTags(opts.attributeDefs)
 
   // 为所有书签和组生成新 ID（复制模式）
   const idMap = new Map<string, string>()
@@ -246,7 +296,7 @@ export async function forkPublicGroup(group: SiblingGroup, bookmarks: Bookmark[]
     const newId = genId('b', newBookmarks.length)
     idMap.set(b.id, newId)
     newBookmarks.push({
-      ...stripCipherBookmark(b),
+      ...localTags(stripCipherBookmark(b)),
       id: newId,
       // 组 fork 必须重置分类：分享者 categoryId 在访问者库中不存在，
       categoryId: CAT_UNCATEGORIZED,
@@ -257,38 +307,8 @@ export async function forkPublicGroup(group: SiblingGroup, bookmarks: Bookmark[]
     })
   }
 
-  // 实际入库：去重跳过本地已有同 URL 的。记录实际入库的 newId，
-  // 供下方组 bookmarkIds 过滤——否则跳过的 newId 仍留在组里造成悬空引用
-  //（bookmarkMap 查不到 → 组内空卡位），toast 也夸大计数。
-  const addedIds = new Set<string>()
-  const actualAdded = [] as Bookmark[]
-  // B-10：建立「旧书签 id → 本地实际 id」映射，用于 fork 后保留父子关系。
-  // 新入库的用新 id；被去重跳过的用本地已有同 URL 书签的 id。
-  // 反向 map（新 id → 旧 id）一次构建，避免每条书签 O(n) 反向查找。
-  const reverseIdMap = new Map<string, string>()
-  for (const [oldId, newId] of idMap) reverseIdMap.set(newId, oldId)
-  const oldToLocal = new Map<string, string>()
-  // M17：预建 url→bookmark 索引，fork 时 O(1) 查重，避免每条 some+find 双重全表扫（排除回收站软删项）
-  const urlToLocal = new Map<string, Bookmark>()
-  for (const e of ds.bookmarks) {
-    if (e.deletedAt) continue
-    const key = samePageKey(e.url)
-    if (key && !urlToLocal.has(key)) urlToLocal.set(key, e)
-  }
-  for (const b of newBookmarks) {
-    const oldId = reverseIdMap.get(b.id)
-    const urlKey = samePageKey(b.url)
-    const existing = urlKey ? urlToLocal.get(urlKey) : undefined
-    if (!existing) {
-      ds.addBookmark(b)
-      addedIds.add(b.id)
-      actualAdded.push(b)
-      if (oldId) oldToLocal.set(oldId, b.id)
-      if (urlKey) urlToLocal.set(urlKey, b)
-    } else if (oldId) {
-      oldToLocal.set(oldId, existing.id)
-    }
-  }
+  // 本机已有同一网址的不重复入库，组里直接引用本机那条
+  const { actualAdded, oldToLocal } = _importSharedBookmarks(newBookmarks, idMap)
 
   // B-10 修复：用 oldToLocal 映射 parentId，保留父子关系。
   // 旧实现不映射 parentId → 子书签 parentId 指向原分享者旧 id（本地不存在）→ 孤儿不可见。
@@ -304,17 +324,11 @@ export async function forkPublicGroup(group: SiblingGroup, bookmarks: Bookmark[]
     }
   }
 
-  // 组 bookmarkIds 只保留「实际入库」的 newId：
-  // - idMap 未映射（fetchPublicGroup 漏拉 / RLS 软删过滤 / Zod 失败）的 bid → 丢弃
-  // - 被去重跳过的 newId → 丢弃（addedIds 不含）
-  // 旧代码 newBookmarkIds = group.bookmarkIds.map(bid => idMap.get(bid) || bid)
-  // 在两种漏拉场景都把「不存在的 id」塞进组，造成悬空。
-  const newBookmarkIds = group.bookmarkIds
-    .map(bid => idMap.get(bid))
-    .filter((id): id is string => !!id && addedIds.has(id))
+  // 组成员换成本地 id（新入库的或本机已有的）；分享里没带到的 id 丢弃，避免悬空
+  const newBookmarkIds = _localMemberIds(group.bookmarkIds, oldToLocal)
 
   const newGroup: SiblingGroup = {
-    ...group,
+    ...localTags(group),
     id: newGroupId,
     // 笔记内联卡片跟着换成本地 id（新入库的用新 id，去重跳过的用本地已有书签 id）
     notes: remapNoteRefs(group.notes, oldToLocal),
@@ -357,6 +371,8 @@ export async function forkPublicCategory(data: PublicCategoryData, opts: { quiet
     if (s) savedCopies.set(g.id, s.id)
   }
 
+  const localTags = _importSharedTags(data.attributeDefs)
+
   // ── 1. 目标分类：同名复用，否则新建 ──
   let catId = cat.id
   const existingCat = ds.categories.find(c => !c.deletedAt && c.name === cat.name)
@@ -375,7 +391,7 @@ export async function forkPublicCategory(data: PublicCategoryData, opts: { quiet
     const newId = genId('b', newBookmarks.length)
     idMap.set(b.id, newId)
     newBookmarks.push({
-      ...stripCipherBookmark(b),
+      ...localTags(stripCipherBookmark(b)),
       id: newId,
       categoryId: catId,
       password: '',  // 不复制密码
@@ -385,31 +401,7 @@ export async function forkPublicCategory(data: PublicCategoryData, opts: { quiet
     })
   }
 
-  const addedIds = new Set<string>()
-  const actualAdded = [] as Bookmark[]
-  const reverseIdMap = new Map<string, string>()
-  for (const [oldId, newId] of idMap) reverseIdMap.set(newId, oldId)
-  const oldToLocal = new Map<string, string>()
-  const urlToLocal = new Map<string, Bookmark>()
-  for (const e of ds.bookmarks) {
-    if (e.deletedAt) continue
-    const key = samePageKey(e.url)
-    if (key && !urlToLocal.has(key)) urlToLocal.set(key, e)
-  }
-  for (const b of newBookmarks) {
-    const oldId = reverseIdMap.get(b.id)
-    const urlKey = samePageKey(b.url)
-    const existing = urlKey ? urlToLocal.get(urlKey) : undefined
-    if (!existing) {
-      ds.addBookmark(b)
-      addedIds.add(b.id)
-      actualAdded.push(b)
-      if (oldId) oldToLocal.set(oldId, b.id)
-      if (urlKey) urlToLocal.set(urlKey, b)
-    } else if (oldId) {
-      oldToLocal.set(oldId, existing.id)
-    }
-  }
+  const { actualAdded, oldToLocal } = _importSharedBookmarks(newBookmarks, idMap)
 
   // 父子关系映射（同 forkPublicGroup B-10 修复）
   for (const b of actualAdded) {
@@ -432,11 +424,9 @@ export async function forkPublicCategory(data: PublicCategoryData, opts: { quiet
     const newGid = genId('g', newGroups.length)
     gidMap.set(g.id, newGid)
     idMap.set(g.id, newGid)
-    const newBookmarkIds = (g.bookmarkIds || [])
-      .map(bid => idMap.get(bid))
-      .filter((id): id is string => !!id && addedIds.has(id))
+    const newBookmarkIds = _localMemberIds(g.bookmarkIds, oldToLocal)
     newGroups.push({
-      ...g,
+      ...localTags(g),
       id: newGid,
       categoryId: catId,
       bookmarkIds: newBookmarkIds,

@@ -477,9 +477,9 @@ describe('模块 3 审计修复护栏测试集 (Sync Engine & Conflict Resolutio
       if (table === 'sibling_groups') {
         return {
           update: (patch: any) => ({
-            eq: (_f1: string, val1: string) => ({
-              eq: (_f2: string, _val2: string) => {
-                updateCalls.push({ gid: val1, patch })
+            eq: (f1: string, v1: unknown) => ({
+              eq: (f2: string, v2: unknown) => {
+                updateCalls.push({ patch, where: { [f1]: v1, [f2]: v2 } })
                 return Promise.resolve({ error: null })
               },
             }),
@@ -509,10 +509,9 @@ describe('模块 3 审计修复护栏测试集 (Sync Engine & Conflict Resolutio
 
     const ok = await stopAllUserShares()
     expect(ok).toBe(true)
-    const closedGids = updateCalls.map(c => c.gid)
-    expect(closedGids).toContain('g-alive')
-    expect(closedGids).toContain('g-deleted')
-    expect(closedGids).not.toContain('g-private')
+    // 云端按账号整批关闭；本地公开组（含软删）同步改掉
+    expect(updateCalls).toEqual([{ patch: { is_public: false }, where: { user_id: 'u-test', is_public: true } }])
+    expect(ds.siblingGroups.map(g => g.isPublic)).toEqual([false, false, false])
   })
 
   it('14. SyncStatusPopover 配额触顶提示在多语言下正常加载', async () => {
