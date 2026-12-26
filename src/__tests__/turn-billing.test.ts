@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
  */
 import { sanitizeTurnId, MAX_REQUESTS_PER_TURN } from '../../cloudbase/_shared/turn-billing.js'
 import { ENRICH_MAX_BATCHES } from '../lib/ai/batchEnrich.js'
+import { LLM_CLASSIFY_MAX_BATCHES } from '../lib/ai/inboxLlmClassify.js'
 
 describe('sanitizeTurnId', () => {
   it('只收 8~64 位安全字符，其余当没带（照常扣次数）', () => {
@@ -22,5 +23,6 @@ describe('一次扣费覆盖的请求数', () => {
     const sql = readFileSync(resolve('cloudbase/migrations/20261225000002_ai_turn_cap_12.sql'), 'utf8')
     expect(sql).toContain(`used < ${MAX_REQUESTS_PER_TURN} `)
     expect(6 + ENRICH_MAX_BATCHES).toBeLessThanOrEqual(MAX_REQUESTS_PER_TURN)
+    expect(6 + LLM_CLASSIFY_MAX_BATCHES).toBeLessThanOrEqual(MAX_REQUESTS_PER_TURN)
   })
 })

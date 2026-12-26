@@ -350,7 +350,7 @@ export const aiEn = {
     slashInboxDesc: 'Smart uncategorized triage',
     slashEnrichTitle: 'Fill in notes & tags',
     slashEnrichDesc: 'Add missing notes and tags in bulk',
-    enrichProgress: 'Filling in: {done} of {total} done. You can stop anytime',
+    enrichProgress: 'Working: {done} of {total} done. You can stop anytime',
     slashPackTitle: 'Topic note',
     slashPackDesc: "Organize one topic's tools into a note",
     slashThemeTitle: 'Theme',

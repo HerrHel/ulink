@@ -311,6 +311,21 @@ describe('大模型在对话里调用 enrich_bookmarks', () => {
     expect(h.ask.mock.calls.length).toBeGreaterThan(ENRICH_MAX_BATCHES)
   })
 
+  it('整理未分类同样沿用提问标识，一句话只整理一遍', async () => {
+    seed(Array.from({ length: 100 }, (_, i) => ({ ...bm(i), categoryId: 'uncategorized' })))
+    h.ask.mockResolvedValue('[{"i":1,"c":"影音"},{"i":2,"c":"影音"}]')
+    const runner = makeRunner()
+    const turn = { steps: [], candidates: [], content: '' } as never as { actionCard?: unknown }
+    await runner(turn as never, new AbortController(), { name: 'inbox_zero', arguments: {} })
+    const n = h.ask.mock.calls.length
+    expect(n).toBeGreaterThan(1)
+    expect(new Set(h.ask.mock.calls.map((c) => c[1].turnId))).toEqual(new Set(['turn-abc-12345']))
+    expect(turn.actionCard).toBeTruthy()
+    const again = await runner(turn as never, new AbortController(), { name: 'preview_draft_diff', arguments: {} })
+    expect(h.ask).toHaveBeenCalledTimes(n)
+    expect(inferToolExecStatus({ name: 'inbox_zero', resultText: again })).toBe('not_executed')
+  })
+
   it.each([
     ['帮我把备注和标签都弄好，谢谢啦', 'notes', true, true],
     ['把书签信息弄完整', 'tags', true, true],

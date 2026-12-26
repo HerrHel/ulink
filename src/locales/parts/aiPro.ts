@@ -344,7 +344,7 @@ export const aiZh = {
     slashInboxDesc: '未分类书签智能归类',
     slashEnrichTitle: '补齐备注和标签',
     slashEnrichDesc: '批量补上缺失的备注与标签',
-    enrichProgress: '正在补齐，已完成 {done} / {total}，可随时停止',
+    enrichProgress: '正在处理，已完成 {done} / {total}，可随时停止',
     slashPackTitle: '主题笔记',
     slashPackDesc: '把一个主题的常用工具整理成一个笔记',
     slashThemeTitle: '切换主题',

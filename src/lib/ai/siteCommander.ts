@@ -132,7 +132,7 @@ export async function dispatchSiteCommand(
   if (healthResult !== null) return healthResult
 
   // ── 9.2 收件箱清零与智能归拢 (/inbox, 智能归类) ──
-  const inboxResult = await inboxBlock({ query, ds, ui, app })
+  const inboxResult = await inboxBlock({ query, ds, ui, app, signal: context?.signal, onProgress: context?.onProgress, turnId: context?.turnId })
   if (inboxResult !== null) return inboxResult
 
   // ── 9.3 批量补齐备注与标签 (/enrich, 补齐备注和标签) ──

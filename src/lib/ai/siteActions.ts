@@ -201,7 +201,7 @@ export async function applyInboxZeroClustering(
   const app = context?.app ?? useAppStore()
 
   // 归类预案与 /inbox 指令块同源（本地规则 + 大模型兜底，含笔记组），报数口径对齐侧栏
-  const plan = await planInboxZero(ds, { signal: context?.signal })
+  const plan = await planInboxZero(ds, { signal: context?.signal, turnId: context?.turnId, onProgress: context?.onProgress })
   if (context?.signal?.aborted) return { movedCount: 0, nestedCount: 0, remaining: plan.left.total, message: '' }
   const { relations, groupMoves, left, aiError } = plan
   const clusters = [...plan.localClusters, ...plan.aiClusters]

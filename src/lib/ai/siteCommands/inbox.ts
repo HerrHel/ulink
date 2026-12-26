@@ -23,9 +23,11 @@ export const inboxBlock: SiteCommandBlock = async (
   const ds = ctx.ds
   if (!parseInboxIntent(ctx.query)) return null
 
-  const plan = await planInboxZero(ds, { signal: ctx.signal })
+  const plan = await planInboxZero(ds, { signal: ctx.signal, turnId: ctx.turnId, onProgress: ctx.onProgress })
   const { localClusters, aiClusters, relations, groupMoves, aiError, left, unsent } = plan
   const totalToMove = inboxPlanMoveCount(plan)
+  // 中途点停止：已看完的那几批照样给出方案（次数已经扣了）；一批都没看完则按普通停止处理
+  const keepOnAbort = plan.aiSentCount > 0 && !aiError
 
   const aiSteps: ChatTurnStep[] =
     plan.aiSentCount > 0 ? [{ text: tN('aiCmd.stepInboxAi', plan.aiSentCount), done: !aiError }] : []
@@ -99,6 +101,7 @@ export const inboxBlock: SiteCommandBlock = async (
   return {
     handled: true,
     action: 'inbox_zero',
+    keepOnAbort,
     steps: inboxSteps,
     reply: lines.join('\n'),
     actionCard: buildInboxZeroActionCard(totalToMove + relations.length, diffPayload),
