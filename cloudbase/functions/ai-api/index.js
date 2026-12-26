@@ -291,12 +291,16 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    if (access.consumed && webRes.status >= 400) {
+    // 失败、或模型没给出任何可用网站（200 + success:false）都退还：用户什么也没拿到
+    const text = await webRes.text()
+    let ok = false
+    try { ok = webRes.status < 400 && JSON.parse(text).success === true } catch { /* 非 JSON 按失败处理 */ }
+    if (access.consumed && !ok) {
       const c = access.consumed
       access.consumed = null
       await refundAiAccess(db, uid, c, access)
     }
-    await writeWebResponse(webRes, res)
+    await writeWebResponse(new Response(text, { status: webRes.status, headers: webRes.headers }), res)
   } catch (err) {
     if (access && access.consumed && db) {
       await refundAiAccess(db, uid, access.consumed, access).catch(() => {})

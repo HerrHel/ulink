@@ -62,6 +62,11 @@ export const JOBS = [
     from: 'cloudbase/_shared/turn-billing.ts',
     to: 'cloudbase/functions/mimo-chat/turn-billing.js',
   },
+  // 输出计量：真实 token 数 + 用户断开时要不要退次数
+  {
+    from: 'cloudbase/_shared/chat-meter.ts',
+    to: 'cloudbase/functions/mimo-chat/chat-meter.js',
+  },
   // CloudBase 令牌校验（云函数侧换 uid）——真源一份，派生到每个需要鉴权的函数
   {
     from: 'cloudbase/_shared/cb-auth.ts',

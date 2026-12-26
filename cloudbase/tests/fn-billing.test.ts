@@ -1,0 +1,133 @@
+/**
+ * pay / ai-api 的计费出口：真实函数代码 + 真实迁移 + 假渠道、假模型。
+ * 查单兜底不能因为用了红包就拒绝发货，也不能在渠道状态不明时关单；AI 没给出结果必须退次数。
+ */
+import type { PGlite } from '@electric-sql/pglite'
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import Module, { createRequire } from 'node:module'
+import { generateKeyPairSync } from 'node:crypto'
+import { resolve } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { makeUser, openDb, rpc, run, su } from './harness'
+
+type J = Record<string, unknown>
+const require = createRequire(import.meta.url)
+const realFetch = globalThis.fetch
+const ORIGINAL_ENV = { ...process.env }
+let db: PGlite
+let pay: Server
+let ai: Server
+/** 外部请求（支付宝网关 / 模型）的假返回 */
+let outside: () => unknown = () => ({})
+
+let queue: Promise<unknown> = Promise.resolve()
+const rdb = {
+  rpc(name: string, args: J = {}) {
+    const keys = Object.keys(args)
+    const sql = `SELECT ${name}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')}) AS v`
+    const p = queue.then(async () => {
+      const r = await run<{ v: unknown }>(db, 'service_role', null, sql, keys.map((k) => args[k]))
+      return { data: r.rows[0]?.v ?? null, error: r.error?.message ?? null }
+    })
+    queue = p
+    return p
+  },
+}
+
+const M = Module as unknown as { _load: (r: string, ...rest: unknown[]) => unknown }
+const originalLoad = M._load
+
+async function boot(fn: string): Promise<Server> {
+  const http = require('node:http') as typeof import('node:http')
+  const create = http.createServer
+  let server!: Server
+  http.createServer = ((...a: Parameters<typeof create>) => {
+    server = create(...a)
+    const listen = server.listen.bind(server)
+    server.listen = ((_port: unknown, cb?: () => void) => listen(0, '127.0.0.1', cb)) as never
+    return server
+  }) as typeof create
+  try { require(resolve('cloudbase/functions', fn, 'index.js')) } finally { http.createServer = create }
+  if (!server.listening) await new Promise((r) => server.once('listening', r))
+  return server
+}
+
+async function post(server: Server, path: string, uid: string, body: J) {
+  const r = await realFetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${uid}`, 'content-type': 'application/json', origin: 'http://localhost:5173' },
+    body: JSON.stringify(body),
+  })
+  return { status: r.status, body: await r.json() as J }
+}
+
+beforeAll(async () => {
+  db = await openDb()
+  const keys = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  })
+  Object.assign(process.env, {
+    CLOUDBASE_ENV_ID: 'test-env', CLOUDBASE_APIKEY: 'test', MIMO_API_KEY: 'test', ALLOWED_ORIGINS: 'http://localhost:5173',
+    ALIPAY_APP_ID: 'app', ALIPAY_PRIVATE_KEY: keys.privateKey, ALIPAY_PUBLIC_KEY: keys.publicKey,
+  })
+  M._load = function (this: unknown, r: string, ...rest: unknown[]) {
+    if (r === '@cloudbase/node-sdk') return { init: () => ({ rdb: () => rdb }) }
+    if (r === './cb-auth.js') return { verifyCbToken: async (h: string) => ({ ok: true, uid: String(h).split(' ')[1] }) }
+    return originalLoad.call(this, r, ...rest)
+  }
+  globalThis.fetch = (async () => new Response(JSON.stringify(outside()))) as typeof fetch
+  pay = await boot('pay')
+  ai = await boot('ai-api')
+})
+afterAll(async () => {
+  M._load = originalLoad
+  globalThis.fetch = realFetch
+  process.env = ORIGINAL_ENV
+  for (const s of [pay, ai]) { s?.closeAllConnections(); s?.close() }
+  await queue
+  await db?.close()
+})
+
+describe('支付宝查单兜底', () => {
+  /** 建一笔已过期、回调没到的订单，再由前端查单 */
+  async function expiredStatus(uid: string, node: J) {
+    await makeUser(db, uid)
+    const o = await rpc<J>(db, 'service_role', null, `create_payment_order($1, 'plus_monthly', 'alipay', 30)`, [uid])
+    await su(db, `UPDATE orders SET expires_at = now() - interval '1 minute' WHERE id = $1`, [o.order_id])
+    outside = () => ({ alipay_trade_query_response: node })
+    const r = await post(pay, '/', uid, { action: 'status', orderId: o.order_id, sync: true })
+    return (r.body.order as J).status
+  }
+
+  it('用了红包、实付小于订单额：照常发货', async () => {
+    expect(await expiredStatus('q-coupon', {
+      code: '10000', trade_status: 'TRADE_SUCCESS', trade_no: 'T1', total_amount: '15.00', buyer_pay_amount: '0.00',
+    })).toBe('paid')
+    expect(await su(db, `SELECT plan_id, status FROM entitlements WHERE user_id = 'q-coupon'`))
+      .toEqual([{ plan_id: 'plus_monthly', status: 'active' }])
+  })
+
+  it('系统繁忙、已收款但缺金额：都不关单；渠道没有这笔交易才关', async () => {
+    expect(await expiredStatus('q-busy', { code: '20000', sub_code: 'isp.unknow-error' })).toBe('pending')
+    expect(await expiredStatus('q-noamount', { code: '10000', trade_status: 'TRADE_SUCCESS', trade_no: 'T2' })).toBe('pending')
+    expect(await expiredStatus('q-none', { code: '40004', sub_code: 'ACQ.TRADE_NOT_EXIST' })).toBe('failed')
+  })
+})
+
+describe('ai-api 找网站', () => {
+  it('没有可用结果就退还，有结果才算 1 次', async () => {
+    await makeUser(db, 'c-empty')
+    const ask = async (content: string) => {
+      outside = () => ({ choices: [{ message: { content } }] })
+      await post(ai, '/?action=candidates', 'c-empty', { type: 'intent', query: '画图' })
+      return (await su<{ used: number }>(db, `SELECT used FROM ai_trial_usage WHERE user_id = 'c-empty'`))[0].used
+    }
+    expect(await ask('[]')).toBe(0)
+    expect(await ask('[{"title":"a","url":"not-a-url"}]')).toBe(0)
+    expect(await ask('抱歉，我不知道')).toBe(0)
+    expect(await ask('[{"title":"Excalidraw","url":"https://excalidraw.com"}]')).toBe(1)
+  })
+})

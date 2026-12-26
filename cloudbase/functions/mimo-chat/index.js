@@ -25,6 +25,7 @@ const { Readable, Transform } = require('stream')
 const { validateChatBody, isOriginAllowed, buildCorsHeaders } = require('./mimo-guard.js')
 const { verifyCbToken } = require('./cb-auth.js')
 const { sanitizeTurnId } = require('./turn-billing.js')
+const { createChatMeter, settledTokens, shouldReleaseCharge } = require('./chat-meter.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
@@ -130,7 +131,7 @@ function approximateTextLength(value) {
 }
 
 // ── 媒体固定 token 估算（单位：token）────────────────────────────────────
-// finalize 里 actualTokens = ceil((inChars + outBytes) / 2)，故媒体估算计入 inChars 前统一 ×2。
+// settledTokens（chat-meter）按 inChars / 2 折算输入，故媒体估算计入 inChars 前统一 ×2。
 // ⚠️ 绝不能把内联 base64 当文本按字符折算：音频 data 可达 11.9M 字符，按「字符/2」
 // ≈5.95M token，free 5 万 / PRO 20 万的额度一次就被打穿。媒体一律「类型固定 + 封顶」，
 // 与 base64 长度脱钩。
@@ -383,7 +384,10 @@ const server = http.createServer(async (req, res) => {
   const turnId = sanitizeTurnId(req.headers['x-ulink-turn-id'])
   let connectionClosed = false  // 客户端连接是否已关闭（长 await 后据此尽早收口）
   let inChars = 0
-  let outBytes = 0
+  let hasMedia = false
+  let meter = null              // 输出计量（真实 token 数 / 已收到的文字），开始转发上游响应时创建
+  let upstreamStarted = false   // 是否已向上游发出请求（没发出就断开：不计 token）
+  let clientAborted = false     // 客户端主动断开（响应尚未正常结束）
 
   /** 结构化单行 JSON 日志：恒定带 trace_id/uid/event/elapsedMs/status/tokens/errorKind */
   function logEvent(level, event, fields) {
@@ -420,17 +424,19 @@ const server = http.createServer(async (req, res) => {
     if (settled) return
     settled = true
     const e = extra || {}
-    const actualTokens = Math.ceil((inChars + outBytes) / 2)
-    // 服务端原因导致的失败（上游 5xx/超时、音频物化失败等）不消耗用户次数；客户端主动断连不在此列。
+    const outChars = meter ? meter.textChars : 0
+    const actualTokens = settledTokens(meter, inChars, hasMedia)
+    // 退还次数：服务端原因的失败（上游 5xx/超时、音频物化失败等）退；用户自己断开时没收到内容才退。
     // 同一次提问可能有多个请求共用一次扣费：库内记着还有几个没失败，全部失败才真正退还。
     const effectiveStatus = typeof e.status === 'number' ? e.status : res.statusCode
-    if (chargeId && effectiveStatus >= 400 && uid && db) {
+    if (chargeId && shouldReleaseCharge(clientAborted, outChars, effectiveStatus) && uid && db) {
       const id = chargeId
       chargeId = null
       try {
         const released = await db.rpc('release_ai_turn', { p_uid: uid, p_charge_id: id })
         logEvent(released.error ? 'warn' : 'info', 'turn_release', {
           status: effectiveStatus,
+          clientAborted,
           refunded: released.data === true,
           errorKind: released.error ? 'refund_failed' : null,
         })
@@ -442,7 +448,7 @@ const server = http.createServer(async (req, res) => {
     if (uid && db) {
       // 独立 ref：与两段式预扣的 kind='reserve' 行隔离开，避免 settle_quota 取错行
       void recordUsage(db, uid, 'ai.requests', 1, usageRef, period)
-      void recordUsage(db, uid, 'ai.chars', inChars + outBytes, usageRef, period)
+      void recordUsage(db, uid, 'ai.chars', inChars + outChars, usageRef, period)
     }
     // 两段式结算：对 enforce 且已验签的请求无条件调 settle_quota（不再判断 reserve 是否成功）。
     // SQL 按 ref 幂等（同 ref 只结算一次），且无 reserve 行时直接 no-op，
@@ -453,8 +459,8 @@ const server = http.createServer(async (req, res) => {
       // 服务端原因失败（上游非 2xx / 超时 / 内部错误）且一个字节都没吐给用户：按 0 结算。
       // 旧实现照样按 inChars/2 扣 token —— 与同一出口「退还每日 / 试用次数」的口径自相矛盾，
       // 上游 502 一次就白扣一整段上下文（长对话可达数万 token）。客户端主动断连仍按实际计（上游已开工）。
-      const serverFailedNoOutput = effectiveStatus >= 500 && outBytes === 0
-      const settleTokens = serverFailedNoOutput ? 0 : actualTokens
+      const serverFailedNoOutput = !clientAborted && effectiveStatus >= 500 && outChars === 0
+      const settleTokens = serverFailedNoOutput || !upstreamStarted ? 0 : actualTokens
       const ok = await settleQuota(db, ref, settleTokens, period)
       logEvent(ok ? 'info' : 'warn', 'settle_quota', {
         status: res.statusCode,
@@ -487,6 +493,7 @@ const server = http.createServer(async (req, res) => {
     // 断连（响应尚未正常结束）即 abort 上游：不再以 res.headersSent 为前提，
     // 客户端可能在发响应头之前的长 await 阶段就断开，旧的 headersSent 门槛会漏 abort 空耗配额。
     if (!res.writableEnded) {
+      clientAborted = true
       upstreamAbort.abort()
       logEvent('warn', 'client_disconnect', { errorKind: 'client_disconnect', status: res.statusCode })
     }
@@ -499,6 +506,7 @@ const server = http.createServer(async (req, res) => {
   res.on('error', (e) => {
     logEvent('error', 'response_stream_error', { errorKind: 'response_error', error: String((e && e.message) || e) })
     connectionClosed = true
+    if (!res.writableEnded) clientAborted = true
     upstreamAbort.abort()
     // 同 close：预扣前不永久收口，避免挡住后续预扣的结算
     if (reserved) finalize('response_error', { errorKind: 'response_error', status: res.statusCode })
@@ -654,7 +662,7 @@ const server = http.createServer(async (req, res) => {
     // ── AI 访问权（enforce，2026-11-21）：AI 为 PRO 专属，免费用户按终身试用次数 ──
     // charge_ai_turn 在库内原子完成：同一次提问（X-Ulink-Turn-Id）已扣过则放行不再扣；否则免费用户扣
     // 1 次 ai.trial.total（用完 402），PRO 扣 1 次每日 / 每月次数（用完 429）。依赖迁移 20261225000001。
-    // 试用请求跳过 token 预扣（单次输出由 guard 限长，成本有界）；PRO 继续走下方 token 预扣。
+    // 试用请求跳过 token 预扣（成本由次数与全局日预算约束）；PRO 继续走下方 token 预扣。
     // 必须登录：次数记在账号上，匿名无法计次。RPC 故障 fail-closed。
     if (BILLING_MODE === 'enforce') {
       if (!uid) {
@@ -726,6 +734,7 @@ const server = http.createServer(async (req, res) => {
 
     // 计量口径：文本 + 媒体有上限的固定 token 等价量（不按 base64 字符数线性折算）
     inChars = approximateBillableTextLength(guard.value)
+    hasMedia = (guard.value.messages || []).some((m) => Array.isArray(m?.content) && m.content.some((p) => p?.type !== 'text'))
 
     // ── 两段式预扣（enforce）：按「输入文本 + 4096 输出余量」估 token ──
     // ⚠️ p_metric 必须与 plans.features 的键名一致（ai.tokens.monthly）；
@@ -791,6 +800,7 @@ const server = http.createServer(async (req, res) => {
     // 预扣之后若连接已关闭：在此结算冲正（reserved=true），避免预扣挂账
     if (await bailIfDisconnected()) return
 
+    upstreamStarted = true
     const upstream = await fetch(MIMO_BASE_URL + '/chat/completions', {
       method: 'POST',
       headers: {
@@ -812,20 +822,26 @@ const server = http.createServer(async (req, res) => {
     }
 
     // SSE 流式透传（含 text/event-stream 头），前端解析逻辑零改动
+    const contentType = upstream.headers.get('Content-Type') || 'text/event-stream'
+    meter = createChatMeter(!/application\/json/i.test(contentType))
     res.writeHead(200, {
       ...cors,
-      'Content-Type': upstream.headers.get('Content-Type') || 'text/event-stream',
+      'Content-Type': contentType,
       'Cache-Control': 'no-cache',
     })
 
-    // 输出字节计数只用于影子计量，落账统一交给 finalize()（覆盖 finish/close/断连/流中断）
+    // 旁路计量，不改动转发内容；落账统一交给 finalize()（覆盖 finish/close/断连/流中断）
     const upstreamStream = Readable.fromWeb(upstream.body)
     upstreamStream.on('error', handleStreamError)
     if (uid) {
       const counter = new Transform({
         transform(chunk, _enc, cb) {
-          outBytes += chunk.length
+          meter.push(chunk)
           cb(null, chunk)
+        },
+        flush(cb) {
+          meter.end()
+          cb()
         },
       })
       counter.on('error', handleStreamError)
