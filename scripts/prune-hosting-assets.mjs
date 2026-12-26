@@ -16,8 +16,7 @@
  * 安全边界：线上 sw.js 取不到或解析出的引用数异常时直接中止；只处理 `assets/` 前缀下的对象，
  * 每批删除前逐个断言前缀且不在保留名单内。
  */
-import CloudBase from '@cloudbase/manager-node'
-import COS from 'cos-nodejs-sdk-v5'
+import { openHostingBucket, withRetry } from './hosting/client.mjs'
 
 const ASSETS_PREFIX = 'assets/'
 const MIN_LIVE_ASSETS = 20
@@ -53,56 +52,19 @@ async function fetchLiveAssets() {
   return names
 }
 
-/** 与 CLI 相同：用 CloudBase API Key 换临时密钥 */
-async function exchangeCredential() {
-  const res = await fetch(`https://${envId}.${apiRegion}.tcb-api.tencentcloudapi.com/capi/credential`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({ env: envId }),
-  })
-  const body = await res.json()
-  const d = body?.data
-  if (body?.code !== 0 || !d?.TmpSecretId || !d?.TmpSecretKey || !d?.Token) {
-    throw new Error(`API Key 换取临时密钥失败：${body?.message || body?.msg || res.status}`)
-  }
-  return { secretId: d.TmpSecretId, secretKey: d.TmpSecretKey, token: d.Token }
-}
-
-/** 带重试的 COS 调用（网络抖动时最多 5 次） */
-async function withRetry(label, fn) {
-  for (let i = 1; ; i++) {
-    try {
-      return await fn()
-    } catch (e) {
-      if (i >= 5) throw e
-      console.warn(`${label} 失败（第 ${i} 次），重试：${e?.message || e?.code || e}`)
-      await new Promise((r) => setTimeout(r, 2000 * i))
-    }
-  }
-}
-
 function fmtBytes(n) {
   return n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(2)} GB` : `${(n / (1 << 20)).toFixed(1)} MB`
 }
 
 async function main() {
   const liveAssets = await fetchLiveAssets()
-  const cred = await exchangeCredential()
-  const manager = new CloudBase({ ...cred, envId })
-  const { bucket, region, basePath } = await manager.hosting.getHostingBucket()
-  const base = (basePath || '').replace(/^\/+|\/+$/g, '')
+  const { bucket, region, base, call } = await openHostingBucket({ apiKey, envId, region: apiRegion })
   const prefix = base ? `${base}/${ASSETS_PREFIX}` : ASSETS_PREFIX
   const cutoff = Date.now() - keepDays * 86400_000
   console.log(
     `桶 ${bucket}（${region}），前缀 ${prefix}，线上引用 ${liveAssets.size} 个，` +
       `保留 ${keepDays} 天内修改过的文件，模式：${wantDelete ? '删除' : '只统计'}`,
   )
-
-  const cos = new COS({ SecretId: cred.secretId, SecretKey: cred.secretKey, SecurityToken: cred.token })
-  const call = (method, params) =>
-    new Promise((resolve, reject) =>
-      cos[method]({ Bucket: bucket, Region: region, ...params }, (err, data) => (err ? reject(err) : resolve(data))),
-    )
 
   // 先完整列举再删除：文件量只有几千，且避免边列边删时分页游标受影响
   const all = []
