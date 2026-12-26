@@ -72,3 +72,8 @@
   font-weight:600;min-width:20px;text-align:center;
 }
 
+
+/* 窄屏：消息长、按钮多时换行，别超出屏幕 */
+@media (max-width:768px){
+  .undo-toast{box-sizing:border-box;width:max-content;max-width:calc(100vw - 24px);flex-wrap:wrap;justify-content:center;row-gap:8px}
+}

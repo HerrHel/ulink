@@ -56,6 +56,18 @@
           </button>
         </div>
       </div>
+      <div v-if="undo" class="sp-card-row" data-testid="lv-import-undo-row">
+        <div class="sp-row-meta">
+          <span class="sp-row-title">{{ t('importGuide.undo.title') }}</span>
+          <span class="sp-row-desc">
+            {{ t('importGuide.undo.desc', { source: undo.source, date: new Date(undo.at).toLocaleDateString(), n: undo.added.length + undo.restored.length }) }}
+            <a v-if="undo.snapshot" class="sp-ext-guide" href="#" data-testid="lv-import-snapshot" @click.prevent="downloadPreImport">{{ t('importGuide.undo.download') }}</a>
+          </span>
+        </div>
+        <div class="sp-row-ctrl">
+          <button class="btn btn-secondary btn-sm" data-testid="lv-import-undo" @click.stop="onUndoImport">{{ t('importGuide.undo.button') }}</button>
+        </div>
+      </div>
       <!-- 没装扩展的电脑用户：安静地放一个入口，不弹提示 -->
       <div v-if="showExtInstall" class="sp-card-row" data-testid="lv-ext-install-row">
         <div class="sp-row-meta">
@@ -140,7 +152,7 @@
 
 <script setup lang="ts">
 /** 设置面板 ·「数据与备份（导入导出 / 回收站 / 历史保留 / 存储用量）」标签页。共享实例经 settingsContext 注入，见该文件说明。 */
-import { computed, defineAsyncComponent, onMounted, ref, onBeforeUnmount } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
 import { useUIStore } from '../../../stores/ui.js'
 import { useDataStore } from '../../../stores/data.js'
 import { useAppStore } from '../../../stores/app.js'
@@ -149,6 +161,7 @@ import { useExtPanelStore } from '../../../stores/extPanel.js'
 // 静态引入：「导入」要在点击处理里同步发消息，外壳借这次点击申请读取书签权限
 import { requestBrowserBookmarks } from '../../../composables/useExtBrowserTools.js'
 import { exportData, exportHTML, exportCSV, getExportKeepSensitive, setExportKeepSensitive } from '../../../composables/domain/useDataIO.js'
+import { readUndo, undoLastImport, downloadPreImport } from '../../../composables/domain/importUndo.js'
 import { pushNavState } from '../../../composables/interaction/useKeyboardOps.js'
 import { I } from '../../../config/icons.js'
 import { EDGE_ADDON_URL } from '../../../config/urls.js'
@@ -158,6 +171,13 @@ import { t } from '../../../i18n/index.js'
 
 const VaultSyncSettings = defineAsyncComponent(() => import('./VaultSyncSettings.vue'))
 const uiStore = useUIStore()
+// 导入确认发生在别处，进出私密空间时也要重新读
+const undo = shallowRef(readUndo())
+watch(() => uiStore.curSpace, () => { undo.value = readUndo() })
+async function onUndoImport() {
+  await undoLastImport()
+  undo.value = readUndo()
+}
 const extStore = useExtPanelStore()
 
 // 扩展只上架了 Edge 电脑版：Edge 直达商店，其他电脑浏览器看说明，手机不显示（手机版 Edge 的标识是 EdgA / EdgiOS）

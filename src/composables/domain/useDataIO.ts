@@ -7,8 +7,7 @@
 import { useDataStore, _cancelPendingHist, DGM_KEY, DAM_KEY } from '../../stores/data.js'
 import { saveAppData, debouncedSaveAppData } from '../../stores/app.js'
 import { useUIStore } from '../../stores/ui.js'
-import * as persist from '../../stores/persist.js'
-import { toast, toastWithUndo, showConfirm } from '../../lib/toast.js'
+import { toast, toastWithAction, toastWithUndo, showConfirm } from '../../lib/toast.js'
 import { t, tN } from '../../i18n/index.js'
 import { downloadFile, dateStamp } from '../../lib/download.js'
 import { esc as escHtml } from '../../utils.js'
@@ -27,12 +26,17 @@ import { clearGroupBases } from '../../lib/groupMembers.js'
 import { normalizeSyncUrl } from './syncDedup.js' // 缺陷11：导入与同步共用同一 URL 内容键
 import { newId } from '../../lib/newId.js'
 import { cloneDeep } from '../../lib/clone.js'
+import type { MasterCanary } from '../../lib/masterKey.js'
 import { salvageAppData } from '../../lib/salvage.js'
 import { planImport, planCategories, planAttributes, planBookmarks, planGroups, type ImportPlan, type BookmarkPlan, type Planned } from './importPlan.js'
 import { readPurged } from '../../lib/purgedIds.js'
 import { getDataOwner, UNKNOWN_OWNER } from '../../lib/dataOwner.js'
 import type { AppData, Bookmark } from '../../types.js'
-import { chooseFolderImport, summarizeAgainstStore } from './folderImportChoice.js'
+import { summarizeAgainstStore } from './folderImportChoice.js'
+import { askImportPreview, type FolderMode, type RestoreRef } from '../../stores/importPreview.js'
+import { buildImportPreview } from './importPreview.js'
+import { prepareSecrets, type SecretResult } from './importSecrets.js'
+import { captureBeforeImport, rollbackImport, recordImport, undoLastImport } from './importUndo.js'
 import { createFolderCategories } from '../../lib/browserBookmarkImport.js'
 import { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseBookmarkHTMLWithFolders, parseCSV, resolveCsvColumns, validateImportData, importedTagName, CSV_CATEGORY_PREFIX, IMPORT_TAG_PREFIX } from '../../lib/importParse.js'
 export { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseCSV, resolveCsvColumns, validateImportData }
@@ -311,6 +315,7 @@ export function exportRaindrop() {
 // ── 多格式导入入口（A3）──
 
 export function importData(file: File) {
+  if (useUIStore().shareMode) return
   const reader = new FileReader()
   reader.onload = () => {
     const content = reader.result as string
@@ -323,35 +328,34 @@ export function importData(file: File) {
           // 缺陷5：校验通过后由 importFromDataInternal 以 AppDataSchema.safeParse(data).data
           // 作为合并输入（此处仍传原始 data 以保留 __e2eCanary 等非 schema 元数据，
           // 该函数内部会单独校验并恢复 canary）。
-          _runImport(data, t('app.fullName'))
+          _start({ title: file.name, source: t('app.fullName'), build: () => data })
         } else if (data.items && Array.isArray(data.items)) {
           // Raindrop.io 格式：{ items: [...] }
-          const bookmarks = parseRaindropJSON(data)
-          if (!bookmarks.length) { toast(t('msg.raindropInvalid'), false); return }
-          _runImport({ categories: [], bookmarks, customAttributes: _materializeImportTags(bookmarks), siblingGroups: [] }, 'Raindrop.io')
+          _startRaindrop(data, file.name)
         } else if (Array.isArray(data) && data[0]?.link) {
           // Raindrop.io 直接数组格式：[{ title, link, ... }]
-          const bookmarks = parseRaindropJSON(data)
-          if (!bookmarks.length) { toast(t('msg.raindropInvalid'), false); return }
-          _runImport({ categories: [], bookmarks, customAttributes: _materializeImportTags(bookmarks), siblingGroups: [] }, 'Raindrop.io')
+          _startRaindrop(data, file.name)
         } else if (Array.isArray(data?.bookmarks)) {
           // 与链备份里混有坏记录：只跳过坏的，其余照常导入
           const s = salvageAppData(data, { repair: false })
           if (!Object.values(s.data).some(v => Array.isArray(v) && v.length)) toast(t('msg.jsonFormatUnrecognized'), false)
-          else _runImport(s.data as Partial<AppData>, t('app.fullName'), s.dropped)
+          else _start({ title: file.name, source: t('app.fullName'), damaged: s.dropped, build: () => s.data as Partial<AppData> })
         } else {
           toast(t('msg.jsonFormatUnrecognized'), false)
         }
       } else if (fmt === 'html') {
         const parsed = parseBookmarkHTMLWithFolders(content)
         if (!parsed.bookmarks.length) { toast(t('msg.noBookmarksInHtml'), false); return }
-        _importHtmlBookmarks(parsed).catch((e) => toast(t('msg.importFailed', { msg: (e as Error).message }), false))
+        _startHtml(parsed, file.name)
       } else if (fmt === 'csv') {
         const bookmarks = parseCSV(content)
         if (!bookmarks.length) { toast(t('msg.csvInvalid'), false); return }
-        // 分类列还原：优先复用同名现有分类，缺失时按同名创建（id 为解析阶段的稳定合成 id）
-        const categories = _materializeCsvCategories(bookmarks)
-        _runImport({ categories, bookmarks, customAttributes: _materializeImportTags(bookmarks), siblingGroups: [] }, 'CSV')
+        _start({ title: file.name, source: 'CSV', build: () => {
+          const rows = cloneDeep(bookmarks)
+          // 分类列还原：优先复用同名现有分类，缺失时按同名创建（id 为解析阶段的稳定合成 id）
+          const categories = _materializeCsvCategories(rows)
+          return { categories, bookmarks: rows, customAttributes: _materializeImportTags(rows), siblingGroups: [] }
+        } })
       } else {
         toast(t('msg.unsupportedFormat'), false)
       }
@@ -360,24 +364,30 @@ export function importData(file: File) {
   reader.readAsText(file)
 }
 
-/** 书签 HTML：新书签里有带文件夹的就先问要不要按文件夹分类；没有文件夹直接导入 */
-async function _importHtmlBookmarks({ bookmarks, folders }: ParsedBookmarkHTML): Promise<void> {
-  if (useUIStore().shareMode) return
+function _startRaindrop(data: unknown, title: string): void {
+  const bookmarks = parseRaindropJSON(data as Parameters<typeof parseRaindropJSON>[0])
+  if (!bookmarks.length) { toast(t('msg.raindropInvalid'), false); return }
+  _start({ title, source: 'Raindrop.io', build: () => {
+    const rows = cloneDeep(bookmarks)
+    return { categories: [], bookmarks: rows, customAttributes: _materializeImportTags(rows), siblingGroups: [] }
+  } })
+}
+
+/** 书签 HTML：新书签里有带文件夹的，预览里让用户选要不要按文件夹分类 */
+function _startHtml({ bookmarks, folders }: ParsedBookmarkHTML, title: string): void {
   const sum = summarizeAgainstStore(bookmarks.map((b, i) => ({ url: b.url, folder: folders[i] })))
-  let categories: AppData['categories'] = []
-  if (sum.folders.length) {
-    const head = tN('extPanel.bmFileFound', sum.total) + (sum.existing ? tN('extPanel.bmImportExisting', sum.existing) : '')
-    const choice = await chooseFolderImport(head, sum, 'file')
-    if (!choice) return
-    if (choice === 'folders') {
+  _start({ title, source: t('settings.exportHtml'), folders: sum.folders.length ? sum.folders : undefined, build: mode => {
+    const rows = cloneDeep(bookmarks)
+    let categories: AppData['categories'] = []
+    if (mode === 'folders' && sum.folders.length) {
       const resolver = createFolderCategories(useDataStore().categories)
       // 只为有新书签的文件夹建分类，里面全是已有书签的文件夹会留下空分类
       const wanted = new Set(sum.folders)
-      bookmarks.forEach((b, i) => { if (wanted.has(folders[i])) b.categoryId = resolver.categoryFor(folders[i]) })
+      rows.forEach((b, i) => { if (wanted.has(folders[i])) b.categoryId = resolver.categoryFor(folders[i]) })
       categories = resolver.categories
     }
-  }
-  _runImport({ categories, bookmarks, customAttributes: _materializeImportTags(bookmarks), siblingGroups: [] }, t('settings.exportHtml'))
+    return { categories, bookmarks: rows, customAttributes: _materializeImportTags(rows), siblingGroups: [] }
+  } })
 }
 
 // ── 彻底删过的条目换新 id ──
@@ -397,19 +407,107 @@ async function _fetchCloudPurged(userId: string): Promise<Set<string> | null> {
   } catch { return null }
 }
 
-/** 导入入口：本机数据归属某个账号时，先问云端哪些 id 已经彻底删过 */
-function _runImport(data: Partial<AppData>, source: string, damaged = 0): void {
-  const owner = getDataOwner()
-  const space = useUIStore().curSpace
-  if (!owner || owner === UNKNOWN_OWNER || space !== 'main') {
-    importFromDataInternal(data, source, { damaged })
-    return
+export interface ImportRequest {
+  /** 预览标题（文件名） */
+  title: string
+  source: string
+  damaged?: number
+  folders?: string[]
+  note?: string
+  /** 可重复调用：每次返回一份新的待导入数据 */
+  build: (mode: FolderMode) => Partial<AppData>
+}
+
+function _start(req: ImportRequest): void {
+  void previewAndImport(req).catch(e => toast(t('msg.importFailed', { msg: (e as Error).message }), false))
+}
+
+const _localData = (ds: DataStore) => ({
+  categories: ds.categories,
+  bookmarks: ds.bookmarks,
+  customAttributes: ds.customAttributes,
+  siblingGroups: ds.siblingGroups,
+  nextOrder: ds.nextBookmarkOrder(),
+})
+
+function _restoreFromTrash(ds: DataStore, refs: RestoreRef[]): number {
+  const restore = {
+    categories: (id: string) => ds.restoreCategory(id),
+    custom_attributes: (id: string) => ds.restoreAttribute(id),
+    bookmarks: (id: string) => ds.restoreBookmark(id),
+    sibling_groups: (id: string) => ds.restoreGroup(id),
   }
-  void _fetchCloudPurged(owner).then(cloud => {
-    // 查询期间换了空间或账号：放弃，避免导进别处
-    if (useUIStore().curSpace !== space || getDataOwner() !== owner) return
-    importFromDataInternal(data, source, { damaged, cloudPurged: cloud ?? undefined, purgeUnchecked: !cloud })
-  }).catch(e => toast(t('msg.importFailed', { msg: (e as Error).message }), false))
+  // 分类和标签先恢复，导入计划才认得它们
+  const order = Object.keys(restore)
+  const sorted = [...refs].sort((a, b) => order.indexOf(a.table) - order.indexOf(b.table))
+  for (const r of sorted) restore[r.table](r.id)
+  return sorted.length
+}
+
+function _secretLines(s: SecretResult): string[] {
+  return [
+    s.enables ? t('importGuide.secret.willEnable') : '',
+    s.rekeyed ? t('importGuide.secret.rekeyed', { n: s.rekeyed }) : '',
+    s.skipped ? t('importGuide.secret.skipped', { n: s.skipped }) : '',
+    s.unreadable ? t('importGuide.secret.unreadable', { n: s.unreadable }) : '',
+  ].filter(Boolean)
+}
+
+/**
+ * 所有导入入口：先给预览，确认后才写入。取消不留任何改动。
+ * 本机数据归属某个账号时，先问云端哪些 id 已经彻底删过。
+ */
+export async function previewAndImport(req: ImportRequest): Promise<void> {
+  const ui = useUIStore()
+  if (ui.shareMode) return
+  const ds = useDataStore()
+  const space = ui.curSpace
+  const owner = getDataOwner()
+  const moved = () => useUIStore().curSpace !== space || getDataOwner() !== owner
+  const ask = !!owner && owner !== UNKNOWN_OWNER && space === 'main'
+  const cloud = ask ? await _fetchCloudPurged(owner) : null
+  const purged = new Set([...readPurged(), ...(cloud || [])])
+
+  // 有密文时先处理主密码，之后预览和写入用的都是处理过的数据
+  const raw = req.build('folders') as Partial<AppData> & { __e2eCanary?: unknown }
+  const theirs = _isValidCanaryShape(raw.__e2eCanary) ? raw.__e2eCanary as MasterCanary : null
+  const local = _localData(ds)
+  const known = {
+    bookmarks: new Set(local.bookmarks.map(x => x.id)), siblingGroups: new Set(local.siblingGroups.map(x => x.id)),
+    categories: new Set(local.categories.map(x => x.id)), customAttributes: new Set(local.customAttributes.map(x => x.id)),
+  }
+  const secrets = await prepareSecrets(raw, theirs, (kind, id) => known[kind].has(id))
+  if (!secrets || moved()) return
+  const build = (mode: FolderMode) => secrets.apply(req.build(mode))
+  const describe = (mode: FolderMode) => buildImportPreview(build(mode), _localData(ds), purged, req.damaged)
+  const secretLines = _secretLines(secrets)
+
+  let changed = false
+  let answer
+  for (;;) {
+    // 查询或预览期间换了空间或账号：放弃，避免导进别处
+    if (moved()) return
+    answer = await askImportPreview({
+      title: req.title, folders: req.folders, note: req.note, secretLines, changed, purgeUnchecked: ask && !cloud, describe,
+    })
+    if (!answer || moved()) return
+    // 看预览的时候数据变了（同步、另一个标签页）：给新清单让用户再确认
+    if (describe(answer.folderMode).signature === answer.signature) break
+    changed = true
+  }
+  const before = captureBeforeImport()
+  const restored = _restoreFromTrash(ds, answer.restore)
+  let message = ''
+  const done = importFromDataInternal(build(answer.folderMode), req.source, {
+    damaged: req.damaged, cloudPurged: cloud ?? undefined, purgeUnchecked: ask && !cloud, restored,
+    notify: m => { message = m },
+  })
+  if (!done) return
+  // 存不下时（原因已由保存流程提示）整批退回
+  if (await done.saved === false) { rollbackImport(before); return }
+  const record = await recordImport(req.source, done.plan, answer.restore, before)
+  if (record) toastWithAction(message, t('importGuide.undo.action'), () => { void undoLastImport() }, 10000)
+  else toast(message)
 }
 
 // ── 导入内部逻辑（合并模式，不覆盖已有数据）──
@@ -561,7 +659,11 @@ export function _mergeGroups(
 export function importFromDataInternal(
   data: Partial<AppData>,
   source: string,
-  opts: { damaged?: number; cloudPurged?: Set<string>; purgeUnchecked?: boolean } = {},
+  opts: {
+    damaged?: number; cloudPurged?: Set<string>; purgeUnchecked?: boolean; restored?: number
+    /** 由调用方显示结果提示 */
+    notify?: (message: string) => void
+  } = {},
 ) {
   if (useUIStore().shareMode) return
   const ds = useDataStore()
@@ -578,19 +680,12 @@ export function importFromDataInternal(
   })
 
   const purged = new Set([...readPurged(), ...(opts.cloudPurged || [])])
-  const plan = planImport(data, {
-    categories: ds.categories,
-    bookmarks: ds.bookmarks,
-    customAttributes: ds.customAttributes,
-    siblingGroups: ds.siblingGroups,
-    nextOrder: ds.nextBookmarkOrder(),
-  }, purged)
-
-  try { persist.saveToLocalStorage(ds._dataSnapshot(), useUIStore().curSpace) } catch (e) { console.warn('[import] backup before import failed:', e) }
+  const plan = planImport(data, _localData(ds), purged)
 
   const { cats, attrs, bms, groups } = applyImport(ds, plan)
 
-  saveAppData()
+  const saved = saveAppData()
+  const notify = opts.notify || toast
   clearSearchCache()
   const total = cats.imported + bms.imported + groups.imported + attrs.imported
   const skipped = cats.skipped + bms.skipped + groups.skipped + attrs.skipped + (opts.damaged || 0)
@@ -598,8 +693,8 @@ export function importFromDataInternal(
   const trashed = total - live(cats) - live(bms) - live(groups) - live(attrs)
   const suffix = (skipped ? tN('msg.importSkippedSuffix', skipped) : '')
     + (opts.purgeUnchecked ? t('msg.importPurgeUnchecked') : '')
-  if (total === 0) {
-    toast(t('msg.importAllExists', { source }) + suffix)
+  if (total === 0 && !opts.restored) {
+    notify(t('msg.importAllExists', { source }) + suffix)
   } else {
     const parts: string[] = []
     if (live(bms)) parts.push(tN('msg.importedBookmarks', live(bms)))
@@ -607,9 +702,11 @@ export function importFromDataInternal(
     if (live(groups)) parts.push(tN('msg.importedGroups', live(groups)))
     if (live(attrs)) parts.push(tN('msg.importedAttributes', live(attrs)))
     if (trashed) parts.push(tN('msg.importedTrashed', trashed))
-    toast(t('msg.importSummary', { source, list: parts.join(t('msg.listSeparator')) }) + suffix)
+    if (opts.restored) parts.push(tN('msg.importedRestored', opts.restored))
+    notify(t('msg.importSummary', { source, list: parts.join(t('msg.listSeparator')) }) + suffix)
     markOrganizePending(live(bms))
   }
+  return { plan, saved }
 }
 
 

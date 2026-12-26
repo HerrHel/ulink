@@ -9,7 +9,8 @@ import { setActivePinia, createPinia } from 'pinia'
 const toasts = vi.hoisted(() => [] as string[])
 const downloads = vi.hoisted(() => [] as string[])
 vi.mock('../../lib/toast.js', () => ({
-  toast: vi.fn((m: string) => { toasts.push(m) }), toastWithUndo: vi.fn(), showConfirm: vi.fn(async () => true),
+  toast: vi.fn((m: string) => { toasts.push(m) }), toastWithAction: vi.fn((m: string) => { toasts.push(m) }),
+  toastWithUndo: vi.fn(), showConfirm: vi.fn(async () => true),
 }))
 vi.mock('../../lib/download.js', () => ({
   downloadFile: vi.fn((_n: string, c: string) => { downloads.push(c) }), dateStamp: () => '20261226',

@@ -78,17 +78,15 @@ describe('1. 回收站里的条目挡住导入恢复', () => {
     expect(toasts.join()).toContain('所有数据已存在')
   })
 
-  it('3. 分类已在回收站时，备份里该分类的新书签挂到看不见的分类上，重载后落到未分类', () => {
+  it('3. 分类已在回收站时，备份里该分类的新书签直接归入未分类，分类不自动恢复', () => {
     const ds = useDataStore()
     ds.addCategory(cat('c1'))
     ds.deleteCategory('c1')
 
     importFromDataInternal(backup({ categories: [cat('c1')], bookmarks: [bm('b9', { categoryId: 'c1' })] }), '备份')
 
-    expect(ds.bookmarkMap.b9.categoryId).toBe('c1')
-    expect(ds.categoryMap.c1.deletedAt).toBeTruthy()
-    ds._syncMaps() // 下次启动加载时执行
     expect(ds.bookmarkMap.b9.categoryId).toBe('uncategorized')
+    expect(ds.categoryMap.c1.deletedAt).toBeTruthy()
   })
 })
 

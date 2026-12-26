@@ -6,6 +6,15 @@ import { setActivePinia, createPinia } from 'pinia'
 import { vi, beforeEach } from 'vitest'
 import { __resetSyncCircuit } from '../composables/domain/syncCircuit.js'
 
+// 导入前有预览弹窗：单测默认直接确认（测预览本身的用例自行 vi.unmock）
+vi.mock('../stores/importPreview.js', () => ({
+  previewRequest: { value: null },
+  secretRequest: { value: null },
+  askImportSecret: vi.fn(async () => 'cancel'),
+  askImportPreview: vi.fn(async (req: { describe: (m: string) => { signature: string } }) =>
+    ({ folderMode: 'folders', restore: [], signature: req.describe('folders').signature })),
+}))
+
 const localStorageMock = (() => {
   let store: Record<string, string> = {}
   return {

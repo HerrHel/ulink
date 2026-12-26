@@ -28,6 +28,7 @@ export const programmaticZh = {
     importSkippedSuffix: '（{n} 条格式错误已跳过）',
     importPurgeUnchecked: '（连不上云端，其他设备彻底删除过的条目可能不会保留）',
     importedTrashed: '{n} 项放回回收站',
+    importedRestored: '{n} 项从回收站恢复',
     dataDamaged: '本机有 {n} 条数据损坏，原始内容已另存',
     dataUnreadable: '本机数据读不出来，原始内容已另存',
     dataDamagedDownload: '下载原始数据',

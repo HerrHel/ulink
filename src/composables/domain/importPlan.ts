@@ -34,6 +34,8 @@ export interface BookmarkPlan extends Planned<Bookmark> {
   duplicate: Array<{ item: Bookmark; localId: string }>
   /** 有子书签在父书签之后才能确定归属：写入后需重建索引 */
   reparented: boolean
+  /** 缺标题或网址，不导入 */
+  incomplete: Bookmark[]
 }
 
 export interface ImportPlan {
@@ -41,6 +43,8 @@ export interface ImportPlan {
   attributes: Planned<CustomAttribute>
   bookmarks: BookmarkPlan
   groups: Planned<SiblingGroup>
+  /** 之前彻底删除过、换了新 ID 的 */
+  renewed: Set<string>
 }
 
 const byId = <T extends { id: string }>(items: T[]) => new Map(items.map(x => [x.id, x]))
@@ -80,7 +84,7 @@ function _prepare(data: Partial<AppData>): ImportSet {
  * 云端对彻底删过的 id 永远拒收：这类条目换一个新 id 当新条目导入，引用一并改写。
  * 新 id 由旧 id 推出，同一份文件再导一次不会重复。
  */
-function _remapPurgedIds(set: ImportSet, purged: Set<string>): ImportSet {
+function _remapPurgedIds(set: ImportSet, purged: Set<string>, renewed: Set<string>): ImportSet {
   if (!purged.size) return set
   const idMapOf = (table: TableName, items: Array<{ id: string }>) => {
     const map = new Map<string, string>()
@@ -89,6 +93,7 @@ function _remapPurgedIds(set: ImportSet, purged: Set<string>): ImportSet {
       let n = 1
       while (purged.has(`${table}:${id}r${n}`)) n++
       map.set(id, `${id}r${n}`)
+      renewed.add(`${id}r${n}`)
     }
     return map
   }
@@ -162,7 +167,7 @@ export function planBookmarks(
   bookmarks: Bookmark[],
   ctx: { categoryIds: Set<string>; nextOrder: number; idMap?: Map<string, string>; purged?: Set<string> },
 ): BookmarkPlan {
-  const plan: BookmarkPlan = { ...planned<Bookmark>(), duplicate: [], reparented: false }
+  const plan: BookmarkPlan = { ...planned<Bookmark>(), duplicate: [], reparented: false, incomplete: [] }
   const idMap = ctx.idMap ?? new Map<string, string>()
   const purged = ctx.purged ?? new Set<string>()
   // 缺陷11：与同步去重（syncDedup.normalizeSyncUrl）共用同一 URL 内容键，
@@ -189,7 +194,7 @@ export function planBookmarks(
   const rank = new Map([...bookmarks].sort((a, b) => (a.order || 0) - (b.order || 0)).map((b, i) => [b, i]))
 
   for (const b of bookmarks) {
-    if (!b.title || !b.url) continue
+    if (!b.title || !b.url) { plan.incomplete.push(b); continue }
     const targetId = b.id || newBookmarkId(plan.add.length)
     if (seen.has(targetId)) {
       if (b.id) idMap.set(b.id, b.id)
@@ -306,14 +311,16 @@ export function planGroups(
 
 /** 整份导入的计划。purged 是彻底删除过的 `表名:id` */
 export function planImport(data: Partial<AppData>, local: LocalData, purged: Set<string> = new Set()): ImportPlan {
-  const set = _remapPurgedIds(_prepare(data), purged)
+  const renewed = new Set<string>()
+  const set = _remapPurgedIds(_prepare(data), purged, renewed)
   const categories = planCategories(local.categories, set.categories)
   const attributes = planAttributes(local.customAttributes, set.customAttributes)
-  const categoryIds = new Set([...local.categories, ...categories.add].map(c => c.id))
+  // 本机已删除的分类不承接新条目，归入未分类
+  const categoryIds = new Set([...local.categories.filter(c => !c.deletedAt), ...categories.add].map(c => c.id))
   const bookmarks = planBookmarks(local.bookmarks, set.bookmarks, { categoryIds, nextOrder: local.nextOrder, purged })
   // 导入组沿用原成员 ID，不能把仅 URL 相同的本地书签自动加入导入组。
   const groups = planGroups(local.siblingGroups, set.siblingGroups, {
     categoryIds, bookmarks: byId([...local.bookmarks, ...bookmarks.add]),
   })
-  return { categories, attributes, bookmarks, groups }
+  return { categories, attributes, bookmarks, groups, renewed }
 }

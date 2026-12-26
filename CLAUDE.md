@@ -54,7 +54,7 @@ npm run release:manifest  # 发布清单：列出要发的迁移 / 函数 / 站�
 
 `persist.ts`（IDB 权威 + localStorage 缓存）、`storage.ts`（Dexie，突破 5MB 限制）、`migrations.ts`（旧格式加载时自动兼容）
 
-**坏数据与导入（2026-12-26）**：本地数据校验不过时**不得回落成示例数据**——完好缓存优先，否则只修补 / 去掉坏记录（`lib/salvage.ts`），原始内容另存 IDB `linkvault_corrupt:<owner>:<时间>` 并提示下载。导入备份：回收站条目仍进回收站；云端彻底删过的 id（墓园 + 本机 `lv_purged_ids`）换新 id（`_remapPurgedIds`），新增导入路径走 `_runImport`。
+**坏数据与导入（2026-12-26）**：本地数据校验不过时**不得回落成示例数据**——完好缓存优先，否则只修补 / 去掉坏记录（`lib/salvage.ts`），原始内容另存 IDB `linkvault_corrupt:<owner>:<时间>` 并提示下载。导入备份：回收站条目仍进回收站；云端彻底删过的 id（墓园 + 本机 `lv_purged_ids`）换新 id（`_remapPurgedIds`），新增导入路径走 `previewAndImport`（先出预览、确认后才写入；清单在 `domain/importPreview.ts`，弹窗 `ImportPreviewModal.vue`，单测默认自动确认见 `__tests__/setup.ts`）；最近一次导入可整批撤销（`domain/importUndo.ts`，记录只存 ID 与指纹，保留 7 天）；备份里的密文经 `domain/importSecrets.ts` 处理，打不开的不写入。
 
 **按账号分仓（`src/lib/dataOwner.ts`，2026-11-26）**：本地数据带归属账号 `lv_data_owner`（登出/会话过期都不清）。入队/推送/拉取统一过同步总闸 `isSyncAllowedFor(uid)`，持久化写入过围栏 `isWriteAllowed()`；登录账号 ≠ 归属时整体换仓（主数据、私密空间、推送队列、账号相关 localStorage 收进 IDB `lv_acct_stash:<uid>`）后整页重载，从不删数据。**新增随账号走的本地键必须登记进 `ACCOUNT_SCOPED_KEYS`**，否则换号会串号。待同步标记落盘于 `lv_sync_dirty_v1`（`stores/dirtyPersist.ts`）。
 
