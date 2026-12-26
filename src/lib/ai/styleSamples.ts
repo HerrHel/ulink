@@ -12,6 +12,7 @@
  */
 import { UI_STATE_KEY, DEFAULTS, buildSeedDefaults } from '../../config/constants.js'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../storageSafe.js'
+import { inPrivateSpace } from '../privateSpace.js'
 import type { Bookmark } from '../../types.js'
 
 export const MAX_STYLE_SAMPLES = 8
@@ -42,7 +43,7 @@ function readRemembered(): string[] {
 /** 记下一条 AI 给出的备注建议：之后若用户原样保存，它不会被当作用户的写法 */
 export function rememberAiSuggestion(text: string | undefined | null): void {
   const t = norm(String(text ?? ''))
-  if (!t) return
+  if (!t || inPrivateSpace()) return
   const list = readRemembered().filter((x) => x !== t)
   list.push(t)
   safeSetItem(AI_SUGGESTION_KEY, JSON.stringify(list.slice(-MAX_REMEMBERED)))

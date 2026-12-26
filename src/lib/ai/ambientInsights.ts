@@ -14,6 +14,7 @@ import { t } from '../../i18n/index.js'
 import { displayText } from '../../utils.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { ref } from 'vue'
+import { inPrivateSpace } from '../privateSpace.js'
 
 export const K_AI_AMBIENT = 'lv_ai_ambient_v1'
 
@@ -83,7 +84,7 @@ export class AmbientInsightsHub {
    * 当用户保存/更新书签时，触发单点偶遇探测
    */
   public triggerSerendipityCheck(target: Bookmark, allBookmarks: Bookmark[]): AmbientInsightItem | null {
-    if (target.deletedAt || !target.url || isThreePartCipher(target.url)) return null
+    if (inPrivateSpace() || target.deletedAt || !target.url || isThreePartCipher(target.url)) return null
     const matches = findSerendipityMatches(target, allBookmarks, { maxMatches: 1 })
     if (matches.length === 0) return null
 

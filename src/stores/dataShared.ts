@@ -3,6 +3,8 @@
  * 从 data.ts 拆出：组合入口见 data.ts，getters 见 dataGetters.ts，actions 见 dataActions*.ts。
  * 模块级 Map（历史防抖）是单例，由 data.ts re-export 保持既有导入路径不变。
  */
+import { appendVaultHistory } from './vaultHistory.js'
+import { inPrivateSpace } from '../lib/privateSpace.js'
 import { useUIStore } from './ui.js'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../lib/storageSafe.js'
 import { localHistoryKey } from './storage.js'
@@ -75,24 +77,30 @@ export function _cancelPendingHist() {
   _histDebounceData.clear()
 }
 
+/** 写入一版本机历史；私密空间的条目加密后再写 */
+export function _writeHist(id: string, data: Record<string, unknown>): void {
+  let max = 10
+  try { max = useUIStore().historyMax || 10 } catch { /* ignore */ }
+  const version = { id: Date.now(), data, created_at: new Date().toISOString() }
+  if (inPrivateSpace()) { void appendVaultHistory(id, version, max); return }
+  const key = localHistoryKey(id)
+  const arr = safeJsonParse<unknown[]>(safeGetItem(key), [])
+  if (!Array.isArray(arr)) return
+  try {
+    arr.unshift(version)
+    safeSetItem(key, JSON.stringify(arr.slice(0, max)))
+  } catch (e) {
+    console.warn('[LinkVault] Failed to save local history for', id, e)
+  }
+}
+
 /** 关页 / visibility hidden / 主动保存时，将排队中的历史快照立即刷入 localHistoryKey(id) */
 export function _flushPendingHist() {
   if (!_histDebounceData.size) return
-  let max = 10
-  try { max = useUIStore().historyMax || 10 } catch { /* ignore */ }
   for (const [id, data] of _histDebounceData.entries()) {
     const t = _histDebounceTimers.get(id)
     if (t) clearTimeout(t)
-    const key = localHistoryKey(id)
-    const arr = safeJsonParse<unknown[]>(safeGetItem(key), [])
-    if (Array.isArray(arr)) {
-      try {
-        arr.unshift({ id: Date.now(), data, created_at: new Date().toISOString() })
-        safeSetItem(key, JSON.stringify(arr.slice(0, max)))
-      } catch (e) {
-        console.warn('[LinkVault] Failed to flush local history for', id, e)
-      }
-    }
+    _writeHist(id, data)
   }
   _histDebounceTimers.clear()
   _histDebounceData.clear()

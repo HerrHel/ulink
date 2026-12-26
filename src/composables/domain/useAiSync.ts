@@ -107,7 +107,7 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
       state = readAiSyncState()
 
       // 1) 合并会话
-      const localSessions = loadSessions()
+      const localSessions = loadSessions('main')
       const localHadNonEmpty = localSessions.some((s) => s.turns.length > 0)
       const merged = mergeAiSessionsForSync({
         localSessions,
@@ -118,7 +118,7 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
       })
 
       if (merged.localChanged) {
-        const curId = getCurrentSessionId()
+        const curId = getCurrentSessionId('main')
         const curSess = curId ? merged.mergedSessions.find((s) => s.id === curId) : undefined
         const firstNonEmpty = merged.mergedSessions.find((s) => s.turns.length > 0)
         // 本机原先没有任何已发言会话、当前停在启动自动创建的空草稿时，首次拉到云端历史后自动切到最新会话并清理多余空壳
@@ -132,7 +132,7 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
           const next = merged.mergedSessions[0]?.id
           if (next) setCurrentSessionId(next)
         }
-        saveSessions(toSave)
+        saveSessions(toSave, 'main')
         emitAiSessionsReloaded()
       }
 
@@ -159,7 +159,7 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
       const before = new Map(merged.mergedSessions.map((s) => [s.id, s]))
       const writeState = (lastSyncedAt: number) => {
         const cur = readAiSyncState()
-        const live = loadSessions()
+        const live = loadSessions('main')
         const edited = live.filter((s) => {
           const b = before.get(s.id)
           return cur.dirtySessionIds.includes(s.id) && (!b || s.updatedAt !== b.updatedAt

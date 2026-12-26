@@ -25,6 +25,8 @@ import { prepareUnifiedMedia } from '../../lib/ai/unifiedMedia.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { remember } from '../../lib/ai/aiProfile.js'
 import { isAiEnabled } from '../../lib/ai/aiEnabled.js'
+import { ensurePrivateAi } from '../../lib/ai/privateAi.js'
+import { inPrivateSpace, isPrivateAiBlocked } from '../../lib/privateSpace.js'
 import { toast } from '../../lib/toast.js'
 import { refreshAiAccessSoon } from './useEntitlement.js'
 import type { AiChatEnv, AiChatRequestState, AiChatSessionPort, AiChatUiHooks } from './aiChatContract.js'
@@ -136,13 +138,16 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
     // AI 总开关（隐私政策 §3.3/§3.4 的「关闭后不再外发」承诺）：
     // 关闭时只保留纯本地的 /slash 站内指令，任何会发起网络请求的路径一律拦下。
     // 其余入口（智能预填 / 候选推荐 / 网页解析 / 视频深度解析）由 isAiEnabled() 各自把关。
+    // 私密空间：先征得同意；不同意时站内指令照常可用
+    if (isPrivateAiBlocked() && !await ensurePrivateAi() && !raw.startsWith('/')) return
     if (isAiEnabled() === false && !raw.startsWith('/')) {
       toast(t('settings.aiDisabledTip'), false)
       return
     }
 
     // 个人记忆学习：显式「记住…」与隐式偏好句式（仅学习用户原始输入，不含附件拼接）
-    remember(raw)
+    // 私密空间里不学：个人记忆是明文，还会同步到云端
+    if (!inPrivateSpace()) remember(raw)
 
     // 用户发起了新一轮输入：收起历史轮次所有预判胶囊
     for (const t of chatTurns.value) {

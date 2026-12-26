@@ -1,3 +1,4 @@
+import { inPrivateSpace, onLeavePrivateSpace } from '../../lib/privateSpace.js'
 import { ref, computed } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { debouncedSaveAppData } from '../../stores/app.js'
@@ -48,6 +49,9 @@ const MAX_HIST = 5
 // 使用 WeakMap 避免内存泄漏，但因为需要持久化，这里用普通对象并限制大小
 let _histCache: Record<string, CheckResult[]> | null = null
 let _histCacheLoaded = false
+/** 私密空间的检测记录含完整网址，只留在内存，离开时清掉 */
+let _privateHist: Record<string, CheckResult[]> = {}
+onLeavePrivateSpace(() => { _privateHist = {} })
 
 function _loadDeadLinkHistory(): Record<string, CheckResult[]> {
   const parsed = safeJsonParse<Record<string, unknown[]>>(safeGetItem(HIST_KEY), {})
@@ -64,11 +68,13 @@ function _loadDeadLinkHistory(): Record<string, CheckResult[]> {
 }
 
 function _saveDeadLinkHistory(hist: Record<string, CheckResult[]>): void {
+  if (hist === _privateHist) return
   safeSetItem(HIST_KEY, JSON.stringify(hist))
 }
 
 // M16：内存中的历史缓存；全量检查只 mutate 内存，结束时一次 save，避免 O(N²) 全量 stringify
 function _getHistCache(): Record<string, CheckResult[]> {
+  if (inPrivateSpace()) return _privateHist
   if (!_histCacheLoaded) {
     _histCache = _loadDeadLinkHistory()
     _histCacheLoaded = true
@@ -86,7 +92,7 @@ function _appendDeadLinkHistory(bmId: string, result: CheckResult, persist = tru
 }
 
 function _flushDeadLinkHistory(): void {
-  if (_histCache) _saveDeadLinkHistory(_histCache)
+  if (_histCache && !inPrivateSpace()) _saveDeadLinkHistory(_histCache)
 }
 
 /**
@@ -456,6 +462,8 @@ export function useDeadLinkChecker() {
 
   async function checkAll(batchSize = 5, intervalMs = 200, maxCount = 0, mode: 'manual' | 'auto' = 'manual'): Promise<void> {
     if (checking.value) return
+    // 私密空间的网址不自动发出去，只在用户主动检查时才发
+    if (mode === 'auto' && inPrivateSpace()) return
     // 未登录不跑全量检测：服务端只服务登录用户，跑下去每条都是「未确认」（入口另有登录引导）
     if (!(await getApiToken().catch(() => null))) return
     const ds = useDataStore()

@@ -152,6 +152,7 @@ import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 import { useEntitlement } from '../../composables/domain/useEntitlement.js'
 import { rememberAiSuggestion } from '../../lib/ai/styleSamples.js'
 import { buildIntakeHabits } from '../../lib/ai/habitProfile.js'
+import { ensurePrivateAi } from '../../lib/ai/privateAi.js'
 import { displayText } from '../../utils.js'
 
 const ui = useUIStore()
@@ -179,6 +180,7 @@ let enrichGen = 0
 async function fetchEnrich() {
   if (!ui.modals.aiEnrich || !targetBookmark.value || !ui.smartFillEnabled) return
   if (!quota.value.allowed) return
+  if (!await ensurePrivateAi()) { ui.modals.aiEnrich = false; return }
   const gen = ++enrichGen
   const targetId = targetBookmark.value.id
   loading.value = true

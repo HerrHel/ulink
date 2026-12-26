@@ -3,13 +3,11 @@
  * 自 data.ts 逐字迁移，逻辑零改动。实体 CRUD 见 dataActions{Bookmarks,Groups,Categories,Attributes}.ts，
  * 加载/导入/空间切换见 dataActionsIO.ts。
  */
-import { useUIStore } from './ui.js'
-import { safeGetItem, safeSetItem, safeJsonParse } from '../lib/storageSafe.js'
-import { localHistoryKey, removeLocalHistory } from './storage.js'
+import { removeLocalHistory } from './storage.js'
 import { _indexOfById } from '../lib/dataQuery.js'
 import { cloneDeep } from '../lib/clone.js'
 import { fieldHash, type TrackedFields } from '../lib/fieldBase.js'
-import { _denyWrite, _histDebounceTimers, _histDebounceData, _HISTORY_DEBOUNCE_MS } from './dataShared.js'
+import { _denyWrite, _histDebounceTimers, _histDebounceData, _HISTORY_DEBOUNCE_MS, _writeHist } from './dataShared.js'
 import { ATTR_IS_GROUP, CAT_ALL, CAT_UNCATEGORIZED } from '../config/constants.js'
 import type { DataStoreThis } from './dataShared.js'
 import type { TableName } from '../types.js'
@@ -143,17 +141,7 @@ export const coreActions = {
       const initialData = _histDebounceData.get(id)
       _histDebounceData.delete(id)
       if (!initialData) return
-      let max = 10
-      try { max = useUIStore().historyMax || 10 } catch { /* ignore */ }
-      const key = localHistoryKey(id)
-      const arr = safeJsonParse<unknown[]>(safeGetItem(key), [])
-      if (!Array.isArray(arr)) return
-      try {
-        arr.unshift({ id: Date.now(), data: initialData, created_at: new Date().toISOString() })
-        safeSetItem(key, JSON.stringify(arr.slice(0, max)))
-      } catch (e) {
-        console.warn('[LinkVault] Failed to save local history for', id, e)
-      }
+      _writeHist(id, initialData)
     }, _HISTORY_DEBOUNCE_MS))
   },
 

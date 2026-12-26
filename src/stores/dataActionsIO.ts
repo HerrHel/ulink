@@ -14,6 +14,7 @@ import type { DataStoreThis } from './dataShared.js'
 import type { AppData } from '../types.js'
 import type { Space } from './ui.js'
 import { toast } from '../lib/toast.js'
+import { setPrivateSpace } from '../lib/privateSpace.js'
 import { dropRetiredVaultKey, isVaultKeyActive } from '../lib/vaultKeyRing.js'
 import { VaultKeyMismatchError, VaultLockedError } from '../lib/vaultCrypto.js'
 
@@ -156,6 +157,7 @@ export const ioActions = {
     if (!target) target = _maybeLoadLocalSpace(space)
     // 2) 切空间 + 清内存 dirty（私密 CRUD 不得进云端；持久化 op 队列属于主页，绝不清空）
     ui.curSpace = space
+    setPrivateSpace(space === 'vault')
     this._dirtyIds.clear()
     this._deletedIds.clear()
     this._newIds.clear()
@@ -236,6 +238,11 @@ export const ioActions = {
     ui.panels.detail = false
     ui.panels.history = false
     ui.panels.trash = false
+    if (space === 'vault') {
+      const [bms, groups] = [this.bookmarks, this.siblingGroups]
+      void import('../lib/vaultResidue.js').then(m => m.cleanVaultResidue(bms, groups))
+        .catch(() => { console.warn('[vault] 旧明文清理未完成，下次进入时重试') })
+    }
     // 旧实现对 shareMode 在这里兜底置 null —— 现已是死代码：本函数入口就有
     // `if (ui.shareMode) return`（分享态禁止切空间，防止半切换态把主页数据写进
     // 私密空间键）。退出分享态的唯一路径是 share.ts 的 _teardown，它会 shadowClear()。

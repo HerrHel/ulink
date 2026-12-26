@@ -14,6 +14,7 @@ import { createBoundedCache } from '../boundedCache.js'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../storageSafe.js'
 import { redactSensitivePatterns } from './secretFilter.js'
 import { askMiMoRaw, type MiMoChatMessage } from './mimoClient.js'
+import { inPrivateSpace } from '../privateSpace.js'
 
 /** 持久化键（bump 版本号可整体作废旧缓存） */
 const K_EXPAND_CACHE = 'lv_ai_query_expand_v1'
@@ -59,6 +60,7 @@ function ensureCacheLoaded(): void {
 
 /** 写缓存（内存 LRU + 插入序镜像同步 + 持久化） */
 function cacheSet(key: string, value: string[]): void {
+  if (inPrivateSpace()) return
   const isNew = !cache.has(key)
   // BoundedCache 满时淘汰最早插入项，镜像同步移除队首以保持一致
   if (isNew && cache.size >= CACHE_MAX) cacheKeys.shift()

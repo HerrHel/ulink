@@ -78,6 +78,12 @@ export function useAiChat(options: UseAiChatOptions = {}) {
     onQueryChanged,
     focusInput,
     closeSessionMenu,
+    onSpaceReset: () => {
+      inputHistory.value = []
+      historyCursor.value = -1
+      tempInput.value = ''
+      ui.aiAttachedFiles = []
+    },
   })
 
   // ── 终端式命令历史回溯 (↑ / ↓) 状态（handleAiSubmit 记录，DetailPanel.handleKeyDown 回溯）──
@@ -228,7 +234,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
     //    否则会话退回草稿后仍挂着旧标题，重新提问也不会按新首问命名
     sessions.value = chatTurns.value.length === 0
       ? resetSessionToDraft(currentSessionId.value)
-      : updateSession(currentSessionId.value, chatTurns.value, undefined, { space: ui.curSpace })
+      : updateSession(currentSessionId.value, chatTurns.value)
 
     // 4. 通知对话流变化
     onTurnsChanged?.('revoke')

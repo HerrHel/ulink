@@ -7,13 +7,16 @@
  * 4. 纯净函数 + storageSafe 兜底，与测试环境无缝兼容。
  */
 
-import { safeGetItem, safeSetItem } from '../storageSafe.js'
+import { safeGetItem, safeSetItem, safeJsonParse } from '../storageSafe.js'
 import type { AiCandidateBookmark } from '../../types/ai.js'
 import type { AiSendSummary } from './sendSummary.js'
 import type { AttachedMediaFile } from './attachmentHelper.js'
 import type { ToolExecStatus } from './toolResult.js'
 import { redactSensitivePatterns } from './secretFilter.js'
 import { isThreePartCipher } from '../../crypto.js'
+import { getVaultKeyForPersist } from '../vaultKeyRing.js'
+import { decryptSnapshot, encryptSnapshot, isVaultEnvelope } from '../vaultCrypto.js'
+import { onLeavePrivateSpace } from '../privateSpace.js'
 import {
   markSessionDirty,
   markSessionsDeleted,
@@ -148,22 +151,89 @@ export function extractSessionTitle(query: string): string {
   return Array.from(clean).length > 16 ? truncateCodePoints(clean, 16) + '…' : clean
 }
 
-/** 从本地存储加载所有会话（元素级校验：坏数据/半截 JSON 不进会话列表） */
-export function loadSessions(): AiChatSession[] {
-  try {
-    const raw = safeGetItem(K_AI_SESSIONS)
-    if (!raw) return []
-    const list = JSON.parse(raw)
-    if (!Array.isArray(list)) return []
-    return list
-      .filter(
-        (s): s is AiChatSession =>
-          !!s && typeof s === 'object' && typeof s.id === 'string' && Array.isArray(s.turns),
-      )
-      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-  } catch {
-    return []
-  }
+// ── 私密空间的会话 ──
+// 只在内存里是明文，落盘是数据密钥加密的信封；会话 id 带前缀，归属不看「此刻在哪个空间」，
+// 所以在途回答跨空间写回也不会串。
+
+export const K_AI_VAULT_SESSIONS = 'lv_ai_vault_sessions_v1'
+const VAULT_ID = 'vault-'
+type Scope = 'main' | 'vault'
+/** 非 null = 正在私密空间 */
+let _vault: AiChatSession[] | null = null
+let _vaultCur = ''
+let _opening: Promise<void> | null = null
+let _writeSeq = 0
+let _gen = 0
+let _writing: Promise<unknown> = Promise.resolve()
+
+const byUpdated = (list: AiChatSession[]) => list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+const scopeNow = (): Scope => (_vault ? 'vault' : 'main')
+const scopeOf = (id: string): Scope => (id.startsWith(VAULT_ID) ? 'vault' : 'main')
+
+function _writeVault(): void {
+  const dk = getVaultKeyForPersist()
+  if (!dk || !_vault) return
+  const list = _vault
+  const seq = ++_writeSeq
+  _writing = _writing.then(async () => {
+    if (seq !== _writeSeq) return
+    const env = JSON.stringify(await encryptSnapshot(dk, list))
+    if (!safeSetItem(K_AI_VAULT_SESSIONS, env)) storageErrorHandler?.()
+  }).catch(() => { console.warn('[vault] AI 会话保存失败') })
+}
+
+/** 进入私密空间：解出私密会话，并把旧版本明文留下的私密会话搬进密文 */
+export function openVaultSessions(): Promise<void> {
+  if (_opening) return _opening
+  const dk = getVaultKeyForPersist()
+  if (!dk) return Promise.resolve()
+  const gen = ++_gen
+  _vault = []
+  _opening = (async () => {
+    const before = safeGetItem(K_AI_VAULT_SESSIONS)
+    const raw = safeJsonParse<unknown>(before, null)
+    const saved = isVaultEnvelope(raw) ? await decryptSnapshot(dk, raw).catch(() => []) : []
+    if (gen !== _gen || !_vault) return
+    const legacy = readDisk().filter((s) => s.space === 'vault').map((s) => ({ ...s, id: VAULT_ID + s.id }))
+    const have = new Set(_vault.map((s) => s.id))
+    _vault = byUpdated([..._vault, ...[...validSessions(saved), ...legacy].filter((s) => !have.has(s.id))])
+    if (!legacy.length) return
+    _writeVault()
+    await _writing
+    // 密文确实写进去了才删明文
+    if (safeGetItem(K_AI_VAULT_SESSIONS) !== before) {
+      safeSetItem(K_AI_SESSIONS, JSON.stringify(readDisk().filter((s) => s.space !== 'vault')))
+    }
+  })()
+  return _opening
+}
+
+/** 离开私密空间：清掉内存里的明文 */
+export function closeVaultSessions(): void {
+  _gen++
+  _vault = null
+  _vaultCur = ''
+  _opening = null
+}
+onLeavePrivateSpace(closeVaultSessions)
+
+function validSessions(list: unknown): AiChatSession[] {
+  if (!Array.isArray(list)) return []
+  return list.filter(
+    (s): s is AiChatSession =>
+      !!s && typeof s === 'object' && typeof s.id === 'string' && Array.isArray(s.turns),
+  )
+}
+
+/** 主页会话的落盘内容，含旧版本留下、还没搬走的私密会话 */
+function readDisk(): AiChatSession[] {
+  return validSessions(safeJsonParse<unknown>(safeGetItem(K_AI_SESSIONS), null))
+}
+
+/** 加载当前空间的会话（元素级校验：坏数据/半截 JSON 不进会话列表）。云同步必须传 'main' */
+export function loadSessions(scope: Scope = scopeNow()): AiChatSession[] {
+  if (scope === 'vault') return _vault ? [..._vault] : []
+  return byUpdated(readDisk().filter((s) => s.space !== 'vault'))
 }
 
 /** localStorage 写失败时由 UI 层注册的通知钩子（纯数据层不直接依赖 toast） */
@@ -172,8 +242,8 @@ export function setSessionStorageErrorHandler(fn: (() => void) | null): void {
   storageErrorHandler = fn
 }
 
-/** 保存会话列表到本地存储 */
-export function saveSessions(sessions: AiChatSession[]): void {
+/** 保存会话列表：主页写 localStorage，私密空间写密文 */
+export function saveSessions(sessions: AiChatSession[], scope: Scope = scopeNow()): void {
   try {
     // #34 落盘脱敏如实清单（注释与实际处理一一对应，不再宣称「全部文本字段」却漏字段）：
     //  - 会话级：title 脱敏；
@@ -241,6 +311,13 @@ export function saveSessions(sessions: AiChatSession[]): void {
         })),
       })),
     }))
+    if (scope === 'vault') {
+      if (!_vault) return
+      _vault = trimmed
+      _writeVault()
+      return
+    }
+    const legacy = readDisk().filter((s) => s.space === 'vault')
     // 配额护栏：localStorage 约 5MB（UTF-16 字符数口径）。单轮 reasoning/工具结果无上限时，
     // 长对话 + 多会话会直接超限；旧实现忽略 safeSetItem 返回值，内存里正常、刷新后整段丢失。
     const MAX_JSON_CHARS = 4_500_000
@@ -265,6 +342,7 @@ export function saveSessions(sessions: AiChatSession[]): void {
       }))
       json = JSON.stringify(payload)
     }
+    if (legacy.length) json = JSON.stringify([...payload, ...legacy])
     if (!safeSetItem(K_AI_SESSIONS, json)) {
       console.error('[ulink] saveSessions: localStorage 写入失败（配额满），本次会话未持久化')
       storageErrorHandler?.()
@@ -275,12 +353,14 @@ export function saveSessions(sessions: AiChatSession[]): void {
 }
 
 /** 获取当前激活的会话 ID */
-export function getCurrentSessionId(): string | null {
+export function getCurrentSessionId(scope: Scope = scopeNow()): string | null {
+  if (scope === 'vault') return _vaultCur || null
   return safeGetItem(K_AI_CUR_SESSION) || null
 }
 
 /** 设置当前激活的会话 ID */
 export function setCurrentSessionId(id: string): void {
+  if (scopeOf(id) === 'vault') { _vaultCur = id; return }
   if (!safeSetItem(K_AI_CUR_SESSION, id)) {
     console.error('[ulink] setCurrentSessionId: localStorage 写入失败')
     storageErrorHandler?.()
@@ -291,11 +371,12 @@ export function setCurrentSessionId(id: string): void {
 export function createNewSession(initialTitle?: string): AiChatSession {
   const now = Date.now()
   const session: AiChatSession = {
-    id: 'session-' + now + '-' + Math.random().toString(36).slice(2, 6),
+    id: (_vault ? VAULT_ID : '') + 'session-' + now + '-' + Math.random().toString(36).slice(2, 6),
     title: initialTitle || '',
     turns: [],
     createdAt: now,
     updatedAt: now,
+    ...(_vault ? { space: 'vault' as const } : {}),
   }
   const all = loadSessions()
   all.unshift(session)
@@ -402,27 +483,25 @@ export function updateSession(
   sessionId: string,
   turns: ChatTurn[],
   customTitle?: string,
-  opts?: { space?: 'main' | 'vault' },
 ): AiChatSession[] {
-  const all = loadSessions()
+  const scope = scopeOf(sessionId)
+  // 已离开私密空间：迟到的私密回答直接丢弃
+  if (scope === 'vault' && !_vault) return loadSessions()
+  const all = loadSessions(scope)
   const idx = all.findIndex((s) => s.id === sessionId)
   const now = Date.now()
   const hasLoadingTurn = turns.some((t) => t.loading === true)
-  let nextSpace: 'main' | 'vault' | undefined
 
   if (idx > -1) {
     const cur = all[idx]
-    nextSpace = cur.space === 'vault' || opts?.space === 'vault' ? 'vault' : cur.space
     const title = customTitle || (isDefaultSessionTitle(cur.title) && turns.length > 0 ? extractSessionTitle(turns[0].content) : cur.title)
     all[idx] = {
       ...cur,
       title,
       turns: turns.slice(-MAX_TURNS_PER_SESSION),
       updatedAt: now,
-      ...(nextSpace ? { space: nextSpace } : {}),
     }
   } else {
-    nextSpace = opts?.space === 'vault' ? 'vault' : undefined
     const title = customTitle || (turns.length > 0 ? extractSessionTitle(turns[0].content) : '')
     all.unshift({
       id: sessionId,
@@ -430,16 +509,16 @@ export function updateSession(
       turns: turns.slice(-MAX_TURNS_PER_SESSION),
       createdAt: now,
       updatedAt: now,
-      ...(nextSpace ? { space: nextSpace } : {}),
+      ...(scope === 'vault' ? { space: 'vault' as const } : {}),
     })
   }
 
-  saveSessions(all)
-  if (nextSpace !== 'vault' && turns.length > 0) {
+  saveSessions(all, scope)
+  if (scope !== 'vault' && turns.length > 0) {
     markSessionDirty(sessionId)
     if (!hasLoadingTurn) scheduleAiSync()
   }
-  return all
+  return scope === scopeNow() ? all : loadSessions()
 }
 
 /**
@@ -506,7 +585,8 @@ export function deleteSessionById(sessionId: string): AiChatSession[] {
     if (all.length > 0) {
       setCurrentSessionId(all[0].id)
     } else {
-      safeSetItem(K_AI_CUR_SESSION, '')
+      if (scopeNow() === 'vault') _vaultCur = ''
+      else safeSetItem(K_AI_CUR_SESSION, '')
     }
   }
   return all
@@ -514,6 +594,11 @@ export function deleteSessionById(sessionId: string): AiChatSession[] {
 
 /** 清空全部会话（localOnly=true 时仅清本机缓存与游标，不删除云端副本，供登出使用） */
 export function clearAllSessions(opts?: { localOnly?: boolean }): void {
+  if (scopeNow() === 'vault' && !opts?.localOnly) {
+    saveSessions([])
+    _vaultCur = ''
+    return
+  }
   if (opts?.localOnly) {
     resetAiSyncState()
   } else {
@@ -527,6 +612,6 @@ export function clearAllSessions(opts?: { localOnly?: boolean }): void {
       scheduleAiSync()
     }
   }
-  safeSetItem(K_AI_SESSIONS, JSON.stringify([]))
+  safeSetItem(K_AI_SESSIONS, JSON.stringify(opts?.localOnly ? [] : readDisk().filter((s) => s.space === 'vault')))
   safeSetItem(K_AI_CUR_SESSION, '')
 }

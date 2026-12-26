@@ -20,6 +20,7 @@ import { registrableDomain } from '../registrableDomain.js'
 import { collectStyleSamples, isAiStyleAdaptEnabled, clearAiSuggestions, MAX_STYLE_SAMPLES } from './styleSamples.js'
 import { buildUserMentalModel } from './mentalModel.js'
 import { buildProfileRules } from './aiProfile.js'
+import { inPrivateSpace } from '../privateSpace.js'
 import type { Bookmark, Category, SiblingGroup, CustomAttribute } from '../../types.js'
 
 export const K_AI_HABITS = 'lv_ai_habits'
@@ -82,7 +83,8 @@ export function recordAiOutcome(input: {
   ai: Partial<Record<HabitKind, string | undefined>>
   saved: Partial<Record<HabitKind, string | undefined>>
 }): HabitCorrection[] {
-  if (!isAiStyleAdaptEnabled()) return []
+  // 私密空间里的修改不学：学到的内容明文存本机，还会随请求发给 AI
+  if (!isAiStyleAdaptEnabled() || inPrivateSpace()) return []
   const site = siteOf(input.url)
   const store = load()
   const added: HabitCorrection[] = []
@@ -111,6 +113,14 @@ export function removeCorrection(id: string): boolean {
   if (store.corrections.length === before) return false
   save(store)
   return true
+}
+
+/** 忘掉「用户改成了这些文字」的修正（文字取自私密空间） */
+export function forgetCorrections(texts: Set<string>): void {
+  const known = new Set([...texts].map((x) => norm(x)))
+  const store = load()
+  const kept = store.corrections.filter((c) => c.kind === 'category' || !known.has(c.user))
+  if (kept.length !== store.corrections.length) save({ version: 1, corrections: kept })
 }
 
 /** 清空全部学到的习惯（修正记录 + 「AI 原样建议」记忆） */

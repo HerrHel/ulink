@@ -24,6 +24,7 @@
 import type { Bookmark, SiblingGroup, Category, CustomAttribute } from '../../types.js'
 import { redactSensitivePatterns } from './secretFilter.js'
 import { evolvingGraph } from './evolvingGraph.js'
+import { inPrivateSpace } from '../privateSpace.js'
 import { tokenizeText } from '../searchCore/text.js'
 import { RagCore } from '../searchCore/ragIndex.js'
 import { SlimDiffer, buildSlimContext } from '../searchCore/slim.js'
@@ -91,7 +92,8 @@ export class VaultKnowledgeEngine {
     bookmarks: Bookmark[], groups: SiblingGroup[], categories: Category[], customAttributes: CustomAttribute[],
     signature = dataSignature(bookmarks, groups, categories, customAttributes),
   ): void {
-    if (signature === this._graphSignature) return
+    // 图谱明文存本机，不收私密空间的内容
+    if (inPrivateSpace() || signature === this._graphSignature) return
     try {
       evolvingGraph.mineFromKnowledge(bookmarks, groups, categories, customAttributes)
       this._graphSignature = signature

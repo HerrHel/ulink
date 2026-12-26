@@ -12,6 +12,8 @@ import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { useAuth } from './useAuth.js'
 import { useE2ECipher } from './e2eCipher.js'
 import { fetchLocalHistory, getLocalHistoryVersion, type LocalHistoryVersion } from '../../stores/storage.js'
+import { readVaultHistory } from '../../stores/vaultHistory.js'
+import { inPrivateSpace } from '../../lib/privateSpace.js'
 import { EditorManager } from '../../lib/editor.js'
 import type { EntityType, Bookmark } from '../../types.js'
 
@@ -55,7 +57,7 @@ export interface HistoryVersion {
 export async function fetchHistory(itemId: string): Promise<HistoryVersion[]> {
   const ui = useUIStore()
   const max = ui.historyMax || 10
-  const local = fetchLocalHistory(itemId)
+  const local = inPrivateSpace() ? await readVaultHistory(itemId) : fetchLocalHistory(itemId)
 
   // HIST-1：未登录时跳过云端查询。旧实现未检查登录状态，_getUserId() 返回 null
   // 导致 supabase query eq('user_id', null) 查询其他未登录用户的历史记录。
@@ -113,7 +115,9 @@ export async function fetchHistory(itemId: string): Promise<HistoryVersion[]> {
 
 /** 恢复到历史版本：先查本地，未命中再查云端 */
 export async function restoreFromHistory(historyId: number, itemId: string, itemType: 'bookmark' | 'group'): Promise<boolean> {
-  let histData: Record<string, unknown> | null = await getLocalHistoryVersion(itemId, historyId)
+  let histData: Record<string, unknown> | null = inPrivateSpace()
+    ? (await readVaultHistory(itemId)).find(v => v.id === historyId)?.data ?? null
+    : await getLocalHistoryVersion(itemId, historyId)
 
   if (!histData) {
     const userId = _getUserId()

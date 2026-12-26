@@ -7,7 +7,7 @@
  * 共享状态（aiQuery/aiLoading/在途控制器槽位）由 useAiChat Facade 显式注入，
  * 不建模块级单例；行为与拆分前逐字一致。
  */
-import { computed, getCurrentInstance, onUnmounted, ref } from 'vue'
+import { computed, getCurrentInstance, onUnmounted, ref, watch } from 'vue'
 import type { AiChatEnv, AiChatRequestState, AiChatUiHooks } from './aiChatContract.js'
 import { toast, toastWithUndo, showConfirm } from '../../lib/toast.js'
 import { useToastStore } from '../../stores/toast.js'
@@ -25,6 +25,8 @@ import {
   setCurrentSessionId,
   isDefaultSessionTitle,
   setSessionStorageErrorHandler,
+  openVaultSessions,
+  closeVaultSessions,
   type AiChatSession,
   type ChatTurn,
 } from '../../lib/ai/chatSessions.js'
@@ -40,10 +42,13 @@ export interface AbortControllerSlot {
 /** 本层依赖的共享状态与 UI 回调（由 useAiChat Facade 注入；分组与所有权见 aiChatContract.ts） */
 export type AiChatSessionsContext = Pick<AiChatRequestState, 'aiQuery' | 'aiLoading'> &
   Pick<AiChatEnv, 't'> &
-  Pick<AiChatUiHooks, 'onTurnsChanged' | 'onQueryChanged' | 'focusInput' | 'closeSessionMenu'>
+  Pick<AiChatUiHooks, 'onTurnsChanged' | 'onQueryChanged' | 'focusInput' | 'closeSessionMenu'> & {
+    /** 换空间时清掉输入历史与附件 */
+    onSpaceReset?: () => void
+  }
 
 export function useAiChatSessions(context: AiChatSessionsContext) {
-  const { aiQuery, aiLoading, t, onTurnsChanged, onQueryChanged, focusInput, closeSessionMenu } = context
+  const { aiQuery, aiLoading, t, onTurnsChanged, onQueryChanged, focusInput, closeSessionMenu, onSpaceReset } = context
 
   // 写盘失败不能只 console.error：界面看起来正常、刷新却丢整段，必须让用户看见
   setSessionStorageErrorHandler(() => toast(t('ai.sessionStorageWriteFailed'), false))
@@ -72,22 +77,28 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
     ),
   )
 
-  // 初始化当前会话
-  if (!currentSessionId.value || !sessions.value.some((s) => s.id === currentSessionId.value)) {
-    if (sessions.value.length > 0) {
-      currentSessionId.value = sessions.value[0].id
-      setCurrentSessionId(sessions.value[0].id)
-      chatTurns.value = [...sessions.value[0].turns]
+  /** 初始化当前会话 */
+  function loadCurrent() {
+    sessions.value = loadSessions()
+    currentSessionId.value = getCurrentSessionId() || ''
+    chatTurns.value = []
+    if (!currentSessionId.value || !sessions.value.some((s) => s.id === currentSessionId.value)) {
+      if (sessions.value.length > 0) {
+        currentSessionId.value = sessions.value[0].id
+        setCurrentSessionId(sessions.value[0].id)
+        chatTurns.value = [...sessions.value[0].turns]
+      } else {
+        const fresh = createNewSession()
+        currentSessionId.value = fresh.id
+        sessions.value = [fresh]
+        chatTurns.value = []
+      }
     } else {
-      const fresh = createNewSession()
-      currentSessionId.value = fresh.id
-      sessions.value = [fresh]
-      chatTurns.value = []
+      const cur = sessions.value.find((s) => s.id === currentSessionId.value)
+      if (cur) chatTurns.value = [...cur.turns]
     }
-  } else {
-    const cur = sessions.value.find((s) => s.id === currentSessionId.value)
-    if (cur) chatTurns.value = [...cur.turns]
   }
+  loadCurrent()
 
   // 自动清理历史中非当前会话的无内容空会话，保持会话列表整洁
   if (sessions.value.length > 1) {
@@ -116,10 +127,6 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
   // ── 停止生成 ──
   const abortSlot: AbortControllerSlot = { current: null }
 
-  function currentSpace(): 'main' | 'vault' {
-    try { return useUIStore().curSpace === 'vault' ? 'vault' : 'main' } catch { return 'main' }
-  }
-
   /** 持久化当前会话；会话可能已被删除，守卫防 updateSession 重建已删会话 */
   function persistCurrentSession() {
     const id = currentSessionId.value
@@ -132,7 +139,7 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
       sessions.value = sessions.value.filter((s) => s.id !== id)
       return
     }
-    sessions.value = updateSession(id, chatTurns.value, undefined, { space: currentSpace() })
+    sessions.value = updateSession(id, chatTurns.value)
   }
 
   /** 中止在途检索并收尾：终止请求、收起思考气泡、持久化当前会话（停止按钮/切会话/新建会话共用） */
@@ -152,6 +159,22 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
     }
     persistCurrentSession()
   }
+
+  /** 进出私密空间：两边的会话、草稿和附件互不可见 */
+  async function onSpaceChanged(space: string) {
+    abortInFlight()
+    aiQuery.value = ''
+    onSpaceReset?.()
+    if (space === 'vault') await openVaultSessions()
+    else closeVaultSessions()
+    if (useUIStore().curSpace !== space) return
+    loadCurrent()
+    onTurnsChanged?.('session')
+    onQueryChanged?.()
+  }
+  // sync：要赶在切换空间丢弃密钥之前把私密会话写回密文
+  watch(() => useUIStore().curSpace, (space) => { void onSpaceChanged(space) }, { flush: 'sync' })
+  if (useUIStore().curSpace === 'vault') void onSpaceChanged('vault')
 
   function handleStopGenerating() {
     abortInFlight()

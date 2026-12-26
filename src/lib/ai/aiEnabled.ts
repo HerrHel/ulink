@@ -11,8 +11,15 @@
  */
 import { UI_STATE_KEY } from '../../config/constants.js'
 import { safeGetItem } from '../storageSafe.js'
+import { isPrivateAiBlocked } from '../privateSpace.js'
 
+/** 现在能不能发 AI 请求。私密空间里用户没同意前一律不能（见 privateAi.ts） */
 export function isAiEnabled(): boolean {
+  return !isPrivateAiBlocked() && isAiSettingOn()
+}
+
+/** 只看设置里的开关 */
+export function isAiSettingOn(): boolean {
   try {
     const raw = safeGetItem(UI_STATE_KEY)
     if (!raw) return true

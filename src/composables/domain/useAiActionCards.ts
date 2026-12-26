@@ -224,7 +224,7 @@ export function useAiActionCards(context: AiActionCardsContext) {
     // 捕获执行开始时的会话：await 期间用户可能切换会话，结果必须写回原会话
     const sessionIdAtStart = currentSessionId.value
     const turnsAtStart = chatTurns.value
-    const persistTurns = () => { sessions.value = updateSession(sessionIdAtStart, turnsAtStart, undefined, { space: ui.curSpace }) }
+    const persistTurns = () => { sessions.value = updateSession(sessionIdAtStart, turnsAtStart) }
     card.executing = true
     try {
       await executeDagStep(plan, stepId, runDagStepAction)
@@ -244,7 +244,7 @@ export function useAiActionCards(context: AiActionCardsContext) {
     // 不能 push 到切换后的 chatTurns 并被 updateSession 持久化到错误的会话。
     const sessionIdAtStart = currentSessionId.value
     const turnsAtStart = chatTurns.value
-    const persistTurns = () => { sessions.value = updateSession(sessionIdAtStart, turnsAtStart, undefined, { space: ui.curSpace }) }
+    const persistTurns = () => { sessions.value = updateSession(sessionIdAtStart, turnsAtStart) }
     const candidatesInCard = getCardCandidateList(card)
     if (
       card.actionName === 'create_topic_workspace' &&

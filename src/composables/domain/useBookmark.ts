@@ -17,6 +17,7 @@ import { previewIconUrl as previewIconUrlBase, clearIcon as clearIconBase } from
 import { rememberAiSuggestion } from '../../lib/ai/styleSamples.js'
 import { isPrivateUrl } from '../../lib/ai/urlGuard.js'
 import { isAiEnabled } from '../../lib/ai/aiEnabled.js'
+import { isPrivateAiBlocked } from '../../lib/privateSpace.js'
 import { useEntitlement, refreshAiAccessSoon } from './useEntitlement.js'
 import type { SmartIntakeResult } from '../../lib/ai/smartIntake.js'
 import { safeDecodePassword, safeBtoa, encrypt, decryptPasswordWithKey, isUnreadablePassword, isThreePartCipher } from '../../crypto.js'
@@ -794,6 +795,7 @@ export async function triggerAiFetch(targetUrl?: string, isManual = false) {
   }
 
   // AI 总开关关闭（隐私政策）：不得发起任何 AI 网络请求；手动触发给出明确提示，自动触发静默返回
+  if (isManual && isPrivateAiBlocked() && !await (await import('../../lib/ai/privateAi.js')).ensurePrivateAi()) return
   if (!isAiEnabled()) {
     if (isManual) toast(t('settings.aiDisabledTip'), false)
     return
