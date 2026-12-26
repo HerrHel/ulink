@@ -91,6 +91,31 @@ afterAll(async () => {
   await db?.close()
 })
 
+describe('账单与封禁', () => {
+  it('账单备注不把付款截止时间当有效期；兑换码单独给字段', async () => {
+    await makeUser(db, 'bill-1')
+    const rows = [
+      { id: 'b1', plan_id: 'plus_monthly', amount_cents: 1500, channel: 'alipay', status: 'paid', expires_at: '2026-12-26T00:00:00Z' },
+      { id: 'b2', plan_id: 'plus_monthly', amount_cents: 0, channel: 'redeem', status: 'paid', idempotency_key: 'CODE0001' },
+    ]
+    const chain: J = {}
+    for (const k of ['select', 'eq', 'in', 'order']) chain[k] = () => chain
+    chain.range = async () => ({ data: rows, count: 2 })
+    ;(rdb as J).from = () => chain
+    const r = await post(pay, '/', 'bill-1', { action: 'transactions' })
+    const list = r.body.list as J[]
+    expect(JSON.stringify(list)).not.toContain('有效期至')
+    expect(list.map((x) => [x.planId, x.redeemCode])).toEqual([['plus_monthly', null], ['plus_monthly', 'CODE0001']])
+  })
+  it('封禁账号下单返回 403 account_banned，不是“服务繁忙”', async () => {
+    await makeUser(db, 'ban-pay')
+    await su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ('ban-pay', now() + interval '1 day')
+                  ON CONFLICT (user_id) DO UPDATE SET banned_until = EXCLUDED.banned_until`)
+    expect(await post(pay, '/', 'ban-pay', { action: 'create', planId: 'plus_monthly', channel: 'alipay' }))
+      .toEqual({ status: 403, body: { error: 'account_banned' } })
+  })
+})
+
 describe('支付宝查单兜底', () => {
   /** 建一笔已过期、回调没到的订单，再由前端查单 */
   async function expiredStatus(uid: string, node: J) {

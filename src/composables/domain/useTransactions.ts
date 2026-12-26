@@ -26,6 +26,7 @@ export interface TransactionItem {
   planId: string
   planName: string
   notes?: string
+  redeemCode?: string | null
 }
 
 const transactions = ref<TransactionItem[]>([])

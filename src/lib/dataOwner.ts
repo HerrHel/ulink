@@ -69,6 +69,8 @@ export const ACCOUNT_SCOPED_KEYS: readonly string[] = [
   'lv_user_nickname', 'lv_user_avatar', 'lv_entitlement_v1', 'ulink_entitlement_v1',
   // 死链检测（针对该账号的书签）
   'lv_deadLinkBaseline', 'lv_deadLinkHistory', 'lv_deadLinkWhitelist',
+  // 未完成的付款订单号
+  'lv_pay_pending',
   // 批量导入后待整理的提示（针对该账号的书签）
   'lv_organize_pending',
 ]

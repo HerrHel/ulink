@@ -195,6 +195,10 @@ async function handleAuthed(req, res, action, body, cors) {
       p_ttl_minutes: ORDER_TTL_MIN,
     })
     if (cr.error) {
+      if (String(cr.error.message || cr.error).includes('account_banned')) {
+        sendJson(res, 403, { error: 'account_banned' }, cors)
+        return
+      }
       console.error('[pay] create_payment_order failed:', cr.error)
       sendJson(res, 503, { error: 'temporarily_unavailable' }, cors)
       return
@@ -483,8 +487,6 @@ async function handleAuthed(req, res, action, body, cors) {
       let notes = '-'
       if (o.channel === 'redeem') {
         notes = o.idempotency_key ? `兑换码: ${o.idempotency_key}` : (planName || '兑换码核销')
-      } else if (o.expires_at) {
-        notes = '有效期至 ' + new Date(o.expires_at).toISOString().slice(0, 10)
       } else if (planName) {
         notes = planName
       }
@@ -505,7 +507,9 @@ async function handleAuthed(req, res, action, body, cors) {
         statusLabel,
         planId: o.plan_id,
         planName,
+        // orders.expires_at 是付款截止时间，不是会员有效期，不能写进备注
         notes,
+        redeemCode: o.channel === 'redeem' ? o.idempotency_key || null : null,
       }
     })
 

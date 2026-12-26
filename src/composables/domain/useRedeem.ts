@@ -188,9 +188,17 @@ export type RedeemError = 'invalid_code' | 'not_found' | 'already_used' | 'plan_
 
 export interface RedeemResult {
   ok: boolean
+  planId?: string
   planName?: string
+  /** ISO 时间 */
   expiresAt?: string
   error?: RedeemError
+}
+
+/** redeem_code 返回「2027-01-25 04:30:00 UTC」这种写法，Safari 不认，统一转成 ISO；认不出原样返回 */
+export function parseServerTime(s?: string): string | undefined {
+  const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) (?:UTC|GMT)$/.exec(s || '')
+  return m ? `${m[1]}T${m[2]}Z` : s
 }
 
 /** 核销兑换码 */
@@ -214,12 +222,13 @@ export async function redeemCode(code: string): Promise<RedeemResult> {
     }).finally(() => clearTimeout(timer))
     const body = (await res.json().catch(() => ({}))) as {
       ok?: boolean
+      plan_id?: string
       plan_name?: string
       expires_at?: string
       reason?: string
     }
     if (res.ok && body.ok === true) {
-      return { ok: true, planName: body.plan_name, expiresAt: body.expires_at }
+      return { ok: true, planId: body.plan_id, planName: body.plan_name, expiresAt: parseServerTime(body.expires_at) }
     }
     if (res.status === 401) return { ok: false, error: 'unauthorized' }
     if (res.status === 429) return { ok: false, error: 'rate_limited' }

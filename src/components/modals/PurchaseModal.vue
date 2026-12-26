@@ -70,6 +70,14 @@
           </div>
 
           <template v-else>
+            <!-- 上次没付完的订单：可接着付，不用重新下单 -->
+            <div v-if="pendingOrder && stage === 'select'" class="pur-pending" data-testid="purchase-pending">
+              <span>{{ t('purchase.pending.banner', { plan: planLabel(pendingOrder.planId), price: yen(pendingOrder.amountCents) }) }}</span>
+              <button type="button" class="pur-pending-btn" data-testid="purchase-resume" @click="resumePending">
+                {{ t('purchase.pending.resume') }}
+              </button>
+            </div>
+
             <!-- 卡片网格（对齐 Supabase 格局，适配站点配色） -->
             <div class="pur-cards-grid">
               <PurchaseTierCard
@@ -138,7 +146,8 @@
  */
 import { computed, ref, watch } from 'vue'
 import QRCode from 'qrcode'
-import { usePayment, type PaymentChannel } from '../../composables/domain/usePayment.js'
+import { usePayment, type PaymentChannel, type PaymentOrder } from '../../composables/domain/usePayment.js'
+import { forgetPendingOrder, lookupPendingOrder, rememberPendingOrder } from '../../composables/domain/pendingOrder.js'
 import { usePurchaseCheckout } from '../../composables/domain/usePurchaseCheckout.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 import { t, useI18n } from '../../i18n/index.js'
@@ -154,6 +163,8 @@ import {
   detectTestTierEnv,
   filterCardsByCycle,
   pickPlanSelection,
+  planLabel,
+  yen,
   type PurchaseCycle,
   type TierCardView,
 } from '../../lib/purchasePlans.js'
@@ -206,6 +217,9 @@ function applyPlanSelection(list: PlanRow[]) {
 }
 applyPlanSelection(plans.value)
 
+/** 上次没付完、现在还能付的订单 */
+const pendingOrder = ref<PaymentOrder | null>(null)
+
 // 结算状态机（下单竞态 / 倒计时过期 / 轮询终态）统一收在 usePurchaseCheckout
 const checkout = usePurchaseCheckout({
   pay,
@@ -221,7 +235,19 @@ const checkout = usePurchaseCheckout({
       toast(t(`purchase.error.${err}`) || '订单创建失败，请重试', false)
     }
   },
-  onPaid: () => emit('paid'),
+  onCreated: (o) => {
+    pendingOrder.value = null
+    rememberPendingOrder(o)
+  },
+  onDead: () => {
+    pendingOrder.value = null
+    forgetPendingOrder()
+  },
+  onPaid: () => {
+    forgetPendingOrder()
+    void entService.refresh().catch(() => {})
+    emit('paid')
+  },
 })
 const { stage, selectedChannel, qrDataUrl, countdown, expired } = checkout
 const submit = checkout.submit
@@ -268,6 +294,32 @@ async function onCardSubscribe(card: TierCardView) {
   await checkout.subscribe()
 }
 
+/** 打开收银台时找回未完成订单；用户已经开始新下单时不打断 */
+async function loadPendingOrder() {
+  pendingOrder.value = null
+  const found = await lookupPendingOrder()
+  if (!found || !props.visible || stage.value !== 'select') return
+  if (found.state === 'payable') {
+    pendingOrder.value = found.order
+    return
+  }
+  stage.value = 'done'
+  void entService.refresh().catch(() => {})
+  emit('paid')
+}
+
+async function resumePending() {
+  const o = pendingOrder.value
+  if (!o) return
+  if (new Date(o.expiresAt || 0).getTime() <= Date.now()) {
+    pendingOrder.value = null
+    toast(t('purchase.expired'), false)
+    return
+  }
+  selectedPlan.value = o.planId
+  await checkout.resume(o)
+}
+
 async function loadPlans() {
   if (plans.value.length === 0) loadingPlans.value = true
   try {
@@ -294,6 +346,7 @@ watch(
       trackFunnel('purchase_open')
       checkout.open()
       void loadPlans()
+      void loadPendingOrder()
       void entService.refresh()
     } else {
       checkout.dispose()
@@ -364,6 +417,28 @@ watch(effectivePlanId, () => applyPlanSelection(plans.value))
   margin: 0;
   font-size: var(--fs-xs, 0.75rem);
   color: var(--text-secondary);
+}
+.pur-pending {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-alt);
+  font-size: var(--fs-sm, 0.85rem);
+}
+.pur-pending-btn {
+  flex-shrink: 0;
+  padding: 6px 14px;
+  border: none;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--accent);
+  color: var(--text-on-accent, #fff);
+  font: inherit;
+  cursor: pointer;
 }
 .pur-renew-note {
   margin: 6px 0 0;
