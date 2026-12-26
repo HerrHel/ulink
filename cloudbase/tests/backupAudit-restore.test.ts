@@ -126,12 +126,13 @@ describe('恢复演练（扩展）', () => {
     expect(await count("categories WHERE user_id = 'other-user'")).toBe(0)
   })
 
-  it('备份与正式数据在同一个库；private 下的表不在备份里', async () => {
+  it('备份与正式数据在同一个库；private 下只缺临时数据表', async () => {
     const rows = await su<{ s: string; t: string }>(db, "SELECT schemaname s, tablename t FROM pg_tables WHERE schemaname IN ('public','private')")
     const dumped = new Set(Object.keys(await contents()))
-    const missing = rows.filter((x) => !dumped.has(x.t)).map((x) => x.s + '.' + x.t).sort()
+    const extraKeys = new Set((await su<{ k: string }>(db, "SELECT jsonb_object_keys(fn_dump_all_tables()->'private_tables') AS k")).map((r) => r.k))
+    const missing = rows.filter((x) => !dumped.has(x.t) && !extraKeys.has(x.t)).map((x) => x.s + '.' + x.t).sort()
     console.log('[未备份的表]', missing.join(', '))
     expect(missing).toContain('public.db_backup')
-    expect(missing).toContain('private.api_tokens')
+    expect(missing.filter((t) => t.startsWith('private.'))).toEqual(['private.ai_turn_charges', 'private.billing_alerts_sent', 'private.billing_job', 'private.deep_quota_refunds', 'private.order_checks', 'private.rate_limit_counters'])
   })
 })

@@ -1,0 +1,228 @@
+#!/usr/bin/env node
+/**
+ * pull-offsite-backup —— 把最新一份数据库备份拉到本机，加密保存（docs/BACKUP.md）
+ *
+ *   node scripts/pull-offsite-backup.mjs --init               # 只做一次：设口令、生成密钥对
+ *   node scripts/pull-offsite-backup.mjs                      # 拉最新一份（已有则跳过），清理超过 30 天的
+ *   node scripts/pull-offsite-backup.mjs --schedule           # 建 Windows 计划任务，每天 10:00 拉一次
+ *   node scripts/pull-offsite-backup.mjs --decrypt <文件> --out <明文.json>
+ *
+ * 存放目录默认 %USERPROFILE%\ulink-backups，可用 ULINK_BACKUP_DIR 改。
+ * 加密用公钥，所以每天自动运行时本机不需要保存口令；解密要 private.pem 加口令。
+ * 备份里是全部用户的数据：目录不要放进代码仓库，明文用完即删。
+ * 只依赖 Node 内置模块：计划任务运行的是复制到存放目录里的这一个文件。
+ */
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { constants, createCipheriv, createDecipheriv, createHash, generateKeyPairSync, privateDecrypt, publicEncrypt, randomBytes } from 'node:crypto'
+import { gunzipSync, gzipSync } from 'node:zlib'
+import { fileURLToPath } from 'node:url'
+
+const KEEP_DAYS = 30
+// 本机最新一份超过这么多天就弹窗
+const STALE_DAYS = 3
+// 云端接口一次返回不了整份备份（9MB 实测报错），按字符分段取
+const CHUNK = Number(process.env.ULINK_BACKUP_CHUNK) || 500000
+const MAGIC = Buffer.from('ULBK1')
+const SELF = fileURLToPath(import.meta.url)
+const DIR = resolve(process.env.ULINK_BACKUP_DIR || join(homedir(), 'ulink-backups'))
+const PUBLIC_KEY = join(DIR, 'public.pem')
+const PRIVATE_KEY = join(DIR, 'private.pem')
+const TCB = process.env.TCB_BIN || resolve(homedir(), '.workbuddy/binaries/node/cli-connector-packages/tcb')
+const ENV_ID = process.env.VITE_CLOUDBASE_ENV_ID || 'ulink-d1g5srvjo54b1886a'
+
+const args = process.argv.slice(2)
+const value = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null)
+const fail = (msg) => { throw new Error(msg) }
+
+function log(msg) {
+  console.log(msg)
+  if (existsSync(DIR)) appendFileSync(join(DIR, 'pull.log'), `${new Date().toISOString()} ${msg}\n`)
+}
+
+/** 口令：不回显；环境变量只给测试用 */
+async function askPassphrase(prompt) {
+  if (process.env.ULINK_BACKUP_PASSPHRASE) return process.env.ULINK_BACKUP_PASSPHRASE
+  if (!process.stdin.isTTY) fail('需要在终端里手动运行，才能输入口令')
+  process.stdout.write(prompt)
+  process.stdin.setRawMode(true)
+  process.stdin.setEncoding('utf8')
+  let out = ''
+  return new Promise((done) => {
+    const onData = (chunk) => {
+      for (const ch of chunk) {
+        if (ch === '\u0003') process.exit(130)
+        if (ch === '\r' || ch === '\n') {
+          process.stdin.off('data', onData)
+          process.stdin.setRawMode(false)
+          process.stdin.pause()
+          process.stdout.write('\n')
+          done(out)
+          return
+        }
+        out = ch === '\b' || ch === '\u007f' ? out.slice(0, -1) : out + ch
+      }
+    }
+    process.stdin.on('data', onData)
+    process.stdin.resume()
+  })
+}
+
+async function init() {
+  if (existsSync(PRIVATE_KEY)) fail(`${PRIVATE_KEY} 已存在。换密钥前先把旧密钥和旧备份另存，再删掉它`)
+  const passphrase = await askPassphrase('设一个备份口令（至少 12 个字符，记进密码管理器）：')
+  if (passphrase.length < 12) fail('口令至少 12 个字符')
+  if (await askPassphrase('再输一次：') !== passphrase) fail('两次输入不一致')
+  mkdirSync(DIR, { recursive: true })
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 3072,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem', cipher: 'aes-256-cbc', passphrase },
+  })
+  writeFileSync(PRIVATE_KEY, privateKey)
+  writeFileSync(PUBLIC_KEY, publicKey)
+  log(`密钥已生成在 ${DIR}。private.pem 另外复制一份到别处：丢了它或忘了口令，备份就打不开`)
+}
+
+const oaep = { padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }
+
+function encrypt(text, publicKey) {
+  const key = randomBytes(32)
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  const body = Buffer.concat([cipher.update(gzipSync(text)), cipher.final()])
+  const wrapped = publicEncrypt({ key: publicKey, ...oaep }, key)
+  const len = Buffer.alloc(2)
+  len.writeUInt16BE(wrapped.length)
+  return Buffer.concat([MAGIC, len, wrapped, iv, cipher.getAuthTag(), body])
+}
+
+async function decrypt(file, out) {
+  if (!out) fail('用 --out 指定明文写到哪里')
+  const data = readFileSync(file)
+  if (!data.subarray(0, 5).equals(MAGIC)) fail('不是本脚本生成的备份文件')
+  const n = data.readUInt16BE(5)
+  const passphrase = await askPassphrase('备份口令：')
+  let key
+  try {
+    key = privateDecrypt({ key: readFileSync(PRIVATE_KEY), passphrase, ...oaep }, data.subarray(7, 7 + n))
+  } catch {
+    fail('口令不对，或 private.pem 与这份备份不配套')
+  }
+  const decipher = createDecipheriv('aes-256-gcm', key, data.subarray(7 + n, 19 + n))
+  decipher.setAuthTag(data.subarray(19 + n, 35 + n))
+  writeFileSync(out, gunzipSync(Buffer.concat([decipher.update(data.subarray(35 + n)), decipher.final()])))
+  console.log(`已解密到 ${out}（含全部用户数据，用完删掉）`)
+}
+
+/** 只读查询，返回第一行第一列；断线重试 */
+function query(sql) {
+  const directJs = resolve(homedir(), '.workbuddy/binaries/node/cli-connector-packages/node_modules/@cloudbase/cli/bin/tcb')
+  const exe = existsSync(directJs) ? process.execPath : 'bash'
+  const argv = [existsSync(directJs) ? directJs : TCB, 'db', 'execute', '--json', '--sql', sql, '-e', ENV_ID]
+  const NODE_OPTIONS = `${process.env.NODE_OPTIONS || ''} --dns-result-order=ipv4first`.trim()
+  for (let n = 1; ; n++) {
+    try {
+      const out = execFileSync(exe, argv, { encoding: 'utf8', stdio: 'pipe', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS, MSYS_NO_PATHCONV: '1' } })
+      const rows = JSON.parse(out.slice(out.indexOf('{')))?.data?.Rows
+      if (!rows) fail(`返回里没有数据：${out.slice(-400)}`)
+      const row = rows[0]
+      return row ? (typeof row === 'string' ? JSON.parse(row) : row)[0] : null
+    } catch (e) {
+      if (n >= 5) fail(`查询失败：${`${e.stderr || ''}${e.stdout || ''}`.slice(-400) || e.message}`)
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000 * n)
+    }
+  }
+}
+
+const fileFor = (day) => join(DIR, `db-${day}.ulbk`)
+
+/** 分段下载当天备份原文，拼好后与库里的 MD5 核对（下载中途备份被改动也能发现） */
+function download(day) {
+  const from = `FROM (SELECT payload::text AS t FROM public.db_backup WHERE day = '${day}') s`
+  const meta = JSON.parse(query(`SELECT jsonb_build_object('chars', length(t), 'md5', md5(t))::text ${from}`))
+  let text = ''
+  for (let at = 1; at <= meta.chars; at += CHUNK) text += query(`SELECT substr(t, ${at}, ${CHUNK}) ${from}`)
+  if (createHash('md5').update(text).digest('hex') !== meta.md5) fail('下载内容与云端不一致，未保存')
+  return text
+}
+
+/** 按备份日期删掉超过保留期的（注销账号的数据不能在本机留得比云端久），最新一份总是留着 */
+function prune() {
+  const files = readdirSync(DIR).filter((f) => /^db-\d{4}-\d{2}-\d{2}\.ulbk$/.test(f)).sort()
+  const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10)
+  for (const f of files.slice(0, -1)) if (f.slice(3, 13) < cutoff) unlinkSync(join(DIR, f))
+}
+
+function pull() {
+  if (!existsSync(PUBLIC_KEY)) fail('还没有密钥，先在终端运行 --init')
+  const day = query('SELECT day::text FROM public.db_backup ORDER BY day DESC LIMIT 1')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day || '')) fail('云端没有任何备份')
+  if (Date.now() - Date.parse(day) > 3 * 86400000) log(`注意：云端最新备份停在 ${day}，检查 maintenance 定时任务`)
+  if (existsSync(fileFor(day))) {
+    log(`${day} 已经拉过`)
+  } else {
+    const raw = download(day)
+    const payload = JSON.parse(raw)
+    const bad = Object.entries(payload.row_counts || {}).filter(([t, n]) => payload.tables?.[t]?.length !== n)
+    if (!payload.tables?.bookmarks || bad.length) fail(`下载到的备份不完整，未保存：${bad.map(([t]) => t).join(', ')}`)
+    const tmp = `${fileFor(day)}.tmp`
+    writeFileSync(tmp, encrypt(raw, readFileSync(PUBLIC_KEY)))
+    renameSync(tmp, fileFor(day))
+    log(`已保存 ${fileFor(day)}`)
+  }
+  prune()
+}
+
+/** 失败或云端停更时本机就没有新备份；只写日志没人看，弹窗提醒（1 小时后自动关） */
+function warnIfStale() {
+  const days = existsSync(DIR) ? readdirSync(DIR).map((f) => /^db-(\d{4}-\d{2}-\d{2})\.ulbk$/.exec(f)?.[1]).filter(Boolean).sort() : []
+  const newest = days.at(-1)
+  if (newest && Date.now() - Date.parse(newest) <= STALE_DAYS * 86400000) return
+  const msg = `与链本机备份超过 ${STALE_DAYS} 天没有更新（最新：${newest || '无'}）。查看 ${join(DIR, 'pull.log')}`
+  log(`提醒：${msg}`)
+  if (process.platform !== 'win32' || process.env.ULINK_BACKUP_NO_POPUP) return
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `$null = (New-Object -ComObject WScript.Shell).Popup('${msg.replace(/'/g, "''")}', 3600, 'ulink', 48)`], { stdio: 'ignore' })
+  } catch (e) {
+    log(`弹窗失败：${e.message}`)
+  }
+}
+
+function schedule() {
+  if (process.platform !== 'win32') fail('--schedule 只支持 Windows')
+  if (!existsSync(PUBLIC_KEY)) fail('先运行 --init')
+  const copy = join(DIR, 'pull-offsite-backup.mjs')
+  if (resolve(copy) !== resolve(SELF)) copyFileSync(SELF, copy)
+  const q = (s) => `'${s.replace(/'/g, "''")}'`
+  // StartWhenAvailable：到点时电脑没开，开机后补跑
+  const ps = `$ErrorActionPreference = 'Stop'
+$a = New-ScheduledTaskAction -Execute ${q(process.execPath)} -Argument ${q(`"${copy}"`)}
+$t = New-ScheduledTaskTrigger -Daily -At 10:00
+$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName 'ulink-offsite-backup' -Action $a -Trigger $t -Settings $s -Force | Out-Null`
+  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'inherit', env: { ...process.env } })
+  log('已建计划任务 ulink-offsite-backup（每天 10:00；取消：Unregister-ScheduledTask ulink-offsite-backup）')
+}
+
+try {
+  const repo = resolve(SELF, '..', '..')
+  if (existsSync(join(repo, '.git')) && (DIR + sep).startsWith(repo + sep)) fail('存放目录不能放在代码仓库里')
+  if (args.includes('--init')) await init()
+  else if (args.includes('--schedule')) schedule()
+  else if (args.includes('--decrypt')) await decrypt(value('--decrypt'), value('--out'))
+  else if (args.length) fail(`不认识的参数：${args.join(' ')}`)
+  else {
+    try { pull() } catch (e) {
+      log(`✖ ${e.message}`)
+      process.exitCode = 1
+    }
+    warnIfStale()
+  }
+} catch (e) {
+  log(`✖ ${e.message}`)
+  process.exitCode = 1
+}

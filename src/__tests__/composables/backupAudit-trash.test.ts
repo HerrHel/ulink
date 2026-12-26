@@ -43,15 +43,15 @@ beforeEach(async () => {
 })
 
 describe('回收站恢复', () => {
-  it('删分类再从回收站恢复：分类回来了，里面的书签和组仍在未分类', () => {
+  it('删分类再从回收站恢复：里面的书签和组一起回来', () => {
     const ds = useDataStore()
     ds.appendBookmarks([bm('b1', { categoryId: 'c1' })])
     ds.addGroup(grp('g1', ['b1'], { categoryId: 'c1' }))
     ds.deleteCategory('c1')
     ds.restoreCategory('c1')
     expect(ds.categoryMap.c1.deletedAt).toBeUndefined()
-    expect(ds.bookmarkMap.b1.categoryId).toBe('uncategorized')
-    expect(ds.groupMap.g1.categoryId).toBe('uncategorized')
+    expect(ds.bookmarkMap.b1.categoryId).toBe('c1')
+    expect(ds.groupMap.g1.categoryId).toBe('c1')
   })
 
   it('删书签再恢复：组成员回来（本机）', () => {
@@ -62,22 +62,22 @@ describe('回收站恢复', () => {
     expect(ds.groupMap.g1.bookmarkIds.sort()).toEqual(['b1', 'b2'])
   })
 
-  it('在另一台设备恢复（组关系只记在删除那台的 localStorage）：成员回不来', () => {
+  it('在另一台设备恢复（没有本机记录）：按行上的记录回到原来的组', () => {
     const ds = useDataStore()
     ds.appendBookmarks([bm('b1')])
     ds.addGroup(grp('g1', ['b1']))
     ds.deleteBookmark('b1')
     ds._deletedGroupMemberships.clear() // 另一台设备没有这份记录
     ds.restoreBookmark('b1')
-    expect(ds.groupMap.g1.bookmarkIds).toEqual([])
+    expect(ds.groupMap.g1.bookmarkIds).toEqual(['b1'])
   })
 
-  it('父子一起删，只先恢复子书签：层级永久丢失；一起恢复则保留', () => {
+  it('父子一起删，先恢复子书签也能在父书签恢复时挂回去', () => {
     const ds = useDataStore()
     ds.appendBookmarks([bm('p'), bm('c', { parentId: 'p' }), bm('p2'), bm('c2', { parentId: 'p2' })])
     for (const id of ['c', 'p', 'c2', 'p2']) ds.deleteBookmark(id)
     ds.restoreBookmark('c'); ds.restoreBookmark('p')
-    expect(ds.bookmarkMap.c.parentId).toBeNull()
+    expect(ds.bookmarkMap.c.parentId).toBe('p')
     restoreItems(ds, [{ type: 'bookmark', id: 'c2' }, { type: 'bookmark', id: 'p2' }])
     expect(ds.bookmarkMap.c2.parentId).toBe('p2')
   })

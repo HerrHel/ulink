@@ -273,6 +273,8 @@ export interface DataStoreThis {
   bumpBookmarkUseCount(id: string): void
   deleteBookmark(id: string): void
   restoreBookmark(id: string): void
+  _setRestoreHint(id: string, hint: NonNullable<Bookmark['restoreHint']>): void
+  _reattachToCategory(id: string): void
   permanentDeleteBookmark(id: string, opts?: { skipPersist?: boolean }): void
   // groups
   addGroup(g: SiblingGroup): void

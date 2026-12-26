@@ -58,6 +58,16 @@ const boundNotes = boundedString(131_072)
 const boundName = boundedString(200)
 const boundIcon = boundedString(8_192)
 
+/** 删除时记下「原来挂在哪」，从回收站恢复时放回去；{} 表示已经用过（要能同步清掉，所以不删键） */
+const restoreHintSchema = z.optional(z.catch(z.object({
+  /** 分类：删除时移到未分类的书签 / 组 */
+  bookmarks: z.optional(z.array(z.string())),
+  /** 分类：同上；书签：删除时所在的组 */
+  groups: z.optional(z.array(z.string())),
+  /** 书签：父书签还没恢复就先恢复时，记下原来的父书签 */
+  parent: z.optional(z.string()),
+}), {}))
+
 export const BookmarkSchema = z.object({
   id: z.string(),
   // title 与其它可降级字段同口径：类型异常（null/数字）不能拖垮整条 BookmarkSchema，
@@ -81,6 +91,7 @@ export const BookmarkSchema = z.object({
   updatedAt: coerceNum(() => Date.now()),
   deletedAt: optionalEpochSchema,
   pinnedAt: optionalEpochSchema,
+  restoreHint: restoreHintSchema,
 })
 
 export const SiblingGroupSchema = z.object({
@@ -109,6 +120,7 @@ export const CategorySchema = z.object({
   order: coerceNum(0),
   updatedAt: optionalEpochSchema,
   deletedAt: optionalEpochSchema,
+  restoreHint: restoreHintSchema,
 })
 
 export const CustomAttributeSchema = z.object({

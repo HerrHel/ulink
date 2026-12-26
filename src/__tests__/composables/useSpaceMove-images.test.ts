@@ -1,7 +1,7 @@
 /**
  * useSpaceMove-images.test.ts — 移入私密空间 / 远端删除合并不得清理组笔记图片
  *
- * 回归：permanentDeleteGroup 会调 cleanupGroupImagesOnDelete 删除对象存储里 <uid>/<groupId>/ 下的图片。
+ * 回归：permanentDeleteGroup 会调 cleanupGroupImagesOnDelete 登记云端图片待清理。
  * 移入私密空间的组副本沿用同一 id 与同一份笔记 HTML，清图会让私密空间里的图片全部失效；
  * 其他设备拉到这条远端删除时同样不能清（见 docs/VAULT_CLOUD_SYNC_DESIGN.md §5.4）。
  * 只有本机主动彻底删除才清图。
@@ -93,6 +93,6 @@ describe('组笔记图片：只有本机主动彻底删除才清理', () => {
     addGroupWithImage(ds)
     ds.permanentDeleteGroup('g1')
     expect(cleanupSpy).toHaveBeenCalledTimes(1)
-    expect(cleanupSpy).toHaveBeenCalledWith('g1', NOTES)
+    expect(cleanupSpy).toHaveBeenCalledWith('g1')
   })
 })

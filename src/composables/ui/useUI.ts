@@ -84,8 +84,12 @@ export function closeCatModal() { useUIStore().modals.category = false }
 
 export async function deleteCategory(id: string) {
   if (id === CAT_ALL || id === CAT_UNCATEGORIZED) { toast(t('msg.cannotDeleteDefaultCategory'), false); return }
-  const ok = await showConfirm(t('msg.confirmDeleteCategory'))
-  if (ok) { useDataStore().deleteCategory(id); saveAppData() }
+  const ds = useDataStore()
+  const inCat = (x: { categoryId: string; deletedAt?: number }) => x.categoryId === id && !x.deletedAt
+  const n = ds.bookmarks.filter(inCat).length
+  const m = ds.siblingGroups.filter(inCat).length
+  const ok = await showConfirm(n + m ? t('msg.confirmDeleteCategoryWith', { n, m }) : t('msg.confirmDeleteCategory'))
+  if (ok) { ds.deleteCategory(id); saveAppData() }
 }
 
 export function closeAttrModal() { useUIStore().modals.attribute = false }

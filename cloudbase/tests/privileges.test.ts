@@ -41,6 +41,7 @@ const AUTH_EXEC = [
   'my_entitlement()',
   // 扩展「保存网站密码」单独同意（20261210000001）：只认 auth.uid()，只追加
   'record_my_ext_consent(p_kind text, p_granted boolean, p_policy_version text, p_ext_version text)',
+  'queue_group_image_delete(p_group_id text)',
   'record_share_fork(p_kind text, p_share_id text)',
   'revoke_my_api_token(p_id uuid)',
   'set_my_timezone(p_tz text, p_initial boolean)',
