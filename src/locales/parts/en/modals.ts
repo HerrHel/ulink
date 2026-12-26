@@ -55,6 +55,7 @@ export const modalsEn = {
       aiLoginRequired: 'Sign in to use AI prefill (new users get free trial uses)',
       aiDailyExhausted: "Today's AI limit is reached; filled in the page title instead",
       aiMonthlyExhausted: "This month's AI uses are used up (resets on the 1st); filled in the page title instead",
+      aiAccountBanned: 'Your account is restricted and cannot use AI for now; filled in the page title instead',
       multiAccounts: 'History Accounts',
       parentSearchPlaceholder: 'Search by name or URL…',
     }, // BookmarkModal

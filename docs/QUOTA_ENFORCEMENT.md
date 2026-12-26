@@ -52,6 +52,10 @@
 
 > ⚠️ **2026-12-01 发现：日 / 月额度在线上约每 10 分钟被清零**（自 2026-10-22 起）。`consume_rate_limit` 的 5% 概率清理按**调用方**窗口删**全表**（`20261022000037`），60 秒窗口的分钟限流一命中就删掉所有超过 10 分钟的计数行。受影响：`linkcheck.daily`、`video.extract.daily`、PRO AI 日次数与月 token、匿名日额度、下单频率限制、匿名通行证额度。**不受影响**：AI 终身试用（`public.ai_trial_usage` 单独计）。修复迁移 `20261201000001_rate_limit_per_row_window.sql`（每行记录自身窗口，只删超过两倍自身窗口的行），回归守卫 `src/__tests__/infra/rate-limit-cleanup.test.ts`。下文「已强制」的各项，在修复迁移执行前实际只在约 10 分钟窗口内生效。
 
+> 2026-12-26：**封禁账号不能用 AI、不能兑换**（迁移 `20261226000019_ban_ai_redeem.sql`）。`consume_ai_access` 对封禁账号返回
+> `reason:'banned'`（免费与 PRO 都拦，不扣次数），`mimo-chat` 返回 403 `account_banned`，`ai-api` 的 `aiGate` 为 `account_banned`；
+> 封禁前 10 分钟内已扣过次的那次提问可以继续到结束。`redeem_code` 返回 `banned`，兑换码不消耗。
+
 > 2026-12-26：**AI 计量与退还口径修正**（只改云函数）。① `mimo-chat` 的 `ai.tokens.monthly` 改用模型返回的真实 `usage` 结算
 > （`_shared/chat-meter.ts`）；此前按响应字节折算，把 SSE 外壳也算进去，输出被高估约百倍。流被掐断拿不到时按收到的文字长度折半估算；
 > 带图片 / 音视频时输入仍用封顶估算。② 用户自己断开：没收到任何内容（含思考）才退次数，免费与 PRO 同口径；服务端失败照旧退还。

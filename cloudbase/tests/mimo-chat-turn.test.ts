@@ -126,6 +126,17 @@ describe('mimo-chat 跨实例按一次提问计次', () => {
     expect(await used('m1')).toBe(1)
   })
 
+  it('封禁账号：返回 403 和说明，不调用上游、不扣次数', async () => {
+    await makeUser(db, 'm-ban')
+    await su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ('m-ban', now() + interval '1 day')
+                  ON CONFLICT (user_id) DO UPDATE SET banned_until = EXCLUDED.banned_until`)
+    const r = await ask(0, 'm-ban', 'turn-mban-001')
+    expect(r.status).toBe(403)
+    expect(JSON.parse(r.body)).toMatchObject({ error: 'account_banned' })
+    expect(hits).toBe(0)
+    expect(await used('m-ban')).toBe(0)
+  })
+
   it('PRO：每日与每月各计 1 次，不动试用；月次数用完返回 429', async () => {
     await makeUser(db, 'm2')
     await su(db, `INSERT INTO entitlements (user_id, plan_id, status, expires_at) VALUES ('m2', 'plus_monthly', 'active', now() + interval '9 days')
