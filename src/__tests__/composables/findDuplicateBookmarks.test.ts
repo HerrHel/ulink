@@ -4,7 +4,7 @@
  * 补 useBookmark.ts:80 私有编排函数 `findDuplicateBookmarks` 的直接护栏缺口。
  * 它是 saveBm（useBookmark.ts:294 新建子书签时 `findDuplicateBookmarks(url, undefined, parentId)`）
  * 与另一处（:559 `findDuplicateBookmarks(safeUrl)` 完全重复前哨）的去重编排核——内联调用已测纯决策子
- * `isExactDuplicate`/`isUrlSuffixVariant`（d1-42 useBookmarkDedup.test.ts 已密集直测两子函数），
+ * `samePageKey`/`isUrlSuffixVariant`（d1-42 useBookmarkDedup.test.ts 已密集直测两子函数），
  * 但本编排层自身的边界此前仅经 saveBm 黑盒 happy path 间接覆盖单例，密集编排分支零直测：
  *
  * ①excludeIds 排除：命中排除集的书签不计入候选（编辑模式排除自身等）
@@ -152,7 +152,7 @@ describe('findDuplicateBookmarks — 去重编排层护栏', () => {
       setBookmarks([bm])
       const r = findDuplicateBookmarks('https://example.com/page')
       // 同一 bm 既是完全重复又是后缀变体（完全重复⊂后缀变体，见 useBookmarkDedup 不变量），
-      // 循环里 isExactDuplicate 先 break 收 exact；isUrlSuffixVariant 在同次迭代本会命中但 break 先于 suffix 收集语义
+      // 循环里同一页判定先 break 收 exact；isUrlSuffixVariant 在同次迭代本会命中但 break 先于 suffix 收集语义
       // 观察实现 L99-107：exact 先判 break，故当次迭代不会同时收 suffix。suffix 应为 null（唯一候选已被 break 消耗）
       expect(r.exact).toBe(bm)
       expect(r.suffix).toBeNull()

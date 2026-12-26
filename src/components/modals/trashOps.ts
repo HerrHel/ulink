@@ -1,5 +1,6 @@
 import type { useDataStore } from '../../stores/data.js'
 import { sortBmIdsAncestorsFirst } from '../../lib/collectSubIds.js'
+import { samePageKey } from '../../lib/samePage.js'
 
 /**
  * 回收站多选辅助：type/id 编码与按类型分发到 data store 的单 id 方法。
@@ -51,6 +52,21 @@ export function restoreItems(ds: DataStore, items: Array<{ type: TrashType; id: 
   const sortedBms = sortBmIdsAncestorsFirst(bmIds, ds._bmMap)
   for (const id of sortedBms) restoreFns.bookmark(ds, id)
   for (const id of attrs) restoreFns.attribute(ds, id)
+}
+
+/** 刚恢复的书签里，有几条和其他书签是同一网页（只提示，不拦恢复） */
+export function countRestoredDuplicates(ds: DataStore, items: Array<{ type: TrashType; id: string }>): number {
+  const ids = new Set(items.filter(i => i.type === 'bookmark').map(i => i.id))
+  if (!ids.size) return 0
+  const total = new Map<string, number>()
+  for (const b of ds.bookmarks) {
+    const key = b.deletedAt ? '' : samePageKey(b.url)
+    if (key) total.set(key, (total.get(key) || 0) + 1)
+  }
+  return [...ids].filter(id => {
+    const b = ds.bookmarkMap[id]
+    return b && !b.deletedAt && (total.get(samePageKey(b.url)) || 0) > 1
+  }).length
 }
 
 /** 批量永久删除：按 type 分发到对应单 id 方法 */

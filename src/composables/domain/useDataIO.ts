@@ -481,11 +481,12 @@ export function _mergeBookmarks(
   let imported = 0, skipped = 0
   // 缺陷11：与同步去重（syncDedup.normalizeSyncUrl）共用同一 URL 内容键，
   // 避免导入按 toLowerCase、同步按 URL 归一化去尾斜杠导致同一内容两套判据。
-  const existingUrlToBm = new Map<string, Bookmark>()
+  const existingByUrl = new Map<string, Bookmark[]>()
+  const remember = (key: string, b: Bookmark) => { existingByUrl.set(key, [...(existingByUrl.get(key) || []), b]) }
   for (const b of ds.bookmarks) {
     if (!b.deletedAt && b.url) {
       const key = normalizeSyncUrl(b.url)
-      if (key) existingUrlToBm.set(key, b)
+      if (key) remember(key, b)
     }
   }
 
@@ -509,7 +510,10 @@ export function _mergeBookmarks(
       continue
     }
     const urlKey = normalizeSyncUrl(b.url)
-    const existingBm = urlKey ? existingUrlToBm.get(urlKey) : undefined
+    // 同网址但带着另一个账号（或本机那条没有的密码）的不是重复，跳过会丢账号
+    const existingBm = urlKey
+      ? existingByUrl.get(urlKey)?.find(e => (!b.username || b.username === e.username) && (!b.password || !!e.password))
+      : undefined
     if (existingBm) {
       if (b.id) idMap.set(b.id, existingBm.id)
       continue
@@ -545,7 +549,7 @@ export function _mergeBookmarks(
     seen.add(targetId)
     if (b.parentId) pendingChildParents.set(targetId, b.parentId)
     if (b.id) idMap.set(b.id, targetId)
-    if (urlKey) existingUrlToBm.set(urlKey, parsed.data)
+    if (urlKey) remember(urlKey, parsed.data)
     knownBmIds.add(targetId)
     imported++
   }

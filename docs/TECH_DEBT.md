@@ -161,7 +161,7 @@
 - 删除空占位目录 `src/components/share/`，并在 `AGENTS.md` 补了分享功能真实实现位置说明。
 - **A 类巨型模块纯函数抽取（行为零改动，对外 API 经 re-export 保持 100% 稳定）**：
   - `stores/data.ts`（1086→ 已拆出 `src/lib/dataQuery.ts`，上一会话完成）
-  - `useBookmark.ts` → 去重/规范化抽至 `src/lib/bookmarkDedup.ts`（`isUrlSuffixVariant`/`isExactDuplicate`/`findDuplicateBookmarks`）
+  - `useBookmark.ts` → 去重/规范化抽至 `src/lib/bookmarkDedup.ts`（`isUrlSuffixVariant`；「同一页」判定见 `src/lib/samePage.ts`）
   - `useE2E.ts` → 加密字段集抽至 `src/lib/e2eFields.ts`（`ENCRYPT_FIELDS`/`LEGACY_DECRYPT_FIELDS`/`E2ECanaryMismatch`）
   - `useDeadLinkChecker.ts` → 决策纯函数抽至 `src/lib/deadLinkDecision.ts`（`classifyHttpStatus`/`makeCheckResult`/`gradeLocalNetwork`/`decide` 及类型）
   - `useDataIO.ts` → 导入解析抽至 `src/lib/importParse.ts`（`detectFormat`/`parseRaindropJSON`/`parseBookmarkHTML`/`parseCSV`/`resolveCsvColumns`/`validateImportData`）

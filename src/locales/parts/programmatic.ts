@@ -40,6 +40,12 @@ export const programmaticZh = {
     // ── 书签（useBookmark）──
     unsafeUrlBlocked: '该链接地址不安全，已阻止打开',
     urlExistsBookmark: '该网址已存在书签「{title}」',
+    samePageFound: '书签里已有这个网页：「{title}」\n{url}',
+    saveAnyway: '仍然保存',
+    saveAnywayDesc: '再存一份，例如同一网站的另一个账号',
+    samePageView: '打开已有的那条',
+    samePageViewDesc: '不保存这次新增的',
+    samePageBack: '返回',
     bookmarkUpdated: '书签已更新',
     bookmarkAdded: '书签已添加',
     bookmarkDeleted: '书签已删除',

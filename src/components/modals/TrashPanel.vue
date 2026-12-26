@@ -112,7 +112,7 @@ import { toast, showConfirm } from '../../lib/toast.js'
 import { formatTime } from './formatTimeEpoch.js'
 import { displayText } from '../../utils.js'
 import { isThreePartCipher } from '../../crypto.js'
-import { restoreItems, permanentDeleteItems, trashKey, splitTrashKey, type TrashType } from './trashOps.js'
+import { restoreItems, countRestoredDuplicates, permanentDeleteItems, trashKey, splitTrashKey, type TrashType } from './trashOps.js'
 import { useCloudSync } from '../../composables/domain/useCloudSync.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 import { t, tN } from '../../i18n/index.js'
@@ -194,11 +194,17 @@ function toggleAll() {
   selected.value = allSelected.value ? new Set() : new Set(allTrashKeys.value)
 }
 
+/** 恢复照常进行，只补一句「还有同一网页的书签」 */
+function dupHint(items: Array<{ type: TrashType; id: string }>): string {
+  const n = countRestoredDuplicates(ds, items)
+  return n ? tN('modal.trash.restoredDup', n) : ''
+}
+
 // ── 单条操作 ──
 function restore(type: TrashType, id: string) {
   restoreItems(ds, [{ type, id }])
   appStore.save()
-  toast(t('deadlinks.restored'))
+  toast(t('deadlinks.restored') + dupHint([{ type, id }]))
   selected.value.delete(trashKey(type, id))
 }
 
@@ -218,7 +224,7 @@ function batchRestore() {
   if (!items.length) return
   restoreItems(ds, items)
   appStore.save()
-  toast(tN('modal.trash.restoredCount', items.length))
+  toast(tN('modal.trash.restoredCount', items.length) + dupHint(items))
   selected.value.clear()
 }
 

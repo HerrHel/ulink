@@ -41,7 +41,7 @@ import { getSmartPrefill } from '../../lib/ai/smartPrefill.js'
 import { findSimilarWebsites } from '../../lib/ai/cloudCandidates.js'
 import { evolvingGraph } from '../../lib/ai/evolvingGraph.js'
 import { appendAiContentToGroup, replaceAiContentToGroup } from '../../lib/ai/noteWriteback.js'
-import { normalizeUrlForDedup, detectParentChildRelations, findDuplicateCandidates } from '../../lib/ai/localClustering.js'
+import { detectParentChildRelations, findDuplicateCandidates } from '../../lib/ai/localClustering.js'
 import { findSerendipityMatches } from '../../lib/ai/serendipityEngine.js'
 import { formatAttachedFilesForPrompt, type AttachedMediaFile } from '../../lib/ai/attachmentHelper.js'
 import { extractSessionTitle } from '../../lib/ai/chatSessions.js'
@@ -592,10 +592,6 @@ describe('Module 5 Deep Audit Fixes Regression Suite', () => {
   // ─────────────────────────────────────────────────────────────
   describe('18. localClustering.ts 密文 URL 聚类与查重防护', () => {
     const cipher = 'A'.repeat(44) + '.' + 'B'.repeat(16) + '.' + 'C'.repeat(24)
-
-    it('normalizeUrlForDedup 对密文 URL 直接返回空串', () => {
-      expect(normalizeUrlForDedup(cipher)).toBe('')
-    })
 
     it('findDuplicateCandidates 排除未解锁的密文书签，防止误当重复项剔除', () => {
       const b1 = mockBm({ id: 'b1', title: '加密1', url: cipher })

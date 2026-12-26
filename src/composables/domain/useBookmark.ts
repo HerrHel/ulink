@@ -8,7 +8,7 @@ import { favicon, domain, fixUrl, displayText } from '../../utils.js'
 import { parseSharedLink } from '../../lib/sharedLink.js'
 import { useAuthStore } from '../../stores/auth.js'
 
-import { toast, toastWithUndo, showConfirm, showChoice } from '../../lib/toast.js'
+import { toast, toastWithUndo, toastWithAction, showConfirm, showChoice } from '../../lib/toast.js'
 import { t } from '../../i18n/index.js'
 import { collectDescendantIds } from '../../lib/collectSubIds.js'
 import { bookmarkDefaults } from '../../lib/bookmarkDefaults.js'
@@ -23,8 +23,9 @@ import { safeDecodePassword, safeBtoa, encrypt, decryptPasswordWithKey, isThreeP
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import type { Bookmark, EncryptedPassword } from '../../types.js'
 import { isDataHydrated } from '../../lib/dataReady.js'
-import { isUrlSuffixVariant, isExactDuplicate, findBestParentBookmark } from '../../lib/bookmarkDedup.js'
-export { isUrlSuffixVariant, isExactDuplicate, findBestParentBookmark }
+import { isUrlSuffixVariant, findBestParentBookmark } from '../../lib/bookmarkDedup.js'
+import { samePageKey } from '../../lib/samePage.js'
+export { isUrlSuffixVariant, findBestParentBookmark }
 
 /** 智能预填能力（规则分类 / 站点知识表 / 习惯学习 / 元数据提取）：弹窗打开时加载，不进首屏 */
 type BookmarkAssist = typeof import('../../lib/ai/bookmarkAssist.js')
@@ -58,11 +59,14 @@ export function findDuplicateBookmarks(url: string, excludeIds?: string[], exclu
 
   let exact: Bookmark | null = null
   let suffix: Bookmark | null = null
+  const key = samePageKey(url)
 
+  // exact = 同一页（口径见 lib/samePage.ts），网址一字不差的优先
   for (const bm of existingBookmarks) {
-    if (isExactDuplicate(bm.url, url)) {
-      exact = bm
-      break
+    if (key && samePageKey(bm.url) === key) {
+      if (bm.url === url) { exact = bm; break }
+      exact ??= bm
+      continue
     }
     // 后缀变体候选：必须是顶层书签（!bm.parentId），子书签不可作为后缀推断的父级
     if (!bm.parentId && isUrlSuffixVariant(bm.url, url) && !suffix) {
@@ -126,6 +130,8 @@ interface BmFormState {
    * 绝不走下面的 base64 旧版兼容分支（等同明文）。每次打开弹窗都重置为 false。
    */
   _requireEncryption: boolean
+  /** 用户已决定「仍然保存 / 作为同级或子书签」的网址（samePageKey），同一次填写不重复问 */
+  _confirmedKey: string
 }
 
 /**
@@ -176,6 +182,7 @@ export const bmForm = reactive<BmFormState>({
   _userEditedAttrs: false,
   _userEditedCategory: false,
   _requireEncryption: false,
+  _confirmedKey: '',
   _userEditedParent: false,
 })
 
@@ -292,6 +299,7 @@ export async function openBmModal(editId?: string) {
     bmForm._userEditedCategory = !!editId
     bmForm._userEditedParent = !!editId || !!bmForm.parentId
     bmForm._requireEncryption = false
+    bmForm._confirmedKey = ''
 
     ui.editingId = editId || null
     ui.lastFocusedEl = document.activeElement as HTMLElement
@@ -305,6 +313,7 @@ export async function openBmModal(editId?: string) {
 export function closeBmModal() {
   bmForm.isOpen = false
   bmForm.addToGroupMode = false
+  bmForm._confirmedKey = ''
   // S15：关闭弹窗时清除明文密码，缩短解密后明文在内存中的暴露窗口
   bmForm.password = ''
   if (bmForm._fetchTimer) { clearTimeout(bmForm._fetchTimer); bmForm._fetchTimer = null }
@@ -321,6 +330,62 @@ export function closeBmModal() {
 let _bmSaving = false
 export function isBmSaving(): boolean { return _bmSaving }
 
+/** 已有同一页时问用户：仍然保存 / 打开已有的 / 返回修改（null） */
+export async function askSamePage(bm: Bookmark, canView = true): Promise<'keep' | 'view' | null> {
+  const url = displayText(bm.url)
+  const choice = await showChoice(
+    t('msg.samePageFound', { title: displayText(bm.title) || t('common.unnamed'), url: url.length > 80 ? url.slice(0, 80) + '…' : url }),
+    [
+      { id: 'keep', label: t('msg.saveAnyway'), description: t('msg.saveAnywayDesc') },
+      ...(canView ? [{ id: 'view', label: t('msg.samePageView'), description: t('msg.samePageViewDesc') }] : []),
+    ],
+    t('msg.samePageBack'),
+  )
+  return choice === 'keep' || choice === 'view' ? choice : null
+}
+
+/** 编辑时把网址改成了别的书签的同一页：先问。没改到别的页面不打扰 */
+export async function confirmUrlEdit(id: string, url: string): Promise<boolean> {
+  if (samePageKey(useDataStore().bookmarkMap[id]?.url) === samePageKey(url)) return true
+  const { exact } = findDuplicateBookmarks(url, [id])
+  return !exact || await askSamePage(exact, false) === 'keep'
+}
+
+/** 新建前查重；返回 false 表示这次不保存 */
+async function confirmNewUrl(url: string): Promise<boolean> {
+  const key = samePageKey(url)
+  // 已经为这个网址做过决定（解锁后重试、保存失败再点）：不重复问
+  if (bmForm._confirmedKey === key) return true
+  // 添加子书签时，排除父书签及其祖先（避免父书签被误判为"后缀变体"）
+  let { exact, suffix } = findDuplicateBookmarks(url, undefined, bmForm.parentId || undefined)
+  let asked = false
+
+  // 后缀变体：仅在无明确 parentId（全局新建顶级书签）时弹窗让用户选择。
+  // 若用户通过卡片或详情进入明确指定了 parentId，用户意图 100% 明确（为该卡片添加子项），
+  // 绝不弹窗询问或把兄弟子书签推选为父级。
+  if (!exact && suffix && !bmForm.parentId) {
+    const action = await showSuffixVariantDialog(suffix, url)
+    if (action === 'cancel') {
+      closeBmModal()
+      return false
+    }
+    // 成为已有书签的子书签；'sibling' 时保持顶级
+    if (action === 'child') bmForm.parentId = suffix.id
+    asked = true
+    // 弹窗开着时同一页可能已从别处同步进来，再查一次
+    exact = findDuplicateBookmarks(url, undefined, bmForm.parentId || undefined).exact
+  }
+
+  if (exact) {
+    const choice = await askSamePage(exact)
+    if (choice === 'view') await openBmModal(exact.id)
+    if (choice !== 'keep') return false
+    asked = true
+  }
+  if (asked) bmForm._confirmedKey = key
+  return true
+}
+
 export async function saveBm() {
   // A2-004：在途直接 return（解锁递归走同一锁，勿在 await 解锁前 release）
   if (_bmSaving) return
@@ -330,33 +395,7 @@ export async function saveBm() {
     const url = fixUrl(bmForm.url)
     if (!url) { toast(t('modal.childBm.needUrl'), false); return }
 
-    // 新建书签时检测重复
-    if (!bmForm.id) {
-      // 添加子书签时，排除父书签及其祖先（避免父书签被误判为"后缀变体"）
-      const { exact, suffix } = findDuplicateBookmarks(url, undefined, bmForm.parentId || undefined)
-
-      // 完全重复：阻止添加
-      if (exact) {
-        toast(t('msg.urlExistsBookmark', { title: exact.title || t('common.unnamed') }), false)
-        closeBmModal()
-        return
-      }
-
-      // 后缀变体：仅在无明确 parentId（全局新建顶级书签）时弹窗让用户选择。
-      // 若用户通过卡片或详情进入明确指定了 parentId，用户意图 100% 明确（为该卡片添加子项），
-      // 绝不弹窗询问或把兄弟子书签推选为父级。
-      if (suffix && !bmForm.parentId) {
-        const action = await showSuffixVariantDialog(suffix, url)
-        if (action === 'cancel') {
-          closeBmModal()
-          return
-        } else if (action === 'child') {
-          // 成为已有书签的子书签
-          bmForm.parentId = suffix.id
-        }
-        // action === 'sibling' 时保持顶级，继续保存流程
-      }
-    }
+    if (!bmForm.id && !await confirmNewUrl(url)) return
 
     const title = bmForm.title.trim() || domain(url)
 
@@ -438,6 +477,7 @@ export async function saveBm() {
         toast(t('modal.childBm.encryptedBlocked'), false)
         return
       }
+      if (!await confirmUrlEdit(bmForm.id, url)) return
       ds.updateBookmark(bmForm.id, data)
       toast(t('msg.bookmarkUpdated'))
     } else {
@@ -942,7 +982,7 @@ export async function deleteBookmarkWithUndo(id: string, skipConfirm?: boolean) 
  * 调用方须 await whenDataReady() 后再调用（E1-001/E1-002）；未 hydrate 时拒绝写入，
  * 避免空 store 快照覆盖 IDB 或随后被 load 整表冲掉。
  */
-export function saveFromExtension(url: string, title?: string, notes?: string): boolean {
+export function saveFromExtension(url: string, title?: string, notes?: string, force = false): boolean {
   if (!isDataHydrated()) {
     console.warn('[LinkVault] saveFromExtension 在 dataReady 前被调用，已拒绝')
     toast(t('msg.dataNotReady'), false)
@@ -955,10 +995,10 @@ export function saveFromExtension(url: string, title?: string, notes?: string): 
     return false
   }
 
-  // 检测完全重复的URL
-  const { exact } = findDuplicateBookmarks(safeUrl)
+  const exact = force ? null : findDuplicateBookmarks(safeUrl).exact
   if (exact) {
-    toast(t('msg.urlExistsBookmark', { title: exact.title || t('common.unnamed') }), false)
+    toastWithAction(t('msg.urlExistsBookmark', { title: exact.title || t('common.unnamed') }), t('msg.saveAnyway'),
+      () => { saveFromExtension(url, title, notes, true) })
     return false
   }
 

@@ -132,7 +132,7 @@ export function useFileDropImport() {
     if (mode === 'block') return
     const link = readDroppedLink(e.dataTransfer)
     if (!link) { toast(t('msg.dropLinkInvalid'), false); return }
-    void openSaveForPage({ url: link.url, title: link.title })
+    void openSaveForPage({ url: link.url, title: link.title }, true)
   }
 
   function onDragOver(e: DragEvent) {

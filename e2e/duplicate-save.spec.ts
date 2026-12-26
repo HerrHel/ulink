@@ -1,0 +1,106 @@
+/**
+ * 已有同一网页时：先提示，允许「仍然保存」（2026-12-25）
+ */
+import { test, expect, type Page } from '@playwright/test'
+import { gotoAppSignedIn, installCloudBaseSession } from './helpers/cloudbaseSession'
+
+test.beforeEach(async ({ page }) => {
+  await page.route('https://api.xinac.net/**', (route) => route.abort())
+  await page.addInitScript(() => {
+    localStorage.setItem('lv_setup_done', '1')
+    localStorage.setItem('lv_locale', 'zh-CN')
+  })
+})
+
+const saved = (page: Page) => page.getByTestId('lv-card-grid').getByText('重复测试甲', { exact: true })
+
+async function shareIn(page: Page, url: string) {
+  await page.goto(`/app?ext_save=1&ext_save_url=${encodeURIComponent(url)}&ext_save_title=${encodeURIComponent('重复测试甲')}`, { waitUntil: 'domcontentloaded' })
+}
+
+test('手动添加：返回保留填写内容，仍然保存后多一份', async ({ page }) => {
+  await shareIn(page, 'https://dup.example/x')
+  await expect(page.getByText('已保存到书签')).toBeVisible({ timeout: 15000 })
+  await page.getByTestId('lv-add').click()
+  const modal = page.getByTestId('lv-bm-modal')
+  await page.getByTestId('lv-bm-url').fill('http://www.dup.example/x/')
+  await page.getByTestId('lv-bm-title').fill('重复测试乙')
+  await page.getByTestId('lv-bm-save').click()
+  await expect(page.getByText('书签里已有这个网页')).toBeVisible()
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/dialog.png` })
+  await page.getByRole('button', { name: '返回', exact: true }).click()
+  await expect(page.getByTestId('lv-bm-title')).toHaveValue('重复测试乙')
+  await page.getByTestId('lv-bm-save').click()
+  await page.getByText('仍然保存', { exact: true }).click()
+  await expect(modal).toBeHidden()
+  await expect(page.getByText('重复测试乙', { exact: true }).first()).toBeAttached()
+})
+
+test('手机分享 / 扩展退回保存：提示里点「仍然保存」，随后仍能撤销', async ({ page }) => {
+  await shareIn(page, 'https://dup.example/x')
+  await expect(page.getByText('已保存到书签')).toBeVisible({ timeout: 15000 })
+  await expect(saved(page)).toHaveCount(1)
+  await page.waitForTimeout(1500) // 等落盘
+  await shareIn(page, 'https://dup.example/x?utm_source=wx')
+  await expect(page.getByText('该网址已存在书签「重复测试甲」')).toBeVisible({ timeout: 15000 })
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/toast.png` })
+  await page.getByRole('button', { name: '仍然保存' }).click()
+  await expect(saved(page)).toHaveCount(2)
+  await page.getByRole('button', { name: '撤回' }).click()
+  await expect(saved(page)).toHaveCount(1)
+})
+
+test('首页粘贴网址：提示已在列表里，可仍然保存', async ({ page }) => {
+  await page.goto('/app', { waitUntil: 'domcontentloaded' })
+  const url = page.getByTestId('lv-retention-url')
+  await url.fill('dup.example/x', { timeout: 15000 })
+  await page.getByTestId('lv-retention-add').click()
+  await expect(url).toHaveValue('', { timeout: 10000 })
+  await url.fill('http://dup.example/x/')
+  await page.getByTestId('lv-retention-add').click()
+  const force = page.getByTestId('lv-retention-force')
+  await expect(force).toBeVisible({ timeout: 10000 })
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/banner.png` })
+  await force.click()
+  await expect(url).toHaveValue('', { timeout: 10000 })
+  await expect(force).toBeHidden()
+})
+
+test('AI 合并重复：账号不同的留着，账号补到主书签，「撤销」后还原', async ({ page }) => {
+  test.setTimeout(60000)
+  const cb = await installCloudBaseSession(page)
+  await gotoAppSignedIn(page, cb)
+  const bm = (id: string, url: string, extra = {}) => ({
+    id, title: id, url, username: '', password: '', notes: '', icon: '', categoryId: 'uncategorized', parentId: null,
+    order: 0, useCount: 0, attributes: {}, isExpanded: false, createdAt: 1, updatedAt: 1, ...extra,
+  })
+  const bookmarks = [
+    bm('甲', 'https://merge.example/x', { notes: '甲备注', useCount: 9 }),
+    bm('乙', 'http://www.merge.example/x', { username: 'me', password: 'cHcx' }),
+    bm('丙', 'https://merge.example/x?utm_source=a', { username: 'other', password: 'cHcy' }),
+    bm('路由一', 'https://merge.example/#/a'), bm('路由二', 'https://merge.example/#/b'),
+  ]
+  await page.locator('#importFile').setInputFiles({
+    name: 'b.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ bookmarks, siblingGroups: [], categories: [], customAttributes: [] })),
+  })
+  const rows = () => page.evaluate(() => (JSON.parse(localStorage.getItem('linkvault_v2') || '{"bookmarks":[]}').bookmarks as Array<Record<string, string>>)
+    .filter((b) => b.url.includes('merge.example') && !b.deletedAt).map((b) => `${b.username}|${b.notes}`).sort())
+  await expect.poll(rows).toHaveLength(5)
+  const before = await rows()
+  await page.keyboard.press('Escape')
+  await page.locator('#btnToggleDetail').click()
+  const send = async (text: string) => {
+    await page.locator('.chat-textarea').fill(text)
+    await page.locator('.chat-send-btn').click()
+  }
+  await send('/dedup')
+  await page.getByRole('button', { name: '一键合并', exact: false }).first().click()
+  await page.getByRole('button', { name: '确定', exact: true }).click()
+  await expect.poll(rows).toHaveLength(4)
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/merge.png` })
+  expect((await rows()).filter((r) => r.startsWith('|'))).toHaveLength(2)
+  expect((await rows()).some((r) => /^(me|other)\|甲备注$/.test(r))).toBe(true)
+  await send('/undo')
+  await expect.poll(rows).toEqual(before)
+})

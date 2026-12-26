@@ -8,6 +8,7 @@
  *   扩展侧不再有任何写库逻辑。
  */
 import { watch } from 'vue'
+import { samePageKey } from '../lib/samePage.js'
 import { useExtPanelStore } from '../stores/extPanel.js'
 import { useDataStore } from '../stores/data.js'
 import {
@@ -18,7 +19,7 @@ import {
   parseInboundMessage,
 } from '../lib/extPanel.js'
 import { getParentOrigin, postToExtension as post, setParentOrigin } from './extPanelChannel.js'
-import { findDuplicateBookmarks, openBmModal, bmForm, autoFetchFromUrl } from './domain/useBookmark.js'
+import { findDuplicateBookmarks, askSamePage, openBmModal, bmForm, autoFetchFromUrl } from './domain/useBookmark.js'
 import { whenDataReady } from '../lib/dataReady.js'
 import { cleanWebTitle } from '../lib/webTitle.js'
 
@@ -46,16 +47,19 @@ export async function openPanelSave(): Promise<void> {
 
 /**
  * 为一个网页打开保存弹窗：已收藏则打开编辑，否则新增并预填标题 / 备注，再交给 AI 补齐。
- * 侧边栏「保存当前页」与「把网页上的链接拖进来」共用。
+ * 侧边栏「保存当前页」与「把网页上的链接拖进来」共用；ask：已收藏时先问（拖进来的链接事先看不到是否收藏过）。
  */
-export async function openSaveForPage(tab: { url: string; title: string; selection?: string }): Promise<void> {
+export async function openSaveForPage(tab: { url: string; title: string; selection?: string }, ask = false): Promise<void> {
   await whenDataReady()
   const exact = findDuplicateBookmarks(tab.url).exact
-  if (exact) {
+  const choice = exact && ask ? await askSamePage(exact) : 'view'
+  if (!choice) return
+  if (exact && choice === 'view') {
     await openBmModal(exact.id)
     return
   }
   await openBmModal()
+  if (exact) bmForm._confirmedKey = samePageKey(tab.url)
   bmForm.url = tab.url
   // 标题用浏览器给的真实网页标题（去掉站点品牌尾巴）。
   // _userEditedTitle=true：本地「按网址路径猜标题」的预填不得覆盖它（猜的比真标题差）；

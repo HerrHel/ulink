@@ -447,6 +447,7 @@ export const aiEn = {
     draftDiffMergeTo: 'Merge into canonical card "{canonical}"',
     draftDiffApplyButton: 'Apply Selected Changes',
     draftDiffNoneSelected: 'No items selected, operation cancelled.',
+    draftDiffMergeSkipped: '{n} not merged: changed since the preview, different accounts, or still locked.',
     draftDiffApplyDone: 'Successfully applied {n} draft changes',
     undoDraftDiffDesc: 'Apply draft diff changes ({n} items)',
     undoDraftDiffRevert: 'Reverted {n} draft diff changes',

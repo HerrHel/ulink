@@ -15,10 +15,11 @@ import { useAppStore } from '../../stores/app.js'
 import { esc, gid, favicon, displayText, fixUrl } from '../../utils.js'
 import {
   findDuplicateCandidates,
-  normalizeUrlForDedup,
 } from './localClustering.js'
 import { CAT_UNCATEGORIZED, CAT_ALL, ATTR_IS_GROUP } from '../../config/constants.js'
 import { saveCandidate } from './candidateSave.js'
+import { samePageKey } from '../samePage.js'
+import { createBookmarkMerger } from './mergeBookmarks.js'
 import { planInboxZero, inboxPlanMoveCount } from './inboxPlan.js'
 import { createNewCategoryResolver } from './inboxNewCategory.js'
 import { inlineCardHTML } from '../../composables/useInlineCard.js'
@@ -70,119 +71,23 @@ export async function mergeDuplicateBookmarks(
     return { mergedCount: 0, message: t('aiCmd.mergeCancelled') }
   }
 
+  const merger = createBookmarkMerger(ds)
   let mergedCount = 0
-  const deletedIds: string[] = []
-  const revertPrimaryMap = new Map<string, { notes?: string; attributes?: Record<string, any>; useCount?: number; categoryId?: string }>()
-  const revertGroupMap = new Map<string, string[]>()
-  const revertChildParentMap = new Map<string, string | null>()
-
-  for (const cluster of dups) {
-    const primary = ds.bookmarkMap[cluster.primary.id] || cluster.primary
-    if (!primary || primary.deletedAt) continue
-
-    let primaryUpdated = false
-    const origPrimaryNotes = primary.notes
-    const origPrimaryAttrs = { ...(primary.attributes || {}) }
-    const origPrimaryUseCount = primary.useCount
-    const origPrimaryCatId = primary.categoryId
-
-    let newNotes = primary.notes || ''
-    const newAttrs = { ...(primary.attributes || {}) }
-    let addUseCount = 0
-    let targetCatId = primary.categoryId
-
-    for (const dup of cluster.duplicates) {
-      if (dup.id && !dup.deletedAt && dup.id !== primary.id) {
-        // 1. 元数据智能汇聚：将副本中独特的备注与标签汇入主书签
-        if (dup.notes && !newNotes.includes(dup.notes)) {
-          newNotes = newNotes ? `${newNotes}\n${dup.notes}` : dup.notes
-          primaryUpdated = true
-        }
-        if (dup.attributes) {
-          for (const [k, v] of Object.entries(dup.attributes)) {
-            if (newAttrs[k] === undefined) {
-              newAttrs[k] = v
-              primaryUpdated = true
-            }
-          }
-        }
-        if (dup.useCount && dup.useCount > 0) {
-          addUseCount += dup.useCount
-        }
-
-        // 2. 避免分类漂移：若主书签未分类，而副本有具体分类，继承副本分类
-        if ((!targetCatId || targetCatId === CAT_UNCATEGORIZED) && dup.categoryId && dup.categoryId !== CAT_UNCATEGORIZED) {
-          targetCatId = dup.categoryId
-          primaryUpdated = true
-        }
-
-        // 3. 避免制造笔记孤立引用：若副本存在于某个笔记组，自动将组内引用切换至主书签
-        for (const grp of ds.siblingGroups || []) {
-          if (!grp.deletedAt && grp.bookmarkIds?.includes(dup.id)) {
-            if (!revertGroupMap.has(grp.id)) {
-              revertGroupMap.set(grp.id, [...grp.bookmarkIds])
-            }
-            const updatedIds = grp.bookmarkIds.map((id) => (id === dup.id ? primary.id : id))
-            const uniqueIds = Array.from(new Set(updatedIds))
-            ds.updateGroup(grp.id, { bookmarkIds: uniqueIds })
-          }
-        }
-
-        // 4. 避免子书签孤立：若副本下挂有子书签，自动将子书签的 parentId 重新指向主书签
-        for (const b of ds.bookmarks || []) {
-          if (!b.deletedAt && b.parentId === dup.id && b.id !== primary.id) {
-            if (!revertChildParentMap.has(b.id)) {
-              revertChildParentMap.set(b.id, b.parentId)
-            }
-            ds.updateBookmark(b.id, { parentId: primary.id })
-          }
-        }
-
-        ds.deleteBookmark(dup.id)
-        deletedIds.push(dup.id)
-        mergedCount++
-      }
-    }
-
-    if (primaryUpdated || addUseCount > 0) {
-      revertPrimaryMap.set(primary.id, {
-        notes: origPrimaryNotes,
-        attributes: origPrimaryAttrs,
-        useCount: origPrimaryUseCount,
-        categoryId: origPrimaryCatId,
-      })
-      ds.updateBookmark(primary.id, {
-        notes: newNotes,
-        attributes: newAttrs,
-        useCount: (primary.useCount || 0) + addUseCount,
-        ...(targetCatId !== origPrimaryCatId ? { categoryId: targetCatId } : {}),
-      })
-    }
+  for (const { primary, duplicates } of dups) {
+    for (const dup of duplicates) if (merger.merge(primary, dup)) mergedCount++
   }
+  if (mergedCount === 0) return { mergedCount, message: t('aiCmd.mergeNone') }
 
-  if (mergedCount > 0) {
-    app.save()
-    pushUndoAction({
-      type: 'merge_dedup',
-      description: tN('aiCmd.undoMergeDesc', mergedCount),
-      revert: () => {
-        for (const id of deletedIds) {
-          ds.restoreBookmark(id)
-        }
-        for (const [cid, origParentId] of revertChildParentMap.entries()) {
-          ds.updateBookmark(cid, { parentId: origParentId })
-        }
-        for (const [pid, orig] of revertPrimaryMap.entries()) {
-          ds.updateBookmark(pid, orig)
-        }
-        for (const [gid, origIds] of revertGroupMap.entries()) {
-          ds.updateGroup(gid, { bookmarkIds: origIds })
-        }
-        app.save()
-        return tN('aiCmd.undoMergeRevert', deletedIds.length)
-      },
-    })
-  }
+  app.save()
+  pushUndoAction({
+    type: 'merge_dedup',
+    description: tN('aiCmd.undoMergeDesc', mergedCount),
+    revert: () => {
+      const n = merger.revert()
+      app.save()
+      return tN('aiCmd.undoMergeRevert', n)
+    },
+  })
 
   return {
     mergedCount,
@@ -396,11 +301,8 @@ export async function createTopicWorkspace(
   const createdBmIds: string[] = []
 
   for (const c of items) {
-    const cClean = (c.url || '').trim()
-    const cNorm = normalizeUrlForDedup(cClean)
-    const existing = ds.bookmarks.find(
-      (b: Bookmark) => !b.deletedAt && (b.url.trim().toLowerCase() === cClean.toLowerCase() || (!!cNorm && normalizeUrlForDedup(b.url) === cNorm)),
-    )
+    const key = samePageKey(c.url)
+    const existing = key ? ds.bookmarks.find((b: Bookmark) => !b.deletedAt && samePageKey(b.url) === key) : undefined
     if (existing) {
       if (!allBookmarkIds.includes(existing.id)) {
         allBookmarkIds.push(existing.id)
@@ -608,8 +510,8 @@ export async function batchTagBookmarks(
       const cleanUrl = item.url.trim()
       target = activeBookmarks.find((b) => b.url === cleanUrl)
       if (!target) {
-        const norm = normalizeUrlForDedup(cleanUrl)
-        target = activeBookmarks.find((b) => normalizeUrlForDedup(b.url) === norm)
+        const key = samePageKey(cleanUrl)
+        target = key ? activeBookmarks.find((b) => samePageKey(b.url) === key) : undefined
       }
     }
     if (!target && item.title) {

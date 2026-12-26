@@ -8,7 +8,6 @@ import { useAppStore } from '../../../stores/app.js'
 import { gid, favicon, domain, sanitizeHTML } from '../../../utils.js'
 import { isThreePartCipher } from '../../../crypto.js'
 import { attrSlug } from '../../../composables/domain/attrSlug.js'
-import { normalizeUrlForDedup } from '../localClustering.js'
 import { samePageKey } from '../../samePage.js'
 import { pushUndoAction } from '../siteUndoStack.js'
 import { toastWithUndo } from '../../toast.js'
@@ -62,9 +61,9 @@ export async function executeManageBookmarks(
     const byUrl = active.find((b: Bookmark) => b.url === q)
     if (byUrl) return byUrl
 
-    const norm = normalizeUrlForDedup(q)
+    const norm = samePageKey(q)
     if (norm) {
-      const byNorm = active.find((b: Bookmark) => normalizeUrlForDedup(b.url) === norm)
+      const byNorm = active.find((b: Bookmark) => samePageKey(b.url) === norm)
       if (byNorm) return byNorm
     }
 

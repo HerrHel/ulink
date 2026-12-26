@@ -48,6 +48,12 @@ export const programmaticEn = {
     // ── Bookmarks (useBookmark) ──
     unsafeUrlBlocked: 'This link is unsafe and has been blocked',
     urlExistsBookmark: 'A bookmark already exists for this URL: "{title}"',
+    samePageFound: 'This page is already saved: "{title}"\n{url}',
+    saveAnyway: 'Save anyway',
+    saveAnywayDesc: 'Keep another copy, e.g. for a second account',
+    samePageView: 'Open the existing one',
+    samePageViewDesc: 'Discard this new bookmark',
+    samePageBack: 'Go back',
     bookmarkUpdated: 'Bookmark updated',
     bookmarkAdded: 'Bookmark added',
     bookmarkDeleted: 'Bookmark deleted',

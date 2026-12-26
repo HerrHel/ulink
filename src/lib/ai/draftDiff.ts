@@ -12,7 +12,7 @@ import type { DuplicateCluster } from './localClustering.js'
 import { pushUndoAction } from './siteUndoStack.js'
 import { trackFunnel } from '../funnel.js'
 import { t, tN } from '../../i18n/index.js'
-import { CAT_UNCATEGORIZED } from '../../config/constants.js'
+import { createBookmarkMerger } from './mergeBookmarks.js'
 import { isNewCategoryId, createNewCategoryResolver } from './inboxNewCategory.js'
 import type { useDataStore } from '../../stores/data.js'
 import type { useAppStore } from '../../stores/app.js'
@@ -50,7 +50,7 @@ export interface DraftDiffItem {
     tags?: string[]
   }
   selected: boolean
-  /** remove 项的合并目标（保留项）：应用时先把备注/属性/组引用并入该条，再软删本条 */
+  /** remove 项的合并目标（保留项）：应用时把本条内容并入该条再软删，见 mergeBookmarks.ts */
   mergeIntoId?: string
 }
 
@@ -277,15 +277,8 @@ export async function applyDraftDiff(
     prevCatId?: string
     prevParentId?: string | null
   }> = []
-  // remove 项合并到保留项时，记录主书签原字段与组引用，供撤销恢复
-  const revertPrimaryMap = new Map<string, {
-    notes: string
-    attributes: Record<string, boolean>
-    useCount: number
-    categoryId: string
-  }>()
-  const revertGroupMap = new Map<string, string[]>()
-  const revertChildParentMap = new Map<string, string | null>()
+  const merger = createBookmarkMerger(ds)
+  let skippedCount = 0
   const revertGroupCatMap = new Map<string, string>()
   // 收件箱清零建议的新分类：勾选的项里用到才建（同名只建一次），撤销时删掉本次建的空分类
   const newCats = createNewCategoryResolver(ds)
@@ -339,56 +332,12 @@ export async function applyDraftDiff(
       }
     } else if (item.changeType === 'remove') {
       const bm = ds.bookmarkMap[entityId]
-      if (bm && !bm.deletedAt) {
-        // 查重合并：先把重复项真正并入保留项（备注/属性/使用次数/分类/组引用），再软删。
-        // 旧实现只 deleteBookmark，导致 user 看到的「合并到 X」实际丢备注和标签、工作台留悬空 id。
-        const canonical = item.mergeIntoId ? ds.bookmarkMap[item.mergeIntoId] : undefined
-        if (canonical && canonical.id !== bm.id && !canonical.deletedAt) {
-          if (!revertPrimaryMap.has(canonical.id)) {
-            revertPrimaryMap.set(canonical.id, {
-              notes: canonical.notes || '',
-              attributes: { ...(canonical.attributes || {}) },
-              useCount: canonical.useCount || 0,
-              categoryId: canonical.categoryId,
-            })
-          }
-          let newNotes = canonical.notes || ''
-          if (bm.notes && !newNotes.includes(bm.notes)) {
-            newNotes = newNotes ? `${newNotes}\n${bm.notes}` : bm.notes
-          }
-          const newAttrs = { ...(canonical.attributes || {}) }
-          for (const [k, v] of Object.entries(bm.attributes || {})) {
-            if (newAttrs[k] === undefined) newAttrs[k] = v
-          }
-          let categoryId = canonical.categoryId
-          if ((!categoryId || categoryId === CAT_UNCATEGORIZED) &&
-              bm.categoryId && bm.categoryId !== CAT_UNCATEGORIZED) {
-            categoryId = bm.categoryId
-          }
-          // 组引用改写到保留项，避免工作台里留空卡位
-          for (const grp of ds.siblingGroups || []) {
-            if (!grp.deletedAt && grp.bookmarkIds?.includes(bm.id)) {
-              if (!revertGroupMap.has(grp.id)) revertGroupMap.set(grp.id, [...grp.bookmarkIds])
-              const ids = Array.from(new Set(grp.bookmarkIds.map((id) => (id === bm.id ? canonical.id : id))))
-              ds.updateGroup(grp.id, { bookmarkIds: ids })
-            }
-          }
-          // 子书签引用改写到保留项，避免父软删后沦为孤儿
-          for (const b of ds.bookmarks || []) {
-            if (!b.deletedAt && b.parentId === bm.id && b.id !== canonical.id) {
-              if (!revertChildParentMap.has(b.id)) {
-                revertChildParentMap.set(b.id, b.parentId)
-              }
-              ds.updateBookmark(b.id, { parentId: canonical.id })
-            }
-          }
-          ds.updateBookmark(canonical.id, {
-            notes: newNotes,
-            attributes: newAttrs,
-            useCount: (canonical.useCount || 0) + (bm.useCount || 0),
-            ...(categoryId !== canonical.categoryId ? { categoryId } : {}),
-          })
-        }
+      if (item.mergeIntoId) {
+        // 预览之后书签可能已经变了（改了网址、账号，或保留项被删）：不再是重复就跳过，不能只删不并
+        const main = ds.bookmarkMap[item.mergeIntoId]
+        if (bm && main && merger.merge(main, bm)) appliedCount++
+        else skippedCount++
+      } else if (bm && !bm.deletedAt) {
         revertMap.push({
           id: bm.id,
           action: 'restore_delete',
@@ -407,6 +356,7 @@ export async function applyDraftDiff(
       type: 'draft_diff_apply',
       description: tN('ai.undoDraftDiffDesc', appliedCount),
       revert: () => {
+        const unmerged = merger.revert()
         // 1. 先恢复所有已删书签，确保后续恢复子级关系时父书签已处于存活态
         for (const item of revertMap) {
           if (item.action === 'restore_delete') {
@@ -422,28 +372,17 @@ export async function applyDraftDiff(
             })
           }
         }
-        // 3. 恢复子书签归属
-        for (const [cid, prevPid] of revertChildParentMap.entries()) {
-          ds.updateBookmark(cid, { parentId: prevPid })
-        }
-        // 4. 撤销合并：恢复保留项被并入的备注/属性/使用次数/分类，以及组内引用
-        for (const [pid, prev] of revertPrimaryMap.entries()) {
-          ds.updateBookmark(pid, prev)
-        }
-        for (const [gid, ids] of revertGroupMap.entries()) {
-          ds.updateGroup(gid, { bookmarkIds: ids })
-        }
-        // 5. 恢复笔记组原分类
+        // 3. 恢复笔记组原分类
         for (const [gid, catId] of revertGroupCatMap.entries()) {
           ds.updateGroup(gid, { categoryId: catId })
         }
-        // 6. 删掉本次新建（或恢复）且已经空了的分类
+        // 4. 删掉本次新建（或恢复）且已经空了的分类
         newCats.revert()
-        // 7. 还原补齐的备注与标签
+        // 5. 还原补齐的备注与标签
         enricher?.revert()
         if (kind) trackFunnel(`${kind}_undo`)
         app.save()
-        return tN('ai.undoDraftDiffRevert', revertMap.length + revertGroupCatMap.size + (enricher?.count() ?? 0))
+        return tN('ai.undoDraftDiffRevert', unmerged + revertMap.length + revertGroupCatMap.size + (enricher?.count() ?? 0))
       },
     })
   }
@@ -452,6 +391,9 @@ export async function applyDraftDiff(
 
   return {
     appliedCount,
-    message: tN('ai.draftDiffApplyDone', appliedCount),
+    message: [
+      ...(appliedCount || !skippedCount ? [tN('ai.draftDiffApplyDone', appliedCount)] : []),
+      ...(skippedCount ? [tN('ai.draftDiffMergeSkipped', skippedCount)] : []),
+    ].join(' '),
   }
 }

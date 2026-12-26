@@ -440,6 +440,7 @@ export const aiZh = {
     draftDiffMergeTo: '合并至主卡片「{canonical}」',
     draftDiffApplyButton: '确认应用所选变更',
     draftDiffNoneSelected: '未勾选任何变更项，已取消操作。',
+    draftDiffMergeSkipped: '{n} 条没有合并：书签已改动、账号不同或尚未解锁。',
     draftDiffApplyDone: '已成功应用 {n} 项演练变更',
     undoDraftDiffDesc: '应用虚拟演练变更 ({n} 项)',
     undoDraftDiffRevert: '已撤销 {n} 项演练变更',

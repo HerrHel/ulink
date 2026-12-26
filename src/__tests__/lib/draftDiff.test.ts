@@ -160,8 +160,8 @@ describe('draftDiff.ts — 虚拟演练草稿层', () => {
 
     it('remove 项按 mergeIntoId 合并备注/属性/使用次数/分类并改写组引用', async () => {
       const mockBookmarks: Record<string, any> = {
-        p1: { id: 'p1', notes: '<p>P</p>', attributes: { a: true }, categoryId: 'uncategorized', useCount: 2, deletedAt: null },
-        d1: { id: 'd1', notes: '<p>D</p>', attributes: { b: true }, categoryId: 'cat2', useCount: 3, deletedAt: null },
+        p1: { id: 'p1', url: 'https://a.example/x', notes: '<p>P</p>', attributes: { a: true }, categoryId: 'uncategorized', useCount: 2, deletedAt: null },
+        d1: { id: 'd1', url: 'https://a.example/x/', notes: '<p>D</p>', attributes: { b: true }, categoryId: 'cat2', useCount: 3, deletedAt: null },
       }
       const groups: any[] = [{ id: 'g1', bookmarkIds: ['d1', 'x'], deletedAt: null }]
       const ds: any = {

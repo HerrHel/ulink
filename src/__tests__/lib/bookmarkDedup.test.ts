@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { findBestParentBookmark, isUrlSuffixVariant, isExactDuplicate } from '../../lib/bookmarkDedup.js'
+import { findBestParentBookmark, isUrlSuffixVariant } from '../../lib/bookmarkDedup.js'
 import { findDuplicateCandidates } from '../../lib/ai/localClustering.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 import type { Bookmark } from '../../types.js'
@@ -117,12 +117,6 @@ describe('bookmarkDedup 基础判定函数直测', () => {
     expect(isUrlSuffixVariant('https://example.com/foo', 'https://example.com/foo/bar')).toBe(true)
     expect(isUrlSuffixVariant('https://example.com/foo', 'https://example.com/bar')).toBe(false)
     expect(isUrlSuffixVariant('https://a.com', 'https://b.com')).toBe(false)
-  })
-
-  it('isExactDuplicate 判定完全重复', () => {
-    expect(isExactDuplicate('https://example.com', 'https://example.com/')).toBe(true)
-    expect(isExactDuplicate('https://example.com/page', 'https://example.com/page')).toBe(true)
-    expect(isExactDuplicate('https://example.com/page1', 'https://example.com/page2')).toBe(false)
   })
 
   it('findDuplicateCandidates 质量分优先保留有明确分类与元数据的书签作为 primary', () => {

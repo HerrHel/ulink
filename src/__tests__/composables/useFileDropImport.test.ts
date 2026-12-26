@@ -251,7 +251,7 @@ describe('挂载后的 document 级分流', () => {
       at('inGrid').dispatchEvent(drop)
       expect(drop.defaultPrevented).toBe(true)
       expect(api.overlayMode.value).toBeNull()
-      expect(saveMock).toHaveBeenCalledWith({ url: 'https://vuejs.org/guide/', title: 'Vue 指南' })
+      expect(saveMock).toHaveBeenCalledWith({ url: 'https://vuejs.org/guide/', title: 'Vue 指南' }, true)
       expect(importMock).not.toHaveBeenCalled()
     })
 

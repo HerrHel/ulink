@@ -175,6 +175,7 @@ export const modalsZh = {
       permanentToast: '已永久删除',
       permanentCount: '已永久删除 {n} 项',
       restoredCount: '已恢复 {n} 项',
+      restoredDup: '，其中 {n} 条与已有书签是同一网页',
       emptiedToast: '回收站已清空',
     }, // TrashPanel
     share: {

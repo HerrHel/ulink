@@ -64,7 +64,7 @@
     >
       <span aria-hidden="true" v-html="I.close"></span>
     </button>
-    <form v-if="canSave" class="ws-guide-form" novalidate @submit.prevent="submit">
+    <form v-if="canSave" class="ws-guide-form" novalidate @submit.prevent="submit()">
       <input
         ref="inputEl"
         v-model="url"
@@ -80,10 +80,11 @@
         :aria-label="t('retention.urlLabel')"
         :aria-invalid="!!error"
         aria-describedby="wsGuideError"
-        @input="error = ''"
+        @input="error = ''; canForce = false"
       >
       <button type="submit" class="btn btn-primary btn-sm" data-testid="lv-retention-add" :aria-busy="saving">{{ t(saving ? 'retention.savingUrl' : 'retention.saveUrl') }}</button>
       <p id="wsGuideError" class="ws-guide-error" aria-live="polite">{{ error }}</p>
+      <button v-if="canForce" type="button" class="ws-guide-link" data-testid="lv-retention-force" :disabled="saving" @click="submit(true)">{{ t('msg.saveAnyway') }}</button>
     </form>
   </aside>
 </template>
@@ -122,6 +123,8 @@ const canSave = computed(() => props.prompt.kind === 'coldStartImport' || props.
 const inputEl = ref<HTMLInputElement | null>(null)
 const url = ref('')
 const error = ref('')
+/** 刚才因为已有同一页没存：给一个「仍然保存」 */
+const canForce = ref(false)
 const saving = ref(false)
 const lastSavedId = ref('')
 /** 刚在这里存下的书签名：从 store 取，后台读到网页标题后跟着更新，撤销后自动不再显示 */
@@ -131,7 +134,7 @@ const lastSavedTitle = computed(() => {
 })
 
 
-async function submit() {
+async function submit(force = false) {
   if (saving.value) return
   const text = url.value.trim()
   if (!text) {
@@ -140,14 +143,19 @@ async function submit() {
     return
   }
   saving.value = true
+  error.value = ''
+  canForce.value = false
   try {
-    const res = await quickSaveUrl(text)
+    const res = await quickSaveUrl(text, force)
     if (res.status === 'saved') {
       lastSavedId.value = res.id
       if (url.value.trim() === text) url.value = ''
       // 收起手机键盘，好看到刚存下的书签；电脑上留在输入框里接着存
       if (props.touch) inputEl.value?.blur()
-    } else if (res.status === 'duplicate') error.value = t('retention.urlDuplicate', { title: res.title })
+    } else if (res.status === 'duplicate') {
+      error.value = t('retention.urlDuplicate', { title: res.title })
+      canForce.value = true
+    }
     else if (res.status === 'invalid') error.value = t('retention.urlInvalid')
   } catch {
     error.value = t('retention.urlFailed')

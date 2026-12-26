@@ -65,7 +65,8 @@ async function refineTitle(saved: Bookmark, lateTitle: Promise<string> | null, r
   } catch { /* 锦上添花，失败不打扰 */ }
 }
 
-export async function quickSaveUrl(input: string): Promise<QuickSaveResult> {
+/** force：库里已有同一页时仍再存一份 */
+export async function quickSaveUrl(input: string, force = false): Promise<QuickSaveResult> {
   const shared = parseSharedLink(input)
   const raw = (shared?.url ?? input).trim()
   if (/\s/.test(raw) || !isCompleteUrlCandidate(raw)) return { status: 'invalid' }
@@ -82,7 +83,7 @@ export async function quickSaveUrl(input: string): Promise<QuickSaveResult> {
     : shared!.title
   const ds = useDataStore()
   // 查重放在等待之后：中间没有别的异步，不会重复写入
-  const { exact } = findDuplicateBookmarks(url)
+  const exact = force ? null : findDuplicateBookmarks(url).exact
   if (exact) return { status: 'duplicate', title: exact.title || domain(url) }
 
   const ui = useUIStore()

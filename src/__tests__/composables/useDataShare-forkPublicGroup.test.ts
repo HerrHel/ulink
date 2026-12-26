@@ -211,7 +211,7 @@ describe('forkPublicGroup — M17 url 去重跳过本地已有', () => {
     expect(_toast.toastSpy).toHaveBeenCalledWith(expect.stringContaining('1 个书签'))
   })
 
-  it('M17 大小写不敏感去重：url 大小写差异仍判为同 URL', async () => {
+  it('M17 主机名大小写不敏感去重；路径大小写不同是不同页面', async () => {
     const { useDataStore } = await import('../../stores/data.js')
     const ds = useDataStore()
     const existingA = await makeBookmark({ id: 'local-A', url: 'https://Case.Example.com/path' })
@@ -222,13 +222,16 @@ describe('forkPublicGroup — M17 url 去重跳过本地已有', () => {
       id: 'g-ci', name: 'g', categoryId: 'uncategorized', icon: '', order: 0, isExpanded: false,
       attributes: {}, bookmarkIds: ['b-dup'], notes: '', useCount: 0, updatedAt: 1, isPublic: true,
     } as any
-    // fork bookmark url 小写化后等于 existingA url 小写化 → 去重
-    const bms = [await makeBookmark({ id: 'b-dup', url: 'https://case.example.com/PATH' })]
+    const bms = [await makeBookmark({ id: 'b-dup', url: 'https://case.example.com/path' })]
     const forkPublicGroup = await forkCalls()
 
     await forkPublicGroup(group, bms)
 
     expect(addBmSpy).not.toHaveBeenCalled() // 去重跳过，无新入库
+
+    await forkPublicGroup({ ...group, id: 'g-ci2', name: 'g2', bookmarkIds: ['b-other'] },
+      [await makeBookmark({ id: 'b-other', url: 'https://case.example.com/PATH' })])
+    expect(addBmSpy).toHaveBeenCalledTimes(1)
   })
 
   it('本地同 URL 已软删除（回收站 deletedAt）时，fork 不应被其误判去重，应正常新增书签', async () => {

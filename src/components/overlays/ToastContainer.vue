@@ -24,9 +24,9 @@ import { t } from '../../i18n/index.js'
 const store = useToastStore()
 
 function onUndoClick() {
-  if (store.undoToast?.undoFn) {
-    store.undoToast.undoFn()
-  }
+  // 先收起再执行：动作本身可能弹出新的提示（如「仍然保存」后的「撤销」），不能被一起收掉
+  const run = store.undoToast?.undoFn
   store.dismissUndo()
+  run?.()
 }
 </script>

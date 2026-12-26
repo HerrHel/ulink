@@ -9,6 +9,8 @@ import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { suggestCategory } from '../ai-classify.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { registrableDomain } from '../registrableDomain.js'
+import { samePageKey } from '../samePage.js'
+import { isMergeable, joinAccount, type Account } from './mergeBookmarks.js'
 
 export interface BookmarkCluster {
   id: string
@@ -70,29 +72,6 @@ function extractDomain(rawUrl: string): string {
     return u.hostname.replace(/^www\./i, '').toLowerCase().trim()
   } catch {
     return ''
-  }
-}
-
-/**
- * 严格规范化 URL 进行重复比对
- */
-export function normalizeUrlForDedup(rawUrl: string): string {
-  if (!rawUrl || isThreePartCipher(rawUrl.trim())) return ''
-  try {
-    const u = new URL(rawUrl.trim())
-    // 过滤常见营销和追踪参数
-    const params = new URLSearchParams()
-    for (const [key, value] of u.searchParams.entries()) {
-      if (!/^utm_|^ref$|^source$|^from$|^spm$/i.test(key)) {
-        params.append(key, value)
-      }
-    }
-    const cleanSearch = params.toString() ? `?${params.toString()}` : ''
-    const cleanHost = u.hostname.replace(/^www\./i, '').toLowerCase()
-    const cleanPath = u.pathname.replace(/\/+$/, '') || '/'
-    return `${cleanHost}${cleanPath}${cleanSearch}`
-  } catch {
-    return rawUrl.trim().toLowerCase().replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/+$/, '')
   }
 }
 
@@ -403,7 +382,7 @@ function getBookmarkQualityScore(b: Bookmark): number {
 }
 
 /**
- * 查找疑似重复链接（基于规范化后的一致 URL）
+ * 查找可合并的重复书签：同一页（lib/samePage.ts）且账号不冲突，账号不同的不算重复
  * 严格红线：
  * 1. 排除系统官方保留书签（如 bm_ulink_*）
  * 2. 排除子书签（子书签为卡片附属链接，绝不作为顶层重复项被剔除）
@@ -411,43 +390,36 @@ function getBookmarkQualityScore(b: Bookmark): number {
  */
 export function findDuplicateCandidates(bookmarks: Bookmark[]): DuplicateCluster[] {
   const seenIds = new Set<string>()
-  const active: Bookmark[] = []
+  const byPage = new Map<string, Bookmark[]>()
   for (const b of bookmarks) {
-    if (!b || !b.id || seenIds.has(b.id)) continue
-    if (!b.deletedAt && b.url && !isThreePartCipher(b.url) && !isOfficialBookmark(b) && !b.parentId) {
-      seenIds.add(b.id)
-      active.push(b)
-    }
-  }
-
-  const normMap = new Map<string, Bookmark[]>()
-
-  for (const b of active) {
-    const norm = normalizeUrlForDedup(b.url)
-    if (!norm) continue
-    const group = normMap.get(norm) || []
-    group.push(b)
-    normMap.set(norm, group)
+    if (!b?.id || seenIds.has(b.id) || !isMergeable(b) || isOfficialBookmark(b)) continue
+    seenIds.add(b.id)
+    const key = samePageKey(b.url)
+    const list = byPage.get(key)
+    if (list) list.push(b)
+    else byPage.set(key, [b])
   }
 
   const results: DuplicateCluster[] = []
-  for (const [norm, bms] of normMap.entries()) {
-    if (bms.length > 1) {
-      // 选出主书签：综合质量评分（分类完整度 > 点击频次 > 元数据 > 非预置seed）最高，次选 updatedAt 最新的
-      const sorted = [...bms].sort((a, b) => {
-        const scoreDiff = getBookmarkQualityScore(b) - getBookmarkQualityScore(a)
-        if (scoreDiff !== 0) return scoreDiff
-        return (b.updatedAt || 0) - (a.updatedAt || 0)
-      })
-      const [primary, ...duplicates] = sorted
-      results.push({
-        primary,
-        duplicates,
-        normalizedUrl: norm,
-      })
+  for (const [normalizedUrl, bms] of byPage) {
+    if (bms.length < 2) continue
+    // 主书签：综合质量评分（分类完整度 > 点击频次 > 元数据 > 非预置seed）最高，次选 updatedAt 最新的
+    const sorted = [...bms].sort((a, b) =>
+      getBookmarkQualityScore(b) - getBookmarkQualityScore(a) || (b.updatedAt || 0) - (a.updatedAt || 0))
+    // 同一页里按账号再分：每条并入第一个账号不冲突的主书签，并不进去的自成一条
+    const parts: Array<{ account: Account; primary: Bookmark; duplicates: Bookmark[] }> = []
+    for (const b of sorted) {
+      let joined: Account | null = null
+      const home = parts.find(p => (joined = joinAccount(p.account, b)))
+      if (home) {
+        home.account = joined!
+        home.duplicates.push(b)
+      } else parts.push({ account: b, primary: b, duplicates: [] })
+    }
+    for (const { primary, duplicates } of parts) {
+      if (duplicates.length) results.push({ primary, duplicates, normalizedUrl })
     }
   }
-
   return results
 }
 

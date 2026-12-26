@@ -104,6 +104,7 @@ import { analyzeImageElement } from '../../lib/iconAnalyzer.js'
 import { toast } from '../../lib/toast.js'
 import { I } from '../../config/icons.js'
 import { t } from '../../i18n/index.js'
+import { samePageKey } from '../../lib/samePage.js'
 import { saveCandidate } from '../../lib/ai/candidateSave.js'
 import { saveAppData } from '../../stores/app.js'
 import { locateAndHighlightCard } from '../../lib/ai/cardLocator.js'
@@ -165,12 +166,8 @@ const categoryName = computed(() => {
 const localSaved = ref(false)
 
 const existingBookmark = computed(() => {
-  const cleanTarget = fixUrl(props.candidate.url).toLowerCase().replace(/\/+$/, '')
-  return ds.bookmarks.find((b) => {
-    if (b.deletedAt) return false
-    const u = fixUrl(b.url).toLowerCase().replace(/\/+$/, '')
-    return u === cleanTarget
-  })
+  const key = samePageKey(props.candidate.url)
+  return key ? ds.bookmarks.find(b => !b.deletedAt && samePageKey(b.url) === key) : undefined
 })
 
 /** 推荐前就已在用户书签里（不是刚从这张卡存入的）：样式上与新推荐区分 */

@@ -179,6 +179,8 @@ export const modalsEn = {
       permanentCount_one: 'Permanently deleted {n} item',
       restoredCount: 'Restored {n} items',
       restoredCount_one: 'Restored {n} item',
+      restoredDup: '. {n} of them are also saved in other bookmarks',
+      restoredDup_one: '. This page is also saved in another bookmark',
       emptiedToast: 'Trash emptied',
     }, // TrashPanel
     share: {

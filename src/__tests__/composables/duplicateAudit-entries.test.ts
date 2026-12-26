@@ -1,14 +1,14 @@
 /**
- * 书签重复审查（2026-12-25）· 新增入口与合并部分：把「现在就是这样」的行为钉下来，供修复前对照。
+ * 书签重复审查（2026-12-25）· 新增入口与合并部分。新增入口已统一用 lib/samePage.ts 判断。
  *
- * 用例名带【现状】的断言的是有问题的当前行为，修复时应改成期望行为，不是要保留的约定。
+ * 合并的查找、补齐与撤销见 lib/ai/mergeBookmarks.ts；这里同时跑「直接合并」与「预览后应用」两条路。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { shallowMount } from '@vue/test-utils'
+import { mount, shallowMount } from '@vue/test-utils'
 
 const choice = vi.hoisted(() => ({ next: 'sibling' as string | null, during: null as null | (() => void) }))
 vi.mock('../../lib/toast.js', () => ({
-  toast: vi.fn(), toastWithUndo: vi.fn(),
+  toast: vi.fn(), toastWithUndo: vi.fn(), toastWithAction: vi.fn(),
   showConfirm: vi.fn(async () => true),
   showChoice: vi.fn(async () => { choice.during?.(); return choice.next }),
 }))
@@ -17,19 +17,24 @@ vi.mock('../../stores/app.js', () => ({
   useAppStore: () => ({ save: vi.fn() }),
 }))
 
+import GroupEditor from '../../components/editor/GroupEditor.vue'
+import { EditorManager } from '../../lib/editor.js'
 import AiInlineCard from '../../components/cards/AiInlineCard.vue'
 import { useDataStore } from '../../stores/data.js'
 import { markDataReady } from '../../lib/dataReady.js'
-import { saveBm, bmForm, saveFromExtension, findDuplicateBookmarks } from '../../composables/domain/useBookmark.js'
+import { showChoice, toastWithAction } from '../../lib/toast.js'
+import { saveBm, bmForm, openBmModal, saveFromExtension, confirmUrlEdit } from '../../composables/domain/useBookmark.js'
 import { quickSaveUrl } from '../../composables/domain/quickSave.js'
 import { _mergeBookmarks } from '../../composables/domain/useDataIO.js'
 import { useAiChat } from '../../composables/domain/useAiChat.js'
 import { executeManageBookmarks } from '../../lib/ai/agent/bookmarks.js'
 import { mergeDuplicateBookmarks } from '../../lib/ai/siteActions.js'
 import { createDedupDraftDiff, applyDraftDiff } from '../../lib/ai/draftDiff.js'
-import { findDuplicateCandidates, normalizeUrlForDedup } from '../../lib/ai/localClustering.js'
+import { findDuplicateCandidates } from '../../lib/ai/localClustering.js'
 import { popUndoAction, clearUndoStack } from '../../lib/ai/siteUndoStack.js'
-import { bookmarkUrlKey, isExactDuplicate } from '../../lib/bookmarkDedup.js'
+import { samePageKey } from '../../lib/samePage.js'
+import { openSaveForPage } from '../../composables/useExtPanel.js'
+import { countRestoredDuplicates } from '../../components/modals/trashOps.js'
 import { normalizeSyncUrl } from '../../composables/domain/syncDedup.js'
 
 let ds: ReturnType<typeof useDataStore>
@@ -53,57 +58,84 @@ beforeEach(() => {
   markDataReady()
   clearUndoStack()
   choice.next = 'sibling'; choice.during = null
+  bmForm._confirmedKey = ''
+  vi.mocked(showChoice).mockClear()
 })
 
-describe('四套规则对同一对网址的判断', () => {
-  const same = (a: string, b: string) => ({
-    手动: isExactDuplicate(a, b),
-    同步与导入: normalizeSyncUrl(a) === normalizeSyncUrl(b),
-    从分享保存: bookmarkUrlKey(a) === bookmarkUrlKey(b),
-    AI合并: normalizeUrlForDedup(a) === normalizeUrlForDedup(b),
-  })
+describe('两种用途的判断口径', () => {
+  // 新增入口最宽（只提示）；同步去重与导入最严（没人确认）；合并用「同一页」＋账号不冲突，且须用户确认
+  const same = (a: string, b: string) => [
+    samePageKey(a) === samePageKey(b),
+    normalizeSyncUrl(a) === normalizeSyncUrl(b),
+  ]
   it.each([
-    ['协议不同', 'http://a.example/x', URL_X, [false, false, true, true]],
-    ['www', 'https://www.a.example/x', URL_X, [false, false, true, true]],
-    ['子页末尾斜杠', 'https://a.example/x/', URL_X, [false, true, true, true]],
-    ['首页末尾斜杠', 'https://a.example/', 'https://a.example', [true, true, true, true]],
-    ['跟踪参数', `${URL_X}?utm_source=wx`, URL_X, [false, false, false, true]],
-    ['页内锚点', `${URL_X}#top`, URL_X, [false, false, true, true]],
-    // 以下几对其实是不同页面，判成重复就是误判
-    ['单页应用路由', 'https://a.example/#/a', 'https://a.example/#/b', [false, false, true, true]],
-    ['路径大小写', 'https://youtu.be/AbC', 'https://youtu.be/aBc', [false, false, true, false]],
-    ['端口', 'http://localhost:3000/', 'http://localhost:5173/', [false, false, false, true]],
-    ['有含义的 from 参数', 'https://a.example/t?from=en', 'https://a.example/t?from=ja', [false, false, false, true]],
+    ['协议不同', 'http://a.example/x', URL_X, [true, false]],
+    ['www', 'https://www.a.example/x', URL_X, [true, false]],
+    ['子页末尾斜杠', 'https://a.example/x/', URL_X, [true, true]],
+    ['首页末尾斜杠', 'https://a.example/', 'https://a.example', [true, true]],
+    ['跟踪参数', `${URL_X}?utm_source=wx`, URL_X, [true, false]],
+    ['页内锚点', `${URL_X}#top`, URL_X, [true, false]],
+    ['单页应用路由', 'https://a.example/#/a', 'https://a.example/#/b', [false, false]],
+    ['路径大小写', 'https://youtu.be/AbC', 'https://youtu.be/aBc', [false, false]],
+    ['端口', 'http://localhost:3000/', 'http://localhost:5173/', [false, false]],
+    ['有含义的 from 参数', 'https://a.example/t?from=en', 'https://a.example/t?from=ja', [false, false]],
   ])('%s', (_n, a, b, want) => {
-    expect(Object.values(same(a, b))).toEqual(want)
+    expect(same(a, b)).toEqual(want)
   })
 })
+
+const VARIANTS = [URL_X, `${URL_X}/`, 'http://a.example/x', 'https://www.a.example/x', `${URL_X}?utm_source=wx`, `${URL_X}#top`]
+const OTHERS = ['https://a.example/X', 'https://a.example:8443/x', `${URL_X}?from=en`, `${URL_X}#/a`, `${URL_X}#!b`, `${URL_X}/y`]
 
 describe('新增入口', () => {
-  it('手动、快速保存、扩展 / 手机分享：完全相同会拦下', async () => {
+  it.each(VARIANTS)('快速保存、扩展退回保存 / 手机分享 %s：已有同一页 → 不直接存，点「仍然保存」才存', async (url) => {
     ds.addBookmark(bm('old', URL_X))
-    fillForm(URL_X); await saveBm()
-    expect((await quickSaveUrl(URL_X)).status).toBe('duplicate')
-    expect(saveFromExtension(URL_X)).toBe(false)
+    expect(await quickSaveUrl(url)).toEqual({ status: 'duplicate', title: 'old' })
+    expect(saveFromExtension(url)).toBe(false)
     expect(alive()).toHaveLength(1)
+    expect((await quickSaveUrl(url, true)).status).toBe('saved')
+    vi.mocked(toastWithAction).mock.lastCall![2]()
+    expect(alive()).toHaveLength(3)
   })
 
-  it.each([['http', 'http://a.example/x'], ['www', 'https://www.a.example/x'], ['斜杠', `${URL_X}/`], ['跟踪参数', `${URL_X}?utm_source=wx`]])(
-    '【现状】ext_save / 手机分享只差 %s 就静默再存一份；手动与快速保存用同一判断，也不算重复', async (_n, url) => {
-      ds.addBookmark(bm('old', URL_X))
-      expect(findDuplicateBookmarks(url).exact).toBeNull()
-      expect(saveFromExtension(url)).toBe(true)
-      expect(alive()).toHaveLength(2)
-    })
+  it.each(OTHERS)('快速保存、扩展退回保存 %s：不同页面照常存', async (url) => {
+    ds.addBookmark(bm('old', URL_X))
+    expect(saveFromExtension(url)).toBe(true)
+    ds.deleteBookmark(alive().find(b => b.id !== 'old')!.id)
+    expect((await quickSaveUrl(url)).status).toBe('saved')
+  })
 
-  it.each([['斜杠', `${URL_X}/`, 1], ['跟踪参数', `${URL_X}?utm_source=wx`, 1], ['http', 'http://a.example/x', 0], ['www', 'https://www.a.example/x', 0]])(
-    '【现状】手动添加只差 %s：斜杠 / 参数会问「子书签还是同级」，协议 / www 什么都不问，最后都存成两份', async (_n, url, asked) => {
-      const { showChoice } = await import('../../lib/toast.js')
-      ds.addBookmark(bm('old', URL_X))
-      fillForm(url); await saveBm()
-      expect(vi.mocked(showChoice)).toHaveBeenCalledTimes(asked)
-      expect(alive()).toHaveLength(2)
-    })
+  it.each(VARIANTS)('手动添加 %s：已有同一页 → 先问；返回则不存且填写内容还在，选「仍然保存」才存', async (url) => {
+    ds.addBookmark(bm('old', URL_X))
+    fillForm(url); bmForm.username = '小号'
+    choice.next = null; await saveBm()
+    expect(alive()).toHaveLength(1)
+    expect(bmForm).toMatchObject({ url, username: '小号' })
+    choice.next = 'keep'; await saveBm()
+    expect(alive()).toHaveLength(2)
+    expect(ds.bookmarks[ds.bookmarks.length - 1]).toMatchObject({ username: '小号', parentId: null })
+    expect(vi.mocked(showChoice)).toHaveBeenCalledTimes(2)
+  })
+
+  it('手动添加：选「打开已有的」→ 切到那条的编辑，不新增；网址一字不差的优先', async () => {
+    ds.addBookmark(bm('slash', `${URL_X}/`)); ds.addBookmark(bm('old', URL_X))
+    fillForm(URL_X); choice.next = 'view'; await saveBm()
+    expect(alive()).toHaveLength(2)
+    expect(bmForm.id).toBe('old')
+  })
+
+  it('手动添加：选过「仍然保存」后因故没存成，再点保存不重复问；重新打开弹窗要重新问', async () => {
+    ds.addBookmark(bm('old', URL_X))
+    fillForm(URL_X); choice.next = 'keep'
+    const add = vi.spyOn(ds, 'addBookmark').mockReturnValueOnce(false as never)
+    await saveBm(); await saveBm()
+    add.mockRestore()
+    expect(alive()).toHaveLength(2)
+    expect(vi.mocked(showChoice)).toHaveBeenCalledTimes(1)
+    await openBmModal(); bmForm.url = URL_X; choice.next = null; await saveBm()
+    expect(vi.mocked(showChoice)).toHaveBeenCalledTimes(2)
+    expect(alive()).toHaveLength(2)
+  })
 
   it('连点保存：手动、快速保存、扩展都只存一份', async () => {
     fillForm(URL_X); await Promise.all([saveBm(), saveBm()])
@@ -114,23 +146,41 @@ describe('新增入口', () => {
     expect(alive()).toHaveLength(3)
   })
 
-  it('【现状】「作为子书签还是同级」弹窗开着时，同一网址从别处进来 → 选完仍会再存一份', async () => {
+  it('「作为子书签还是同级」弹窗开着时，同一网址从别处进来 → 选完再问一次，不悄悄存成两份', async () => {
     ds.addBookmark(bm('root', 'https://a.example'))
-    choice.during = () => ds.addBookmark(bm('synced', URL_X))
+    choice.during = () => { if (!ds.bookmarkMap.synced) ds.addBookmark(bm('synced', URL_X)) }
     fillForm(URL_X); await saveBm()
-    expect(alive().filter(b => b.url === URL_X)).toHaveLength(2)
+    expect(vi.mocked(showChoice)).toHaveBeenCalledTimes(2)
+    expect(alive().filter(b => b.url === URL_X)).toHaveLength(1)
   })
 
-  it('【现状】编辑书签时把网址改成已有的，不查重', async () => {
+  it('编辑书签时把网址改成已有的 → 先问；没改网址或只改写法不问', async () => {
     ds.addBookmark(bm('a', URL_X)); ds.addBookmark(bm('b', 'https://b.example/y'))
-    fillForm(URL_X, 'b'); await saveBm()
-    expect(alive().filter(b => b.url === URL_X)).toHaveLength(2)
+    fillForm(`${URL_X}/`, 'b'); choice.next = null; await saveBm()
+    expect(ds.bookmarkMap.b.url).toBe('https://b.example/y')
+    choice.next = 'keep'; await saveBm()
+    expect(ds.bookmarkMap.b.url).toBe(`${URL_X}/`)
+    vi.mocked(showChoice).mockClear()
+    expect(await confirmUrlEdit('b', URL_X)).toBe(true)
+    expect(await confirmUrlEdit('b', 'https://c.example')).toBe(true)
+    expect(vi.mocked(showChoice)).not.toHaveBeenCalled()
+  })
+
+  it('扩展侧边栏：保存当前页时已收藏则打开编辑；拖进来的链接先问，选「仍然保存」后不再问第二次', async () => {
+    ds.addBookmark(bm('old', URL_X))
+    const tab = { url: 'http://a.example/x', title: '标题' }
+    await openSaveForPage(tab)
+    expect(bmForm.id).toBe('old')
+    expect(vi.mocked(showChoice)).not.toHaveBeenCalled()
+    choice.next = 'keep'; await openSaveForPage(tab, true)
+    expect(bmForm).toMatchObject({ id: '', url: tab.url })
+    await saveBm()
+    expect(alive()).toHaveLength(2)
+    expect(vi.mocked(showChoice)).toHaveBeenCalledTimes(1)
   })
 
   const addByAi = (args: Record<string, unknown>) =>
     executeManageBookmarks({ action: 'add', title: 'X', ...args } as never, { ds, app } as never)
-  const VARIANTS = [URL_X, `${URL_X}/`, 'http://a.example/x', 'https://www.a.example/x', `${URL_X}?utm_source=wx`, `${URL_X}#top`]
-  const OTHERS = ['https://a.example/X', 'https://a.example:8443/x', `${URL_X}?from=en`, `${URL_X}#/a`, `${URL_X}#!b`, `${URL_X}/y`]
 
   it.each(VARIANTS)('AI 对话添加 %s：已有同一页 → 不添加、说明在哪，也不留下空标签', async (url) => {
     ds.addBookmark(bm('old', URL_X))
@@ -186,18 +236,35 @@ describe('新增入口', () => {
     expect(ai.hasUnaddedInTurn(turnOf(card(URL_X)))).toBe(true)
   })
 
-  it('导入：完全相同与只差斜杠会跳过；【现状】只差协议 / www / 跟踪参数会再存一份', () => {
+  it.each(VARIANTS)('单张推荐卡 %s：已有同一页显示已收藏', (url) => {
     ds.addBookmark(bm('old', URL_X))
-    const r = _mergeBookmarks(ds, [bm('i1', URL_X), bm('i2', `${URL_X}/`), bm('i3', 'http://a.example/x'), bm('i4', 'https://www.a.example/x'), bm('i5', `${URL_X}?utm_source=wx`)])
-    expect(r.imported).toBe(3)
+    const w = shallowMount(AiInlineCard, { props: { candidate: card(url) } })
+    expect(w.find('.inline-save-btn').exists()).toBe(false)
   })
 
-  it('【现状】删除后重新存了一份，再从回收站还原旧的 → 两份', () => {
+  it('导入没法逐条询问，只跳过网址一致（或只差末尾斜杠）的，其余写法照常导入，免得备份恢复时丢书签', () => {
     ds.addBookmark(bm('old', URL_X))
-    ds.deleteBookmark('old')
-    expect(saveFromExtension(URL_X)).toBe(true)
-    ds.restoreBookmark('old')
-    expect(alive()).toHaveLength(2)
+    const r = _mergeBookmarks(ds, VARIANTS.map((u, i) => bm(`i${i}`, u)))
+    expect(r.imported).toBe(4)
+  })
+
+  it('导入：同网址的另一个账号、本机那条缺的密码不会被跳过；账号相同或没带账号的仍跳过', () => {
+    const imp = (id: string, extra = {}) => _mergeBookmarks(ds, [bm(id, URL_X, extra)]).imported
+    ds.addBookmark(bm('work', URL_X, { username: 'work' }))
+    expect(imp('plain')).toBe(0)
+    expect(imp('same', { username: 'work' })).toBe(0)
+    expect(imp('home', { username: 'home', password: 'cHc=' })).toBe(1)
+    expect(imp('pw', { username: 'work', password: 'cHc=' })).toBe(1)
+    expect(imp('pw2', { username: 'work', password: 'cHc=' })).toBe(0)
+  })
+
+  it('删除后重新存了一份，再从回收站还原旧的 → 照常还原，并数出重复供提示', () => {
+    ds.addBookmark(bm('old', URL_X)); ds.addBookmark(bm('solo', 'https://b.example'))
+    ds.deleteBookmark('old'); ds.deleteBookmark('solo')
+    expect(saveFromExtension(`${URL_X}/`)).toBe(true)
+    ds.restoreBookmark('old'); ds.restoreBookmark('solo')
+    expect(alive()).toHaveLength(3)
+    expect(countRestoredDuplicates(ds, [{ type: 'bookmark', id: 'old' }, { type: 'bookmark', id: 'solo' }])).toBe(1)
   })
 })
 
@@ -220,47 +287,137 @@ describe('合并重复书签', () => {
     expect(ds.groupMap.g.bookmarkIds).toEqual(['main'])
   })
 
-  it.each(kinds)('【现状】%s：副本的账号、密码、置顶、图标不会并过来，也没有提示', async (kind) => {
-    ds.addBookmark(bm('main', URL_X, { useCount: 10 }))
-    ds.addBookmark(bm('dup', URL_X, { username: 'me', password: 'cHc=', pinnedAt: 5, icon: 'data:x' }))
+  it.each(kinds)('%s：主书签缺的账号、密码、置顶、图标、分类、标签都补上', async (kind) => {
+    ds.addBookmark(bm('main', URL_X, { useCount: 10, attributes: { ai: false, 'dark-invert': false } }))
+    ds.addBookmark(bm('dup', `${URL_X}/`, { username: 'me', password: 'cHc=', pinnedAt: 5, icon: 'data:x', iconDark: 'data:d', attributes: { ai: true, 'dark-invert': true } }))
     await run(kind)
-    const m = ds.bookmarkMap.main
-    expect([m.username, m.password, m.pinnedAt, m.icon]).toEqual(['', '', undefined, ''])
-    expect(ds.bookmarkMap.dup.deletedAt).toBeTruthy()
+    expect(alive().map(b => b.id)).toEqual(['main'])
+    // 「图标反色」关闭是明确选择，保留主书签的
+    expect(ds.bookmarkMap.main).toMatchObject({
+      username: 'me', password: 'cHc=', pinnedAt: 5, icon: 'data:x', iconDark: 'data:d', attributes: { ai: true, 'dark-invert': false },
+    })
   })
 
-  it.each(kinds)('【现状】%s：两条账号密码不同的也会合并', async (kind) => {
+  it.each(kinds)('%s：账号不同、密码不同、只有密码对不上号的都留着', async (kind) => {
     ds.addBookmark(bm('work', URL_X, { username: 'work', password: 'YQ==', useCount: 5 }))
     ds.addBookmark(bm('home', URL_X, { username: 'home', password: 'Yg==' }))
+    ds.addBookmark(bm('work2', URL_X, { username: 'work', password: 'Yw==' }))
+    ds.addBookmark(bm('anon', URL_X, { password: 'ZA==' }))
     await run(kind)
-    expect(alive().map(b => b.id)).toEqual(['work'])
+    expect(alive()).toHaveLength(4)
   })
 
-  it.each(kinds)('【现状】%s：主书签标签为 false、副本为 true 时标签丢失', async (kind) => {
-    ds.addBookmark(bm('main', URL_X, { useCount: 10, attributes: { ai: false } }))
-    ds.addBookmark(bm('dup', URL_X, { attributes: { ai: true } }))
+  it.each(kinds)('%s：同一页有两个账号和一条空白 → 空白的并掉，两个账号各留一条；同账号的照常合并', async (kind) => {
+    ds.addBookmark(bm('blank', URL_X, { useCount: 10, notes: '空' }))
+    ds.addBookmark(bm('a1', URL_X, { username: 'a', password: 'YQ==' }))
+    ds.addBookmark(bm('b1', URL_X, { username: 'b', password: 'Yg==' }))
+    ds.addBookmark(bm('a2', URL_X, { username: 'a', notes: '甲' }))
     await run(kind)
-    expect(ds.bookmarkMap.main.attributes.ai).toBe(false)
+    expect(alive().map(b => b.username).sort()).toEqual(['a', 'b'])
+    expect(alive().find(b => b.username === 'a')).toMatchObject({ password: 'YQ==' })
+    expect(alive().map(b => b.notes).join()).toMatch(/空/)
+    expect(alive().map(b => b.notes).join()).toMatch(/甲/)
   })
 
-  it.each(kinds)('【现状】%s：笔记正文里的卡片仍指向被删的那条', async (kind) => {
-    ds.addBookmark(bm('main', URL_X, { useCount: 10 }))
-    ds.addBookmark(bm('dup', URL_X))
-    const notes = '<p><span class="group-inline-card" data-bm-id="dup">x</span></p>'
-    ds.addGroup({ id: 'g', name: 'g', categoryId: 'uncategorized', icon: '', order: 0, isExpanded: false, attributes: {}, bookmarkIds: ['dup'], notes, useCount: 0, updatedAt: 1 } as never)
+  const CIPHER = `${'A'.repeat(44)}.${'B'.repeat(16)}.${'C'.repeat(24)}`
+  const enc = (data: string) => ({ encrypted: true, data, iv: 'i', salt: 's' })
+  it.each([
+    ['账号未解锁', { username: CIPHER }],
+    ['备注未解锁', { notes: CIPHER }],
+    ['密码都已加密，看不出是否相同', { username: 'me', password: enc('2') }],
+  ])('不合并：%s', async (_n, extra) => {
+    ds.addBookmark(bm('main', URL_X, { username: 'me', password: enc('1') })); ds.addBookmark(bm('dup', URL_X, extra))
+    await run('直接合并')
+    expect(alive()).toHaveLength(2)
+  })
+
+  it('加密的密码原样搬到没有密码的那条', async () => {
+    ds.addBookmark(bm('main', URL_X, { useCount: 10 })); ds.addBookmark(bm('dup', URL_X, { username: 'me', password: enc('1') }))
+    await run('直接合并')
+    expect(ds.bookmarkMap.main.password).toEqual(enc('1'))
+  })
+
+  it('备注按整行判断是否已有，不会因为碰巧包含几个字就丢掉', async () => {
+    ds.addBookmark(bm('main', URL_X, { useCount: 10, notes: 'AIGC 工具\n第二行' }))
+    ds.addBookmark(bm('d1', URL_X, { notes: 'AI', updatedAt: 9 })); ds.addBookmark(bm('d2', URL_X, { notes: '第二行' }))
+    await run('直接合并')
+    expect(ds.bookmarkMap.main.notes).toBe('AIGC 工具\n第二行\nAI')
+  })
+
+  const CARD = (id: string) => `<span class="group-inline-card" data-bm-id="${id}">x</span>`
+  const addGroup = (bookmarkIds: string[], notes = '') => ds.addGroup({ id: 'g', name: 'g', categoryId: 'uncategorized', icon: '', order: 0, isExpanded: false, attributes: {}, bookmarkIds, notes, useCount: 0, updatedAt: 1 } as never)
+  const cardsIn = () => [...ds.groupMap.g.notes!.matchAll(/data-bm-id="([^"]*)"/g)].map(m => m[1])
+
+  it.each(kinds)('%s：笔记正文里的卡片改指主书签，正文不动；撤销后原样还原', async (kind) => {
+    ds.addBookmark(bm('main', URL_X, { useCount: 10 })); ds.addBookmark(bm('dup', URL_X))
+    const notes = `<p>前 ${CARD('dup')} 后</p>`
+    addGroup(['dup'], notes)
     await run(kind)
-    expect(ds.groupMap.g.bookmarkIds).toEqual(['main'])
-    expect(ds.groupMap.g.notes).toContain('data-bm-id="dup"')
+    expect(cardsIn()).toEqual(['main'])
+    expect(ds.groupMap.g.notes).toMatch(/^<p>前 .* 后<\/p>$/)
+    await popUndoAction()!.revert()
+    expect(ds.groupMap.g).toMatchObject({ notes, bookmarkIds: ['dup'] })
+  })
+
+  it.each(kinds)('%s：两条都在同一篇笔记里 → 只留一张卡片；之后又写了字再撤销，字还在、卡片补回', async (kind) => {
+    ds.addBookmark(bm('main', URL_X, { useCount: 10 })); ds.addBookmark(bm('dup', URL_X))
+    addGroup(['main', 'dup'], `<p>${CARD('main')}${CARD('dup')}</p>`)
+    await run(kind)
+    expect(cardsIn()).toEqual(['main'])
+    ds.updateGroup('g', { notes: ds.groupMap.g.notes + '<p>新写的</p>' })
+    await popUndoAction()!.revert()
+    expect(cardsIn()).toEqual(['main', 'dup'])
+    expect(ds.groupMap.g.notes).toContain('新写的')
+    expect(ds.groupMap.g.bookmarkIds).toEqual(['main', 'dup'])
+  })
+
+  it('笔记编辑器开着：改的是编辑器里的内容，没存下的字不丢，也能撤销', async () => {
+    ds.addBookmark(bm('main', URL_X, { useCount: 10 })); ds.addBookmark(bm('dup', URL_X))
+    addGroup(['dup'], `<p>${CARD('dup')}</p>`)
+    const w = mount(GroupEditor, { props: { groupId: 'g' }, attachTo: document.body })
+    const ed = EditorManager.get('g')!
+    EditorManager.withSilent(() => ed.commands.insertContent('刚打的字'))
+    await run('直接合并')
+    expect(cardsIn()).toEqual(['main'])
+    expect(ds.groupMap.g.notes).toContain('刚打的字')
+    expect(ed.getHTML()).toBe(ds.groupMap.g.notes)
+    await popUndoAction()!.revert()
+    expect(ed.getHTML()).toContain('data-bm-id="dup"')
+    expect(ed.getHTML()).toContain('刚打的字')
+    expect(ed.getHTML()).not.toContain('data-bm-id="main"')
+    expect(ds.groupMap.g.bookmarkIds).toEqual(['dup'])
+    w.unmount()
+  })
+
+  it('组笔记还没解锁时不合并', async () => {
+    ds.addBookmark(bm('main', URL_X)); ds.addBookmark(bm('dup', URL_X))
+    addGroup(['main', 'dup'], CIPHER)
+    await run('直接合并')
+    expect(alive()).toHaveLength(2)
   })
 
   it.each([
     ['单页应用不同页面', 'https://a.example/#/a', 'https://a.example/#/b'],
     ['本机不同端口', 'http://localhost:3000/', 'http://localhost:5173/'],
     ['from 参数有含义', 'https://a.example/t?from=en', 'https://a.example/t?from=ja'],
-  ])('【现状】把不同页面当成重复合并：%s', async (_n, a, b) => {
+  ])('不同页面不合并：%s', async (_n, a, b) => {
     ds.addBookmark(bm('p1', a)); ds.addBookmark(bm('p2', b))
     await run('直接合并')
-    expect(alive()).toHaveLength(1)
+    expect(alive()).toHaveLength(2)
+  })
+
+  it.each([
+    ['账号改了', () => ds.updateBookmark('dup', { username: 'other' })],
+    ['网址改了', () => ds.updateBookmark('dup', { url: 'https://b.example' })],
+    ['保留的那条删了', () => ds.deleteBookmark('main')],
+  ])('预览之后%s：应用时跳过并说明，不会只删不并', async (_n, change) => {
+    ds.addBookmark(bm('main', URL_X, { username: 'me', useCount: 10 })); ds.addBookmark(bm('dup', URL_X))
+    const draft = createDedupDraftDiff({ duplicates: findDuplicateCandidates(ds.bookmarks) })
+    change()
+    const r = await applyDraftDiff(draft, { ds, app })
+    expect(r.appliedCount).toBe(0)
+    expect(r.message).toContain('1 条没有合并')
+    expect(ds.bookmarkMap.dup.deletedAt).toBeFalsy()
   })
 
   it('子书签与组里的副本：子书签不参与查找，永远不会被清理', () => {
@@ -283,12 +440,33 @@ describe('合并重复书签', () => {
     expect(ds.groupMap.g.bookmarkIds).toEqual(['dup'])
   })
 
-  it.each(kinds)('【现状】%s：合并后又改了备注再撤销，新改的备注被旧值盖掉', async (kind) => {
+  it.each(kinds)('%s：合并后改过的备注、密码、标签、次数，撤销时不被旧值盖掉，没改过的还原', async (kind) => {
     ds.addBookmark(bm('main', URL_X, { useCount: 10, notes: '甲' }))
-    ds.addBookmark(bm('dup', URL_X, { notes: '乙' }))
+    ds.addBookmark(bm('dup', URL_X, { notes: '乙', username: 'me', password: 'cHc=', pinnedAt: 5, useCount: 2, attributes: { ai: true } }))
     await run(kind)
-    ds.updateBookmark('main', { notes: '合并后写的' })
+    ds.updateBookmark('main', { notes: '合并后写的', password: 'bmV3', useCount: 13, attributes: { ai: true, mine: true } })
     await popUndoAction()!.revert()
-    expect(ds.bookmarkMap.main.notes).toBe('甲')
+    expect(ds.bookmarkMap.main).toMatchObject({ notes: '合并后写的', username: 'me', password: 'bmV3', useCount: 11, attributes: { mine: true } })
+    expect(ds.bookmarkMap.main.attributes.ai).toBeUndefined()
+    expect(ds.bookmarkMap.main.pinnedAt).toBeUndefined()
+  })
+
+  it.each(kinds)('%s：副本已从回收站彻底删除后再撤销，主书签补到的账号不能丢', async (kind) => {
+    ds.addBookmark(bm('main', URL_X, { useCount: 10 })); ds.addBookmark(bm('dup', URL_X, { username: 'me', password: 'cHc=' }))
+    await run(kind)
+    ds.permanentDeleteBookmark('dup', { skipPersist: true })
+    await popUndoAction()!.revert()
+    expect(ds.bookmarkMap.main).toMatchObject({ username: 'me', password: 'cHc=' })
+  })
+
+  it('三条并成一条再撤销，各自回到原样', async () => {
+    ds.addBookmark(bm('main', URL_X, { useCount: 10, notes: '甲' }))
+    ds.addBookmark(bm('d1', URL_X, { notes: '乙', useCount: 1 })); ds.addBookmark(bm('d2', URL_X, { notes: '丙', username: 'me' }))
+    const pick = () => alive().map(b => [b.id, b.notes, b.username, b.useCount]).sort()
+    const before = pick()
+    await run('直接合并')
+    expect(ds.bookmarkMap.main).toMatchObject({ username: 'me', useCount: 11 })
+    await popUndoAction()!.revert()
+    expect(pick()).toEqual(before)
   })
 })

@@ -58,6 +58,7 @@ import { saveAppData } from '../../stores/app.js'
 import { fixUrl, domain, displayText } from '../../utils.js'
 import { safeDecodePassword, safeBtoa, encrypt, decryptPasswordWithKey, isThreePartCipher } from '../../crypto.js'
 import type { EncryptedPassword } from '../../types.js'
+import { confirmUrlEdit } from '../../composables/domain/useBookmark.js'
 import { useE2E } from '../../composables/domain/useE2E.js'
 import { toast } from '../../lib/toast.js'
 import E2ELockOverlay from '../ui/E2ELockOverlay.vue'
@@ -222,6 +223,8 @@ async function doSave(): Promise<void> {
     toast(t('modal.childBm.encryptedBlocked'), false)
     return
   }
+
+  if (!await confirmUrlEdit(props.childId, url)) return
 
   ds.updateBookmark(props.childId, {
     title, url,

@@ -4,7 +4,7 @@
 import { useDataStore } from '../../../stores/data.js'
 import { useUIStore } from '../../../stores/ui.js'
 import { useAppStore } from '../../../stores/app.js'
-import { normalizeUrlForDedup } from '../localClustering.js'
+import { samePageKey } from '../../samePage.js'
 import type { Bookmark, Category } from '../../../types.js'
 
 export interface AgentExecutionContext {
@@ -46,9 +46,9 @@ export function _findActiveBookmarkByQuery(
   if (byId) return byId
   const byUrl = active.find((b: Bookmark) => b.url === raw)
   if (byUrl) return byUrl
-  const norm = normalizeUrlForDedup(raw)
+  const norm = samePageKey(raw)
   if (norm) {
-    const byNorm = active.find((b: Bookmark) => normalizeUrlForDedup(b.url) === norm)
+    const byNorm = active.find((b: Bookmark) => samePageKey(b.url) === norm)
     if (byNorm) return byNorm
   }
   const lower = raw.toLowerCase()

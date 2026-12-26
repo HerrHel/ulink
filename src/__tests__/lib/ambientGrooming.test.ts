@@ -218,7 +218,7 @@ describe('ambientGrooming', () => {
       mockBookmark({
         id: 'd3',
         title: 'Another Duplicate',
-        url: 'https://github.com/foo/bar?ref=home',
+        url: 'https://github.com/foo/bar?utm_source=home',
         categoryId: 'cat3',
         createdAt: 3000,
         updatedAt: 3000,

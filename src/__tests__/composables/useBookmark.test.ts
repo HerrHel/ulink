@@ -124,6 +124,7 @@ vi.mock('../../stores/ui.js', () => ({
 vi.mock('../../lib/toast.js', () => ({
   toast: vi.fn(),
   toastWithUndo: vi.fn((msg: string, undoFn: () => void) => { mockToastWithUndo.undoFn = undoFn }),
+  toastWithAction: vi.fn(),
   showConfirm: vi.fn(() => Promise.resolve(true)),
   showChoice: vi.fn(() => Promise.resolve(null)),
 }))
@@ -538,18 +539,18 @@ describe('useBookmark', () => {
   })
 
   describe('saveBm', () => {
-    it('rejects empty/whitespace title and empty url：不 addBookmark（守卫链 title.trim()/url.trim() 空回退）', () => {
+    it('rejects empty/whitespace title and empty url：不 addBookmark（守卫链 title.trim()/url.trim() 空回退）', async () => {
       bmForm.title = '  '
       bmForm.url = ''
-      saveBm()
+      await saveBm()
       expect(mockData.addBookmark).not.toHaveBeenCalled()
     })
 
-    it('new bookmark generates ID and calls addBookmark', () => {
+    it('new bookmark generates ID and calls addBookmark', async () => {
       bmForm.title = 'New Site'
       bmForm.url = 'https://newsite.com'
       bmForm.id = ''
-      saveBm()
+      await saveBm()
       expect(mockData.addBookmark).toHaveBeenCalledTimes(1)
       const newBm = mockData.addBookmark.mock.calls[0][0]
       expect(newBm.title).toBe('New Site')
@@ -586,7 +587,7 @@ describe('useBookmark', () => {
       expect(listCorrections()).toHaveLength(0)
     })
 
-    it('edit existing bookmark updates properties', () => {
+    it('edit existing bookmark updates properties', async () => {
       mockData.bookmarkMap['b1'] = {
         id: 'b1', title: 'Old', url: 'https://old.com', notes: '', username: '', attributes: {}, order: 0
       }
@@ -594,7 +595,7 @@ describe('useBookmark', () => {
       bmForm.title = 'Updated'
       bmForm.url = 'https://updated.com'
       bmForm.notes = 'new notes'
-      saveBm()
+      await saveBm()
       expect(mockData.bookmarkMap['b1'].title).toBe('Updated')
       expect(mockData.bookmarkMap['b1'].url).toBe('https://updated.com')
       expect(mockData.bookmarkMap['b1'].notes).toBe('new notes')
@@ -617,37 +618,37 @@ describe('useBookmark', () => {
       expect(mockData.bookmarkMap['b1'].notes).toBe('A'.repeat(44) + '.' + 'B'.repeat(16) + '.' + 'C'.repeat(24))
     })
 
-    it('saves password as base64', () => {
+    it('saves password as base64', async () => {
       bmForm.title = 'Legacy'
       bmForm.url = 'https://legacy.com'
       bmForm.password = 'plaintext-pw'
-      saveBm()
+      await saveBm()
       const newBm = mockData.addBookmark.mock.calls[0][0]
       expect(newBm.password).toBe(btoa('plaintext-pw'))
     })
 
-    it('adds to saveToGroup when specified', () => {
+    it('adds to saveToGroup when specified', async () => {
       mockUI.saveToGroup = 'g1'
       mockData.groupMap['g1'] = { id: 'g1', name: 'G1', bookmarkIds: [] }
       bmForm.title = 'Grouped'
       bmForm.url = 'https://grouped.com'
-      saveBm()
+      await saveBm()
       expect(mockUI.saveToGroup).toBeNull()
     })
 
-    it('normalizes URL via fixUrl', () => {
+    it('normalizes URL via fixUrl', async () => {
       bmForm.title = 'URL Site'
       bmForm.url = 'example.com'
-      saveBm()
+      await saveBm()
       const newBm = mockData.addBookmark.mock.calls[0][0]
       expect(newBm.url).toBe('https://example.com')
     })
 
-    it('empty password results in empty stored password', () => {
+    it('empty password results in empty stored password', async () => {
       bmForm.title = 'NoPw'
       bmForm.url = 'https://nopw.com'
       bmForm.password = ''
-      saveBm()
+      await saveBm()
       const newBm = mockData.addBookmark.mock.calls[0][0]
       expect(newBm.password).toBe('')
     })
@@ -861,7 +862,7 @@ describe('useBookmark', () => {
       bmForm.title = ''
       bmForm.url = 'https://fallback-domain.com'
       bmForm.password = ''
-      saveBm()
+      await saveBm()
       const newBm = mockData.addBookmark.mock.calls[0][0]
       // utils.domain 被 mock 为去协议取 host，块 locked 验回退链（bmForm.title.trim()||domain(url)）
       expect(newBm.title).toBe('fallback-domain.com')
@@ -1296,10 +1297,11 @@ describe('useBookmark', () => {
       // 尝试保存
       await saveBm()
 
-      // 应该显示toast提示并阻止添加
-      const { toast } = await import('../../lib/toast.js')
-      expect(toast).toHaveBeenCalledWith('该网址已存在书签「已有书签」', false)
+      // 弹窗询问；没选「仍然保存」就不添加，表单内容保留
+      const { showChoice } = await import('../../lib/toast.js')
+      expect(vi.mocked(showChoice).mock.lastCall?.[0]).toContain('已有书签')
       expect(mockData.addBookmark).not.toHaveBeenCalled()
+      expect(bmForm.title).toBe('新书签')
     })
 
     it('should show choice dialog for suffix variant URL', async () => {
@@ -2275,16 +2277,17 @@ describe('saveFromExtension 扩展端一键静默保存书签编排', () => {
     expect(mockToastWithUndo.undoFn).toBeNull()
   })
 
-  it('C：exact 重复去重——现存同 url 书签 → toast「该网址已存在书签「<title>」」+ return false，不 add/save/undo', async () => {
+  it('C：已有同一页——提示已存在并给「仍然保存」，不 add；点了才再存一份', async () => {
     __testMarkDataReady()
-    const { toast } = await import('../../lib/toast.js')
+    const { toastWithAction } = await import('../../lib/toast.js')
     mockData.bookmarks.push({ id: 'dup', title: '已存在', url: 'https://dup.example' } as any)
     const res = saveFromExtension('https://dup.example', 'C')
     expect(res).toBe(false)
-    // exact.title→「已存在」，message 含书签名
-    expect(toast).toHaveBeenCalledWith(expect.stringContaining('已存在'), false)
-    expect(toast).toHaveBeenCalledWith(expect.stringContaining('该网址已存在书签'), false)
     expect(mockData.addBookmark).not.toHaveBeenCalled()
+    const [msg, label, run] = vi.mocked(toastWithAction).mock.lastCall!
+    expect([msg, label]).toEqual(['该网址已存在书签「已存在」', '仍然保存'])
+    run()
+    expect(mockData.addBookmark).toHaveBeenCalledTimes(1)
   })
 
   it('D：正路径合法 https——return true + addBookmark(url=safeUrl) + saveAppData + toastWithUndo「已保存到书签」+ undo 回调注册', async () => {
