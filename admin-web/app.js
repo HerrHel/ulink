@@ -449,6 +449,10 @@ async function loadDiag(uid, box) {
       tile('有备注', rate(d.noted), `${num(d.noted)} 条`),
       tile('有标签', rate(d.tagged), `${num(d.tagged)} 条`),
       tile('近 7 天报错', num(d.errors7), '次')),
+    // 只有大致的设备与浏览器名，来自登录记录；仅供排查故障
+    ...(d.devices ? [h('h2', {}, '登录过的设备'), d.devices.length
+      ? h('div', { class: 'rows' }, d.devices.map((x) => row(x.name, small(`最近登录 ${ago(x.at)}`))))
+      : h('p', { class: 'muted small' }, '没有查到，可能登录已过期')] : []),
     h('h2', {}, '时间线'), list, ...(all ? [all] : []),
     h('p', { class: 'muted small' }, `由现存数据推算，不是完整的操作记录。扣次明细只保留约一天${d.total_events > d.events.length ? `；只列出最近 ${d.events.length} 条` : ''}。`))
 }

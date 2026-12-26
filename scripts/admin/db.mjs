@@ -114,6 +114,10 @@ export async function openDemo() {
       ('organize_plan', 5), ('organize_apply', 3), ('enrich_plan', 4), ('enrich_apply', 3), ('enrich_undo', 1)) v(e, n);
     INSERT INTO usage_ledger (user_id, metric, amount, period, kind) VALUES ('100001','ai.tokens.monthly',52340,'demo','settle');
     INSERT INTO usage_ledger (user_id, metric, amount, period, kind) SELECT '100001','ai.chars',3000,'demo' || i,'reserve' FROM generate_series(1, 5) i;
+    CREATE TABLE IF NOT EXISTS auth.token (user_id text, user_agent text, created_at timestamptz DEFAULT now());
+    INSERT INTO auth.token (user_id, user_agent, created_at) VALUES
+      ('100001', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0', now() - interval '26 hours'),
+      ('100001', 'Mozilla/5.0 (Linux; U; Android 16; zh-CN; X Build/A) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/144.0 Quark/10.23 Mobile Safari/537.36', now() - interval '3 hours');
     INSERT INTO feedback_messages (message, contact, app_version) VALUES ('<img src=x onerror=alert(1)> 希望支持批量改标签', 'user2@example.test', '1.1.3');
     -- 诊断演示：user1 大量存入后几乎删光，user2 彻底删光，user3 正常
     INSERT INTO bookmarks (id, user_id, title, url, notes, attributes, created_at, updated_at, deleted_at)
