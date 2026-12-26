@@ -2,11 +2,10 @@
  * imageStorage.ts — 组笔记图片存储封装（CloudBase pgstore）
  *
  * public bucket `group-images`，路径 `{userId}/{groupId}/{filename}`。
- * notes 里只存 public URL，不塞 base64；本模块提供上传/删除/路径提取/按组清理。
+ * notes 里只存 public URL，不塞 base64；本模块提供上传/路径提取/按组登记清理。
  * 所有操作前先判登录态，未登录（或后端未配置）静默跳过，不抛错。
  *
- * - CloudBase js-sdk 的 storage 是 upload(path, body, opts) → {data,error}、remove(paths)、
- *   list(prefix, opts) 形态；getPublicUrl 是 **async**。
+ * - CloudBase js-sdk 的 storage 是 upload(path, body, opts) → {data,error} 形态；getPublicUrl 是 **async**。
  * - 公开 URL 路径形如 `/object/public/group-images/<path>`（历史 Supabase 同构）→ PUBLIC_PATH_RE 通用。
  *
  * 2026-11-29（Supabase 退役 P3-e，docs/SUPABASE_RETIREMENT.md）：删除 Supabase Storage 分支。
@@ -16,6 +15,7 @@
  */
 import { getCbStorage, getCbAuth, ensureCbReady, isCloudBaseConfigured } from './cloudbase.js'
 import { newId } from './newId.js'
+import { dbRpc } from './dbApi.js'
 
 export const GROUP_IMAGES_BUCKET = 'group-images'
 
@@ -59,16 +59,14 @@ export function uniqueImageFilename(filename: string): string {
   return `${base}-${newId('')}${ext}`
 }
 
-type StorageResult<T = unknown> = { data?: T; error?: unknown; items?: Array<{ name: string }> } | null | undefined
+type StorageResult<T = unknown> = { data?: T; error?: unknown } | null | undefined
 
 /**
  * 图片桶的最小接口（CloudBase 存储适配层）。
- * list 可能包一层 items、getPublicUrl 可能同步也可能异步，按最宽形态声明，读取处做形状判断。
+ * getPublicUrl 可能同步也可能异步，按最宽形态声明。
  */
 interface ImageBucket {
   upload(path: string, body: Blob, opts: { contentType: string; upsert: boolean }): Promise<{ error?: unknown }>
-  remove(paths: string[]): Promise<{ error?: unknown }>
-  list(prefix: string, opts: { limit: number }): Promise<StorageResult<Array<{ name: string }> | { items?: Array<{ name: string }> }>>
   getPublicUrl(path: string): StorageResult<{ publicUrl?: string }> | Promise<StorageResult<{ publicUrl?: string }>>
 }
 
@@ -111,7 +109,7 @@ export async function uploadGroupImage(
   return (await publicImageUrl(path)) || null
 }
 
-/** 从 notes HTML 提取本 bucket 内的对象路径（用于删除清理） */
+/** 从 notes HTML 提取本 bucket 内的对象路径 */
 export function extractGroupImagePaths(notesHtml: string): string[] {
   if (!notesHtml) return []
   const out: string[] = []
@@ -121,31 +119,6 @@ export function extractGroupImagePaths(notesHtml: string): string[] {
     try { out.push(decodeURIComponent(m[1])) } catch { out.push(m[1]) }
   }
   return out
-}
-
-/** 删除一批对象（去重 + 过滤空） */
-export async function deleteImagePaths(paths: string[]): Promise<void> {
-  const st = await storageFrom()
-  if (!st) return
-  const unique = [...new Set(paths.filter(Boolean))]
-  if (!unique.length) return
-  const { error } = await st.remove(unique)
-  if (error) console.warn('[image] delete failed:', (error as Error).message)
-}
-
-/** 删除某个组目录下的全部对象（按前缀 list + remove） */
-export async function deleteGroupImagePrefix(userId: string, groupId: string): Promise<void> {
-  const st = await storageFrom()
-  if (!st) return
-  const prefix = `${userId}/${groupId}/`
-  const res = await st.list(prefix, { limit: 200 }).catch(() => null)
-  if (!res || res.error) return
-  // 可能是 {data: FileObject[]}，CloudBase neo 面也可能包一层 items——两种形状都认
-  const entries: Array<{ name: string }> = Array.isArray(res.data)
-    ? res.data
-    : (res.data?.items || res.items || [])
-  const paths = entries.map((f: { name: string }) => prefix + f.name)
-  await deleteImagePaths(paths)
 }
 
 /** 当前登录用户 id；未登录返回 null */
@@ -163,12 +136,15 @@ async function getUserId(): Promise<string | null> {
 }
 
 /**
- * 组彻底删除时的云端图片清理（fire-and-forget）：
- * ① 按 notes 里引用到的对象路径删除（精确）② 再按 userId/groupId 前缀清空兜底。
+ * 组彻底删除时登记图片待清理（fire-and-forget）。图片不马上删：备份保留 30 天，
+ * 期间恢复这个组仍要有图；maintenance 在 35 天后清理。登记失败只会多留几张图。
  */
-export async function cleanupGroupImagesOnDelete(groupId: string, notesHtml: string): Promise<void> {
-  const userId = await getUserId()
-  if (!userId) return
-  await deleteImagePaths(extractGroupImagePaths(notesHtml))
-  await deleteGroupImagePrefix(userId, groupId)
+export async function cleanupGroupImagesOnDelete(groupId: string): Promise<void> {
+  if (!(await getUserId())) return
+  try {
+    const { error } = await dbRpc('queue_group_image_delete', { p_group_id: groupId })
+    if (error) console.warn('[image] queue delete failed:', (error as Error).message)
+  } catch (e) {
+    console.warn('[image] queue delete failed:', e)
+  }
 }

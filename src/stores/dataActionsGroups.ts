@@ -154,8 +154,8 @@ export const groupActions = {
     if (_denyWrite()) return
     const g = this._grpMap[id]
     if (g && !opts?.keepImages) {
-      // 组彻底删除 → 清理云端图片（fire-and-forget）。免费计划容量有限，避免孤儿文件占满额度。
-      void cleanupGroupImagesOnDelete(id, g.notes || '')
+      // 组彻底删除 → 登记云端图片待清理（35 天后删）
+      void cleanupGroupImagesOnDelete(id)
     }
     this._permanentDelete('sibling_groups', id)
     delete this._grpMap[id]

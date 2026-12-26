@@ -58,7 +58,7 @@ async function runCleanup() {
   const app = cloudbase.init({ env: ENV_ID, accessKey: API_KEY })
   const db = app.rdb()
   const errors = []
-  const result = { ok: true, deepMediaDeleted: 0, dbBackup: null }
+  const result = { ok: true, deepMediaDeleted: 0, groupImagesDeleted: 0, dbBackup: null }
 
   // 备份移到最前：函数 timeout 60s，备份放末尾容易被超时杀掉；且备份失败不能拖累后续清理。
   if (DB_BACKUP_KEEP_DAYS > 0) {
@@ -118,6 +118,26 @@ async function runCleanup() {
     }
   } catch (e) {
     const msg = `deep-media cleanup failed: ${(e && e.message) || e}`
+    console.error('[maintenance]', msg)
+    errors.push(msg)
+  }
+
+  // 彻底删除超过 35 天的组笔记图片（客户端登记，见 queue_group_image_delete）
+  try {
+    for (let round = 0; round < 10; round++) {
+      const listed = await db.rpc('list_deleted_group_images', { p_keep_days: 35 })
+      if (listed.error) throw new Error(String(listed.error.message || listed.error))
+      const paths = Array.isArray(listed.data) ? listed.data.filter((p) => typeof p === 'string' && p) : []
+      if (!paths.length) break
+      const del = await app.deleteFile({ fileList: paths.map((p) => `cloud://${ENV_ID}.group-images/${p}`) })
+      const results = (del && (del.fileList || (del.data && del.data.fileList))) || []
+      const ok = results.filter((f) => f && (f.code === 0 || f.code === '0' || f.code === 'SUCCESS' || f.status === 'ok')).length
+      result.groupImagesDeleted += ok
+      // 一个都没删掉就别原地重试
+      if (paths.length < 200 || !ok) break
+    }
+  } catch (e) {
+    const msg = `group image cleanup failed: ${(e && e.message) || e}`
     console.error('[maintenance]', msg)
     errors.push(msg)
   }
