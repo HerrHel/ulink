@@ -25,7 +25,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 > - 线上自检：`npm run check:prod`（比对 `https://ulink.ren/version.json` 的 commit 与本地 HEAD；构建时 `buildInfoPlugin` 注入）
 > - 客户端数据访问入口：`src/lib/dbApi.ts`（`dbFrom`/`dbRpc` → CloudBase rdb，返回 `RdbBuilder`）；测试里的 CloudBase envId / 基址在 `vitest.config.ts` 钉死
 > - 网络策略：公开读只能走 SECURITY DEFINER RPC；`consume_rate_limit` 拒绝时返回 `{}`，判定必须 `data !== true`；分享访问密码最短 6 位，`share-admin` CORS 为 fail-closed
-> - 数据库运维与备份：共享集群不提供平台备份，由 `maintenance` 云函数每日 03:00 执行 `fn_create_db_backup`（保留 30 天）；恢复脚本 `scripts/restore-db-backup.mjs`；审计日志 `audit_log_event` + 账号封禁 `user_security`
+> - 数据库运维与备份：共享集群不提供平台备份，由 `maintenance` 云函数每日 03:00 执行 `fn_create_db_backup`（保留 30 天）；整库恢复脚本 `scripts/restore-db-backup.mjs`，只恢复一个用户用 `scripts/restore-user-backup.mjs`（见 `docs/USER_RESTORE.md`）；审计日志 `audit_log_event` + 账号封禁 `user_security`
 > - 完整操作手册与坑：`docs/CLOUDBASE_MIGRATION.md`（迁移/备案均已完成，文中"切解析前"属历史方案记录）；备案底稿：`docs/ICP_FILING_PREP.md`（2026-10-27 已通过，保留取证）；**文档索引与状态**：`docs/README.md`
 > - ⚠️ **改 UI 配色/排版/动效前必读 `docs/BRAND.md`**：四主题四色相（浅蓝/暗粉/绿/米白）是品牌签名而非漂移，accent 令牌有五处副本需逐字同步
 >
