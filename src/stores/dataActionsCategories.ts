@@ -82,9 +82,12 @@ export const categoryActions = {
     if (_denyWrite()) return
     if (id === CAT_ALL || id === CAT_UNCATEGORIZED) return
     const now = Date.now()
+    // 记下被移走的条目，恢复分类时放回
+    const moved = { bookmarks: [] as string[], groups: [] as string[] }
     // RE-4：级联改写的 bookmark/group 必须 _markDirty + _trackChange，否则跨设备不同步
     this.bookmarks = this.bookmarks.map(b => {
       if (b.categoryId !== id) return b
+      moved.bookmarks.push(b.id)
       this._trackChange(b.id, 'categoryId')
       this._markDirty(b.id)
       const next = { ...b, categoryId: CAT_UNCATEGORIZED, updatedAt: now }
@@ -93,6 +96,7 @@ export const categoryActions = {
     })
     this.siblingGroups = this.siblingGroups.map(g => {
       if (g.categoryId !== id) return g
+      moved.groups.push(g.id)
       this._trackChange(g.id, 'categoryId')
       this._markDirty(g.id)
       const next = { ...g, categoryId: CAT_UNCATEGORIZED, updatedAt: now }
@@ -102,7 +106,8 @@ export const categoryActions = {
     const cIdx = _indexOfById(this.categories, this._catMap, id)
     if (cIdx >= 0) {
       this._trackChange(id, 'deletedAt')
-      this.categories[cIdx] = { ...this.categories[cIdx], deletedAt: Date.now(), updatedAt: Date.now() }
+      this._trackChange(id, 'restoreHint')
+      this.categories[cIdx] = { ...this.categories[cIdx], deletedAt: Date.now(), updatedAt: Date.now(), restoreHint: moved }
       this._catMap[id] = this.categories[cIdx]
       this._markDirty(id)
     }
@@ -119,8 +124,32 @@ export const categoryActions = {
   restoreCategory(this: DataStoreThis, id: string) {
     if (_denyWrite()) return
     this._restoreItem('categories', id)
+    this._reattachToCategory(id)
     this._searchIndexDirty = true
     this._debouncedBumpSearchVersion()
+  },
+  /** 恢复分类后把当时移走的条目放回；之后被挪到别处的不动 */
+  _reattachToCategory(this: DataStoreThis, id: string) {
+    const hint = this._catMap[id]?.restoreHint
+    if (!hint?.bookmarks && !hint?.groups) return
+    const now = Date.now()
+    const back = <T extends { id: string; categoryId: string }>(list: T[], map: Record<string, T>, ids: string[] | undefined) => {
+      const wanted = new Set(ids)
+      return list.map(item => {
+        if (!wanted.has(item.id) || item.categoryId !== CAT_UNCATEGORIZED) return item
+        this._trackChange(item.id, 'categoryId')
+        this._markDirty(item.id)
+        const next = { ...item, categoryId: id, updatedAt: now }
+        map[item.id] = next
+        return next
+      })
+    }
+    this.bookmarks = back(this.bookmarks, this._bmMap, hint.bookmarks)
+    this.siblingGroups = back(this.siblingGroups, this._grpMap, hint.groups)
+    const idx = _indexOfById(this.categories, this._catMap, id)
+    this._trackChange(id, 'restoreHint')
+    this.categories[idx] = { ...this.categories[idx], restoreHint: {} }
+    this._catMap[id] = this.categories[idx]
   },
   permanentDeleteCategory(this: DataStoreThis, id: string) {
     if (_denyWrite()) return

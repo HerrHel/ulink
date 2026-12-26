@@ -131,6 +131,7 @@ export const programmaticEn = {
     categoryAdded: 'Category added',
     cannotDeleteDefaultCategory: 'Default categories cannot be deleted',
     confirmDeleteCategory: 'Delete this category?',
+    confirmDeleteCategoryWith: 'Delete this category? Its bookmarks ({n}) and groups ({m}) move to Uncategorized and return if you restore it from Trash.',
 
     // ── Share / Fork (useDataShare) ──
     groupNotExist: 'Note does not exist',

@@ -225,7 +225,7 @@ type Row = Record<string, unknown> & { id: string; updatedAt?: number; deletedAt
 /** 不逐字段比较：标识与时间另行处理；展开状态、使用次数各端自己记 */
 const META = new Set(['id', 'updatedAt', 'createdAt', 'deletedAt', 'isExpanded', 'useCount'])
 /** 两端都改了也不值得打断用户：以本机为准 */
-const QUIET = new Set(['order', 'icon', 'pinnedAt'])
+const QUIET = new Set(['order', 'icon', 'pinnedAt', 'restoreHint'])
 
 interface Unsynced { fields: Set<string>; base: Record<string, string>; sent: Array<Record<string, unknown>> }
 
@@ -244,6 +244,12 @@ function unsyncedOf(ds: DataStore, type: EntityType, l: Row): Unsynced | 'whole'
     else base[f] = q!.base[f]
   }
   return { fields: new Set([...(q?.fields ?? []), ...(tracked ?? [])]), base, sent: q?.sent ?? [] }
+}
+
+/** 删除是照着他端重做的：恢复记录以云端那份为准，本机重算的可能不全 */
+function adoptRestoreHint(ds: DataStore, type: EntityType, id: string, hint: unknown): void {
+  const row = (type === 'bookmark' ? ds.bookmarkMap[id] : type === 'category' ? ds.categoryMap[id] : null) as Row | null | undefined
+  if (row && hint) row.restoreHint = hint
 }
 
 /** 云端行里参与合并的字段（取消置顶在云端行里可能表现为没有这个键） */
@@ -271,6 +277,7 @@ function mergeUnsynced(ds: DataStore, type: EntityType, l: Row, r: Row, un: Unsy
       // 他端删了、本机还在改：只动过顺序之类就跟着删，改过内容则问用户
       if ([...fields].some(loud)) return 'conflict'
       _deleteWithoutEcho(ds, type, l.id, r.updatedAt)
+      adoptRestoreHint(ds, type, l.id, r.restoreHint)
       return true
     }
     if (l.deletedAt && !fields.has('deletedAt')) {
@@ -334,7 +341,10 @@ export function dropDeletedMembers(ds: DataStore): boolean {
     const ids = g.bookmarkIds || []
     const dead = g.deletedAt ? [] : ids.filter(id => ds.bookmarkMap[id]?.deletedAt && (ds._dirtyIds.has(id) || _isPendingSync(id)) && !useSyncStore().getConflict(id, 'bookmark'))
     if (!dead.length) continue
-    for (const id of dead) ds._deletedGroupMemberships.set(id, [...new Set([...(ds._deletedGroupMemberships.get(id) || []), g.id])])
+    for (const id of dead) {
+      ds._deletedGroupMemberships.set(id, [...new Set([...(ds._deletedGroupMemberships.get(id) || []), g.id])])
+      ds._setRestoreHint(id, { ...ds.bookmarkMap[id]?.restoreHint, groups: [...new Set([...(ds.bookmarkMap[id]?.restoreHint?.groups || []), g.id])] })
+    }
     ds.updateGroup(g.id, { bookmarkIds: without(ids, dead) })
     changed = true
   }
@@ -444,6 +454,7 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
         break
       case 'soft-delete':
         _deleteWithoutEcho(ds, type, rItem.id, rItem.updatedAt)
+        adoptRestoreHint(ds, type, rItem.id, (rItem as Row).restoreHint)
         onWrite?.()
         break
       case 'revive-assign':

@@ -508,7 +508,17 @@ export const bookmarkActions = {
     }
     if (groupIds.length) this._deletedGroupMemberships.set(id, groupIds)
     this._persistDeletedGroupMemberships()
+    // 同一份记录也写在行上，别的设备恢复时才放得回去
+    if (groupIds.length || bm.restoreHint?.groups) this._setRestoreHint(id, groupIds.length ? { groups: groupIds } : {})
     this._searchIndexDirty = true
+  },
+  _setRestoreHint(this: DataStoreThis, id: string, hint: NonNullable<Bookmark['restoreHint']>) {
+    const idx = _indexOfById(this.bookmarks, this._bmMap, id)
+    if (idx < 0) return
+    this._trackChange(id, 'restoreHint')
+    this.bookmarks[idx] = { ...this.bookmarks[idx], restoreHint: hint }
+    this._bmMap[id] = this.bookmarks[idx]
+    this._markDirty(id)
   },
   restoreBookmark(this: DataStoreThis, id: string) {
     if (_denyWrite()) return
@@ -525,7 +535,9 @@ export const bookmarkActions = {
           this._childrenIdx[bm.parentId] = [id]
         }
       } else {
-        // 父已删：降为顶层，避免挂在幽灵父下
+        // 父已删：降为顶层，避免挂在幽灵父下。父还在回收站就记下来，父恢复时挂回去
+        const parentId = bm.parentId
+        const trashedParent = !!parent
         const idx = _indexOfById(this.bookmarks, this._bmMap, id)
         if (idx >= 0) {
           this.bookmarks[idx] = { ...this.bookmarks[idx], parentId: null, updatedAt: Date.now() }
@@ -533,8 +545,21 @@ export const bookmarkActions = {
         } else {
           bm.parentId = null
         }
-        this._trackChange(id, 'parentId', bm.parentId)
+        this._trackChange(id, 'parentId', parentId)
+        if (trashedParent) this._setRestoreHint(id, { ...this._bmMap[id].restoreHint, parent: parentId })
       }
+    }
+    // 先于自己恢复的子书签挂回来
+    for (const child of this.bookmarks.filter(b => b.restoreHint?.parent === id)) {
+      const { parent: _used, ...rest } = child.restoreHint!
+      this._setRestoreHint(child.id, rest)
+      let cycle = child.id === id
+      for (let up = this._bmMap[id]?.parentId, n = 0; up && !cycle && n < 100; up = this._bmMap[up]?.parentId, n++) cycle = up === child.id
+      if (child.deletedAt || child.parentId || cycle) continue
+      const idx = _indexOfById(this.bookmarks, this._bmMap, child.id)
+      this._trackChange(child.id, 'parentId')
+      this.bookmarks[idx] = { ...this.bookmarks[idx], parentId: id, updatedAt: Date.now() }
+      this._bmMap[child.id] = this.bookmarks[idx]
     }
     // 若被恢复的书签自身是父书签，则为其重建 _childrenIdx（使未删子书签即时可见）
     const activeChildren = this.bookmarks.filter(b => b.parentId === id && !b.deletedAt)
@@ -542,7 +567,13 @@ export const bookmarkActions = {
       this._childrenIdx[id] = activeChildren.map(c => c.id)
     }
     // 恢复被删除书签原本所属的组关系
-    const groupIds = this._deletedGroupMemberships.get(id)
+    const hint = this._bmMap[id]?.restoreHint
+    const local = this._deletedGroupMemberships.get(id)
+    const groupIds = local || hint?.groups ? [...new Set([...(local || []), ...(hint?.groups || [])])] : null
+    if (hint?.groups) {
+      const { groups: _used, ...rest } = hint
+      this._setRestoreHint(id, rest)
+    }
     if (groupIds) {
       for (const gid of groupIds) {
         const gIdx = _indexOfById(this.siblingGroups, this._grpMap, gid)

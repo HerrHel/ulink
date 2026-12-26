@@ -50,6 +50,8 @@ import { setActivePinia, createPinia } from 'pinia'
 // 与本 composable 编排层不同），故 mockData.deleteCategory/deleteAttribute 为 vi.fn 观测委托是否被调。
 // showConfirm 需在用例间控制 resolve(true|false)（确认/取消两分支），用模块级 ConfirmReturn 桩。
 const mockData = {
+  bookmarks: [],
+  siblingGroups: [],
   deleteCategory: vi.fn(),
   deleteAttribute: vi.fn(),
 }

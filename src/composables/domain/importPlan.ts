@@ -138,7 +138,7 @@ export function planCategories(local: Category[], categories: Category[]): Plann
   for (const c of categories) {
     if (!c.id || !c.name) continue
     if (seen.has(c.id)) { plan.existing.push(c); continue }
-    const parsed = CategorySchema.safeParse({ id: c.id, name: c.name, icon: c.icon || 'star', color: c.color || '', order: c.order || 0, deletedAt: c.deletedAt, updatedAt: Date.now() })
+    const parsed = CategorySchema.safeParse({ id: c.id, name: c.name, icon: c.icon || 'star', color: c.color || '', order: c.order || 0, deletedAt: c.deletedAt, restoreHint: c.deletedAt ? c.restoreHint : undefined, updatedAt: Date.now() })
     if (!parsed.success) { plan.invalid.push(c); continue }
     plan.add.push(parsed.data)
     seen.add(parsed.data.id)
@@ -242,6 +242,7 @@ export function planBookmarks(
       iconDark: b.iconDark,
       pinnedAt: b.pinnedAt,
       deletedAt: b.deletedAt,
+      restoreHint: b.deletedAt ? b.restoreHint : undefined,
     })
     if (!parsed.success) { plan.invalid.push(b); continue }
     plan.add.push(parsed.data)
