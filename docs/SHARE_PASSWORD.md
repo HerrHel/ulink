@@ -115,10 +115,10 @@ curl -s -o /dev/null -w "%{http_code}\n" -X POST https://ulink.ren/s/<gid> -d 'p
 # ⑤ 正确密码 → 302 + Set-Cookie
 curl -s -i -X POST https://ulink.ren/s/<gid> -d 'password=<正确密码>' | grep -i 'set-cookie\|location'
 
-# ⑥ 带票据访问 → 200 且含内容；响应头有 x-share-cache: BYPASS
-curl -s -i https://ulink.ren/s/<gid> -H 'Cookie: ulp_xxxx=v1.xxx.xxx' | grep -i 'x-share-cache'
+# ⑥ 带票据访问 → 200 且含内容
+curl -s -i https://ulink.ren/s/<gid> -H 'Cookie: ulp_xxxx=v1.xxx.xxx' | head -1
 
-# ⑦ 缓存不串号（关键）：清除 cookie 再访问，必须回到密码门而不是内容
+# ⑦ 不串号（关键）：清除 cookie 再访问，必须回到密码门而不是内容
 curl -s https://ulink.ren/s/<gid> | grep -c 'pw-form'   # 期望 1
 ```
 

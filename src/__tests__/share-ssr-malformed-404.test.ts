@@ -88,7 +88,7 @@ describe('share-ssr 畸形路径与「分享不存在」响应一致', () => {
     expect(snap.status).toBe(404)
     expect(snap.contentType).toMatch(/text\/html/)
     expect(snap.body.length).toBeGreaterThan(1000)
-    expect(snap.shareCache).toBe('MISS')
+    expect(snap.shareCache).toBeNull()
     expect(snap.robots).toBe('noindex, nofollow')
     // 合法 id 必须真的去查库，基线才有意义
     expect(calls).toBeGreaterThan(0)

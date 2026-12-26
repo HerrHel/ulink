@@ -8,12 +8,11 @@
  * 从 Cloudflare Pages Functions（functions/s/[gid].ts + s/c/[sid].ts）迁移而来。
  * 渲染核 share-render.ts（零依赖纯函数）由 build-fn-assets --bundle 派生，不改一行。
  * 业务逻辑原样搬：gid/sid 校验、?lang=/Accept-Language 双语、分类 layout/移动端自适应、
- * 上游故障 ≠ 404（STALE 兜底 → 503），x-share-render: v2 / x-share-cache 可观测头。
+ * 上游故障 ≠ 404（503），x-share-render: v2 可观测头。
  *
  * 迁移差异（刻意为之）：
  * 1) 数据：Supabase PostgREST RPC（anon key）→ CloudBase rdb.rpc（CLOUDBASE_APIKEY）。
- * 2) 缓存：CF Cache API（边缘共享）→ 实例内存 Map（mem-cache.js，语义一致：300s 新鲜
- *    + 24h 故障兜底，双写）。多实例各自缓存，命中率略低，不引入外部依赖。
+ * 2) 缓存：不缓存分享内容（原有的 300s 新鲜 + 24h 兜底缓存会让删改过的内容继续可见）。
  * 3) 路由：网关 path=/s + enablePathTransmission 前缀透传，函数内按路径分流两种分享。
  */
 
@@ -24,11 +23,11 @@ const crypto = require('crypto')
 const {
   renderSharePage,
   renderShareCategoryPage,
+  scrubGroupCards,
   renderNotFoundPage,
   renderUnavailablePage,
   renderPasswordGate,
 } = require('./share-render.js')
-const { getFresh, getStale, putShare } = require('./mem-cache.js')
 const { classifyAgent, resolveSource, resolveGoSource, goTarget } = require('./share-stats.js')
 const {
   verifyPassword,
@@ -113,10 +112,10 @@ function readPasswordForm(req, limit = 4096) {
  * 分享页安全响应头：分享页含用户内容与「保存到我的库」按钮，防嵌套点击劫持。
  *
  * CSP 说明：
- * - `script-src 'self' 'unsafe-inline'`：页面需要自有的内联脚本（主题防闪烁 / 初始数据 /
- *   渐进增强）。用户内容先经白名单清洗，`<script>` 标签整体剥离，不可能注入脚本元素。
- * - `script-src-attr 'none'`：禁止一切内联事件处理器与 `javascript:` URL。分享页与 /app
- *   同源（会话 token 在 localStorage），这层是 sanitizer 万一漏一处时的兜底。
+ * - `script-src 'self' 'sha256-…'`：不放行 'unsafe-inline'。只有模板自己的内联脚本按内容
+ *   哈希放行（见 inlineScriptHashes），`javascript:` 链接与注入的脚本元素一律不执行。
+ *   分享页与 /app 同源（会话 token 在 localStorage），这层是 sanitizer 万一漏一处时的兜底。
+ * - `script-src-attr 'none'`：禁止一切内联事件处理器。
  * - `style-src 'unsafe-inline'`：页面内联 `<style>` 与 style 属性（分类主题色等）。
  * - 字体/图标按实际来源放行：Google Fonts、任意 https 图标、data: 内联图。
  */
@@ -126,7 +125,7 @@ const SHARE_CSP = [
   "form-action 'self'",
   "frame-ancestors 'none'",
   "object-src 'none'",
-  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self'",
   "script-src-attr 'none'",
   // 字体已同域自托管（/fonts/fonts.css + /fonts/gf.css），不再放行 Google Fonts
   "style-src 'self' 'unsafe-inline'",
@@ -143,10 +142,25 @@ const SHARE_SECURITY_HEADERS = {
   'Content-Security-Policy': SHARE_CSP,
 }
 
+/**
+ * 模板内联脚本的 CSP 哈希。只认两个位置：<head> 里的（主题、注水数据，用户内容经 JSON 转义）
+ * 和全文最后一个（交互脚本）。正文中间就算混进脚本元素，也拿不到哈希。
+ */
+function inlineScriptHashes(html) {
+  const headEnd = html.indexOf('</head>')
+  if (headEnd < 0) return []
+  const scripts = [...html.slice(0, headEnd).matchAll(/<script(?: id="__SHARE_DATA__")?>([\s\S]*?)<\/script>/g)]
+  const last = html.lastIndexOf('<script>')
+  if (last > headEnd) scripts.push(/<script>([\s\S]*?)<\/script>/.exec(html.slice(last)))
+  return scripts.filter(Boolean).map((m) =>
+    // 浏览器按换行归一化后的脚本文本算哈希
+    `'sha256-${crypto.createHash('sha256').update(m[1].replace(/\r\n?/g, '\n'), 'utf8').digest('base64')}'`)
+}
+
 function sendHtml(res, status, html, extraHeaders) {
   // 分享内容页禁共享缓存：主人加上访问密码后，public/s-maxage 缓存会让未验密
   // 访客在 TTL 内继续拿到加密码前的完整 HTML（绕过 SSR 验密前置判定）。
-  // 缓存只保留在函数内 mem-cache，由 get_share_secret 前置判定保护。
+  // 函数内也不缓存分享内容。
   const defaultCacheControl = status === 200 ? 'private, no-store' : 'no-store'
   res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
@@ -156,6 +170,7 @@ function sendHtml(res, status, html, extraHeaders) {
     'X-Robots-Tag': 'noindex, nofollow',
     'Cache-Control': defaultCacheControl,
     ...SHARE_SECURITY_HEADERS,
+    'Content-Security-Policy': SHARE_CSP.replace("script-src 'self'", ["script-src 'self'", ...inlineScriptHashes(html)].join(' ')),
     ...extraHeaders,
   })
   res.end(html)
@@ -276,7 +291,7 @@ const handleRequest = async (req, res) => {
     !isValidShareId(id) ||
     (isCategory && !id)
   ) {
-    sendHtml(res, 404, renderNotFoundPage(locale), { 'x-share-cache': 'MISS' })
+    sendHtml(res, 404, renderNotFoundPage(locale))
     return
   }
 
@@ -378,7 +393,8 @@ const handleRequest = async (req, res) => {
         json(404, { error: 'not_found' })
         return
       }
-      json(200, { group: r.data.group, bookmarks: r.data.bookmarks || [] })
+      const bms = r.data.bookmarks || []
+      json(200, { group: scrubGroupCards(r.data.group, bms), bookmarks: bms, attribute_defs: r.data.attribute_defs || [] })
     } catch (e) {
       console.error('[share-ssr] data rpc threw:', e)
       json(503, { error: 'unavailable' })
@@ -389,9 +405,9 @@ const handleRequest = async (req, res) => {
   // ── 访问密码前置判定（组分享）──────────────────────────────────────
   // 必须先问「这组有没有设密码」，再决定要不要读缓存 / 取内容。
   // 反过来的话，「刚加上密码」的组会继续吐上一次缓存的完整内容，密码形同虚设。
-  // ⚠️ 这里必须**每次请求实时 RPC**，绝不能把 get_share_secret 结果放进 mem-cache：
+  // ⚠️ 这里必须**每次请求实时 RPC**，绝不能缓存 get_share_secret 的结果：
   //    票据签名绑定了当前 password_hash（ticketVersion），一旦 secret 被缓存，
-  //    主人改密码后旧访客的 24h 票据仍会在缓存 TTL 内被判为有效。
+  //    主人改密码后旧访客的 24h 票据仍会在缓存期内被判为有效。
   const db = getDb()
   let hasPassword = false
   let passwordHash = null
@@ -414,7 +430,7 @@ const handleRequest = async (req, res) => {
 
     // null = 不存在 / 未公开 / 已删除（与「存在但无密码」严格区分）
     if (!sec) {
-      sendHtml(res, 404, renderNotFoundPage(locale), { 'x-share-cache': 'MISS' })
+      sendHtml(res, 404, renderNotFoundPage(locale))
       return
     }
     hasPassword = sec.has_password === true
@@ -514,63 +530,27 @@ const handleRequest = async (req, res) => {
     return
   }
 
-  // 分类分享的 layout 自适应（与 s/c/[sid].ts 同口径；无显式 layout 时按设备类型隔离缓存键）。
-  // 缓存键只纳入真正影响渲染结果的参数：组分享不依赖 query；分类只依赖 layout / 设备类型。
-  // 其余 query（utm_*、随机串等）一律忽略——否则 /s/<gid>?x=<random> 可刷出无限缓存键，
-  // 把 mem-cache 的 300 条上限挤爆并对上游 RPC 形成请求放大。
-  let cacheSearch = ''
+  // 分类分享的 layout 自适应：无显式 layout 时按设备类型
   let layout = null
   if (isCategory) {
     const rawLayout = url.searchParams.get('layout')
-    const isMobile = isMobileRequest(req)
     const explicitLayout =
       rawLayout === 'list' || rawLayout === 'mini-grid' || rawLayout === 'grid' ? rawLayout : null
-    layout = explicitLayout || (isMobile ? 'list' : 'grid')
-    cacheSearch = explicitLayout ? `?layout=${explicitLayout}` : `?_dev=${isMobile ? 'm' : 'd'}`
+    layout = explicitLayout || (isMobileRequest(req) ? 'list' : 'grid')
   }
 
-  // 2026-11-14 审计 #30：缓存键用规范化路径（只含 id），不再用原始 pathname，
-  // 避免任何残留的尾段/编码差异生成等价但不同的键。
-  const cacheKey = `${isCategory ? '/s/c/' : '/s/'}${id}${cacheSearch}|${locale}`
-
-  // 有密码的组：先验票据。
-  // 未通过 → 只吐密码门（可缓存，但与内容缓存键分离）；
-  // 通过   → 跳过内容缓存（不读也不写），否则内容会被缓存给后续未验密的人。
-  let passOk = false
+  // 有密码的组：先验票据，未通过只吐密码门。
+  // 不缓存任何分享内容（含故障兜底副本）：分享者删改后必须立刻生效。
   if (hasPassword) {
     if (!SHARE_LOCK_SECRET) {
       sendText(res, 503, 'share password not configured', { 'cache-control': 'no-store' })
       return
     }
     const cookies = parseCookies(req.headers.cookie)
-    passOk = checkTicket(cookies[ticketCookieName(id)], id, SHARE_LOCK_SECRET, undefined, ticketVersion(passwordHash))
-    if (!passOk) {
-      const gateKey = `${cacheKey}|gate`
-      const gateHit = getFresh(gateKey)
-      if (gateHit) {
-        sendHtml(res, 200, gateHit, { 'x-share-cache': 'HIT' })
-        trackPageView(req, url, kind, id, 'gate')
-        return
-      }
-      const gateHtml = renderPasswordGate(locale)
-      putShare(gateKey, gateHtml)
-      sendHtml(res, 200, gateHtml, { 'x-share-cache': 'MISS' })
+    if (!checkTicket(cookies[ticketCookieName(id)], id, SHARE_LOCK_SECRET, undefined, ticketVersion(passwordHash))) {
+      sendHtml(res, 200, renderPasswordGate(locale))
       trackPageView(req, url, kind, id, 'gate')
       return
-    }
-  } else {
-    // 2026-11-14 审计 #28：分类分享不读内容缓存。
-    // 分类路径的 get_share_secret 前置判定被 `if (!isCategory)` 跳过，hasPassword
-    // 恒 false；一旦分类下某组加密码 / 取消公开，旧 HTML 仍会在 300s fresh +
-    // 24h stale 内对未验密访客可见，且 mem-cache 无失效接口。分类访问量低，
-    // 直接每次回源（SQL 层 20261114000002 已补密码过滤），用实时性换安全。
-    if (!isCategory) {
-      const hit = getFresh(cacheKey)
-      if (hit) {
-        sendHtml(res, 200, hit, { 'x-share-cache': 'HIT' })
-        trackPageView(req, url, kind, id, 'view')
-        return
-      }
     }
   }
 
@@ -592,28 +572,15 @@ const handleRequest = async (req, res) => {
     upstreamFailed = true
   }
 
-  // 上游故障 ≠ 分享不存在：404 语义保留给「不存在或未公开」。
-  // 先试 24h 兜底副本（200 + STALE）；没有才 503（no-store，恢复后下次请求拿真数据）。
+  // 上游故障 ≠ 分享不存在：404 语义保留给「不存在或未公开」
   if (upstreamFailed) {
-    // 分类页同样不读 stale（见 #28），避免 24h 前含旧组内容的副本被回吐。
-    const stale = isCategory ? null : getStale(cacheKey)
-    if (stale) {
-      // 2026-11-14 审计 #6：分享内容页任何路径都不得标 public / s-maxage。
-      // 原实现在「无密码」时下发 public,max-age=60，主人随后加密码后 TTL 内
-      // 共享缓存可直接把加密码前的完整 HTML 给未验密访客，绕过验密前置判定。
-      sendHtml(res, 200, stale, {
-        'x-share-cache': 'STALE',
-        'cache-control': 'private, no-store',
-      })
-      return
-    }
-    sendHtml(res, 503, renderUnavailablePage(locale), { 'cache-control': 'no-store', 'x-share-cache': 'MISS' })
+    sendHtml(res, 503, renderUnavailablePage(locale), { 'cache-control': 'no-store' })
     return
   }
 
   const found = isCategory ? data && data.category : data && data.group
   if (!found) {
-    sendHtml(res, 404, renderNotFoundPage(locale), { 'x-share-cache': 'MISS' })
+    sendHtml(res, 404, renderNotFoundPage(locale))
     return
   }
 
@@ -629,26 +596,17 @@ const handleRequest = async (req, res) => {
       APP_ORIGIN,
       locale,
       layout,
+      '',
+      Number(data.total) || 0,
+      data.attribute_defs || [],
     )
   } else {
     const shareUrl = `${APP_ORIGIN}/s/${encodeURIComponent(id)}`
     // id 是链接段（组分享 key，20261208000005），撞号时 ≠ data.group.id：跳转统计与主应用接管都按它对齐
-    html = renderSharePage(data.group, data.bookmarks || [], shareUrl, APP_ORIGIN, locale, '', id)
+    html = renderSharePage(data.group, data.bookmarks || [], shareUrl, APP_ORIGIN, locale, '', id, data.attribute_defs || [])
   }
 
-  // 分类分享不写内容缓存（#28）；带密码的组也不写（凭票据可见）。
-  if (!hasPassword && !isCategory) {
-    putShare(cacheKey, html)
-  }
-  // 已验密的页面属于「凭票据可见」，不允许任何中间层缓存
-  sendHtml(
-    res,
-    200,
-    html,
-    hasPassword
-      ? { 'x-share-cache': 'BYPASS', 'cache-control': 'private, no-store' }
-      : { 'x-share-cache': 'MISS' },
-  )
+  sendHtml(res, 200, html)
   trackPageView(req, url, kind, id, 'view')
 }
 
