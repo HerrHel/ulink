@@ -4,7 +4,7 @@
  * 旧缺陷（2026-12-25 线上实测）：「已扣过」只记在实例内存，并发请求分到不同实例时重复扣次。
  */
 import type { PGlite } from '@electric-sql/pglite'
-import { createServer, type Server } from 'node:http'
+import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import Module, { createRequire } from 'node:module'
 import { resolve } from 'node:path'
@@ -18,6 +18,8 @@ let upstream: Server
 const instances: Server[] = []
 let failWhen: (n: number) => boolean = () => false
 let hits = 0
+/** 设置后改为逐帧吐这些 SSE 数据，最后一帧之后隔 200ms 才结束（留出中途断开的窗口） */
+let frames: string[] | null = null
 
 /** PGlite 单连接：每条 RPC 是独立事务，逐个排队执行 */
 let queue: Promise<unknown> = Promise.resolve()
@@ -85,6 +87,12 @@ beforeAll(async () => {
   upstream = createServer((req, res) => {
     req.resume().on('end', () => {
       const bad = failWhen(++hits)
+      if (frames) {
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        for (const f of frames) res.write(`data: ${f}\n\n`)
+        setTimeout(() => res.end('data: [DONE]\n\n'), 200)
+        return
+      }
       setTimeout(() => {
         res.writeHead(bad ? 500 : 200, { 'content-type': bad ? 'application/json' : 'text/event-stream' })
         res.end(bad ? '{}' : 'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n')
@@ -109,7 +117,7 @@ afterAll(async () => {
   await queue
   await db?.close()
 })
-beforeEach(() => { hits = 0; failWhen = () => false })
+beforeEach(() => { hits = 0; failWhen = () => false; frames = null })
 
 describe('mimo-chat 跨实例按一次提问计次', () => {
   it('免费用户：同一次提问的 6 个请求分到两个实例，只扣 1 次', async () => {
@@ -152,5 +160,90 @@ describe('mimo-chat 跨实例按一次提问计次', () => {
     expect(r.status).toBe(402)
     expect(JSON.parse(r.body)).toMatchObject({ error: 'ai_trial_exhausted', limit: 10 })
     expect(hits).toBe(0)
+  })
+})
+
+/** 与 MiMo 真实返回同形的一帧（外壳约 300 字节，正文只有几个字） */
+const frame = (delta: Record<string, unknown>) => JSON.stringify({
+  id: 'f'.repeat(98), created: 1798280496, model: 'mimo-v2.6-flash', object: 'chat.completion.chunk',
+  choices: [{ delta: { content: null, role: null, tool_calls: null, reasoning_content: null, ...delta }, finish_reason: null, index: 0, logprobs: null }],
+})
+const usageFrame = (prompt: number, completion: number) =>
+  JSON.stringify({ choices: [], usage: { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion } })
+
+/** 收到指定内容（或响应头）后立刻断开 */
+function askAndAbort(uid: string, turn: string, until: string | null) {
+  const { port } = instances[0].address() as AddressInfo
+  return new Promise<void>((done) => {
+    const r = request({
+      host: '127.0.0.1', port, method: 'POST',
+      headers: { authorization: `Bearer ${uid}`, 'content-type': 'application/json', origin: 'http://localhost:5173', 'x-ulink-turn-id': turn },
+    }, (res) => {
+      let got = ''
+      const stop = () => { r.destroy(); done() }
+      if (until === null) { stop(); return }
+      res.on('data', (c) => { got += c; if (got.includes(until)) stop() })
+      res.on('error', () => {})
+    })
+    r.on('error', () => {})
+    r.end(JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], stream: true }))
+  })
+}
+
+const makePro = async (uid: string) => {
+  await makeUser(db, uid)
+  await su(db, `INSERT INTO entitlements (user_id, plan_id, status, expires_at) VALUES ($1, 'plus_monthly', 'active', now() + interval '9 days')
+                ON CONFLICT (user_id) DO UPDATE SET plan_id = 'plus_monthly', status = 'active', expires_at = now() + interval '9 days'`, [uid])
+}
+/** 还没失败的请求数；全部退还后登记行会被删掉 */
+const live = async (uid: string) => (await su<{ live: number }>(db, 'SELECT live FROM private.ai_turn_charges WHERE uid = $1', [uid]))[0]?.live
+const tokens = async (uid: string) => {
+  const [r] = await su<{ n: string; settled: number }>(db, `SELECT sum(amount) AS n, count(*) FILTER (WHERE kind = 'settle')::int AS settled
+    FROM usage_ledger WHERE user_id = $1 AND metric = 'ai.tokens.monthly'`, [uid])
+  return r.settled ? Number(r.n) : null
+}
+
+describe('用户中途断开', () => {
+  it('免费：收到内容后断开照样算 1 次；一个字都没收到才退还', async () => {
+    await makeUser(db, 'd1')
+    frames = [frame({ content: '第一段' }), frame({ content: '第二段' })]
+    await askAndAbort('d1', 'turn-d1-0001', '第二段')
+    await new Promise((r) => setTimeout(r, 300))
+    await queue
+    expect(await used('d1')).toBe(1)
+
+    frames = [frame({ role: 'assistant', content: '' })]
+    await askAndAbort('d1', 'turn-d1-0002', null)
+    await expect.poll(() => su(db, `SELECT live FROM private.ai_turn_charges WHERE uid = 'd1' ORDER BY live`)).toEqual([{ live: 1 }])
+    expect(await used('d1')).toBe(1)
+  })
+
+  it('PRO 同口径：没收到内容退还每日与每月次数，收到内容不退', async () => {
+    await makePro('d2')
+    frames = [frame({ role: 'assistant', content: '' })]
+    await askAndAbort('d2', 'turn-d2-0001', null)
+    await expect.poll(() => live('d2')).toBeUndefined()
+    expect(await counters('d2')).toEqual([0, 0])
+    frames = [frame({ reasoning_content: '思考' }), frame({ content: '回答' })]
+    await askAndAbort('d2', 'turn-d2-0002', '回答')
+    await new Promise((r) => setTimeout(r, 300))
+    await queue
+    expect(await counters('d2')).toEqual([1, 1])
+  })
+})
+
+describe('PRO 月度 token 计量', () => {
+  it('按模型返回的真实用量结算，不把 SSE 外壳算进去', async () => {
+    await makePro('k1')
+    frames = [...Array.from({ length: 100 }, () => frame({ content: '好的' })), usageFrame(11, 100)]
+    expect((await ask(0, 'k1', 'turn-k1-0001')).status).toBe(200)
+    await expect.poll(() => tokens('k1')).toBe(111)
+  })
+
+  it('没等到用量就断开：按实际收到的文字估算', async () => {
+    await makePro('k2')
+    frames = Array.from({ length: 100 }, (_, i) => frame({ content: i === 99 ? '完了' : '好的' }))
+    await askAndAbort('k2', 'turn-k2-0001', '完了')
+    await expect.poll(() => tokens('k2')).toBe(101) // 输入 2 字 + 输出 200 字，折半
   })
 })

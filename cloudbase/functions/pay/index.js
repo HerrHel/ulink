@@ -363,8 +363,9 @@ async function handleAuthed(req, res, action, body, cors) {
           sendJson(res, 200, { ok: true, order: synced.settledOrder }, cors)
           return
         }
-        // 用户正在输密码（USERPAYING）：渠道可能马上成功，本次不关单
-        if (synced.tradeState === 'USERPAYING') {
+        // 用户正在输密码（USERPAYING）：渠道可能马上成功，本次不关单；
+        // 渠道已收款（SUCCESS）但这次没能结算：更不能关单，留给下次查单或回调
+        if (synced.tradeState === 'USERPAYING' || synced.tradeState === 'SUCCESS') {
           sendJson(res, 200, { ok: true, order: row }, cors)
           return
         }

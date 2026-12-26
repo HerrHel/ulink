@@ -311,3 +311,44 @@ describe('支付宝：真实密钥对验签（RSA2）', () => {
   })
 })
 
+
+describe('主动查单：金额口径与回调一致，状态不明不当成没付款', () => {
+  const ORIGINAL = { ...process.env }
+  const realFetch = globalThis.fetch
+  const keys = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  })
+  type Query = { queryOrder: (id: string) => Promise<{ tradeState: string; paidCents: number | null }> }
+  const ali = alipay as unknown as Query
+  const wx = requireCjs(join(PAY_LIB, 'wxpay.js')) as unknown as Query
+  const reply = (body: unknown) => {
+    globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 200 })) as typeof fetch
+  }
+  const aliReply = (node: Record<string, string>) => reply({ alipay_trade_query_response: node })
+  beforeEach(() => {
+    Object.assign(process.env, {
+      ALIPAY_APP_ID: 'app', ALIPAY_PRIVATE_KEY: keys.privateKey, ALIPAY_PUBLIC_KEY: keys.publicKey,
+      WXPAY_APPID: 'app', WXPAY_MCHID: 'mch', WXPAY_SERIAL_NO: 'sn', WXPAY_PRIVATE_KEY: keys.privateKey,
+      WXPAY_APIV3_KEY: 'k'.repeat(32), WXPAY_PUBLIC_KEY: keys.publicKey, WXPAY_NOTIFY_URL: 'https://example.test/n',
+    })
+  })
+  afterEach(() => { process.env = { ...ORIGINAL }; globalThis.fetch = realFetch })
+
+  it('用了红包 / 代金券（实付小于订单额）仍取订单总额', async () => {
+    aliReply({ code: '10000', trade_status: 'TRADE_SUCCESS', total_amount: '15.00', buyer_pay_amount: '0.00' })
+    expect(await ali.queryOrder('o1')).toMatchObject({ tradeState: 'SUCCESS', paidCents: 1500 })
+    reply({ trade_state: 'SUCCESS', amount: { total: 1500, payer_total: 1400 } })
+    expect(await wx.queryOrder('o1')).toMatchObject({ tradeState: 'SUCCESS', paidCents: 1500 })
+  })
+
+  it('支付宝：交易不存在可以关单；系统繁忙等一律抛错', async () => {
+    aliReply({ code: '40004', sub_code: 'ACQ.TRADE_NOT_EXIST' })
+    expect((await ali.queryOrder('o1')).tradeState).toBe('NOT_EXIST')
+    aliReply({ code: '20000', sub_code: 'isp.unknow-error' })
+    await expect(ali.queryOrder('o1')).rejects.toMatchObject({ code: 'isp.unknow-error' })
+    reply({})
+    await expect(ali.queryOrder('o1')).rejects.toMatchObject({ code: 'NO_RESPONSE' })
+  })
+})
