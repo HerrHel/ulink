@@ -31,10 +31,14 @@ export const exportBlock: SiteCommandBlock = async (
       }
     }
     const isHtml = /html/i.test(query)
-    if (isHtml) {
-      exportHTML()
-    } else {
-      exportData()
+    const exported = await (isHtml ? exportHTML() : exportData())
+    if (!exported) {
+      return {
+        handled: true,
+        action: 'export',
+        steps: [{ text: t('aiCmd.stepUserCancelExport'), done: true }],
+        reply: t('aiCmd.exportCancelled'),
+      }
     }
     return {
       handled: true,

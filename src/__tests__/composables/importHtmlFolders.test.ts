@@ -7,7 +7,14 @@ const h = vi.hoisted(() => ({
   toast: vi.fn(),
   choice: vi.fn(async (..._args: unknown[]): Promise<string | null> => 'folders'),
 }))
-vi.mock('../../lib/toast.js', () => ({ toast: h.toast, toastWithUndo: vi.fn(), showConfirm: vi.fn(), showChoice: h.choice }))
+vi.mock('../../lib/toast.js', () => ({ toast: h.toast, toastWithUndo: vi.fn(), showConfirm: vi.fn() }))
+// 分类方式在导入预览里选：h.choice 模拟用户在预览里的选择，返回 null = 取消
+vi.mock('../../stores/importPreview.js', () => ({
+  askImportPreview: async (req: { folders?: string[]; describe: (m: string) => { signature: string } }) => {
+    const folderMode = req.folders ? await h.choice(req) : 'folders'
+    return folderMode && { folderMode, restore: [], signature: req.describe(folderMode).signature }
+  },
+}))
 vi.mock('../../lib/search.js', () => ({ clearSearchCache: vi.fn() }))
 vi.mock('../../stores/app.js', () => ({ saveAppData: vi.fn(), debouncedSaveAppData: vi.fn() }))
 
@@ -100,10 +107,7 @@ describe('importData 导入带文件夹的 HTML', () => {
   it('按文件夹：同名合用（含文件里重名的），根文件夹与嵌套文件夹不建分类，备注不带文件夹名', async () => {
     await run(html)
     expect(h.choice).toHaveBeenCalledTimes(1)
-    const [head, options] = h.choice.mock.calls[0] as unknown as [string, Array<{ id: string; description: string }>]
-    expect(head).toBe('文件里有 5 条书签')
-    expect(options.map((o) => o.id)).toEqual(['folders', 'flat'])
-    expect(options[0].description).toContain('2 个文件夹（工作、学习）')
+    expect((h.choice.mock.calls[0] as unknown as [{ folders: string[] }])[0].folders).toEqual(['工作', '学习'])
     expect(live().map((c) => c.name)).toEqual(['未分类', '工作', '学习'])
     expect(byTitle('w').categoryId).toBe('cat-work')
     expect(['s', 'en', 's2'].map(catNameOf)).toEqual(['学习', '学习', '学习'])
@@ -146,7 +150,7 @@ describe('importData 导入带文件夹的 HTML', () => {
     expect(h.toast).not.toHaveBeenCalled()
   })
 
-  it('没有用户文件夹（只有书签栏）：不问，直接导入', async () => {
+  it('没有用户文件夹（只有书签栏）：预览里没有分类选项', async () => {
     await run(file(dir('书签栏', a('x'))))
     expect(h.choice).not.toHaveBeenCalled()
     expect(byTitle('x').categoryId).toBe(CAT_UNCATEGORIZED)
@@ -158,7 +162,7 @@ describe('importData 导入带文件夹的 HTML', () => {
     ds._syncMaps()
     await run(file(dir('旧夹', a('old')) + dir('新夹', a('new'))))
     await vi.waitFor(() => expect(byTitle('new')).toBeTruthy())
-    expect(h.choice.mock.calls[1][0]).toBe('文件里有 2 条书签，其中 1 条与链里已有')
+    expect((h.choice.mock.calls[1] as unknown as [{ folders: string[] }])[0].folders).toEqual(['新夹'])
     expect(live().map((c) => c.name)).toEqual(['未分类', '工作', '新夹'])
     h.toast.mockClear()
     await run(file(dir('新夹', a('new'))))

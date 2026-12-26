@@ -163,8 +163,8 @@ describe('persist - 分支补测', () => {
     })
   })
 
-  describe('loadFromLocalStorage 迁移后 safeParse 仍失败回退 DEFAULTS（C2 第二层）', () => {
-    it('数据结构合法且可迁移，但迁移后 schema 仍不满足 → 回退 DEFAULTS', async () => {
+  describe('loadFromLocalStorage 迁移后 safeParse 仍失败：不回落成示例数据', () => {
+    it('数据结构合法且可迁移，但迁移后 schema 仍不满足 → 保留记录、清空坏字段', async () => {
       // 构造：结构通过（对象 + bookmarks/siblingGroups 是数组），runMigrations 能补齐字段，
       // 但 bookmark 含一个 schema 不接受的字段类型（如 order 是字符串 'notanumber' 但缺少必填 url）
       // 让迁移后 safeParse 仍失败回退 DEFAULTS。
@@ -177,10 +177,8 @@ describe('persist - 分支补测', () => {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(tricky))
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const result = persist.loadFromLocalStorage()
-      // safeParse 拒 → 回退 DEFAULTS
-      expect(result.categories.length).toBeGreaterThan(0)
-      expect(result.categories[0].id).toBe('all')
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('data validation failed after migration'), expect.any(Array))
+      expect(result.bookmarks).toMatchObject([{ id: 'b1', url: '' }])
+      expect(result.siblingGroups).toEqual([])
       warnSpy.mockRestore()
     })
   })

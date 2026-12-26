@@ -123,6 +123,7 @@
 <FileDropOverlay />
 <ConfirmModal />
 <ChoiceModal />
+<ImportPreviewModal v-if="importPreviewOpen" />
 <ImportGuideModal v-if="importGuideOpen" />
 <AuthModal />
 <ExtReaderDialog v-if="extPanelStore.readerBookmarkId && extPanelActive" />
@@ -131,6 +132,7 @@
 
 <script setup lang="ts">
 import { ref, defineAsyncComponent, onMounted, watch, computed } from 'vue'
+import { previewRequest, secretRequest } from './stores/importPreview.js'
 import { useAppStore } from './stores/app.js'
 import { isMobile } from './utils.js'
 import { toggleDetailPanel, toggleRail, closeRail } from './composables/ui/useUI.js'
@@ -240,6 +242,15 @@ const ShortcutHelpPanel = defineAsyncComponent(() => import('./components/overla
 const UserPopover = defineAsyncComponent(() => import('./components/overlays/UserPopover.vue'))
 const ConfirmModal = defineAsyncComponent(() => import('./components/modals/ConfirmModal.vue'))
 const ChoiceModal = defineAsyncComponent(() => import('./components/modals/ChoiceModal.vue'))
+// 导入预览没下载到时按取消处理，别让导入一直挂着
+const ImportPreviewModal = defineAsyncComponent(async () => {
+  const mod = await import('./components/modals/ImportPreviewModal.vue').catch(() => null)
+  if (mod) return mod
+  previewRequest.value?.resolve(null)
+  secretRequest.value?.resolve('cancel')
+  throw new Error('ImportPreviewModal chunk load failed')
+})
+const importPreviewOpen = computed(() => !!previewRequest.value || !!secretRequest.value)
 // 步骤弹窗没下载到时退回直接选文件，别让按钮点了没反应（失败可能以 undefined 兑现，见 loadAuthModal）
 const ImportGuideModal = defineAsyncComponent(async () => {
   const mod = await import('./components/modals/ImportGuideModal.vue').catch(() => null)

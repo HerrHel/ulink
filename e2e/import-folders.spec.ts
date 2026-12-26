@@ -31,20 +31,14 @@ async function pickFile(page: Page) {
   await page.goto('/app', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId('lv-retention-banner')).toHaveAttribute('data-kind', 'coldStartImport', { timeout: 15000 })
   await page.locator('#importFile').setInputFiles({ name: 'bookmarks.html', mimeType: 'text/html', buffer: Buffer.from(HTML) })
-  const dialog = page.locator('.modal-mask.open')
-  await expect(dialog).toContainText('文件里有 15 条书签', { timeout: 10000 })
-  await expect(dialog).toContainText('2 个文件夹（菜谱收集、旅行计划）')
-  // 说明在标题下方另起一行，且没有被按钮裁掉（电脑与手机宽度都查）
+  const dialog = page.getByTestId('lv-import-preview')
+  await expect(dialog).toContainText('15 个书签 · 2 个分类', { timeout: 10000 })
+  await expect(dialog).toContainText('菜谱收集、旅行计划')
+  // 电脑与手机宽度下都不横向溢出
   for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 720 })
     if (process.env.LV_SHOT) await page.screenshot({ path: `${process.env.LV_SHOT}-${width}.png` })
-    const ok = await dialog.locator('.choice-option').evaluateAll((els) => els.every((el) => {
-      const label = el.querySelector('.choice-option-label')!.getBoundingClientRect()
-      const desc = el.querySelector('.choice-option-desc')!.getBoundingClientRect()
-      const box = el.getBoundingClientRect()
-      return desc.top >= label.bottom && desc.right <= box.right && desc.bottom <= box.bottom && el.scrollWidth <= el.clientWidth
-    }))
-    expect(ok, `${width}px 宽时选项文字显示完整`).toBe(true)
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${width}px 宽时不横向溢出`).toBe(true)
   }
   await page.setViewportSize({ width: 1280, height: 720 })
   return dialog
@@ -52,7 +46,8 @@ async function pickFile(page: Page) {
 
 test('导入带文件夹的书签文件：按文件夹分类，刷新后仍在，不再提示 AI 整理', async ({ page }) => {
   const dialog = await pickFile(page)
-  await dialog.getByRole('button', { name: '按文件夹分类' }).click()
+  await dialog.getByRole('radio', { name: '按文件夹分类' }).check()
+  await page.getByTestId('lv-import-confirm').click()
   await expect(dialog).toHaveCount(0)
 
   const nav = page.getByRole('navigation', { name: '导航' })
@@ -73,7 +68,8 @@ test('导入带文件夹的书签文件：按文件夹分类，刷新后仍在�
 
 test('导入带文件夹的书签文件：都放进未分类时照旧提示 AI 整理', async ({ page }) => {
   const dialog = await pickFile(page)
-  await dialog.getByRole('button', { name: '都放进未分类' }).click()
+  await dialog.getByRole('radio', { name: '都放进未分类' }).check()
+  await page.getByTestId('lv-import-confirm').click()
   const banner = page.getByTestId('lv-retention-banner')
   await expect(banner).toHaveAttribute('data-kind', 'aiOrganizeImport', { timeout: 10000 })
   await expect(banner).toContainText('15 个书签还没分类')

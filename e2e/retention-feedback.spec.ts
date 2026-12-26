@@ -77,6 +77,7 @@ test.describe('浅层反馈与工作区留存提示', () => {
       mimeType: 'text/html',
       buffer: Buffer.from(`<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n${links}\n</DL><p>`),
     })
+    await page.getByTestId('lv-import-confirm').click()
     await expect(banner).toHaveAttribute('data-kind', 'aiOrganizeImport', { timeout: 10000 })
 
     const aiBtn = page.getByTestId('lv-retention-ai')
@@ -89,13 +90,16 @@ test.describe('浅层反馈与工作区留存提示', () => {
     expect(aiCalls).toBe(0)
   })
 
-  const importLinks = (page: Page, n: number) => page.locator('#importFile').setInputFiles({
-    name: 'bookmarks.html',
-    mimeType: 'text/html',
-    buffer: Buffer.from('<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n'
-      + Array.from({ length: n }, (_, i) => `<DT><A HREF="https://site${i}.example.com/">站点${i}</A>`).join('\n')
-      + '\n</DL><p>'),
-  })
+  const importLinks = async (page: Page, n: number) => {
+    await page.locator('#importFile').setInputFiles({
+      name: 'bookmarks.html',
+      mimeType: 'text/html',
+      buffer: Buffer.from('<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n'
+        + Array.from({ length: n }, (_, i) => `<DT><A HREF="https://site${i}.example.com/">站点${i}</A>`).join('\n')
+        + '\n</DL><p>'),
+    })
+    await page.getByTestId('lv-import-confirm').click()
+  }
 
   test('访客存满 5 个书签后提醒登录；关闭后刷新也不再出现', async ({ page }) => {
     await page.goto('/app', { waitUntil: 'domcontentloaded' })

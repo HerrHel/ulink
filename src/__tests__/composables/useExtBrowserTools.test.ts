@@ -7,14 +7,20 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 const h = vi.hoisted(() => ({
   post: vi.fn(),
   toast: vi.fn(),
-  choice: vi.fn(async (): Promise<string | null> => 'flat'),
+  choice: vi.fn(async (..._args: unknown[]): Promise<string | null> => 'flat'),
   importData: vi.fn(),
 }))
 
 vi.mock('../../composables/extPanelChannel.js', () => ({ postToExtension: h.post }))
-vi.mock('../../lib/toast.js', () => ({ toast: h.toast, showChoice: h.choice }))
+vi.mock('../../lib/toast.js', () => ({ toast: h.toast }))
 vi.mock('../../lib/dataReady.js', () => ({ whenDataReady: async () => {} }))
-vi.mock('../../composables/domain/useDataIO.js', () => ({ importFromDataInternal: h.importData }))
+// 预览确认由 h.choice 模拟：返回分类方式，null = 取消
+vi.mock('../../composables/domain/useDataIO.js', () => ({
+  previewAndImport: async (req: { folders?: string[]; build: (m: string) => unknown }) => {
+    const mode = await h.choice(req)
+    if (mode) h.importData(req.build(mode))
+  },
+}))
 
 import {
   __resetExtBrowserToolsForTest,
@@ -74,8 +80,7 @@ describe('从浏览器书签导入', () => {
     seed([])
     h.choice.mockResolvedValueOnce('folders')
     await handleBrowserBookmarks({ type: 'browser-bookmarks', ok: true, items: [item('https://a.com/', '工作'), item('https://b.com/')], total: 2 })
-    const opts = (h.choice.mock.calls[0] as unknown as [string, Array<{ id: string }>])[1]
-    expect(opts.map((o) => o.id)).toEqual(['folders', 'flat'])
+    expect((h.choice.mock.calls[0] as unknown as [{ folders: string[] }])[0].folders).toEqual(['工作'])
     const data = h.importData.mock.calls[0][0]
     expect(data.categories.map((c: { name: string }) => c.name)).toEqual(['工作'])
     expect(data.bookmarks).toHaveLength(2)

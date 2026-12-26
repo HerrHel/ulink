@@ -25,7 +25,9 @@ import { STORAGE_KEY, STORAGE_KEY_VAULT, DEFAULTS, buildSeedDefaults } from '../
 import { runMigrations, CURRENT_SCHEMA_VERSION } from './migrations.js'
 import { acknowledgeSnapshot, idbGet, idbRead, idbSet } from './storage.js'
 import { mirrorDirty, rememberDirty } from './dirtyPersist.js'
-import { isWriteAllowed } from '../lib/dataOwner.js'
+import { getDataOwner, isWriteAllowed } from '../lib/dataOwner.js'
+import { salvageAppData } from '../lib/salvage.js'
+import { safeRemoveItem } from '../lib/storageSafe.js'
 import { AppDataSchema } from '../schemas.js'
 import { cloneDeep } from '../lib/clone.js'
 import { getVaultKeyForPersist, vaultBases } from '../lib/vaultKeyRing.js'
@@ -300,6 +302,70 @@ export async function saveToIDB(data: AppData, space: Space = 'main'): Promise<b
   }
 }
 
+// ── 损坏数据 ──
+
+export interface DamageReport {
+  /** 去掉 / 修补的记录数；整库读不出来时都是 0 */
+  dropped: number
+  repaired: number
+  /** 损坏前的原始内容，供用户下载 */
+  raw: string
+}
+
+let _damage: DamageReport | null = null
+/** 本次读到过整库读不出来的数据：之后只能给空库，不能给示例数据 */
+let _unreadable = false
+
+/** 取走最近一次的损坏报告（只报一次） */
+export function takeDamageReport(): DamageReport | null {
+  const d = _damage
+  _damage = null
+  return d
+}
+
+/**
+ * 处理坏数据之前先把原始内容另存一份（随后的保存会盖掉主数据键）。
+ * 键名带归属账号，换号后不会混在一起。
+ */
+async function _quarantine(raw: unknown, dropped = 0, repaired = 0): Promise<void> {
+  let text = ''
+  try { text = typeof raw === 'string' ? raw : JSON.stringify(raw) } catch { /* 无法序列化时仍存对象 */ }
+  _damage = { dropped, repaired, raw: text }
+  // 让下次拉取走全量：云端完好的副本能补回来
+  safeRemoveItem('lv_sync_cursor')
+  if (!await idbSet(`linkvault_corrupt:${getDataOwner()}:${Date.now()}`, raw)) {
+    console.error('[persist] 损坏数据另存失败')
+  }
+}
+
+function _emptyLibrary(): AppData {
+  const seed = cloneDeep(buildSeedDefaults())
+  return {
+    bookmarks: [], siblingGroups: [], customAttributes: [],
+    categories: seed.categories.filter(c => c.id === 'all' || c.id === 'uncategorized'),
+  }
+}
+
+/** 主页数据迁移后仍不合格：另存原始内容，去掉 / 修补坏记录后再校验。fresh 须是未被迁移改动过的副本 */
+function _salvageMain(fresh: object, raw: unknown): AppData | null {
+  const s = salvageAppData(fresh, { repair: true })
+  void _quarantine(raw, s.dropped, s.repaired)
+  const d = s.data as unknown as AppData
+  runMigrations(d, d)
+  const parsed = AppDataSchema.safeParse(d)
+  return parsed.success ? parsed.data : null
+}
+
+function _cacheIsIntact(): boolean {
+  try {
+    const d = JSON.parse(localStorage.getItem(_keyOf('main', 'ls')) || 'null')
+    if (!d || !Array.isArray(d.bookmarks) || !Array.isArray(d.siblingGroups)) return false
+    const result = { ...d, categories: d.categories || [], customAttributes: d.customAttributes || [] }
+    runMigrations(result, result)
+    return AppDataSchema.safeParse(result).success
+  } catch { return false }
+}
+
 // ── 读取 ──
 
 /**
@@ -341,9 +407,11 @@ export function loadFromLocalStorage(space: Space = 'main'): AppData {
       // 先让 runMigrations 补齐缺失字段，再用 schema 校验；只有结构彻底无法识别时
       // 才回退 DEFAULTS，避免把"可被迁移修复的旧数据"误判为"损坏数据整体丢弃"。
       if (!d || typeof d !== 'object' || !Array.isArray(d.bookmarks) || !Array.isArray(d.siblingGroups)) {
-        console.warn('[persist] localStorage data structure invalid, falling back to defaults')
-        // 双语：种子数据按当前 locale 本地化（分类名 / 属性名 / 欢迎笔记）
-        return cloneDeep(buildSeedDefaults())
+        console.warn('[persist] localStorage data structure invalid')
+        if (space === 'vault') return cloneDeep(buildSeedDefaults())
+        _unreadable = true
+        void _quarantine(raw)
+        return _emptyLibrary()
       }
       const result: AppData = {
         ...d,
@@ -352,18 +420,34 @@ export function loadFromLocalStorage(space: Space = 'main'): AppData {
         customAttributes: d.customAttributes || [],
         siblingGroups: d.siblingGroups || []
       }
-      const needsPersist = runMigrations(result, result)
-      // 迁移后再用 schema 严格校验：若补齐后仍不符合（schema 演进或真正损坏）才回退 DEFAULTS
-      const parsed = AppDataSchema.safeParse(result)
-      if (!parsed.success) {
-        console.warn('[persist] data validation failed after migration, falling back to defaults:', parsed.error.issues)
-        return cloneDeep(buildSeedDefaults())
+      let needsPersist = false
+      let data: AppData | null = null
+      try {
+        needsPersist = runMigrations(result, result)
+        const parsed = AppDataSchema.safeParse(result)
+        if (parsed.success) data = parsed.data
+      } catch (e) { console.warn('[persist] localStorage migration failed:', (e as Error).message) }
+      if (!data) {
+        // 迁移后仍不合格：坏记录单独处理，不把整库换成示例数据
+        if (space === 'vault') return cloneDeep(buildSeedDefaults())
+        data = _salvageMain(JSON.parse(raw), raw)
+        needsPersist = true
       }
-      if (needsPersist) saveToLocalStorage(parsed.data, space)
-      return parsed.data
+      if (data) {
+        if (needsPersist) saveToLocalStorage(data, space)
+        return data
+      }
+      _unreadable = true
     }
-  } catch (e) { console.warn('[persist] localStorage load failed:', (e as Error).message) }
-  return cloneDeep(buildSeedDefaults())
+  } catch (e) {
+    console.warn('[persist] localStorage load failed:', (e as Error).message)
+    const raw = space === 'vault' ? null : localStorage.getItem(lsKey)
+    if (raw) {
+      _unreadable = true
+      void _quarantine(raw)
+    }
+  }
+  return space === 'main' && _unreadable ? _emptyLibrary() : cloneDeep(buildSeedDefaults())
 }
 
 /** loadFromIDB('main') 最近读到的版本与待同步标记，供 loadData 判断能否并回未落库的编辑 */
@@ -388,6 +472,12 @@ export async function loadFromIDB(space: Space = 'main'): Promise<AppData | null
       if (!idbData || typeof idbData !== 'object' || !Array.isArray(idbData.bookmarks) || !Array.isArray(idbData.siblingGroups)) {
         throw new VaultDecryptError()
       }
+    }
+    if (space === 'main' && idbData != null && (!Array.isArray(idbData.bookmarks) || !Array.isArray(idbData.siblingGroups))) {
+      console.warn('[persist] IDB data structure invalid, falling back to localStorage')
+      _unreadable = true
+      await _quarantine(idbData)
+      return null
     }
     if (idbData && idbData.bookmarks) {
       // C2（与 loadFromLocalStorage 同因）：IDB 虽是自写自读的权威源，但旧版数据可能缺
@@ -416,27 +506,42 @@ export async function loadFromIDB(space: Space = 'main'): Promise<AppData | null
       // 写的是 idbData.bookmarks[i].attributes，不会反映到 parsed.data.bookmarks，
       // 导致 customAttributes 去重生效但 bookmark 仍引用旧 attr id，boolean 标记永久失联；
       // 且随后 _schemaVersion 被钉为 CURRENT 再不迁移。在原对象上迁移后再 parse 得清洗副本返回。
-      const needsm = runMigrations(idbData, idbData as unknown as AppData)
-      // 迁移后再用 schema 严格校验：补齐后仍不符合才回退 null（让 loadData 走 localStorage 兜底）
-      const parsed = AppDataSchema.safeParse(idbData)
-      if (!parsed.success) {
-        if (fromEnvelope) {
-          // 不打印 issues：其中可能带私密字段原文
-          console.warn('[persist] 私密空间数据校验失败')
-          throw new VaultDecryptError()
-        }
-        console.warn('[persist] IDB validation failed after migration, falling back to localStorage:', parsed.error.issues)
-        return null
+      let needsm = false
+      let data: AppData | null = null
+      try {
+        needsm = runMigrations(idbData, idbData as unknown as AppData)
+        const parsed = AppDataSchema.safeParse(idbData)
+        if (parsed.success) data = parsed.data
+      } catch (e) { console.warn('[persist] IDB migration failed:', (e as Error).message) }
+      if (!data && fromEnvelope) {
+        // 不打印 issues：其中可能带私密字段原文
+        console.warn('[persist] 私密空间数据校验失败')
+        throw new VaultDecryptError()
       }
+      if (!data && space === 'main') {
+        // 坏记录单独处理。重新读一份：上面的迁移可能已改动 idbData
+        const fresh = await idbGet(idbKey)
+        const raw = await idbGet(idbKey)
+        if (!fresh || !raw) return null
+        // 缓存里有完好副本时用它，比修补坏记录更完整
+        if (_cacheIsIntact()) {
+          await _quarantine(raw)
+          _damage = null
+          return null
+        }
+        data = _salvageMain(fresh, raw)
+        needsm = true
+      }
+      if (!data) return null
       // L3 修复：迁移结果必须 await 落库后再返回，否则隐私模式/IDB 临时不可用时 saveToIDB
       // 静默失败，本次会话看到内存迁移态但下次刷新仍读旧未迁移态（_schemaVersion 未落库）。
       // 旧版明文私密数据 + 当前有密钥 → 立即以密文回写（就地迁移）
       const migrateVault = space === 'vault' && !fromEnvelope && !!getVaultKeyForPersist()
       const pending = space === 'main' && typeof idbData._pendingSync === 'string' ? idbData._pendingSync : undefined
-      if (pending) rememberDirty(parsed.data, pending)
-      if (needsm || migrateVault) await saveData(parsed.data, space, pending)
+      if (pending) rememberDirty(data, pending)
+      if (needsm || migrateVault) await saveData(data, space, pending)
       if (space === 'main') _stored = { meta, pending }
-      return parsed.data
+      return data
     }
   } catch (e) {
     if (isVaultAccessError(e)) throw e

@@ -146,7 +146,7 @@ describe('setGroupPublic 行为契约护栏', () => {
     expect(_supa.updateSpy).not.toHaveBeenCalled()
   })
 
-  it('成功路径：updateGroup({isPublic:true}) 本地先改 + saveAppData 落盘 + supabase 写 sibling_groups + return true', async () => {
+  it('成功路径：写 sibling_groups + updateGroup({isPublic:true}) + saveAppData 落盘 + return true', async () => {
     const ds = await seedGroup('g-pub', false)
     const updateSpy = vi.spyOn(ds, 'updateGroup')
     _supa.setReturn = { error: null }
@@ -155,7 +155,7 @@ describe('setGroupPublic 行为契约护栏', () => {
     const ok = await setGroupPublic('g-pub', true)
 
     expect(ok).toBe(true)
-    // 本地态先改（updateGroup 入参 {isPublic:true}）
+    // 云端成功后改本地
     expect(updateSpy).toHaveBeenCalledTimes(1)
     expect(updateSpy).toHaveBeenCalledWith('g-pub', expect.objectContaining({ isPublic: true }))
     expect(ds.groupMap['g-pub'].isPublic).toBe(true)
@@ -169,7 +169,7 @@ describe('setGroupPublic 行为契约护栏', () => {
     expect(_supa.eqCalls.find(e => e.col === 'user_id')?.val).toBe('user-abc')
   })
 
-  it('supabase error 时 return false（本地已改 + saveAppData 已调——编排顺序锁定现状防回归）', async () => {
+  it('云端写失败时 return false，本地分享状态保持原样', async () => {
     const ds = await seedGroup('g-err', false)
     const updateSpy = vi.spyOn(ds, 'updateGroup')
     _supa.setReturn = { error: { message: 'rls denied' } } as any
@@ -179,10 +179,10 @@ describe('setGroupPublic 行为契约护栏', () => {
     const ok = await setGroupPublic('g-err', true)
 
     expect(ok).toBe(false)
-    // 本地态已先被 updateGroup 改了（编排按"本地先改 → 落盘 → 远端写"顺序，远端失败不回滚本地）
-    expect(updateSpy).toHaveBeenCalledTimes(1)
-    expect(ds.groupMap['g-err'].isPublic).toBe(true)
-    expect(_app.saveAppDataSpy).toHaveBeenCalledTimes(1) // 落盘已发生
+    // 先写云端、成功才改本地
+    expect(updateSpy).not.toHaveBeenCalled()
+    expect(ds.groupMap['g-err'].isPublic).toBe(false)
+    expect(_app.saveAppDataSpy).not.toHaveBeenCalled()
     expect(warnSpy).toHaveBeenCalled() // error 走 console.warn 分支
     warnSpy.mockRestore()
   })
@@ -218,7 +218,7 @@ describe('setGroupPublic 行为契约护栏', () => {
 })
 
 describe('setGroupPublic 读回校验（审计 F-02：同 gid 已被他人公开）', () => {
-  it('库端把 is_public 改回 false → 回滚本地并 return false', async () => {
+  it('库端把 is_public 改回 false → 本地不变并 return false', async () => {
     const ds = await seedGroup('sg_welcome', false)
     _supa.selectReturn = { data: { is_public: false }, error: null }
     const { setGroupPublic } = await import('../../composables/domain/syncShare.js')
@@ -227,10 +227,10 @@ describe('setGroupPublic 读回校验（审计 F-02：同 gid 已被他人公开
 
     expect(ok).toBe(false)
     expect(ds.groupMap['sg_welcome'].isPublic).toBe(false)
-    expect(_app.saveAppDataSpy).toHaveBeenCalledTimes(2) // 先落盘公开、再落盘回滚
+    expect(_app.saveAppDataSpy).not.toHaveBeenCalled()
   })
 
-  it('读回失败（网络 / 无行）不推翻刚成功的写入', async () => {
+  it('读回失败（网络）不推翻刚成功的写入；云端没有这一行算没公开', async () => {
     const ds = await seedGroup('g-readback', false)
     _supa.selectReturn = 'throw'
     const { setGroupPublic } = await import('../../composables/domain/syncShare.js')
@@ -238,7 +238,7 @@ describe('setGroupPublic 读回校验（审计 F-02：同 gid 已被他人公开
     expect(ds.groupMap['g-readback'].isPublic).toBe(true)
 
     _supa.selectReturn = { data: null, error: null }
-    expect(await setGroupPublic('g-readback', true)).toBe(true)
+    expect(await setGroupPublic('g-readback', true)).toBe(false)
   })
 
   it('关闭公开不读回', async () => {

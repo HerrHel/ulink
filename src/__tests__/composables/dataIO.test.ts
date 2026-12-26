@@ -89,7 +89,7 @@ describe('importFromDataInternal 组 bookmarkIds 悬空过滤', () => {
       bookmarks: [
         // 正常入库
         { id: 'goodBm', title: '好书签', url: 'https://good.example', categoryId: CAT_UNCATEGORIZED, parentId: null, order: 0 } as any,
-        // URL 与 localExist 重复 → 去重跳过（不入库），但其 id 仍出现在组的 bookmarkIds
+        // URL 与 localExist 重复 → 去重跳过（不入库），组里改指向 localExist
         { id: 'dupBookmark', title: '重复', url: 'https://dup.example', categoryId: CAT_UNCATEGORIZED, parentId: null, order: 1 } as any,
         // 缺 url → 245 行 continue 跳过，不入库，但仍被组引用
         { id: 'noUrlBm', title: '无URL书签' } as any,
@@ -103,8 +103,8 @@ describe('importFromDataInternal 组 bookmarkIds 悬空过滤', () => {
 
     const g = ds.groupMap['g1']
     expect(g).toBeTruthy()
-    // 关键：组只保留实际入库的 goodBm，悬空的 dupBookmark / noUrlBm 被过滤
-    expect(g.bookmarkIds).toEqual(['goodBm'])
+    // 关键：重复项改指向本机那条，缺网址的 noUrlBm 被过滤
+    expect(g.bookmarkIds).toEqual(['goodBm', 'localExist'])
     // 每个留存 id 都能查到 bookmarkMap（不悬空）
     for (const id of g.bookmarkIds) {
       expect(ds.bookmarkMap[id]).toBeTruthy()

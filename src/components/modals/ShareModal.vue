@@ -35,6 +35,9 @@
               <div class="share-toggle-desc">
                 {{ isPublic ? t('modal.share.publicDescOn') : t('modal.share.publicDescOff') }}
               </div>
+              <div v-if="!isGroup" class="share-toggle-desc share-cat-scope">{{ categoryScopeText }}</div>
+              <div v-if="isGroup && !isPublic" class="share-toggle-desc">{{ t('modal.share.reopenNote') }}</div>
+              <div v-if="hasUploadedImage" class="share-toggle-desc">{{ t('modal.share.imageNote') }}</div>
             </div>
             <button
               type="button"
@@ -119,6 +122,16 @@
 
           <!-- 关闭状态下的大按钮提示 -->
           <div v-else class="share-disabled-section">
+            <input
+              v-if="isGroup"
+              class="form-input share-password-input share-password-initial"
+              type="password"
+              v-model="pwInitial"
+              :placeholder="t('modal.share.passwordOptional')"
+              autocomplete="new-password"
+              :maxlength="128"
+              @keyup.enter="onEnableShare"
+            />
             <button class="btn btn-primary btn-sm" :disabled="operating" @click="onEnableShare">
               {{ t('modal.share.enableShare') }}
             </button>
@@ -180,6 +193,8 @@ const pwOpen = ref(false)
 const pwInput = ref('')
 const pwBusy = ref(false)
 const pwInputEl = ref<HTMLInputElement | null>(null)
+/** 开启分享时一并设置的密码（可不填） */
+const pwInitial = ref('')
 
 const target = computed(() => uiStore.shareModalTarget)
 const isGroup = computed(() => target.value?.type === 'group')
@@ -217,6 +232,24 @@ const targetMetaText = computed(() => {
   const count = dataStore.bookmarks.filter(b => b.categoryId === targetId.value && !b.deletedAt).length
   return `${count} ${t('cards.bookmarksCount')}`
 })
+
+/** 分类分享公开的是整个分类，开启前说清楚范围 */
+const categoryScopeText = computed(() => t('modal.share.catScope', {
+  n: dataStore.siblingGroups.filter(g => g.categoryId === targetId.value && !g.deletedAt).length,
+  m: dataStore.bookmarks.filter(b => b.categoryId === targetId.value && !b.deletedAt).length,
+}))
+
+/** 笔记正文里有自己插的图片（书签卡片上的图标不算） */
+function hasOwnImage(notes: string | undefined): boolean {
+  if (!notes?.includes('<img')) return false
+  const body = new DOMParser().parseFromString(notes, 'text/html').body
+  return [...body.querySelectorAll('img')].some(img => !img.closest('.group-inline-card'))
+}
+
+/** 分享范围里有图片时才提示图片直链的事 */
+const hasUploadedImage = computed(() => (isGroup.value
+  ? hasOwnImage(groupItem.value?.notes)
+  : dataStore.siblingGroups.some(g => g.categoryId === targetId.value && !g.deletedAt && hasOwnImage(g.notes))))
 
 const isPublic = computed(() => {
   if (isGroup.value) {
@@ -325,6 +358,7 @@ watch(
   () => [store.modals.share, uiStore.shareModalTarget],
   ([open]) => {
     copied.value = false
+    pwInitial.value = ''
     if (open) {
       if (!isGroup.value && targetId.value) {
         checkCategoryShare()
@@ -382,7 +416,7 @@ function touch(id: string) {
   dataStore._markDirty(id)
 }
 
-function syncSharedEntities() {
+async function syncSharedEntities(): Promise<void> {
   const now = Date.now()
   if (isGroup.value) {
     const g = groupItem.value
@@ -395,10 +429,6 @@ function syncSharedEntities() {
         if (b) {
           touch(bid)
           b.updatedAt = Math.max(Number(b.updatedAt || 0), now)
-          if (g.categoryId && (!b.categoryId || b.categoryId !== g.categoryId)) {
-            dataStore._trackChange?.(bid, 'categoryId')
-            b.categoryId = g.categoryId
-          }
         }
       }
     }
@@ -417,17 +447,13 @@ function syncSharedEntities() {
       if (b) {
         touch(bid)
         b.updatedAt = Math.max(Number(b.updatedAt || 0), now)
-        if (!b.categoryId) {
-          dataStore._trackChange?.(bid, 'categoryId')
-          b.categoryId = targetId.value
-        }
       }
     }
   }
 
   // 同步将全部实体（含所有子书签与最新解密明文）即刻推送到云端
   try {
-    void useCloudSync().syncImmediate().catch(() => {})
+    await useCloudSync().syncImmediate()
   } catch (syncErr) {
     console.warn('[share] pre-share sync error:', syncErr)
   }
@@ -442,7 +468,7 @@ async function onCopyLink() {
     copied.value = false
   }, 2000)
   if (authStore.isLoggedIn) {
-    syncSharedEntities()
+    void syncSharedEntities()
   }
 }
 
@@ -457,16 +483,30 @@ async function onEnableShare() {
     return
   }
 
+  const initialPw = isGroup.value ? pwInitial.value : ''
+  if (initialPw && !isSharePasswordAcceptable(initialPw)) {
+    toast(t('modal.share.passwordTooShort'), false)
+    return
+  }
+
   operating.value = true
   try {
-    syncSharedEntities()
+    // 等内容推上云端再开启：云端还没有这一行时开启会落空
+    await syncSharedEntities()
 
     if (isGroup.value) {
+      // 先设密码再公开，链接从第一刻起就带密码；密码没设成就不公开
+      if (initialPw && !(await setSharePassword(targetId.value, initialPw)).ok) {
+        toast(t('modal.share.passwordFailed'), false)
+        return
+      }
       const ok = await setGroupPublic(targetId.value, true)
       if (!ok) {
         toast(t('common.failed'), false)
         return
       }
+      pwInitial.value = ''
+      if (initialPw) hasPassword.value = true
       onCopyLink()
       toast(t('modal.share.enabled'), true)
     } else {

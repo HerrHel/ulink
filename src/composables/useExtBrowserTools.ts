@@ -13,8 +13,8 @@ import { useExtPanelStore } from '../stores/extPanel.js'
 import { useDataStore } from '../stores/data.js'
 import { useUIStore } from '../stores/ui.js'
 import { postToExtension } from './extPanelChannel.js'
-import { importFromDataInternal } from './domain/useDataIO.js'
-import { chooseFolderImport, summarizeAgainstStore } from './domain/folderImportChoice.js'
+import { previewAndImport } from './domain/useDataIO.js'
+import { summarizeAgainstStore } from './domain/folderImportChoice.js'
 import { whenDataReady } from '../lib/dataReady.js'
 import { browserBookmarksToImportData } from '../lib/browserBookmarkImport.js'
 import { buildSiteIndex } from '../lib/extSiteIndex.js'
@@ -57,13 +57,13 @@ export async function handleBrowserBookmarks(msg: Extract<ExtInboundMessage, { t
     toast(tN('extPanel.bmImportAllExist', sum.total), true)
     return
   }
-  const head = tN('extPanel.bmImportFound', sum.total) +
-    (sum.existing ? tN('extPanel.bmImportExisting', sum.existing) : '') +
-    (msg.total > msg.items.length ? t('extPanel.bmImportTruncated', { n: msg.items.length }) : '')
-  const choice = await chooseFolderImport(head, sum, 'browser')
-  if (!choice) return
-  const data = browserBookmarksToImportData(msg.items, { byFolder: choice === 'folders', existingCategories: ds.categories })
-  importFromDataInternal(data, t('extPanel.bmImportSource'))
+  await previewAndImport({
+    title: t('extPanel.bmImportSource'),
+    source: t('extPanel.bmImportSource'),
+    folders: sum.folders.length ? sum.folders : undefined,
+    note: msg.total > msg.items.length ? t('extPanel.bmImportTruncated', { n: msg.items.length }) : undefined,
+    build: mode => browserBookmarksToImportData(msg.items, { byFolder: mode === 'folders', existingCategories: ds.categories }),
+  })
 }
 
 // ── 划词保存与已收藏提示 ──

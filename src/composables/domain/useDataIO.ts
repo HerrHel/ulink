@@ -7,18 +7,15 @@
 import { useDataStore, _cancelPendingHist, DGM_KEY, DAM_KEY } from '../../stores/data.js'
 import { saveAppData, debouncedSaveAppData } from '../../stores/app.js'
 import { useUIStore } from '../../stores/ui.js'
-import * as persist from '../../stores/persist.js'
-import { toast, toastWithUndo, showConfirm } from '../../lib/toast.js'
+import { toast, toastWithAction, toastWithUndo, showConfirm } from '../../lib/toast.js'
 import { t, tN } from '../../i18n/index.js'
 import { downloadFile, dateStamp } from '../../lib/download.js'
 import { esc as escHtml } from '../../utils.js'
 
 import { ATTR_IS_GROUP, CAT_UNCATEGORIZED } from '../../config/constants.js'
-import { AppDataSchema, BookmarkSchema, SiblingGroupSchema, CategorySchema, CustomAttributeSchema } from '../../schemas.js'
 import { clearSearchCache } from '../../lib/search.js'
 import { markOrganizePending } from '../../lib/retentionPrompts.js'
 import { buildSeedDefaults } from '../../config/constants.js'
-import { runMigrations } from '../../stores/migrations.js'
 import { clearAllSyncOps } from '../../stores/storage.js'
 import { useE2EStore } from '../../stores/e2e.js'
 import { useVaultStore } from '../../stores/vault.js'
@@ -27,12 +24,23 @@ import { safeGetItem, safeSetItem, safeJsonParse } from '../../lib/storageSafe.j
 import { __testPendingSync } from './syncPending.js'
 import { clearGroupBases } from '../../lib/groupMembers.js'
 import { normalizeSyncUrl } from './syncDedup.js' // 缺陷11：导入与同步共用同一 URL 内容键
-import { newBookmarkId, newId } from '../../lib/newId.js'
+import { newId } from '../../lib/newId.js'
 import { cloneDeep } from '../../lib/clone.js'
+import type { MasterCanary } from '../../lib/masterKey.js'
+import { salvageAppData } from '../../lib/salvage.js'
+import { planImport, planCategories, planAttributes, planBookmarks, planGroups, type ImportPlan, type BookmarkPlan, type Planned } from './importPlan.js'
+import { readPurged } from '../../lib/purgedIds.js'
+import { getDataOwner, UNKNOWN_OWNER } from '../../lib/dataOwner.js'
 import type { AppData, Bookmark } from '../../types.js'
-import { chooseFolderImport, summarizeAgainstStore } from './folderImportChoice.js'
+import { summarizeAgainstStore } from './folderImportChoice.js'
+import { askImportPreview, type FolderMode, type RestoreRef } from '../../stores/importPreview.js'
+import { buildImportPreview } from './importPreview.js'
+import { prepareSecrets, type SecretResult } from './importSecrets.js'
+import { pullChanges } from './syncPull.js'
+import { captureBeforeImport, rollbackImport, recordImport, undoLastImport, patchItem } from './importUndo.js'
+import { seedVariants } from './importSeed.js'
 import { createFolderCategories } from '../../lib/browserBookmarkImport.js'
-import { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseBookmarkHTMLWithFolders, parseCSV, resolveCsvColumns, validateImportData, importedTagName, CSV_CATEGORY_PREFIX, IMPORT_TAG_PREFIX } from '../../lib/importParse.js'
+import { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseBookmarkHTMLWithFolders, parseCSV, resolveCsvColumns, validateImportData, importedTagName, CSV_CATEGORY_PREFIX, IMPORT_TAG_PREFIX, escapeCsvFormula, joinCsvTags, decodeImportBytes } from '../../lib/importParse.js'
 export { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseCSV, resolveCsvColumns, validateImportData }
 import type { ParsedBookmarkHTML } from '../../lib/importParse.js'
 export type { CsvColumns } from '../../lib/importParse.js'
@@ -130,6 +138,20 @@ function _liveBookmarks(ds: ReturnType<typeof useDataStore>): Bookmark[] {
 }
 
 /**
+ * 私密空间里导出的是私密内容的明文文件，先说清楚再写。
+ * 返回 false 表示用户没同意（或确认期间已离开私密空间），没有生成文件。
+ */
+function _guardPrivate(write: () => void): boolean | Promise<boolean> {
+  const inVault = () => useUIStore().curSpace === 'vault'
+  if (!inVault()) { write(); return true }
+  return showConfirm(t('msg.exportVaultConfirm')).then(ok => {
+    if (!ok || !inVault()) return false
+    write()
+    return true
+  })
+}
+
+/**
  * 单独导出「一个分类及其全部书签与组」（LinkVault JSON，可再导入）。
  *
  * 内容：
@@ -143,6 +165,10 @@ function _liveBookmarks(ds: ReturnType<typeof useDataStore>): Bookmark[] {
  * 开启后原样保留（password 可能为 E2E 加密对象）。
  */
 export function exportCategory(catId: string) {
+  return _guardPrivate(() => _writeCategory(catId))
+}
+
+function _writeCategory(catId: string) {
   const ds = useDataStore()
   const cat = ds.categoryMap[catId]
   try {
@@ -192,6 +218,10 @@ export function _attrsToTags(ds: ReturnType<typeof useDataStore>, b: Bookmark): 
 
 /** LinkVault 完整备份（含组/分类/属性/加密元数据），其他设备恢复用 */
 export function exportData() {
+  return _guardPrivate(() => _writeData())
+}
+
+function _writeData() {
   const ds = useDataStore()
   try {
     const snapshot = ds._dataSnapshot() as Record<string, unknown>
@@ -223,6 +253,10 @@ export function exportData() {
 
 /** 导出为 Netscape Bookmark HTML，可导入 Chrome/Firefox/Edge。按分类组织目录。 */
 export function exportHTML() {
+  return _guardPrivate(() => _writeHTML())
+}
+
+function _writeHTML() {
   const ds = useDataStore()
   try {
     const live = _liveBookmarks(ds)
@@ -264,16 +298,20 @@ export function exportHTML() {
 
 /** 导出为 CSV（title,url,tags,notes,category），表格工具可读。不含账户密码。 */
 export function exportCSV() {
+  return _guardPrivate(() => _writeCSV())
+}
+
+function _writeCSV() {
   const ds = useDataStore()
   try {
     const live = _liveBookmarks(ds)
-    const esc = (s: string) => '"' + (s || '').replace(/"/g, '""') + '"'
+    const esc = (s: string) => '"' + escapeCsvFormula(s || '').replace(/"/g, '""') + '"'
     const rows = [['title', 'url', 'tags', 'notes', 'category', 'icon', 'created_at']]
     for (const b of live) {
       rows.push([
         esc(b.title || b.url),
         esc(b.url),
-        esc(_attrsToTags(ds, b).join(',')),
+        esc(joinCsvTags(_attrsToTags(ds, b))),
         esc(b.notes || ''),
         esc(ds.categoryMap[b.categoryId]?.name || ''),
         esc(b.icon || ''),
@@ -288,6 +326,10 @@ export function exportCSV() {
 
 /** 导出为 Raindrop.io 兼容 JSON（{ items: [...] }），与导入对称。不含账户密码。 */
 export function exportRaindrop() {
+  return _guardPrivate(() => _writeRaindrop())
+}
+
+function _writeRaindrop() {
   const ds = useDataStore()
   try {
     const live = _liveBookmarks(ds)
@@ -309,10 +351,11 @@ export function exportRaindrop() {
 // ── 多格式导入入口（A3）──
 
 export function importData(file: File) {
+  if (useUIStore().shareMode) return
   const reader = new FileReader()
   reader.onload = () => {
-    const content = reader.result as string
     try {
+      const content = decodeImportBytes(reader.result as ArrayBuffer)
       const fmt = detectFormat(file.name, content)
       if (fmt === 'json') {
         const data = JSON.parse(content)
@@ -321,62 +364,209 @@ export function importData(file: File) {
           // 缺陷5：校验通过后由 importFromDataInternal 以 AppDataSchema.safeParse(data).data
           // 作为合并输入（此处仍传原始 data 以保留 __e2eCanary 等非 schema 元数据，
           // 该函数内部会单独校验并恢复 canary）。
-          importFromDataInternal(data, t('app.fullName'))
+          _start({ title: file.name, source: t('app.fullName'), build: () => data })
         } else if (data.items && Array.isArray(data.items)) {
           // Raindrop.io 格式：{ items: [...] }
-          const bookmarks = parseRaindropJSON(data)
-          if (!bookmarks.length) { toast(t('msg.raindropInvalid'), false); return }
-          importFromDataInternal({ categories: [], bookmarks, customAttributes: _materializeImportTags(bookmarks), siblingGroups: [] }, 'Raindrop.io')
+          _startRaindrop(data, file.name)
         } else if (Array.isArray(data) && data[0]?.link) {
           // Raindrop.io 直接数组格式：[{ title, link, ... }]
-          const bookmarks = parseRaindropJSON(data)
-          if (!bookmarks.length) { toast(t('msg.raindropInvalid'), false); return }
-          importFromDataInternal({ categories: [], bookmarks, customAttributes: _materializeImportTags(bookmarks), siblingGroups: [] }, 'Raindrop.io')
+          _startRaindrop(data, file.name)
+        } else if (Array.isArray(data?.bookmarks)) {
+          // 与链备份里混有坏记录：只跳过坏的，其余照常导入
+          const s = salvageAppData(data, { repair: false })
+          if (!Object.values(s.data).some(v => Array.isArray(v) && v.length)) toast(t('msg.jsonFormatUnrecognized'), false)
+          else _start({ title: file.name, source: t('app.fullName'), damaged: s.dropped, build: () => s.data as Partial<AppData> })
         } else {
           toast(t('msg.jsonFormatUnrecognized'), false)
         }
       } else if (fmt === 'html') {
         const parsed = parseBookmarkHTMLWithFolders(content)
         if (!parsed.bookmarks.length) { toast(t('msg.noBookmarksInHtml'), false); return }
-        _importHtmlBookmarks(parsed).catch((e) => toast(t('msg.importFailed', { msg: (e as Error).message }), false))
+        _startHtml(parsed, file.name)
       } else if (fmt === 'csv') {
         const bookmarks = parseCSV(content)
         if (!bookmarks.length) { toast(t('msg.csvInvalid'), false); return }
-        // 分类列还原：优先复用同名现有分类，缺失时按同名创建（id 为解析阶段的稳定合成 id）
-        const categories = _materializeCsvCategories(bookmarks)
-        importFromDataInternal({ categories, bookmarks, customAttributes: _materializeImportTags(bookmarks), siblingGroups: [] }, 'CSV')
+        _start({ title: file.name, source: 'CSV', build: () => {
+          const rows = cloneDeep(bookmarks)
+          // 分类列还原：优先复用同名现有分类，缺失时按同名创建（id 为解析阶段的稳定合成 id）
+          const categories = _materializeCsvCategories(rows)
+          return { categories, bookmarks: rows, customAttributes: _materializeImportTags(rows), siblingGroups: [] }
+        } })
       } else {
         toast(t('msg.unsupportedFormat'), false)
       }
     } catch (e) { toast(t('msg.importFailed', { msg: (e as Error).message }), false) }
   }
-  reader.readAsText(file)
+  reader.readAsArrayBuffer(file)
 }
 
-/** 书签 HTML：新书签里有带文件夹的就先问要不要按文件夹分类；没有文件夹直接导入 */
-async function _importHtmlBookmarks({ bookmarks, folders }: ParsedBookmarkHTML): Promise<void> {
-  if (useUIStore().shareMode) return
+function _startRaindrop(data: unknown, title: string): void {
+  const bookmarks = parseRaindropJSON(data as Parameters<typeof parseRaindropJSON>[0])
+  if (!bookmarks.length) { toast(t('msg.raindropInvalid'), false); return }
+  _start({ title, source: 'Raindrop.io', build: () => {
+    const rows = cloneDeep(bookmarks)
+    return { categories: [], bookmarks: rows, customAttributes: _materializeImportTags(rows), siblingGroups: [] }
+  } })
+}
+
+/** 书签 HTML：新书签里有带文件夹的，预览里让用户选要不要按文件夹分类 */
+function _startHtml({ bookmarks, folders }: ParsedBookmarkHTML, title: string): void {
   const sum = summarizeAgainstStore(bookmarks.map((b, i) => ({ url: b.url, folder: folders[i] })))
-  let categories: AppData['categories'] = []
-  if (sum.folders.length) {
-    const head = tN('extPanel.bmFileFound', sum.total) + (sum.existing ? tN('extPanel.bmImportExisting', sum.existing) : '')
-    const choice = await chooseFolderImport(head, sum, 'file')
-    if (!choice) return
-    if (choice === 'folders') {
+  _start({ title, source: t('settings.exportHtml'), folders: sum.folders.length ? sum.folders : undefined, build: mode => {
+    const rows = cloneDeep(bookmarks)
+    let categories: AppData['categories'] = []
+    if (mode === 'folders' && sum.folders.length) {
       const resolver = createFolderCategories(useDataStore().categories)
       // 只为有新书签的文件夹建分类，里面全是已有书签的文件夹会留下空分类
       const wanted = new Set(sum.folders)
-      bookmarks.forEach((b, i) => { if (wanted.has(folders[i])) b.categoryId = resolver.categoryFor(folders[i]) })
+      rows.forEach((b, i) => { if (wanted.has(folders[i])) b.categoryId = resolver.categoryFor(folders[i]) })
       categories = resolver.categories
     }
+    return { categories, bookmarks: rows, customAttributes: _materializeImportTags(rows), siblingGroups: [] }
+  } })
+}
+
+// ── 彻底删过的条目换新 id ──
+
+const PURGE_QUERY_TIMEOUT_MS = 5000
+
+/** 云端记着的彻底删除清单（含其他设备删的）；查不到返回 null */
+async function _fetchCloudPurged(userId: string): Promise<Set<string> | null> {
+  try {
+    const { getSyncRemotePort } = await import('./syncRemotePort.js')
+    const res = await Promise.race([
+      getSyncRemotePort().selectGraveyardIds(userId),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), PURGE_QUERY_TIMEOUT_MS)),
+    ])
+    if (!res || res.error) return null
+    return new Set((res.data || []).map(r => `${r.table_name}:${r.item_id}`))
+  } catch { return null }
+}
+
+export interface ImportRequest {
+  /** 预览标题（文件名） */
+  title: string
+  source: string
+  damaged?: number
+  folders?: string[]
+  note?: string
+  /** 可重复调用：每次返回一份新的待导入数据 */
+  build: (mode: FolderMode) => Partial<AppData>
+}
+
+function _start(req: ImportRequest): void {
+  void previewAndImport(req).catch(e => toast(t('msg.importFailed', { msg: (e as Error).message }), false))
+}
+
+const _localData = (ds: DataStore) => ({
+  categories: ds.categories,
+  bookmarks: ds.bookmarks,
+  customAttributes: ds.customAttributes,
+  siblingGroups: ds.siblingGroups,
+  nextOrder: ds.nextBookmarkOrder(),
+})
+
+function _restoreFromTrash(ds: DataStore, refs: RestoreRef[]): number {
+  const restore = {
+    categories: (id: string) => ds.restoreCategory(id),
+    custom_attributes: (id: string) => ds.restoreAttribute(id),
+    bookmarks: (id: string) => ds.restoreBookmark(id),
+    sibling_groups: (id: string) => ds.restoreGroup(id),
   }
-  importFromDataInternal({ categories, bookmarks, customAttributes: _materializeImportTags(bookmarks), siblingGroups: [] }, t('settings.exportHtml'))
+  // 分类和标签先恢复，导入计划才认得它们
+  const order = Object.keys(restore)
+  const sorted = [...refs].sort((a, b) => order.indexOf(a.table) - order.indexOf(b.table))
+  for (const r of sorted) restore[r.table](r.id)
+  return sorted.length
+}
+
+function _secretLines(s: SecretResult): string[] {
+  return [
+    s.enables ? t('importGuide.secret.willEnable') : '',
+    s.rekeyed ? t('importGuide.secret.rekeyed', { n: s.rekeyed }) : '',
+    s.skipped ? t('importGuide.secret.skipped', { n: s.skipped }) : '',
+    s.unreadable ? t('importGuide.secret.unreadable', { n: s.unreadable }) : '',
+  ].filter(Boolean)
+}
+
+/** 先把云端最新数据拉下来，免得拿旧的本机数据对照、把云端的新内容盖掉 */
+async function _pullFirst(): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 15000) })
+  const ok = await Promise.race([pullChanges().catch(() => false), timeout])
+  clearTimeout(timer)
+  return ok
+}
+
+/**
+ * 所有导入入口：先给预览，确认后才写入。取消不留任何改动。
+ * 本机数据归属某个账号时，先问云端哪些 id 已经彻底删过。
+ */
+export async function previewAndImport(req: ImportRequest): Promise<void> {
+  const ui = useUIStore()
+  if (ui.shareMode) return
+  const ds = useDataStore()
+  const space = ui.curSpace
+  const owner = getDataOwner()
+  const moved = () => useUIStore().curSpace !== space || getDataOwner() !== owner
+  const ask = !!owner && owner !== UNKNOWN_OWNER && space === 'main'
+  let online = !ask || await _pullFirst()
+  let cloud = ask ? await _fetchCloudPurged(owner) : null
+  const purged = () => new Set([...readPurged(), ...(cloud || [])])
+
+  // 有密文时先处理主密码，之后预览和写入用的都是处理过的数据
+  const raw = req.build('folders') as Partial<AppData> & { __e2eCanary?: unknown }
+  const theirs = _isValidCanaryShape(raw.__e2eCanary) ? raw.__e2eCanary as MasterCanary : null
+  const local = _localData(ds)
+  const known = {
+    bookmarks: new Set(local.bookmarks.map(x => x.id)), siblingGroups: new Set(local.siblingGroups.map(x => x.id)),
+    categories: new Set(local.categories.map(x => x.id)), customAttributes: new Set(local.customAttributes.map(x => x.id)),
+  }
+  // 示例条目可能被备份内容替换，它们带的密文也要处理
+  const secrets = await prepareSecrets(raw, theirs, (kind, id) => known[kind].has(id) && !seedVariants().has(id))
+  if (!secrets || moved()) return
+  const build = (mode: FolderMode) => secrets.apply(req.build(mode))
+  const describe = (mode: FolderMode) => buildImportPreview(build(mode), _localData(ds), purged(), req.damaged)
+  const secretLines = _secretLines(secrets)
+
+  let changed = false
+  let answer
+  for (;;) {
+    // 查询或预览期间换了空间或账号：放弃，避免导进别处
+    if (moved()) return
+    answer = await askImportPreview({
+      title: req.title, folders: req.folders, note: req.note, secretLines, changed, offline: !online, purgeUnchecked: ask && online && !cloud, describe,
+    })
+    if (!answer || moved()) return
+    if (answer.retry) {
+      online = await _pullFirst()
+      cloud = await _fetchCloudPurged(owner)
+      changed = false
+      continue
+    }
+    // 看预览的时候数据变了（同步、另一个标签页）：给新清单让用户再确认
+    if (describe(answer.folderMode).signature === answer.signature) break
+    changed = true
+  }
+  const before = captureBeforeImport()
+  const restored = _restoreFromTrash(ds, answer.restore)
+  let message = ''
+  const done = importFromDataInternal(build(answer.folderMode), req.source, {
+    damaged: req.damaged, cloudPurged: cloud ?? undefined, purgeUnchecked: ask && !cloud, restored,
+    notify: m => { message = m },
+  })
+  if (!done) return
+  // 存不下时（原因已由保存流程提示）整批退回
+  if (await done.saved === false) { rollbackImport(before); return }
+  const record = await recordImport(req.source, done.plan, answer.restore, before)
+  if (record) toastWithAction(message, t('importGuide.undo.action'), () => { void undoLastImport() }, 10000)
+  else toast(message)
 }
 
 // ── 导入内部逻辑（合并模式，不覆盖已有数据）──
 
 type DataStore = ReturnType<typeof useDataStore>
-interface MergeStats { imported: number; skipped: number }
+interface MergeStats { imported: number; skipped: number; trashed?: number }
 
 /**
  * CSV 分类列落地：parseCSV 用 `csvcat:<encodeURIComponent(名称)>` 合成 id。
@@ -444,183 +634,91 @@ export function _materializeImportTags(bookmarks: AppData['bookmarks']): AppData
   return created
 }
 
-/** 合并分类（去重：同 ID 跳过；Zod 失败计入 skipped） */
+// ── 写入计划 ──
+
+const _stats = (plan: Planned<{ deletedAt?: number }>): MergeStats => ({
+  imported: plan.add.length,
+  skipped: plan.invalid.length,
+  trashed: plan.add.filter(x => x.deletedAt).length || undefined,
+})
+
+function _applyCategories(ds: DataStore, plan: ImportPlan['categories']): MergeStats {
+  for (const c of plan.add) ds.addCategory(c)
+  return _stats(plan)
+}
+
+function _applyAttributes(ds: DataStore, plan: ImportPlan['attributes']): MergeStats {
+  for (const a of plan.add) ds.addAttribute(a)
+  return _stats(plan)
+}
+
+function _applyBookmarks(ds: DataStore, plan: BookmarkPlan): MergeStats {
+  if (plan.add.length && !ds.appendBookmarks(plan.add)) {
+    return { imported: 0, skipped: plan.invalid.length + plan.add.length }
+  }
+  const stats = _stats(plan)
+  // 回收站条目不能留在子书签索引里
+  if (stats.trashed || plan.reparented) ds._syncMaps()
+  return stats
+}
+
+function _applyGroups(ds: DataStore, plan: ImportPlan['groups']): MergeStats {
+  for (const g of plan.add) ds.addGroup(g)
+  return _stats(plan)
+}
+
+/** 把计划写进当前数据。顺序固定：先分类 / 标签，再书签，最后组 */
+export function applyImport(ds: DataStore, plan: ImportPlan) {
+  return {
+    cats: _applyCategories(ds, plan.categories),
+    attrs: _applyAttributes(ds, plan.attributes),
+    bms: _applyBookmarks(ds, plan.bookmarks),
+    groups: _applyGroups(ds, plan.groups),
+    replaced: plan.replaced.map(r => patchItem(ds, r.table, r.id, r.patch)).length,
+  }
+}
+
+// 以下四个按单类「计划 + 写入」，供单测直测
 export function _mergeCategories(ds: DataStore, categories: AppData['categories']): MergeStats {
-  let imported = 0, skipped = 0
-  for (const c of categories) {
-    if (!c.id || !c.name) continue
-    if (ds.categories.some(existing => existing.id === c.id)) continue
-    const parsed = CategorySchema.safeParse({ id: c.id, name: c.name, icon: c.icon || 'star', color: c.color || '', updatedAt: Date.now() })
-    if (!parsed.success) { skipped++; continue }
-    ds.addCategory(parsed.data)
-    imported++
-  }
-  return { imported, skipped }
+  return _applyCategories(ds, planCategories(ds.categories, categories))
 }
 
-/** 合并属性（去重：同 ID 跳过） */
 export function _mergeAttributes(ds: DataStore, customAttributes: AppData['customAttributes']): MergeStats {
-  let imported = 0, skipped = 0
-  for (const a of customAttributes) {
-    if (!a.id || !a.name) continue
-    if (ds.customAttributes.some(existing => existing.id === a.id)) continue
-    const parsed = CustomAttributeSchema.safeParse({ id: a.id, name: a.name, type: a.type || 'boolean', updatedAt: Date.now() })
-    if (!parsed.success) { skipped++; continue }
-    ds.addAttribute(parsed.data)
-    imported++
-  }
-  return { imported, skipped }
+  return _applyAttributes(ds, planAttributes(ds.customAttributes, customAttributes))
 }
 
-/** 合并书签（去重：同 ID 或同 URL 跳过，并维护 idMap 供组和子书签解析） */
 export function _mergeBookmarks(
   ds: DataStore,
   bookmarks: AppData['bookmarks'],
   idMap: Map<string, string> = new Map(),
 ): MergeStats {
-  let imported = 0, skipped = 0
-  // 缺陷11：与同步去重（syncDedup.normalizeSyncUrl）共用同一 URL 内容键，
-  // 避免导入按 toLowerCase、同步按 URL 归一化去尾斜杠导致同一内容两套判据。
-  const existingByUrl = new Map<string, Bookmark[]>()
-  const remember = (key: string, b: Bookmark) => { existingByUrl.set(key, [...(existingByUrl.get(key) || []), b]) }
-  for (const b of ds.bookmarks) {
-    if (!b.deletedAt && b.url) {
-      const key = normalizeSyncUrl(b.url)
-      if (key) remember(key, b)
-    }
-  }
-
-  // 记录已知存活及本次待导入的合法 ID，用于校验 parentId
-  const knownBmIds = new Set<string>(ds.bookmarks.filter(b => !b.deletedAt).map(b => b.id))
-  for (const b of bookmarks) {
-    if (b.id) knownBmIds.add(b.id)
-  }
-
-  // order 基线用现存最大 order+1（而非 bookmarks.length），避免永久删缩短后新值与现存项重复
-  const orderBase = ds.nextBookmarkOrder()
-  const seen = new Set(ds.bookmarks.map(b => b.id))
-  const batch: Bookmark[] = []
-  const pendingChildParents = new Map<string, string>()
-
-  for (const b of bookmarks) {
-    if (!b.title || !b.url) continue
-    const targetId = b.id || newBookmarkId(imported)
-    if (seen.has(targetId)) {
-      if (b.id) idMap.set(b.id, b.id)
-      continue
-    }
-    const urlKey = normalizeSyncUrl(b.url)
-    // 同网址但带着另一个账号（或本机那条没有的密码）的不是重复，跳过会丢账号
-    const existingBm = urlKey
-      ? existingByUrl.get(urlKey)?.find(e => (!b.username || b.username === e.username) && (!b.password || !!e.password))
-      : undefined
-    if (existingBm) {
-      if (b.id) idMap.set(b.id, existingBm.id)
-      continue
-    }
-
-    // 处理 parentId：若父书签命中已有本地书签，用 idMap 映射
-    let parentId = b.parentId ? (idMap.get(b.parentId) || b.parentId) : null
-    // 若 parentId 指向自身，或指向既不存在于本地也不存在于本次导入集合中的幽灵 ID，置 null 避免成为不可见孤儿
-    if (parentId && (parentId === targetId || !knownBmIds.has(parentId))) {
-      parentId = null
-    }
-
-    const now = Date.now()
-    const parsed = BookmarkSchema.safeParse({
-      id: targetId,
-      title: b.title,
-      url: b.url,
-      username: b.username || '',
-      password: b.password || '',
-      notes: b.notes || '',
-      icon: b.icon || '',
-      categoryId: b.categoryId && ds.categoryMap[b.categoryId] ? b.categoryId : CAT_UNCATEGORIZED,
-      parentId,
-      order: orderBase + imported,
-      useCount: b.useCount || 0,
-      attributes: b.attributes || {},
-      isExpanded: false,
-      createdAt: b.createdAt || now,
-      updatedAt: b.updatedAt || now,
-    })
-    if (!parsed.success) { skipped++; continue }
-    batch.push(parsed.data)
-    seen.add(targetId)
-    if (b.parentId) pendingChildParents.set(targetId, b.parentId)
-    if (b.id) idMap.set(b.id, targetId)
-    if (urlKey) remember(urlKey, parsed.data)
-    knownBmIds.add(targetId)
-    imported++
-  }
-
-  if (batch.length && !ds.appendBookmarks(batch)) return { imported: 0, skipped: skipped + imported }
-
-  // 二次对账：若有子书签的 parentId 指向被去重重映射的父 ID 或导入时父书签尚未入库，刷新其 parentId 为映射后的真实本地 ID
-  let reconciled = false
-  for (const [childId, rawParentId] of pendingChildParents) {
-    const childBm = ds.bookmarkMap[childId]
-    if (!childBm || childBm.deletedAt) continue
-    const mappedParentId = idMap.get(rawParentId) || rawParentId
-    const parentBm = ds.bookmarkMap[mappedParentId]
-    if (parentBm && !parentBm.deletedAt && mappedParentId !== childId) {
-      if (childBm.parentId !== mappedParentId) {
-        childBm.parentId = mappedParentId
-        ds._markDirty(childBm.id)
-        reconciled = true
-      }
-    }
-  }
-  if (reconciled) {
-    ds._syncMaps()
-  }
-
-  return { imported, skipped }
+  return _applyBookmarks(ds, planBookmarks(ds.bookmarks, bookmarks, {
+    categoryIds: new Set(ds.categories.map(c => c.id)), nextOrder: ds.nextBookmarkOrder(), idMap,
+  }))
 }
 
-/**
- * 合并组（去重：同 ID 跳过）。
- * bookmarkIds 过滤未存活书签：导入源 id 可能指向被去重/Zod 跳过/缺 title·url 的项，
- * 经 idMap 解析至本地去重对应 ID，避免组丢失已有本地项。
- */
 export function _mergeGroups(
   ds: DataStore,
   siblingGroups: AppData['siblingGroups'],
   idMap?: Map<string, string>,
 ): MergeStats {
-  let imported = 0, skipped = 0
-  for (const g of siblingGroups) {
-    if (!g.id || !g.name) continue
-    if (ds.siblingGroups.some(existing => existing.id === g.id)) continue
-    const remappedIds = (g.bookmarkIds || []).map(bid => idMap?.get(bid) || bid)
-    const liveBookmarkIds = Array.from(new Set(remappedIds)).filter(bid => {
-      const bm = ds.bookmarkMap[bid]
-      return !!bm && !bm.deletedAt
-    })
-    // categoryId 兜底：源 categoryId 为空 或 指向不存在分类（导出者填错/源数据被半删/
-    // 同名分类被合并跳过未建 id）时，安全兜底到 CAT_UNCATEGORIZED，避免组挂悬空分类 id
-    // 致分类筛选下组卡消失、侧栏分类引用悬空。仅当本地 categoryMap 真有该 id 才用之。
-    const catId = g.categoryId && ds.categoryMap[g.categoryId] ? g.categoryId : CAT_UNCATEGORIZED
-    const parsed = SiblingGroupSchema.safeParse({
-      id: g.id, name: g.name,
-      categoryId: catId,
-      icon: g.icon || '', order: g.order || 0,
-      isExpanded: g.isExpanded || false,
-      attributes: g.attributes || {},
-      bookmarkIds: liveBookmarkIds,
-      notes: g.notes || '', updatedAt: g.updatedAt || Date.now(),
-      useCount: g.useCount || 0,
-      isPublic: (g as { isPublic?: boolean }).isPublic || false,
-    })
-    if (!parsed.success) { skipped++; continue }
-    ds.addGroup(parsed.data)
-    imported++
-  }
-  return { imported, skipped }
+  return _applyGroups(ds, planGroups(ds.siblingGroups, siblingGroups, {
+    categoryIds: new Set(ds.categories.map(c => c.id)),
+    bookmarks: new Map(ds.bookmarks.map(b => [b.id, b])),
+    idMap,
+  }))
 }
 
 // 导出供单测覆盖组 bookmarkIds 悬空过滤逻辑（仍以 _ 风格名为私有约定）
-export function importFromDataInternal(data: Partial<AppData>, source: string) {
+export function importFromDataInternal(
+  data: Partial<AppData>,
+  source: string,
+  opts: {
+    damaged?: number; cloudPurged?: Set<string>; purgeUnchecked?: boolean; restored?: number
+    /** 由调用方显示结果提示 */
+    notify?: (message: string) => void
+  } = {},
+) {
   if (useUIStore().shareMode) return
   const ds = useDataStore()
 
@@ -635,58 +733,35 @@ export function importFromDataInternal(data: Partial<AppData>, source: string) {
     read: _readVaultCanary, write: _writeVaultCanary, enable: () => useVaultStore().setEnabled(true),
   })
 
-  // 缺陷5：以 Zod 校验后的数据作为合并/迁移输入，令 AppDataSchema 的 strip/coerce
-  // 真正生效（旧实现只判 safeParse.success 却继续用原始 data，畸形/多余字段原样入库）。
-  // 非 LinkVault 格式（Raindrop/HTML/CSV）元素可能不满足严格 schema，解析失败时回退
-  // 原始 data，保持既有兼容行为。
-  const parsed = AppDataSchema.safeParse(data)
-  const effective: Partial<AppData> = parsed.success ? parsed.data : data
-  // 执行数据迁移（处理旧版格式）
-  const result = {
-    categories: [...(effective.categories || [])],
-    bookmarks: [...(effective.bookmarks || [])],
-    customAttributes: [...(effective.customAttributes || [])],
-    siblingGroups: [...(effective.siblingGroups || [])],
-  }
-  runMigrations(effective, result)
+  const purged = new Set([...readPurged(), ...(opts.cloudPurged || [])])
+  const plan = planImport(data, _localData(ds), purged)
 
-  // 迁移会把全部默认分类补进 result.categories（为旧版备份兜底）。导入只带入文件自带的分类，
-  // 以及被导入书签/组实际引用到的默认分类；否则每次导入浏览器书签都会把默认分类（含用户已删的）
-  // 作为空分类塞回库里，提示里还多出「N 个分类」。
-  const sourceCatIds = new Set((effective.categories || []).map(c => c && c.id))
-  const referencedCatIds = new Set<string>()
-  for (const b of result.bookmarks) if (b && b.categoryId) referencedCatIds.add(b.categoryId)
-  for (const g of result.siblingGroups) if (g && g.categoryId) referencedCatIds.add(g.categoryId)
-  result.categories = result.categories.filter(c => c && (sourceCatIds.has(c.id) || referencedCatIds.has(c.id)))
+  const { cats, attrs, bms, groups, replaced } = applyImport(ds, plan)
 
-  const { categories, bookmarks, customAttributes, siblingGroups } = result
-
-  try { persist.saveToLocalStorage(ds._dataSnapshot(), useUIStore().curSpace) } catch (e) { console.warn('[import] backup before import failed:', e) }
-
-  // 顺序固定：先 cat/attr，再 bm，最后 group（group 依赖 bm 已入库做悬空过滤）
-  const cats = _mergeCategories(ds, categories)
-  const attrs = _mergeAttributes(ds, customAttributes)
-  const idMap = new Map<string, string>()
-  const bms = _mergeBookmarks(ds, bookmarks, idMap)
-  // 导入组沿用原成员 ID，不能把仅 URL 相同的本地书签自动加入导入组。
-  const groups = _mergeGroups(ds, siblingGroups)
-
-  saveAppData()
+  const saved = saveAppData()
+  const notify = opts.notify || toast
   clearSearchCache()
   const total = cats.imported + bms.imported + groups.imported + attrs.imported
-  const skipped = cats.skipped + bms.skipped + groups.skipped + attrs.skipped
-  if (total === 0) {
-    toast(t('msg.importAllExists', { source }) + (skipped ? tN('msg.importSkippedSuffix', skipped) : ''))
+  const skipped = cats.skipped + bms.skipped + groups.skipped + attrs.skipped + (opts.damaged || 0)
+  const live = (m: MergeStats) => m.imported - (m.trashed || 0)
+  const trashed = total - live(cats) - live(bms) - live(groups) - live(attrs)
+  const suffix = (skipped ? tN('msg.importSkippedSuffix', skipped) : '')
+    + (opts.purgeUnchecked ? t('msg.importPurgeUnchecked') : '')
+  if (total === 0 && !opts.restored && !replaced) {
+    notify(t('msg.importAllExists', { source }) + suffix)
   } else {
     const parts: string[] = []
-    if (bms.imported) parts.push(tN('msg.importedBookmarks', bms.imported))
-    if (cats.imported) parts.push(tN('msg.importedCategories', cats.imported))
-    if (groups.imported) parts.push(tN('msg.importedGroups', groups.imported))
-    if (attrs.imported) parts.push(tN('msg.importedAttributes', attrs.imported))
-    const skippedMsg = skipped ? tN('msg.importSkippedSuffix', skipped) : ''
-    toast(t('msg.importSummary', { source, list: parts.join(t('msg.listSeparator')) }) + skippedMsg)
-    markOrganizePending(bms.imported)
+    if (live(bms)) parts.push(tN('msg.importedBookmarks', live(bms)))
+    if (live(cats)) parts.push(tN('msg.importedCategories', live(cats)))
+    if (live(groups)) parts.push(tN('msg.importedGroups', live(groups)))
+    if (live(attrs)) parts.push(tN('msg.importedAttributes', live(attrs)))
+    if (trashed) parts.push(tN('msg.importedTrashed', trashed))
+    if (replaced) parts.push(tN('msg.importedReplaced', replaced))
+    if (opts.restored) parts.push(tN('msg.importedRestored', opts.restored))
+    notify(t('msg.importSummary', { source, list: parts.join(t('msg.listSeparator')) }) + suffix)
+    markOrganizePending(live(bms))
   }
+  return { plan, saved }
 }
 
 

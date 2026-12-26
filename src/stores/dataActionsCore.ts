@@ -4,6 +4,8 @@
  * 加载/导入/空间切换见 dataActionsIO.ts。
  */
 import { removeLocalHistory } from './storage.js'
+import { useUIStore } from './ui.js'
+import { recordPurged } from '../lib/purgedIds.js'
 import { _indexOfById } from '../lib/dataQuery.js'
 import { cloneDeep } from '../lib/clone.js'
 import { fieldHash, type TrackedFields } from '../lib/fieldBase.js'
@@ -182,6 +184,7 @@ export const coreActions = {
     this._dirtyIds.delete(id)
     this._newIds.delete(id)
     this._deletedIds.set(id, key)
+    if (useUIStore().curSpace === 'main') recordPurged(`${key}:${id}`)
     try {
       removeLocalHistory(id)
     } catch { /* ignore */ }
