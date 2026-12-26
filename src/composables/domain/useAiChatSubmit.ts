@@ -139,7 +139,11 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
     // 关闭时只保留纯本地的 /slash 站内指令，任何会发起网络请求的路径一律拦下。
     // 其余入口（智能预填 / 候选推荐 / 网页解析 / 视频深度解析）由 isAiEnabled() 各自把关。
     // 私密空间：先征得同意；不同意时站内指令照常可用
-    if (isPrivateAiBlocked() && !await ensurePrivateAi() && !raw.startsWith('/')) return
+    if (isPrivateAiBlocked()) {
+      const ok = await ensurePrivateAi()
+      // 询问期间已离开（自动锁定）：这句话属于私密空间，不能接着在主页发
+      if (!inPrivateSpace() || (!ok && !raw.startsWith('/'))) return
+    }
     if (isAiEnabled() === false && !raw.startsWith('/')) {
       toast(t('settings.aiDisabledTip'), false)
       return

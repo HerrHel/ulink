@@ -51,7 +51,7 @@ let _histCache: Record<string, CheckResult[]> | null = null
 let _histCacheLoaded = false
 /** 私密空间的检测记录含完整网址，只留在内存，离开时清掉 */
 let _privateHist: Record<string, CheckResult[]> = {}
-onLeavePrivateSpace(() => { _privateHist = {} })
+onLeavePrivateSpace(() => { _privateHist = {}; _abort?.abort() })
 
 function _loadDeadLinkHistory(): Record<string, CheckResult[]> {
   const parsed = safeJsonParse<Record<string, unknown[]>>(safeGetItem(HIST_KEY), {})
@@ -68,7 +68,8 @@ function _loadDeadLinkHistory(): Record<string, CheckResult[]> {
 }
 
 function _saveDeadLinkHistory(hist: Record<string, CheckResult[]>): void {
-  if (hist === _privateHist) return
+  // 只有主页那份能落盘：私密空间的记录在离开后就算才返回，也不能写
+  if (hist !== _histCache) return
   safeSetItem(HIST_KEY, JSON.stringify(hist))
 }
 
@@ -83,8 +84,7 @@ function _getHistCache(): Record<string, CheckResult[]> {
 }
 
 /** 追加一次检测结果到内存缓存（不写盘）；调用方在批次结束时 flush */
-function _appendDeadLinkHistory(bmId: string, result: CheckResult, persist = true): void {
-  const hist = _getHistCache()
+function _appendDeadLinkHistory(bmId: string, result: CheckResult, persist = true, hist = _getHistCache()): void {
   if (!hist[bmId]) hist[bmId] = []
   hist[bmId].unshift(result)
   hist[bmId] = hist[bmId].slice(0, MAX_HIST)
@@ -92,7 +92,7 @@ function _appendDeadLinkHistory(bmId: string, result: CheckResult, persist = tru
 }
 
 function _flushDeadLinkHistory(): void {
-  if (_histCache && !inPrivateSpace()) _saveDeadLinkHistory(_histCache)
+  if (_histCache) _saveDeadLinkHistory(_histCache)
 }
 
 /**
@@ -417,6 +417,7 @@ export function useDeadLinkChecker() {
     if (targets.length === 0) return 0
     // 上限保护：大面积死链（例如用户刚导入一批废站）时不能让重试把耗时翻倍
     const capped = targets.slice(0, RETRY_MAX)
+    const hist = _getHistCache()
 
     try {
       // 稍等再测：给瞬时抖动留恢复窗口（2s 足够覆盖常见的 DNS/连接重试周期）
@@ -425,6 +426,7 @@ export function useDeadLinkChecker() {
         if (_abort?.signal.aborted) break
         const batch = capped.slice(i, i + RETRY_CONCURRENCY)
         const settled = await Promise.allSettled(batch.map((bm) => checkUrl(bm.url, bm.id, mode)))
+        if (hist !== _getHistCache()) break
         for (let j = 0; j < batch.length; j++) {
           const res = settled[j]
           if (res.status !== 'fulfilled') continue
@@ -491,7 +493,7 @@ export function useDeadLinkChecker() {
     //  按 verdict 重落——verdict=alive 清标，dead/gfw 刷新标，inconclusive 不动。
 
     // M16：全量检查期间只写内存 hist，结束 flush 一次
-    _getHistCache()
+    const hist = _getHistCache()
 
     // 相同 origin 的 URL 只检测一次：提取代表 URL，结果复制给同组其他书签
     const originGroups = new Map<string, { representative: typeof bookmarks[0]; others: typeof bookmarks[0][] }>()
@@ -544,6 +546,8 @@ export function useDeadLinkChecker() {
       const batchResults = await Promise.allSettled(
         batch.map(b => checkUrl(b.url, b.id, mode))
       )
+      // 检测途中换了空间：这批结果属于另一边，不记
+      if (hist !== _getHistCache()) break
 
       for (let j = 0; j < batch.length; j++) {
         const result = batchResults[j]
@@ -576,6 +580,12 @@ export function useDeadLinkChecker() {
       }
     }
 
+    if (hist !== _getHistCache()) {
+      _flushDeadLinkHistory()
+      checking.value = false
+      return
+    }
+
     // 失败项复核：把「瞬时抖动」与「真的没了」区分开
     await _retryTransientFailures(toCheck, representativeMap, intervalMs, mode)
 
@@ -591,7 +601,9 @@ export function useDeadLinkChecker() {
     const bm = ds.bookmarkMap[bookmarkId]
     if (!bm?.url) return null
 
+    const hist = _getHistCache()
     const result = await checkUrl(bm.url, bookmarkId)
+    if (hist !== _getHistCache()) return result
     results[bookmarkId] = result
     _appendDeadLinkHistory(bookmarkId, result)
 

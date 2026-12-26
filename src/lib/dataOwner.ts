@@ -59,8 +59,8 @@ export const ACCOUNT_SCOPED_KEYS: readonly string[] = [
   'lv_unsaved_v1',
   'lv_delGroupMems', 'lv_delAttrMems',
   // 加密 / 私密空间（校验值与生物识别包裹的是该账号的主密码）
-  'lv_e2e_canary', 'lv_e2e_biometric', 'lv_e2e_bind_hint', 'lv_vault_canary', 'lv_vault_biometric',
-  'lv_vault_sync', 'lv_ai_vault_sessions_v1', 'lv_vault_residue_v1',
+  'lv_e2e_canary', 'lv_e2e_biometric', 'lv_e2e_bind_hint', 'lv_e2e_resend_names', 'lv_vault_canary', 'lv_vault_biometric',
+  'lv_vault_sync', 'lv_ai_vault_sessions_v1', 'lv_ai_vault_sessions_v1.unreadable', 'lv_vault_residue_v1',
   // AI 个人数据
   'lv_ai_profile', 'lv_ai_habits', 'lv_ai_graph_v1', 'lv_ai_note_suggestions',
   'lv_ai_ambient_v1', 'lv_ai_query_expand_v1', 'lv_ai_sessions_v1', 'lv_ai_cur_session_v1',

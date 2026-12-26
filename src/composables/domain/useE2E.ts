@@ -93,7 +93,7 @@ export function useE2E() {
     if (!checked.ok || !local || !cloud) return { mismatch: false, hasLocal: !!local, hasCloud: !!cloud, upgraded: false }
     if (sameCanary(local, cloud)) {
       const all = mergeCanary(local, cloud)
-      const size = (c: MasterCanary) => (c.keys?.length ?? 0) + (c.lost?.length ?? 0)
+      const size = (c: MasterCanary) => (c.keys?.length ?? 0) + (c.lost?.length ?? 0) + (c.rk_priv ? 1 : 0)
       if (size(all) > size(cloud)) stageCanary(all, cloud)
       else if (size(all) > size(local)) writeLocalCanary(all)
       const key = _getKey()
@@ -144,7 +144,7 @@ export function useE2E() {
       if (cloud && !sameCanary(cloud, local)) {
         key = await openMasterKey(password, cloud)
         if (key && !(await chainOpens(key, local.canary))) key = null
-        if (key) { c = cloud; await _forgetBiometric() }
+        if (key) { c = cloud; notifyLocked('e2e'); await _forgetBiometric() }
       }
     }
     if (!key) return false

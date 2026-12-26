@@ -2,12 +2,13 @@
  * e2eKeyOps.ts — 主密码的设置、恢复密钥重置、修改与跟随、旧密码找回
  * 由 useE2E 按需加载；与安全弹窗打在同一个分包里，弹窗打开时它已经在了，断网也能用。
  */
+import { watch } from 'vue'
 import { useE2EStore } from '../../stores/e2e.js'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { generateCanary, verifyCanary, encrypt, decryptForDisplay, isThreePartCipher, isCurrentCipher, getOldKeys, safeDecodePassword, PBKDF2_ITERATIONS } from '../../crypto.js'
-import { deriveMasterKey, openMasterKey, addOldKeys, chainOpens, toLost, mergeLost, type MasterCanary } from '../../lib/masterKey.js'
-import { readLocalCanary, writeLocalCanary, removeLocalCanary, getCloudCanary, saveCloudCanary, sameCanary, mergeCanary, stageCanary, flushPendingCanary } from './masterCanary.js'
+import { deriveMasterKey, openMasterKey, loadKeychain, addOldKeys, chainOpens, toLost, mergeLost, type MasterCanary } from '../../lib/masterKey.js'
+import { readLocalCanary, writeLocalCanary, removeLocalCanary, getCloudCanary, saveCloudCanary, sameCanary, mergeCanary, stageCanary, flushPendingCanary, setRecoveryCarry } from './masterCanary.js'
 import { useSyncStore } from '../../stores/sync.js'
 import { enqueueDirtyAsOps, pushFromQueue } from './syncPush.js'
 import { pullChanges } from './syncPull.js'
@@ -15,9 +16,20 @@ import { subscribeRealtime, unsubscribeRealtime } from './useSyncRealtime.js'
 import { _getUserId } from './useSyncHistory.js'
 import { withLock } from '../../lib/withLock.js'
 import { flushSaveAppData } from '../../stores/app.js'
-import { openRecoveryKey, newRecovery, bindRecovery, rebindRecovery, openWithRecovery } from '../../lib/masterRecovery.js'
+import { notifyLocked } from '../../lib/crossInstance.js'
+import { safeGetItem, safeSetItem, safeRemoveItem } from '../../lib/storageSafe.js'
+import { openRecoveryKey, newRecovery, bindRecovery, rebindRecovery, openWithRecovery, carryRecovery } from '../../lib/masterRecovery.js'
 
 interface Resealed { id: string; before: unknown; after: unknown; updatedAt: number | undefined }
+
+/** 账号要用新钥匙重传、还没做完：设置时正开着私密空间，或中途关了页面，回到主页 / 下次解锁时接着做 */
+const K_RESEND = 'lv_e2e_resend_names'
+let _stopHome: (() => void) | null = null
+
+setRecoveryCarry(async (cloud, local) => {
+  const key = useE2EStore().cryptoKey as CryptoKey | null
+  return key && await verifyCanary(local.canary, key) ? carryRecovery(cloud, key) : null
+})
 
 interface KeyOpsContext {
   getKey: () => CryptoKey | null
@@ -73,29 +85,49 @@ export function createKeyOps(ctx: KeyOpsContext) {
     return done
   }
 
-  /** 账号在本机是明文、上云时才加密：换了钥匙就得重传一遍。只推这一个字段，不碰他端改的其他内容 */
-  function touchUsernames() {
+  /**
+   * 账号在本机是明文、上云时才加密：换了钥匙就得重传一遍。只推这一个字段，不碰他端改的其他内容。
+   * 返回 true 表示已标记，落盘后调用方用 namesDone 销掉「还没做完」。
+   */
+  function touchUsernames(): boolean {
     const ds = useDataStore()
-    if (useUIStore().curSpace !== 'main') return
+    const ui = useUIStore()
+    safeSetItem(K_RESEND, '1')
+    if (ui.curSpace !== 'main') {
+      // 主页的数据此刻不在内存里，回去再做；那时若已锁定，留给下次解锁
+      _stopHome?.()
+      const stop = _stopHome = watch(() => ui.curSpace, (space) => {
+        if (space !== 'main') return
+        stop()
+        const key = getKey()
+        if (key) void refreshAfterUnlock(key, true)
+      })
+      return false
+    }
     for (const b of ds.bookmarks) {
       if (!b.username || isThreePartCipher(b.username)) continue
       ds._trackChange(b.id, 'username', b.username)
       b.updatedAt = Math.max(Number(b.updatedAt || 0), Date.now())
       ds._markDirty(b.id)
     }
+    return true
   }
+  const namesDone = () => safeRemoveItem(K_RESEND)
 
   /** 解锁后：拉取 → 把还用旧钥匙锁着的密码换成当前钥匙 → 推送 */
   async function refreshAfterUnlock(key: CryptoKey, usernames = false): Promise<void> {
     try {
       await withLock('linkvault-sync', async () => {
         const online = !!_getUserId()
-        if (online && !(await pullChanges())) return
+        const names = usernames || !!safeGetItem(K_RESEND)
+        // 拉取失败也要先把账号标记好；推送前还会再核对一次云端，不会盖掉他端的修改
+        if (online && !(await pullChanges()) && !names) return
         const done = await sealPasswords(key)
-        if (usernames) touchUsernames()
-        if (done.length || usernames) await flushSaveAppData()
+        const touched = names && touchUsernames()
+        if ((done.length || touched) && await flushSaveAppData() && touched) namesDone()
         if (!online) return
-        if (done.length || usernames) await enqueueDirtyAsOps()
+        if (done.length || touched) await enqueueDirtyAsOps()
+        await flushPendingCanary()
         await pushFromQueue()
       })
     } catch (e) {
@@ -132,8 +164,8 @@ export function createKeyOps(ctx: KeyOpsContext) {
     // 存量明文密码 / 账号换成密文：先落盘再推云，中途关页时本地已是密文态
     try {
       await sealPasswords(key)
-      touchUsernames()
-      await flushSaveAppData()
+      const touched = touchUsernames()
+      if (await flushSaveAppData() && touched) namesDone()
       await _pushResealed()
     } catch (e) {
       console.warn('[e2e] setup 后存量数据加密推云未完成，待下次同步重试:', e)
@@ -188,6 +220,7 @@ export function createKeyOps(ctx: KeyOpsContext) {
     }
 
     activate(key)
+    notifyLocked('e2e')
     e2eStore.setCloudCanaryStale(false)
     await forgetBiometric()
     await countLost()
@@ -246,15 +279,18 @@ export function createKeyOps(ctx: KeyOpsContext) {
     const salt = crypto.getRandomValues(new Uint8Array(32))
     const it = PBKDF2_ITERATIONS
     const newKey = await deriveMasterKey(newPw, salt, it)
+    // 其他设备可能刚绑定了恢复密钥、找回了旧钥匙，本机还不知道
+    const all = cloud && sameCanary(cloud, c) ? mergeCanary(c, cloud) : c
+    await loadKeychain(oldKey, all.keys)
     const keys = await addOldKeys(newKey, oldKey)
     if (!keys.length) return false
-    const { rk_pub: _p, rk_priv: _r, rk_key: _k, ...rest } = cloud && sameCanary(cloud, c) ? mergeCanary(c, cloud) : c
+    const { rk_pub: _p, rk_priv: _r, rk_key: _k, ...rest } = all
     const next: MasterCanary = {
       ...rest,
       canary: await generateCanary(newKey), salt: Array.from(salt), it, keys,
       // 供其他设备认出「这是改了主密码」，走跟随而不是冲突
       prev_canary: c.canary, prev_salt: c.salt, prev_it: c.it,
-      ...await rebindRecovery(c, oldKey, newKey),
+      ...await rebindRecovery(all, oldKey, newKey),
     }
     return _switchKey(oldKey, newKey, next, c, true)
   }
@@ -288,12 +324,14 @@ export function createKeyOps(ctx: KeyOpsContext) {
       const before = readLocalCanary()
       if (!stageCanary(next, prev)) return false
       activate(newKey)
+      // 其他标签页手里还是旧钥匙，读不了新密文：让它们锁上，重新输入主密码
+      notifyLocked('e2e')
       if (_getUserId()) {
         try { await pullChanges() } catch { /* 离线照样能改，合并留到下次同步 */ }
       }
       await decryptStoreItems()
       const done = await sealPasswords(newKey)
-      if (mine) touchUsernames()
+      const touched = mine && touchUsernames()
       if (!(await flushSaveAppData())) {
         const ds = useDataStore()
         for (const d of done) {
@@ -307,6 +345,7 @@ export function createKeyOps(ctx: KeyOpsContext) {
         else e2eStore.setKey(null)
         return false
       }
+      if (touched) namesDone()
       const synced = await flushPendingCanary()
       e2eStore.setCloudCanaryStale(!synced)
       try {
@@ -359,6 +398,7 @@ export function createKeyOps(ctx: KeyOpsContext) {
       : cloud
     if (!(next === cloud ? writeLocalCanary(next) : stageCanary(next, cloud))) return false
     if (next !== cloud && e2eStore.isUnlocked) carry(getKey())
+    notifyLocked('e2e')
     e2eStore.setEnabled(true)
     e2eStore.setUnlocked(false)
     e2eStore.setKey(null)

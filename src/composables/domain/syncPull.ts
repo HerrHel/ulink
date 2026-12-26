@@ -41,7 +41,9 @@ export async function pullChanges(full = false): Promise<boolean> {
   try {
     const startedAt = Date.now()
     const startedMono = performance.now()
-    const unlocked = useE2ECipher().isUnlocked.value
+    const { isUnlocked, getKey } = useE2ECipher()
+    const unlocked = isUnlocked.value
+    const keyAtStart = getKey()
     const since = full ? 0 : syncStore.pullSince(unlocked)
     const freshFrom = syncStore.freshSince(unlocked)
     const port = getSyncRemotePort()
@@ -264,11 +266,13 @@ export async function pullChanges(full = false): Promise<boolean> {
     if (!stillCurrent()) return false
     let localChanged = false
     // 锁定时跳过的他端改动：解锁后要重读，否则游标越过后再也看不到
-    let lockedAt = unlocked ? 0 : syncStore.lockedSince()
+    // 拉取途中被锁过（哪怕又解开了）也算：那段时间收到的密文没解开
+    const readable = unlocked && isUnlocked.value && getKey() === keyAtStart
+    let lockedAt = readable ? 0 : syncStore.lockedSince()
     const onLocked = (type: EntityType) => (id: string) => {
       const row = (sinceResults[SYNC_ENTITY_ORDER.indexOf(type)].data as Array<{ id: string; updated_at?: string }>).find(r => r.id === id)
       const at = Date.parse(row?.updated_at ?? '')
-      if (!unlocked && freshByType[type].has(id) && at) lockedAt = lockedAt ? Math.min(lockedAt, at) : at
+      if (!readable && freshByType[type].has(id) && at) lockedAt = lockedAt ? Math.min(lockedAt, at) : at
     }
     /** 本轮由全量对账推断软删的 id（墓碑重申须排除，见下） */
     const reconciledThisRound = new Set<string>()

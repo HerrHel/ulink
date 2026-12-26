@@ -84,6 +84,9 @@ export function mergeCanary(base: MasterCanary, other: MasterCanary): MasterCana
   const lost = mergeLost(base.lost, other.lost)
   if (keys.length) out.keys = keys
   if (lost.length) out.lost = lost
+  // 恢复密钥的三段是一套，只能整套取自同一份
+  const { rk_pub, rk_priv, rk_key } = base.rk_priv ? base : other
+  if (rk_priv) Object.assign(out, { rk_pub, rk_priv, rk_key })
   return out
 }
 
@@ -91,6 +94,11 @@ export function mergeCanary(base: MasterCanary, other: MasterCanary): MasterCana
 export function stageCanary(next: MasterCanary, prev: MasterCanary | null): boolean {
   return writeLocalCanary({ ...next, unsynced: { base: prev?.unsynced ? prev.unsynced.base : prev?.canary ?? null } })
 }
+
+type Carry = (cloud: MasterCanary, local: MasterCanary) => Promise<Partial<MasterCanary> | null>
+let _carry: Carry | null = null
+/** 由 e2eKeyOps 注册（解锁时才加载，不占首屏）；返回 null 表示手里没有钥匙 */
+export const setRecoveryCarry = (fn: Carry) => { _carry = fn }
 
 let _flushing: Promise<boolean> | null = null
 
@@ -113,6 +121,12 @@ async function _flush(): Promise<boolean> {
   if (cloud.canary && !same && cloud.canary.canary !== local.unsynced.base) return true
   const { unsynced: _, ...mine } = local
   const next = (same ? mergeCanary(mine as MasterCanary, cloud.canary!) : mine) as MasterCanary
+  if (cloud.canary?.rk_priv && !next.rk_priv) {
+    // 其他设备刚绑定了恢复密钥：要用手里的钥匙接过来，锁着时等解锁再传，不能盖掉
+    const add = await _carry?.(cloud.canary, local)
+    if (!add) return false
+    Object.assign(next, add)
+  }
   if (!(await saveCloudCanary(next))) return false
   // 上传期间又改过主密码：留着标记，下次再传
   const now = readLocalCanary()

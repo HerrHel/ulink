@@ -156,12 +156,15 @@ export function extractSessionTitle(query: string): string {
 // 所以在途回答跨空间写回也不会串。
 
 export const K_AI_VAULT_SESSIONS = 'lv_ai_vault_sessions_v1'
+const K_UNREADABLE = K_AI_VAULT_SESSIONS + '.unreadable'
 const VAULT_ID = 'vault-'
 type Scope = 'main' | 'vault'
 /** 非 null = 正在私密空间 */
 let _vault: AiChatSession[] | null = null
 let _vaultCur = ''
 let _opening: Promise<void> | null = null
+/** 旧会话还没解出来：此时写盘会把它们盖掉，先攒着 */
+let _loading = false
 let _writeSeq = 0
 let _gen = 0
 let _writing: Promise<unknown> = Promise.resolve()
@@ -172,7 +175,7 @@ const scopeOf = (id: string): Scope => (id.startsWith(VAULT_ID) ? 'vault' : 'mai
 
 function _writeVault(): void {
   const dk = getVaultKeyForPersist()
-  if (!dk || !_vault) return
+  if (!dk || !_vault || _loading) return
   const list = _vault
   const seq = ++_writeSeq
   _writing = _writing.then(async () => {
@@ -189,15 +192,20 @@ export function openVaultSessions(): Promise<void> {
   if (!dk) return Promise.resolve()
   const gen = ++_gen
   _vault = []
+  _loading = true
   _opening = (async () => {
     const before = safeGetItem(K_AI_VAULT_SESSIONS)
     const raw = safeJsonParse<unknown>(before, null)
-    const saved = isVaultEnvelope(raw) ? await decryptSnapshot(dk, raw).catch(() => []) : []
+    const saved = isVaultEnvelope(raw) ? await decryptSnapshot(dk, raw).catch(() => null) : []
+    // 解不开不等于没有：原样另存，不让后面的保存盖掉
+    if (saved === null && before && !safeGetItem(K_UNREADABLE)) safeSetItem(K_UNREADABLE, before)
     if (gen !== _gen || !_vault) return
+    _loading = false
+    const typed = _vault.some((s) => s.turns.length > 0)
     const legacy = readDisk().filter((s) => s.space === 'vault').map((s) => ({ ...s, id: VAULT_ID + s.id }))
     const have = new Set(_vault.map((s) => s.id))
     _vault = byUpdated([..._vault, ...[...validSessions(saved), ...legacy].filter((s) => !have.has(s.id))])
-    if (!legacy.length) return
+    if (!legacy.length && !typed) return
     _writeVault()
     await _writing
     // 密文确实写进去了才删明文
@@ -211,6 +219,7 @@ export function openVaultSessions(): Promise<void> {
 /** 离开私密空间：清掉内存里的明文 */
 export function closeVaultSessions(): void {
   _gen++
+  _loading = false
   _vault = null
   _vaultCur = ''
   _opening = null

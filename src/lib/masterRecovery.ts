@@ -1,8 +1,8 @@
 /**
  * masterRecovery.ts — 恢复密钥与主密码钥匙的绑定、取回（只在安全弹窗里用到，不进首屏）
  */
-import { encrypt, decryptForDisplay, deriveKey, verifyCanary, generateCanary, PBKDF2_ITERATIONS } from '../crypto.js'
-import { saltBytes, itOf, toB64, fromB64, rawOf, importRaw, loadKeychain, type MasterCanary } from './masterKey.js'
+import { encrypt, decryptForDisplay, deriveKey, verifyCanary, generateCanary, getOldKeys, PBKDF2_ITERATIONS } from '../crypto.js'
+import { saltBytes, itOf, toB64, fromB64, rawOf, importRaw, loadKeychain, addOldKeys, type MasterCanary } from './masterKey.js'
 
 const RSA = { name: 'RSA-OAEP', hash: 'SHA-256' } as const
 const parseRecoveryKey = (s: string) => s.replace(/[-\s]/g, '').toUpperCase()
@@ -51,6 +51,16 @@ export async function rebindRecovery(c: MasterCanary, oldKey: CryptoKey, newKey:
     rk_priv: c.rk_priv,
     rk_key: toB64(await crypto.subtle.encrypt(RSA, pk, fromB64(raw))),
   }
+}
+
+/** 本机离线改过主密码，期间其他设备给原来那把绑了恢复密钥：把绑定（连同那边的钥匙串）接到新钥匙上 */
+export async function carryRecovery(cloud: MasterCanary, key: CryptoKey): Promise<Partial<MasterCanary>> {
+  for (const old of getOldKeys(key)) {
+    if (!(await verifyCanary(cloud.canary, old))) continue
+    await loadKeychain(old, cloud.keys)
+    return { keys: await addOldKeys(key, old), ...await rebindRecovery(cloud, old, key) }
+  }
+  return {}
 }
 
 /** 用恢复密钥取回当前钥匙（含钥匙串）；未绑定或取不出返回 null */
