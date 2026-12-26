@@ -147,9 +147,6 @@ export const aiCmdZh = {
     dedupCopies: '   重复副本: {n} 个（{titles}）',
     dedupMore: '...其余 {n} 组已省略。',
     stepDupFound: '比对发现 {n} 组重复',
-    dedupCardTitle: '合并重复书签',
-    dedupCardDesc: '检测到 {groups} 组重复链接，共 {count} 个多余副本',
-    dedupCardButton: '一键合并重复项',
 
     // ── 主题笔记生成 (/pack) ──
     stepPackHint: '提示主题笔记指令用法',

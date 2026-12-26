@@ -5,6 +5,15 @@
       <div class="sp-card-head">{{ t('settings.maintenance') }}</div>
       <div class="sp-card-row">
         <div class="sp-row-meta">
+          <span class="sp-row-title">{{ t('settings.dedup') }}</span>
+          <span class="sp-row-desc">{{ t('settings.dedupDesc') }}</span>
+        </div>
+        <div class="sp-row-ctrl">
+          <button class="btn btn-secondary btn-sm" data-testid="lv-dedup-open" @click.stop="onOpenDedup">{{ t('settings.dedupOpen') }}</button>
+        </div>
+      </div>
+      <div class="sp-card-row">
+        <div class="sp-row-meta">
           <span class="sp-row-title">{{ t('settings.checkDeadLinks') }}</span>
         </div>
         <div class="sp-row-ctrl">
@@ -144,12 +153,13 @@
         {{ t('settings.noPublicShares') }}
       </div>
     </div>
+    <DedupPanel v-if="dedupOpen" @close="dedupOpen = false" />
   </div>
 </template>
 
 <script setup lang="ts">
 /** 设置面板 ·「维护与分享（死链检测与白名单 / 公开分享管理）」标签页。共享实例经 settingsContext 注入，见该文件说明。 */
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { useUIStore } from '../../../stores/ui.js'
 import { useDataStore } from '../../../stores/data.js'
 import { pushNavState } from '../../../composables/interaction/useKeyboardOps.js'
@@ -187,6 +197,13 @@ const dlAutoPerspectiveLabel = computed(() => {
 function onPerspectiveChange(e: Event) {
   const v = (e.target as HTMLSelectElement).value
   dl.setDetectionPerspective(v === 'cn' || v === 'global' ? v : null)
+}
+
+const DedupPanel = defineAsyncComponent(() => import('../../modals/DedupPanel.vue'))
+const dedupOpen = ref(false)
+function onOpenDedup() {
+  pushNavState()
+  dedupOpen.value = true
 }
 
 function onCheckDeadLinks() {

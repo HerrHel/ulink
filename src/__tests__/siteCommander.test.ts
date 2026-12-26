@@ -242,6 +242,8 @@ describe('siteCommander — 站内指令调度器 (In-App Agent CLI)', () => {
     const resDedupFound = await dispatchSiteCommand('查找重复书签', { ds: mockDs, ui: mockUi, app: mockApp })
     expect(resDedupFound.handled).toBe(true)
     expect(resDedupFound.reply).toContain('查重检测：发现 1 组重复链接')
+    // 卡片是可逐条勾选的预览，不是直接合并
+    expect(resDedupFound.actionCard).toMatchObject({ type: 'draft_diff', actionName: 'apply_dedup_diff' })
   })
 
   // ── 7. 死链与导出 ──

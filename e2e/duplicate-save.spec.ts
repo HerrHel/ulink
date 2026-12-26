@@ -66,10 +66,8 @@ test('首页粘贴网址：提示已在列表里，可仍然保存', async ({ pa
   await expect(force).toBeHidden()
 })
 
-test('AI 合并重复：账号不同的留着，账号补到主书签，「撤销」后还原', async ({ page }) => {
-  test.setTimeout(60000)
-  const cb = await installCloudBaseSession(page)
-  await gotoAppSignedIn(page, cb)
+type Rows = () => Promise<string[]>
+async function importDuplicates(page: Page): Promise<Rows> {
   const bm = (id: string, url: string, extra = {}) => ({
     id, title: id, url, username: '', password: '', notes: '', icon: '', categoryId: 'uncategorized', parentId: null,
     order: 0, useCount: 0, attributes: {}, isExpanded: false, createdAt: 1, updatedAt: 1, ...extra,
@@ -79,28 +77,78 @@ test('AI 合并重复：账号不同的留着，账号补到主书签，「撤�
     bm('乙', 'http://www.merge.example/x', { username: 'me', password: 'cHcx' }),
     bm('丙', 'https://merge.example/x?utm_source=a', { username: 'other', password: 'cHcy' }),
     bm('路由一', 'https://merge.example/#/a'), bm('路由二', 'https://merge.example/#/b'),
+    bm('丁', 'https://two.merge.example/'), bm('戊', 'https://two.merge.example/#top', { notes: '戊备注' }),
   ]
   await page.locator('#importFile').setInputFiles({
     name: 'b.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify({ bookmarks, siblingGroups: [], categories: [], customAttributes: [] })),
   })
   const rows = () => page.evaluate(() => (JSON.parse(localStorage.getItem('linkvault_v2') || '{"bookmarks":[]}').bookmarks as Array<Record<string, string>>)
-    .filter((b) => b.url.includes('merge.example') && !b.deletedAt).map((b) => `${b.username}|${b.notes}`).sort())
-  await expect.poll(rows).toHaveLength(5)
-  const before = await rows()
+    .filter((b) => b.url.includes('merge.example') && !b.deletedAt).map((b) => `${b.title}|${b.username}|${b.notes}`).sort())
+  await expect.poll(rows).toHaveLength(7)
   await page.keyboard.press('Escape')
+  return rows
+}
+
+test('AI 合并重复：先出可勾选的预览，账号不同的留着，「撤销」后还原', async ({ page }) => {
+  test.setTimeout(60000)
+  const cb = await installCloudBaseSession(page)
+  await gotoAppSignedIn(page, cb)
+  const rows = await importDuplicates(page)
+  const before = await rows()
   await page.locator('#btnToggleDetail').click()
   const send = async (text: string) => {
     await page.locator('.chat-textarea').fill(text)
     await page.locator('.chat-send-btn').click()
   }
   await send('/dedup')
-  await page.getByRole('button', { name: '一键合并', exact: false }).first().click()
-  await page.getByRole('button', { name: '确定', exact: true }).click()
-  await expect.poll(rows).toHaveLength(4)
-  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/merge.png` })
-  expect((await rows()).filter((r) => r.startsWith('|'))).toHaveLength(2)
-  expect((await rows()).some((r) => /^(me|other)\|甲备注$/.test(r))).toBe(true)
+  await expect(page.locator('.chat-draft-diff-card')).toBeVisible()
+  expect(await rows()).toEqual(before)
+  await page.getByRole('button', { name: '确认应用所选变更' }).click()
+  await expect.poll(rows).toHaveLength(5)
+  expect(await rows()).toContainEqual(expect.stringMatching(/^甲\|(me|other)\|甲备注$/))
   await send('/undo')
   await expect.poll(rows).toEqual(before)
+})
+
+test('设置里的清理工具：改选保留项、取消一条、确认后合并，关掉再开仍能撤回', async ({ page }) => {
+  test.setTimeout(60000)
+  await page.goto('/app', { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('lv-card-grid').waitFor({ state: 'attached', timeout: 15000 })
+  const rows = await importDuplicates(page)
+  const before = await rows()
+  await page.getByTestId('lv-btn-settings').click()
+  await page.getByTestId('settings-tab-data').click()
+  await page.getByTestId('lv-dedup-open').click()
+  const panel = page.getByTestId('lv-dedup-panel')
+  const ask = page.getByRole('dialog', { name: '确认操作' })
+  await expect(panel.getByTestId('lv-dedup-group')).toHaveCount(2)
+  await expect(panel).not.toContainText('路由一')
+  await expect(panel).not.toContainText('cHcx')
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/dedup.png` })
+  await panel.getByRole('checkbox', { name: /合并「(甲|乙|丙)」/ }).uncheck()
+  await panel.getByRole('button', { name: '改为保留这条' }).last().click()
+  await panel.getByTestId('lv-dedup-run').click()
+  await ask.getByRole('button', { name: '取消', exact: true }).click()
+  expect(await rows()).toEqual(before)
+  await panel.getByTestId('lv-dedup-run').click()
+  await ask.getByRole('button', { name: '确定', exact: true }).click()
+  await expect.poll(rows).toHaveLength(6)
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(page.getByTestId('lv-settings-drawer')).toBeVisible()
+  // 手机返回键同样只关这一层
+  await page.getByTestId('lv-dedup-open').click()
+  await page.goBack()
+  await expect(panel).toBeHidden()
+  await expect(page.getByTestId('lv-settings-drawer')).toBeVisible()
+  await page.getByTestId('lv-dedup-open').click()
+  if (process.env.SHOT) {
+    await page.setViewportSize({ width: 375, height: 720 })
+    await page.waitForTimeout(1500)
+    await page.screenshot({ path: `${process.env.SHOT}/dedup-mobile.png` })
+  }
+  await panel.getByTestId('lv-dedup-undo').click()
+  await expect.poll(rows).toEqual(before)
+  await expect(panel.getByTestId('lv-dedup-group')).toHaveCount(2)
 })

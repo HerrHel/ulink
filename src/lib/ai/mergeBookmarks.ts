@@ -74,6 +74,20 @@ function fillPatch(main: Bookmark, dup: Bookmark, account: Account): Partial<Boo
     k === 'attributes' ? JSON.stringify(v) !== JSON.stringify(main.attributes || {}) : !sameValue(k, v, cur[k])))
 }
 
+/** 依次并入后，保留的那条哪些字段会变（只看不改，给预览用） */
+export function filledFields(main: Bookmark, dups: Bookmark[]): string[] {
+  const fields = new Set<string>()
+  let cur = main
+  for (const dup of dups) {
+    const account = joinAccount(cur, dup)
+    if (!account) continue
+    const patch = fillPatch(cur, dup, account)
+    for (const f of Object.keys(patch)) fields.add(f)
+    cur = { ...cur, ...patch }
+  }
+  return [...fields]
+}
+
 /** 把笔记里 from 的卡片换成 to；to 已有卡片时只去掉 from 的。编辑器开着就改编辑器，保留光标 */
 function swapCard(gid: string, html: string, from: string, to: Bookmark): string {
   const ed = EditorManager.get(gid)
@@ -178,7 +192,7 @@ export function createBookmarkMerger(ds: Store) {
       const patch = fillPatch(main, dup, account)
       if ((patch.notes?.length ?? 0) > NOTES_MAX) return false
       const groups = (ds.siblingGroups || []).filter(g => !g.deletedAt
-        && (g.bookmarkIds?.includes(dup.id) || hasCard(notesOf(g), dup.id)))
+        && (g.bookmarkIds?.includes(dup.id) || (g.notes?.includes(dup.id) && hasCard(notesOf(g), dup.id))))
       // 组笔记还没解锁，里面的卡片改不了
       if (groups.some(g => isCipher(g.notes))) return false
 

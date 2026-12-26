@@ -179,10 +179,6 @@ export const aiCmdEn = {
     dedupMore_one: '...another {n} duplicate group omitted.',
     stepDupFound: 'Comparison found {n} duplicate groups',
     stepDupFound_one: 'Comparison found {n} duplicate group',
-    dedupCardTitle: 'Merge duplicate bookmarks',
-    dedupCardDesc: 'Detected {count} extra copies across {groups} duplicate link groups',
-    dedupCardDesc_one: 'Detected {count} extra copy across {groups} duplicate link group',
-    dedupCardButton: 'Merge duplicates in one click',
 
     // ── Topic workspace builder (/pack) ──
     stepPackHint: 'Show topic note usage',

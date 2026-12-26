@@ -7,7 +7,8 @@
 
 import { parseDedupIntent } from '../siteIntents.js'
 import { findDuplicateCandidates } from '../localClustering.js'
-import { buildDedupActionCard } from '../siteHitl.js'
+import { createDedupDraftDiff } from '../draftDiff.js'
+import { buildDraftDiffActionCard } from '../siteHitl.js'
 import { t, tN } from '../../../i18n/index.js'
 import type { SiteCommandBlock, SiteCommandBlockCtx, SiteCommandResult } from './types.js'
 
@@ -57,7 +58,8 @@ export const dedupBlock: SiteCommandBlock = (
         { text: t('aiCmd.stepScanUrls'), done: true },
         { text: tN('aiCmd.stepDupFound', dups.length), done: true },
       ],
-      actionCard: buildDedupActionCard({ dupCount, groups: dups.length }),
+      // 逐条可勾选的预览，确认后才合并
+      actionCard: buildDraftDiffActionCard(createDedupDraftDiff({ duplicates: dups })),
       reply: lines.join('\n'),
     }
   }

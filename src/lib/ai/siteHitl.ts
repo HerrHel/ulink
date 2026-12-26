@@ -70,18 +70,6 @@ export function buildTrashActionCard(params: { total: number; bm: number; grp: n
   }
 }
 
-/** 查重合并行动卡片 */
-export function buildDedupActionCard(params: { dupCount: number; groups: number }): ChatActionCard {
-  const { dupCount, groups } = params
-  return {
-    type: 'dedup',
-    title: t('aiCmd.dedupCardTitle'),
-    desc: tN('aiCmd.dedupCardDesc', dupCount, { groups, count: dupCount }),
-    buttonText: t('aiCmd.dedupCardButton'),
-    actionName: 'merge_dedup',
-  }
-}
-
 /** 主题工作台装配行动卡片 */
 export function buildPackActionCard(params: {
   cleanTopic: string
