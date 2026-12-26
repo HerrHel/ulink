@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net'
 import Module, { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { enrichPrompt } from '../../src/contracts/aiHelperPrompts/index'
 import { makeUser, openDb, run, su } from './harness'
 
 const FN_DIR = resolve(process.env.LV_MIMO_FN_DIR || 'cloudbase/functions/mimo-chat')
@@ -56,7 +57,13 @@ async function boot(): Promise<Server> {
   return server
 }
 
-async function ask(inst: number, uid: string, turn: string) {
+const CHAT = { messages: [{ role: 'user', content: 'hi' }], stream: true }
+const batch = (n: number) => ({
+  messages: [{ role: 'system', content: enrichPrompt({ notes: true, tags: true }, [], true) }, { role: 'user', content: `第 ${n} 批` }],
+  stream: false,
+})
+
+async function ask(inst: number, uid: string, turn: string, body: object = CHAT) {
   const { port } = instances[inst].address() as AddressInfo
   const r = await fetch(`http://127.0.0.1:${port}/`, {
     method: 'POST',
@@ -64,16 +71,16 @@ async function ask(inst: number, uid: string, turn: string) {
       authorization: `Bearer ${uid}`, 'content-type': 'application/json',
       origin: 'http://localhost:5173', 'x-ulink-turn-id': turn,
     },
-    body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    body: JSON.stringify(body),
   })
   return { status: r.status, body: await r.text() }
 }
 
 /** 与批量补齐相近的节奏：首批单独，随后三批并发，再两批 */
 async function sixRequests(uid: string, turn: string) {
-  const out = [await ask(0, uid, turn)]
-  out.push(...await Promise.all([ask(0, uid, turn), ask(1, uid, turn), ask(1, uid, turn)]))
-  out.push(...await Promise.all([ask(0, uid, turn), ask(1, uid, turn)]))
+  const out = [await ask(0, uid, turn, batch(1))]
+  out.push(...await Promise.all([ask(0, uid, turn, batch(2)), ask(1, uid, turn, batch(3)), ask(1, uid, turn, batch(4))]))
+  out.push(...await Promise.all([ask(0, uid, turn, batch(5)), ask(1, uid, turn, batch(6))]))
   return out.map((r) => r.status)
 }
 
@@ -124,6 +131,17 @@ describe('mimo-chat 跨实例按一次提问计次', () => {
     await makeUser(db, 'm1')
     expect(await sixRequests('m1', 'turn-m1-0001')).toEqual([200, 200, 200, 200, 200, 200])
     expect(await used('m1')).toBe(1)
+  })
+
+  it('同一标识下换了问题：重新扣次；续轮不扣', async () => {
+    await makeUser(db, 'm1b')
+    const chat = (...m: object[]) => ({ messages: m, stream: true })
+    const q = { role: 'user', content: '问题一' }
+    await ask(0, 'm1b', 'turn-m1b-001', chat(q))
+    await ask(1, 'm1b', 'turn-m1b-001', chat(q, { role: 'assistant', content: '', tool_calls: [] }, { role: 'tool', tool_call_id: 'c', content: '结果' }))
+    expect(await used('m1b')).toBe(1)
+    await ask(1, 'm1b', 'turn-m1b-001', chat({ role: 'user', content: '问题二' }))
+    expect(await used('m1b')).toBe(2)
   })
 
   it('封禁账号：返回 403 和说明，不调用上游、不扣次数', async () => {

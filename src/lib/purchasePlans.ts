@@ -167,8 +167,9 @@ function buildPaidBullets(
   isZh: boolean,
 ): FeatureBullet[] {
   const f = p.features || {}
-  const aiCharsNum = f['ai.tokens.monthly'] ? Math.round((f['ai.tokens.monthly'] * 2) / 10000) : Number(t('purchase.card.aiCharsFallback'))
-  // n 按语言格式化：中文「600」（万字），英文「6M」（百万字，避免「6000k」）
+  // MiMo 实测：1 token ≈ 1.3 个汉字 / 2.8 个英文字符（docs/AI_TOKEN_AUDIT.md）；原先一律按 2 算，中文多报了约一半
+  const aiCharsNum = f['ai.tokens.monthly'] ? Math.round((f['ai.tokens.monthly'] * (isZh ? 1.3 : 2.8)) / 10000) : Number(t('purchase.card.aiCharsFallback'))
+  // n 按语言格式化：中文「780」（万字），英文「16.8M」（百万字，避免「6000k」）
   const aiChars = isZh ? aiCharsNum : `${aiCharsNum / 100}M`
 
   const bullets: FeatureBullet[] = [

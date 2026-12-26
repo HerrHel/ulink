@@ -24,7 +24,7 @@ const crypto = require('crypto')
 const { Readable, Transform } = require('stream')
 const { validateChatBody, isOriginAllowed, buildCorsHeaders } = require('./mimo-guard.js')
 const { verifyCbToken } = require('./cb-auth.js')
-const { sanitizeTurnId } = require('./turn-billing.js')
+const { sanitizeTurnId, classifyTurnRequest } = require('./turn-billing.js')
 const { createChatMeter, settledTokens, shouldReleaseCharge } = require('./chat-meter.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
@@ -380,6 +380,7 @@ const server = http.createServer(async (req, res) => {
   let settled = false
   let reserved = false          // 两段式预扣是否已完成（决定断连时是否需结算）
   let chargeId = null           // 本请求所属的扣费登记（失败出口据此退还，见 release_ai_turn）
+  let chargeKind = null         // 本请求的归类（主提问 / 续轮 / 辅助），退还时把对应名额一并还回
   let isTrial = false           // 本次请求按免费试用计（跳过每日次数与 token 预扣）
   const turnId = sanitizeTurnId(req.headers['x-ulink-turn-id'])
   let connectionClosed = false  // 客户端连接是否已关闭（长 await 后据此尽早收口）
@@ -433,7 +434,7 @@ const server = http.createServer(async (req, res) => {
       const id = chargeId
       chargeId = null
       try {
-        const released = await db.rpc('release_ai_turn', { p_uid: uid, p_charge_id: id })
+        const released = await db.rpc('release_ai_turn', { p_uid: uid, p_charge_id: id, p_kind: chargeKind })
         logEvent(released.error ? 'warn' : 'info', 'turn_release', {
           status: effectiveStatus,
           clientAborted,
@@ -660,8 +661,8 @@ const server = http.createServer(async (req, res) => {
     // enforce 下 token 额度拦截统一由下方 reserve_quota 承担（内部已查 resolve_entitlement）。
 
     // ── AI 访问权（enforce，2026-11-21）：AI 为 PRO 专属，免费用户按终身试用次数 ──
-    // charge_ai_turn 在库内原子完成：同一次提问（X-Ulink-Turn-Id）已扣过则放行不再扣；否则免费用户扣
-    // 1 次 ai.trial.total（用完 402），PRO 扣 1 次每日 / 每月次数（用完 429）。依赖迁移 20261225000001。
+    // charge_ai_turn 在库内原子完成：同一次提问（X-Ulink-Turn-Id）已扣过则放行不再扣，但一次扣费只盖一个主提问及其续轮、辅助任务；否则免费用户扣
+    // 1 次 ai.trial.total（用完 402），PRO 扣 1 次每日 / 每月次数（用完 429）。依赖迁移 20261227000001。
     // 试用请求跳过 token 预扣（成本由次数与全局日预算约束）；PRO 继续走下方 token 预扣。
     // 必须登录：次数记在账号上，匿名无法计次。RPC 故障 fail-closed。
     if (BILLING_MODE === 'enforce') {
@@ -671,7 +672,8 @@ const server = http.createServer(async (req, res) => {
         return
       }
       try {
-        const charge = await db.rpc('charge_ai_turn', { p_uid: uid, p_turn_id: turnId })
+        const turn = classifyTurnRequest(guard.value)
+        const charge = await db.rpc('charge_ai_turn', { p_uid: uid, p_turn_id: turnId, p_kind: turn.kind, p_fp: turn.fp })
         if (charge.error) {
           logEvent('error', 'ai_access_rpc_failed', { status: 503, errorKind: 'ai_access_rpc_failed', error: String(charge.error) })
           sendJson(res, 503, { error: 'quota_unavailable', message: '额度服务暂时不可用，请稍后重试' }, cors)
@@ -710,8 +712,9 @@ const server = http.createServer(async (req, res) => {
         }
         isTrial = a.tier === 'trial'
         chargeId = a.charge_id || null
+        chargeKind = turn.kind
         if (a.daily_error) logEvent('warn', 'daily_quota_rpc_failed', { errorKind: 'quota_rpc_failed', error: a.daily_error })
-        if (a.covered) logEvent('info', 'turn_covered', { turnId })
+        if (a.covered) logEvent('info', 'turn_covered', { turnId, kind: turn.kind })
       } catch (e) {
         logEvent('error', 'ai_access_rpc_failed', { status: 503, errorKind: 'ai_access_exception', error: String((e && e.message) || e) })
         sendJson(res, 503, { error: 'quota_unavailable', message: '额度服务暂时不可用，请稍后重试' }, cors)

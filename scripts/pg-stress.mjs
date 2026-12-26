@@ -235,7 +235,7 @@ async function s5Trial(pool) {
 async function s11TurnCharge(pool) {
   await su(pool, `INSERT INTO auth.users (sub) VALUES ('st-c1'), ('st-c2'), ('st-c3') ON CONFLICT DO NOTHING`)
   const used = async (uid) => (await su(pool, `SELECT used FROM ai_trial_usage WHERE user_id = $1`, [uid]))[0]?.used ?? 0
-  const charge = (uid, turn) => svc(pool, `SELECT charge_ai_turn($1, $2) AS v`, [uid, turn])
+  const charge = (uid, turn) => svc(pool, `SELECT charge_ai_turn($1, $2, 'helper') AS v`, [uid, turn])
   // 5 个提问各 6 个请求同时到达
   const rs = await storm(30, (i) => charge('st-c1', `turn-${i % 5}-0000`))
   const u1 = await used('st-c1')
@@ -249,7 +249,7 @@ async function s11TurnCharge(pool) {
   await storm(60, async (i) => {
     const r = await charge('st-c3', `turn-${i % 3}-0000`)
     const v = r.rows[0]?.v
-    const f = v?.ok && i % 2 ? await svc(pool, `SELECT release_ai_turn('st-c3', $1)`, [v.charge_id]) : null
+    const f = v?.ok && i % 2 ? await svc(pool, `SELECT release_ai_turn('st-c3', $1, 'helper')`, [v.charge_id]) : null
     codes = { ...codes, ...errorCodes(f ? [r, f] : [r]) }
   })
   const [{ n }] = await su(pool, `SELECT count(*)::int AS n FROM private.ai_turn_charges WHERE uid = 'st-c3'`)
@@ -359,14 +359,14 @@ async function s8PublicGid(pool) {
 }
 
 /**
- * S9 零点翻转 × 并发：额度时钟停在北京 23:59:59.9，发出 240 个并发扣减，途中把时钟拨到 00:00:00.1。
+ * S9 零点翻转 × 并发：额度时钟停在北京 23:59:59.9，发出 160 个并发扣减（两天合计低于每日上限 100 的两倍，且单日不撞线），途中把时钟拨到 00:00:00.1。
  * 不变量：每个请求返回的 day 恰好是它计入的键；两天的计数之和 = 放行数；按返回值并发退还后全部归零。
  * 对照：同样场景用旧式「退还时重新算今天」统计会有多少次退错日子。
  */
 async function s9MidnightFlip(pool) {
   await makePro(pool, 'st-z1')
   await setClock(pool, '2026-12-31T15:59:59.9Z')
-  const n = 240
+  const n = 160
   let flipped = false
   const rs = await storm(n, async (i) => {
     if (i === Math.floor(n / 2) && !flipped) {

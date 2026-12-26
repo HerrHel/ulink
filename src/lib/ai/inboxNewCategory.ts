@@ -14,10 +14,8 @@ import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import type { Category } from '../../types.js'
 
 export const NEW_CAT_PREFIX = 'newcat:'
-/** 单次整理最多建议的新分类数，防止模型把每条书签都建成一个分类 */
-export const MAX_NEW_CATEGORIES = 5
-/** 新分类至少要装下的书签条数：单条的不值得单独建一个分类（留在未分类） */
-export const MIN_NEW_CATEGORY_ITEMS = 2
+/** 单次整理最多建议的新分类数、新分类至少要装下的书签条数（提示词里也写着，真源在 contracts） */
+export { MAX_NEW_CATEGORIES, MIN_NEW_CATEGORY_ITEMS } from '../../contracts/aiHelperPrompts/inboxLimits.js'
 const MAX_NAME_LEN = 12
 const RESERVED = ['all', '全部', 'uncategorized', '未分类']
 

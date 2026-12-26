@@ -185,6 +185,49 @@ describe('按一次提问计次 charge_ai_turn / release_ai_turn', () => {
     expect(await charge('c6', 'turn-0003')).toMatchObject({ ok: false, tier: 'pro', scope: 'monthly' })
   })
 
+  describe('按请求归类限量（20261227000001）', () => {
+    const kinded = (uid: string, turn: string, kind: string, fp: string | null = null) => svc<Charge>('charge_ai_turn($1, $2, $3, $4)', [uid, turn, kind, fp])
+
+    it('一次提问的合法组合（改写 1 + 提问 1 + 续轮 4 + 批量 6）只扣 1 次', async () => {
+      await makeUser(db, 'k1')
+      await kinded('k1', 'turn-0001', 'helper')
+      await kinded('k1', 'turn-0001', 'question', 'fp-a')
+      for (let i = 0; i < 4; i++) expect((await kinded('k1', 'turn-0001', 'followup')).covered).toBe(true)
+      for (let i = 0; i < 6; i++) expect((await kinded('k1', 'turn-0001', 'helper')).covered).toBe(true)
+      expect(await used('k1')).toBe(1)
+    })
+
+    it('同一标识换问题重新扣；内容相同的重试最多 3 次；续轮、辅助超限重新扣', async () => {
+      await makeUser(db, 'k2')
+      for (let i = 0; i < 3; i++) expect((await kinded('k2', 'turn-0001', 'question', 'fp-a')).covered).toBe(i > 0)
+      expect((await kinded('k2', 'turn-0001', 'question', 'fp-a')).covered).toBe(false)
+      expect((await kinded('k2', 'turn-0001', 'question', 'fp-b')).covered).toBe(false)
+      expect(await used('k2')).toBe(3)
+      for (let i = 0; i < 5; i++) expect((await kinded('k2', 'turn-0001', 'followup')).covered).toBe(i < 4)
+      for (let i = 0; i < 8; i++) expect((await kinded('k2', 'turn-0002', 'helper')).covered).toBe(i > 0 && i < 7)
+      expect(await used('k2')).toBe(6)
+      expect((await kinded('k2', 'turn-0002', 'other')).covered).toBe(false)
+    })
+
+    it('失败把名额还回：重试不多扣', async () => {
+      await makeUser(db, 'k3')
+      const h = await kinded('k3', 'turn-0001', 'helper')
+      for (let i = 0; i < 6; i++) {
+        expect((await kinded('k3', 'turn-0001', 'followup')).covered).toBe(true)
+        expect(await svc('release_ai_turn($1, $2, $3)', ['k3', h.charge_id, 'followup'])).toBe(false)
+      }
+      expect(await used('k3')).toBe(1)
+      expect(await svc('release_ai_turn($1, $2, $3)', ['k3', h.charge_id, 'helper'])).toBe(true)
+      expect(await used('k3')).toBe(0)
+    })
+  })
+
+  it('PRO 三档额度一致：1000 次/月、100 次/日、600 万 token；免费档不变', async () => {
+    const rows = await su<{ id: string; m: string; d: string; t: string }>(db, `SELECT id, features->>'ai.requests.monthly' m, features->>'ai.requests.daily' d, features->>'ai.tokens.monthly' t FROM plans WHERE features ? 'ai.requests.monthly' ORDER BY id`)
+    expect(rows.map((r) => r.id)).toEqual(expect.arrayContaining(['plus_monthly', 'plus_yearly', 'pro_quarterly']))
+    for (const r of rows) expect([r.m, r.d, r.t]).toEqual(['1000', '100', '6000000'])
+  })
+
   it('普通用户不能直接调用', async () => {
     for (const role of ['anon', 'authenticated'] as const) {
       expect((await run(db, role, 'c1', `SELECT charge_ai_turn('c1', 'turn-0009')`)).error?.code).toBe('42501')
