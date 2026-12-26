@@ -18,7 +18,7 @@ vi.mock('../../lib/download.js', () => ({
 
 import { useDataStore } from '../../stores/data.js'
 import { __testStorage } from '../../stores/storage.js'
-import { exportData, importData, importFromDataInternal } from '../../composables/domain/useDataIO.js'
+import { exportCategory, exportData, importData, importFromDataInternal } from '../../composables/domain/useDataIO.js'
 import { buildSeedDefaults } from '../../config/constants.js'
 import { cloneDeep } from '../../lib/clone.js'
 
@@ -98,14 +98,29 @@ describe('部分损坏的备份', () => {
   it('有一条书签缺网址时只跳过它，其余照常导入', async () => {
     const file = { categories: [], siblingGroups: [], customAttributes: [], bookmarks: [bm('ok'), bm('bad', { url: null })] }
     importData(new File([JSON.stringify(file)], 'b.json'))
-    await new Promise(r => setTimeout(r, 60))
+    // 固定等几十毫秒在慢的 CI 机器上会误报，改为等提示出现
+    await vi.waitFor(() => expect(toasts.join()).toContain('1 条格式错误已跳过'), { timeout: 5000 })
     expect(useDataStore().bookmarks.map(b => b.id)).toEqual(['ok'])
     expect(toasts.join()).toContain('1 条格式错误已跳过')
   })
 })
 
+describe('单分类导出', () => {
+  it('保留敏感内容时带上主密码校验数据，默认不带', async () => {
+    const ds = useDataStore()
+    ds.addCategory({ id: 'c1', name: '工作', icon: 'star', color: '', order: 2 } as any)
+    ds.appendBookmarks([bm('a', { categoryId: 'c1' })])
+    localStorage.setItem('lv_e2e_canary', JSON.stringify({ canary: 'c', salt: [1], it: 1 }))
+    await exportCategory('c1')
+    expect(JSON.parse(downloads[0]).__e2eCanary).toBeUndefined()
+    localStorage.setItem('lv_exportKeepSensitive', '1')
+    await exportCategory('c1')
+    expect(JSON.parse(downloads[1]).__e2eCanary).toMatchObject({ canary: 'c' })
+  })
+})
+
 describe('超长内容', () => {
-  it('超过 13 万字的备注导入时静默截断', () => {
+  it('超过 13 万字的备注会截断（提示在导入预览里，这里走的是跳过预览的内部入口）', () => {
     importFromDataInternal({ categories: [], siblingGroups: [], customAttributes: [], bookmarks: [bm('b', { notes: 'x'.repeat(200_000) })] } as any, '备份')
     expect(useDataStore().bookmarkMap.b.notes).toHaveLength(131_072)
     expect(toasts.join()).not.toMatch(/截断/)

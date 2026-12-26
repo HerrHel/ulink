@@ -197,6 +197,7 @@ function _writeCategory(catId: string) {
       _schemaVersion: 2,
       _dataVersion: 2,
     }
+    if (getExportKeepSensitive()) _attachSecrets(payload)
     const slug = (cat.name || 'category').trim().replace(/[^\p{L}\p{N}\-_]+/gu, '-').replace(/^-+|-+$/g, '') || 'category'
     downloadFile(`ulink-category-${slug}-${dateStamp()}.json`,
       JSON.stringify(payload, null, 2), 'application/json')
@@ -216,6 +217,22 @@ export function _attrsToTags(ds: ReturnType<typeof useDataStore>, b: Bookmark): 
   return tags
 }
 
+/**
+ * 保留敏感内容的导出要带上主密码校验数据，换设备后密码才打得开。
+ * canary 含 KDF salt/it，可被离线字典爆破，所以只在用户显式选择保留时附带，并提示妥善保管。
+ */
+function _attachSecrets(snapshot: Record<string, unknown>) {
+  const e2eCanary = _readE2ECanary()
+  if (e2eCanary) snapshot.__e2eCanary = e2eCanary
+  const vaultCanary = _readVaultCanary()
+  if (vaultCanary) snapshot.__vaultCanary = vaultCanary
+  // 提示放在 downloadFile 之前，保持「已导出」为最后一次 toast
+  const bms = snapshot.bookmarks as Bookmark[] | undefined
+  if (bms?.some(b => b.username || b.password || b.notes)) {
+    toast(t('settings.exportSensitiveWarn'), false)
+  }
+}
+
 /** LinkVault 完整备份（含组/分类/属性/加密元数据），其他设备恢复用 */
 export function exportData() {
   return _guardPrivate(() => _writeData())
@@ -231,20 +248,7 @@ function _writeData() {
     if (!keepSensitive && Array.isArray(snapshot.bookmarks)) {
       snapshot.bookmarks = (snapshot.bookmarks as Bookmark[]).map(b => _stripSensitive(b, true))
     }
-    // 缺陷1：canary（含 KDF salt/it 的主密码离线验证器，可被离线字典爆破）只在用户
-    // 显式选择「保留敏感内容」时附带；否则不写，默认备份不再携带该验证器。
-    if (keepSensitive) {
-      const e2eCanary = _readE2ECanary()
-      if (e2eCanary) snapshot.__e2eCanary = e2eCanary
-      const vaultCanary = _readVaultCanary()
-      if (vaultCanary) snapshot.__vaultCanary = vaultCanary
-      // 缺陷1：备份确含明文敏感字段时，导出前用现有 i18n 键明确提示妥善保管
-      //（放在 downloadFile 之前，保持「数据已导出」为最后一次 toast）。
-      const bms = snapshot.bookmarks as Bookmark[] | undefined
-      if (bms?.some(b => b.username || b.password || b.notes)) {
-        toast(t('settings.exportSensitiveWarn'), false)
-      }
-    }
+    if (keepSensitive) _attachSecrets(snapshot)
     downloadFile('linkvault-backup-' + dateStamp() + '.json',
       JSON.stringify(snapshot, null, 2), 'application/json')
     toast(t('msg.dataExported'))

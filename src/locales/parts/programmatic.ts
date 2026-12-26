@@ -113,6 +113,7 @@ export const programmaticZh = {
     categoryAdded: '分类已添加',
     cannotDeleteDefaultCategory: '无法删除默认分类',
     confirmDeleteCategory: '确认删除此分类？',
+    confirmDeleteCategoryWith: '删除此分类？里面的 {n} 个书签、{m} 个组会移到未分类，从回收站恢复分类时放回。',
 
     // ── 分享 / Fork（useDataShare）──
     groupNotExist: '笔记不存在',

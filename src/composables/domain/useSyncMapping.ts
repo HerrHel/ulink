@@ -91,6 +91,7 @@ const SPECIAL_SNAKE: Record<string, string> = {
   deletedAt: 'deleted_at',
   isPublic: 'is_public',
   groupIds: 'group_ids',
+  restoreHint: 'restore_hint',
 }
 
 export function camelToSnake(key: string): string {
@@ -120,6 +121,7 @@ export interface RemoteBookmarkRow {
   updated_at_num?: number
   pinned_at?: number | null
   deleted_at?: string | null
+  restore_hint?: Bookmark['restoreHint'] | null
 }
 export interface RemoteGroupRow {
   id: string
@@ -141,6 +143,7 @@ export interface RemoteGroupRow {
 export interface RemoteCategoryRow {
   id: string; user_id: string; name: string; icon: string; color: string
   order: number; updated_at_num: number; deleted_at: string | null
+  restore_hint?: Category['restoreHint'] | null
 }
 export interface RemoteAttributeRow {
   id: string; user_id: string; name: string; type: string
@@ -187,6 +190,8 @@ export function toRemoteRow<K extends EntityType>(
       updated_at_num: (item.updatedAt as number) || now,
       pinned_at: (item.pinnedAt as number | undefined) ?? null,
       deleted_at: item.deletedAt ? new Date(item.deletedAt as number).toISOString() : null,
+      // 批量写入要求各行的键一致，所以没有记录也带上
+      restore_hint: (item.restoreHint as Bookmark['restoreHint']) ?? null,
     }
     return row as RemoteRowByType[K]
   }
@@ -214,6 +219,7 @@ export function toRemoteRow<K extends EntityType>(
       order: (item.order as number) || 0,
       updated_at_num: (item.updatedAt as number) || now,
       deleted_at: item.deletedAt ? new Date(item.deletedAt as number).toISOString() : null,
+      restore_hint: (item.restoreHint as Category['restoreHint']) ?? null,
     }
     return row as RemoteRowByType[K]
   }
@@ -257,6 +263,7 @@ export function fromRemoteBookmark(r: RemoteBookmarkRow): Bookmark | null {
     updatedAt: r.updated_at_num || r.created_at_num || 0,
     pinnedAt: r.pinned_at ?? undefined,
     deletedAt: r.deleted_at ? parseTimestamp(r.deleted_at) : undefined,
+    restoreHint: r.restore_hint ?? undefined,
   }, '书签')
 }
 
@@ -285,6 +292,7 @@ export function fromRemoteCategory(r: RemoteCategoryRow): Category | null {
     order: r.order ?? 0,
     updatedAt: r.updated_at_num || 0,
     deletedAt: r.deleted_at ? parseTimestamp(r.deleted_at) : undefined,
+    restoreHint: r.restore_hint ?? undefined,
   }, '分类')
 }
 
