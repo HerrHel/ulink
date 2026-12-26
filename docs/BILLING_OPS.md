@@ -154,7 +154,7 @@ UPDATE public.plans SET features = features || '{"linkcheck.daily": 30}'::jsonb 
 
 ## 5. 支付接入（已上线）
 
-> **当前状态（2026-11-07）**：`pay` 云函数与 `/pay` 网关路由已上线，**微信 Native 已配置、可收款**；支付宝代码就绪、**密钥未配置**（待开通）。以下为接入时的设计要点与决策依据，保留备查，不再是「尚未做」的待办。
+> **当前状态（2026-11-07）**：`pay` 云函数与 `/pay` 网关路由已上线，**微信 Native 已配置、可收款**；支付宝密钥已配置（2026-12-26 实查），尚无真实付款记录。以下为接入时的设计要点与决策依据，保留备查，不再是「尚未做」的待办。
 
 个体户营业执照已具备，可开微信支付/支付宝商户号。接入时：
 
@@ -243,6 +243,19 @@ SELECT public.mark_order_refunded('<order_id>', <cents>, '{"operator":"手工退
 - 会员中断过再重新购买的，退中断前的旧订单不扣天数（那笔时长早已用完）。人工延长不在订单里，若中断期恰好由人工延长接上，也按中断处理，需要时手动核对。
 - 永久会员不受订单退款影响。部分退款只留痕，累计退满订单金额那一次才扣。
 - 天数取当前 `plans.period_days`；改套餐周期前先处理完待退款订单。
+
+### 收了钱但没法发货的订单（2026-12-26）
+
+账号已注销、订单已退款后又到账、金额不符、永久会员多付这几种情况不会发货，原因写在该订单的
+`raw_callback.unfulfilled`（`reason` / `channel_order_id` / `paid_cents` / `at`，同一笔只记第一次）。
+目前没有自动通知，管理后台也还没显示，需要时查：
+
+```sql
+SELECT id, channel, status, raw_callback -> 'unfulfilled' AS detail
+  FROM public.orders WHERE raw_callback ? 'unfulfilled' ORDER BY created_at DESC;
+```
+
+永久会员（`expires_at` 为空）下单、兑换会被直接拒绝（`already_permanent`），兑换码不消耗。
 
 ## 7. 回滚
 
