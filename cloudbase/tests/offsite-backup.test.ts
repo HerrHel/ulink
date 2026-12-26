@@ -1,0 +1,115 @@
+/**
+ * 本机备份脚本（docs/BACKUP.md）：原样对本机 PGlite 跑一遍，存放目录在临时目录里。
+ */
+import type { PGlite } from '@electric-sql/pglite'
+import { spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { makeUser, openDb, su } from './harness'
+
+const SCRIPT = resolve(__dirname, '../../scripts/pull-offsite-backup.mjs')
+const U = 'drill-user'
+let db: PGlite
+let server: Server
+let home: string
+
+const FAKE_CLI = `
+const http = require('node:http')
+const sql = process.argv[process.argv.indexOf('--sql') + 1]
+const req = http.request(process.env.DRILL_URL, { method: 'POST' }, (res) => {
+  let s = ''; res.setEncoding('utf8'); res.on('data', (c) => { s += c })
+  res.on('end', () => { process.stdout.write(s); process.exitCode = res.statusCode === 200 ? 0 : 1 })
+})
+req.end(sql)
+`
+
+beforeAll(async () => {
+  db = await openDb()
+  home = mkdtempSync(join(tmpdir(), 'ulink-drill-'))
+  const cli = join(home, '.workbuddy/binaries/node/cli-connector-packages/node_modules/@cloudbase/cli/bin/tcb')
+  mkdirSync(dirname(cli), { recursive: true })
+  writeFileSync(cli, FAKE_CLI)
+  server = createServer((req, res) => {
+    let sql = ''
+    req.setEncoding('utf8')
+    req.on('data', (c) => { sql += c })
+    req.on('end', async () => {
+      try {
+        const out = await db.exec(sql, { rowMode: 'array' })
+        const rows = (out.at(-1)?.rows ?? []) as unknown[][]
+        // 与 tcb --json 一致：每行是 JSON 数组字符串，json 列以文本返回
+        const Rows = rows.map((r) => JSON.stringify(r.map((v) => (v && typeof v === 'object' ? JSON.stringify(v) : v))))
+        res.end(JSON.stringify({ data: { Rows } }))
+      } catch (e) {
+        res.statusCode = 500
+        res.end(`ERROR: ${(e as Error).message}`)
+      }
+    })
+  })
+  await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r) })
+
+  await makeUser(db, U)
+  await su(db, `INSERT INTO bookmarks (user_id, id, title, url, password) VALUES ($1, 'b1', '秘密标题', 'https://a.example', '""'::jsonb)`, [U])
+  await su(db, `SELECT fn_create_db_backup(30)`)
+})
+afterAll(async () => {
+  await new Promise((r) => { server.close(r) })
+  await db?.close()
+  rmSync(home, { recursive: true, force: true })
+})
+
+function pull(passphrase: string, ...args: string[]) {
+  return new Promise<{ code: number | null; out: string }>((done) => {
+    const p = spawn(process.execPath, [SCRIPT, ...args], {
+      cwd: home,
+      env: { ...process.env, USERPROFILE: home, HOME: home, TCB_BIN: join(home, 'none'), VITE_CLOUDBASE_ENV_ID: 'drill-local', ULINK_BACKUP_DIR: join(home, 'backups'), ULINK_BACKUP_PASSPHRASE: passphrase, ULINK_BACKUP_CHUNK: '200', DRILL_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+    })
+    let out = ''
+    p.stdout.on('data', (c) => { out += c })
+    p.stderr.on('data', (c) => { out += c })
+    p.on('close', (code) => done({ code, out }))
+  })
+}
+
+describe('本机备份', () => {
+  const PASS = 'drill-only-' + 'passphrase'
+  const dir = () => join(home, 'backups')
+  const backups = () => readdirSync(dir()).filter((f) => f.endsWith('.ulbk')).sort()
+
+  it('没有密钥时拒绝拉取；口令太短不生成', async () => {
+    expect((await pull(PASS)).code).toBe(1)
+    expect((await pull('short', '--init')).code).toBe(1)
+  })
+
+  it('拉下来的文件是密文，用口令能还原出备份内容', async () => {
+    expect((await pull(PASS, '--init')).code).toBe(0)
+    const r = await pull('')
+    expect(r.out).toContain('已保存')
+    const file = join(dir(), backups()[0])
+    expect(readFileSync(file).includes('秘密标题')).toBe(false)
+    const out = join(home, 'plain.json')
+    expect((await pull('wrong-passphrase-x', '--decrypt', file, '--out', out)).code).toBe(1)
+    expect((await pull(PASS, '--decrypt', file, '--out', out)).code).toBe(0)
+    expect(JSON.parse(readFileSync(out, 'utf8')).tables.bookmarks[0].title).toBe('秘密标题')
+  })
+
+  it('同一天不重复下载，超过 30 天的删掉', async () => {
+    writeFileSync(join(dir(), 'db-2000-01-01.ulbk'), 'old')
+    expect((await pull('')).out).toContain('已经拉过')
+    expect(backups()).toHaveLength(1)
+    expect(backups()[0]).not.toContain('2000')
+  })
+
+  it('下载到残缺内容时不保存', async () => {
+    await su(db, `UPDATE db_backup SET day = day - 1`)
+    rmSync(join(dir(), backups()[0]))
+    await su(db, `UPDATE db_backup SET payload = jsonb_set(payload, '{row_counts,bookmarks}', '9')`)
+    const r = await pull('')
+    expect(r.code).toBe(1)
+    expect(backups()).toEqual([])
+  })
+})

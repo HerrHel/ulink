@@ -32,14 +32,35 @@ ON CONFLICT DO NOTHING;
 
 上线顺序：迁移 `20261226000040` → `maintenance` 函数 → 前端。
 
-## 异地备份（方案，未实现）
+## 本机异地备份
 
-现状：备份和正式数据在同一个库，库或云环境没了就一起没了。
+`scripts/pull-offsite-backup.mjs` 把最新一份每日备份拉到自己的电脑上加密保存。库或云环境没了，还能从这里取。
 
-建议：在自己的电脑上每天拉一份最新备份，加密后保存。
+```powershell
+node scripts/pull-offsite-backup.mjs --init
+```
 
-- 做法：脚本用 `tcb db execute` 读最新一份 `db_backup`，gzip 后用 AES-256-GCM 加密（口令只在本机），保留 30 份，Windows 计划任务执行。
-- 优点：不花钱、不增加新的云账号；缺点：电脑不开机就没有当天的。
-- 另一种：`maintenance` 加密后传到另一家对象存储。全自动，但要开账号、付费、多管一套密钥，并在隐私政策里写明。
+```powershell
+node scripts/pull-offsite-backup.mjs
+```
 
-两种都涉及全部用户数据。账号注销的清除够不到异地副本，所以异地副本保留期不应超过 30 天。
+```powershell
+node scripts/pull-offsite-backup.mjs --schedule
+```
+
+1. `--init`：设口令、生成密钥对，只做一次。**口令记进密码管理器，`private.pem` 另外复制一份到别处**；丢了任何一个，备份都打不开。
+2. 不带参数：拉最新一份（当天已有就跳过），删掉超过 30 天的（最新一份总保留）。
+3. `--schedule`：把脚本复制到存放目录，建计划任务每天 10:00 运行；电脑没开的话开机后补跑。脚本改过之后要重跑一次。
+
+存放目录默认 `%USERPROFILE%\ulink-backups`（`ULINK_BACKUP_DIR` 可改），运行记录在 `pull.log`。
+每天自动运行只用公钥，本机不存口令。`tcb` 登录失效时会拉取失败，偶尔看一眼 `pull.log`。
+
+出事时取回：
+
+```powershell
+node scripts/pull-offsite-backup.mjs --decrypt "$env:USERPROFILE\ulink-backups\db-2026-12-26.ulbk" --out "$env:TEMP\ulink-backup.json"
+```
+
+得到的是 `payload` 原文（含全部用户数据，用完删掉）。整库恢复脚本读的是库里的表，需先把它写回一张 `db_backup` 结构的表。
+
+账号注销的清除够不到这些副本，所以只保留 30 天。
