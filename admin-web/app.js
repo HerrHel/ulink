@@ -13,6 +13,24 @@ function h(tag, props = {}, ...children) {
   return el
 }
 
+/** 底部导航图标，与本机后台 scripts/admin/public/app.js 同一套 */
+const ICONS = {
+  overview: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
+  users: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+  orders: 'M3 5h18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM1 10h22',
+  codes: 'M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7z',
+  feedback: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  errors: 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01',
+}
+function icon(name) {
+  const [svg, path] = ['svg', 'path'].map((t) => document.createElementNS('http://www.w3.org/2000/svg', t))
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  path.setAttribute('d', ICONS[name])
+  svg.append(path)
+  return svg
+}
+
 /** 同源转发到云函数，见 edge-functions/admin-console.js */
 const API = '/admin-console'
 
@@ -174,7 +192,7 @@ function loginForm(name) {
   } }, passkeyOn.get() ? '用指纹 / 面容登录' : '这台设备绑定过指纹？点这里登录')
   const first = passkeyOn.get() && finger
   $('main').replaceChildren(h('form', { class: 'login', onsubmit },
-    h('h1', {}, '与链后台'), first, first && h('p', { class: 'muted or' }, '或者'), h('p', { class: 'muted' }, f.hint), input, failed, button,
+    $('top').querySelector('.logo').cloneNode(true), h('h1', {}, '与链后台'), first, first && h('p', { class: 'muted or' }, '或者'), h('p', { class: 'muted' }, f.hint), input, failed, button,
     !first && finger,
     name === 'code' && h('button', { type: 'button', class: 'plain', onclick: () => showStage('email') }, '重新获取验证码'),
     name === 'totp' && h('button', { type: 'button', class: 'plain', onclick: logout }, '重新验证邮箱')))
@@ -239,7 +257,7 @@ function orderCard(o, showUser, siblings = []) {
   const open = showUser && o.email && !o.unfulfilled
   return h(open ? 'button' : 'div', { class: 'box', ...(open && { type: 'button', onclick: () => openUser(o.uid) }) },
     line(h('span', { class: 'name' }, `${planName(o.plan_id)} ${yuan(o.amount_cents)}`),
-      h('span', { class: o.status === 'paid' ? 'good' : 'muted' }, statusName(o.status))),
+      h('span', { class: `tag ${o.status === 'paid' ? 'good' : 'muted'}` }, statusName(o.status))),
     showUser && h('div', {}, o.email || (o.uid === 'unassigned' ? '没有人使用的兑换码' : '已注销或未知用户')),
     small(`${channelName(o.channel)}，${showUser ? ago(o.created_at) : time(o.created_at)}`, o.refunded_cents ? `，已退 ${yuan(o.refunded_cents)}` : ''),
     o.unfulfilled && h('div', { class: 'bad' }, payReason(o.unfulfilled.reason)),
@@ -318,7 +336,7 @@ const PAGES = {
   } },
   users: { name: '用户', empty: '没有符合条件的用户', card: (u) => h('button', { class: 'box', type: 'button', onclick: () => openUser(u.uid) },
     line(h('span', { class: 'name' }, u.email || '无邮箱账号'),
-      u.banned_until ? h('span', { class: 'bad' }, '封禁中') : h('span', { class: u.pro ? 'good' : 'muted' }, u.pro ? 'PRO' : '免费')),
+      u.banned_until ? h('span', { class: 'tag bad' }, '封禁中') : h('span', { class: `tag ${u.pro ? 'good' : 'muted'}` }, u.pro ? 'PRO' : '免费')),
     small(`${num(u.bookmarks)} 个书签，${ago(u.created_at)}注册`)) },
   orders: { name: '订单', empty: '没有订单',
     top: () => state.filter === 'unfulfilled' && h('button', { type: 'button', class: 'more create', onclick: () => go('orders') }, '只显示待处理的收款，点这里看全部订单'),
@@ -327,7 +345,7 @@ const PAGES = {
     top: () => h('button', { type: 'button', class: 'primary create', onclick: () => openOp('codes', {}) }, '创建兑换码'),
     card: (c) => h('div', { class: 'box' },
       line(h('span', { class: 'name' }, `尾号 ${c.tail}，${planName(c.plan_id)}`),
-        h('span', { class: c.state === 'unused' ? 'good' : 'muted' }, codeState(c.state))),
+        h('span', { class: `tag ${c.state === 'unused' ? 'good' : 'muted'}` }, codeState(c.state))),
       c.note && h('div', {}, c.note),
       small(c.state === 'used' ? `${c.email || '已注销用户'} 于 ${time(c.paid_at)} 使用`
         : `${time(c.created_at)} 创建，${c.expires_at ? `${time(c.expires_at)} 到期` : '永久有效'}`),
@@ -493,8 +511,8 @@ async function openUser(uid) {
   const auditCard = (a) => row(h('span', {}, actionName(a.action), a.note && h('div', { class: 'muted small' }, a.note)), small(ago(a.created_at)))
   const diag = h('div')
   box.replaceChildren(head(u.email || '无邮箱账号'),
-    h('p', { class: 'sub' }, h('span', { class: e?.pro ? 'good' : 'muted' }, !e ? '免费' : e.pro ? `${planName(e.plan_id)}，${e.expires_at ? `${time(e.expires_at)} 到期` : '永久'}` : '会员已失效'),
-      u.banned_until && h('span', { class: 'bad' }, banText(u.banned_until)), h('span', { class: 'muted' }, `${ago(u.created_at)}注册`)),
+    h('p', { class: 'sub' }, h('span', { class: `tag ${e?.pro ? 'good' : 'muted'}` }, !e ? '免费' : e.pro ? `${planName(e.plan_id)}，${e.expires_at ? `${time(e.expires_at)} 到期` : '永久'}` : '会员已失效'),
+      u.banned_until && h('span', { class: 'tag bad' }, banText(u.banned_until)), h('span', { class: 'muted' }, `${ago(u.created_at)}注册`)),
     diag,
     h('h2', {}, '操作'),
     h('div', { class: 'acts' }, !(e?.pro && !e.expires_at) && act('grant', '延长会员'), u.email && copyButton('复制邮箱', u.email),
@@ -770,7 +788,7 @@ function openOp(name, target) {
 
 // ── 启动 ────────────────────────────────────────────────
 for (const [key, { name }] of Object.entries(PAGES)) {
-  $('nav').append(h('button', { type: 'button', 'data-page': key, onclick: () => go(key) }, name))
+  $('nav').append(h('button', { type: 'button', 'data-page': key, onclick: () => go(key) }, icon(key), h('span', {}, name)))
 }
 $('logout').addEventListener('click', logout)
 $('fresh').addEventListener('click', () => load({ quiet: true }))
