@@ -33,7 +33,8 @@ const rdb = {
       return { data: r.rows[0]?.v ?? null, error: r.error?.message ?? null }
     })
     queue = p
-    return p
+    // 与真实 SDK 一致：只有 then，没有 catch / finally
+    return { then: p.then.bind(p) }
   },
 }
 
