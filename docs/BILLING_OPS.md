@@ -226,6 +226,10 @@ ON CONFLICT (user_id) DO UPDATE
 
 -- 人工清数据（用户邮件要求但应用内注销失败时）
 -- 走 account 云函数或：SELECT public.purge_user_data('<uid>');
+
+-- 注销后账号即登记在 private.closed_accounts，该账号本人不能再写入云端（20261227000010）。
+-- 用户反悔、账号记录又还没移除时，撤销登记即可重新使用（已删数据不会回来）：
+DELETE FROM private.closed_accounts WHERE uid_hash = private.uid_hash('<uid>');
 ```
 
 ## 6.5 退款操作（本机一键原路退款 / 人工退款 + 系统自动降级）

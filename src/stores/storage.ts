@@ -5,7 +5,7 @@
  */
 import Dexie from 'dexie'
 import { cloneDeep } from '../lib/clone.js'
-import { safeGetItem, safeJsonParse, safeRemoveItem } from '../lib/storageSafe.js'
+import { safeGetItem, safeJsonParse, safeRemoveItem, safeSetItem } from '../lib/storageSafe.js'
 
 interface IDBRow {
   key: string
@@ -259,10 +259,17 @@ export async function idbKeysWithPrefix(prefix: string): Promise<string[]> {
  * 同时清理 localStorage 中的 lv_* 键（历史版本、偏好、UI 状态等）。
  */
 export async function clearAllLocalData(): Promise<void> {
-  // 注销只清「当前账号」：本机其他账号的分仓（lv_acct_stash:*）是别人尚未上云的本地数据，
-  // 不能连带抹掉；分仓索引同理保留。
+  // 注销只清「当前账号」：本机其他账号的分仓、损坏数据原件、导入撤销快照都是别人的本地数据，
+  // 不能连带抹掉；分仓索引同理只去掉自己那条。
+  const owner = safeGetItem('lv_data_owner') || ''
   try {
-    const keep = await idbKeysWithPrefix('lv_acct_stash:')
+    const keep: string[] = []
+    for (const prefix of ['lv_acct_stash:', 'linkvault_corrupt:', 'linkvault_preimport:']) {
+      for (const k of await idbKeysWithPrefix(prefix)) {
+        const rest = k.slice(prefix.length)
+        if (rest !== owner && !rest.startsWith(owner + ':')) keep.push(k)
+      }
+    }
     if (keep.length) {
       await db.data.where('key').noneOf(keep).delete()
     } else {
@@ -284,6 +291,11 @@ export async function clearAllLocalData(): Promise<void> {
       if (k && (k.startsWith('lv_') || k.startsWith('linkvault_') || k.startsWith('ulink_'))) doomed.push(k)
     }
     for (const k of doomed) localStorage.removeItem(k)
+    const idx = safeJsonParse<Record<string, unknown>>(safeGetItem('lv_acct_stash_index'), {})
+    if (owner in idx) {
+      delete idx[owner]
+      safeSetItem('lv_acct_stash_index', JSON.stringify(idx))
+    }
   } catch (e) {
     console.warn('[IDB] clearAllLocalData (localStorage) error:', e)
   }

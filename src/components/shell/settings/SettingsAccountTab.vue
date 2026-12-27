@@ -426,7 +426,7 @@ async function onDeleteAccount() {
   try {
     const r = await purgeAccount()
     if (r.ok) {
-      toast(t('settings.deleteAccountDone'))
+      toast(t(r.imagesComplete === false ? 'settings.deleteAccountDoneImagesLater' : 'settings.deleteAccountDone'))
       // 重新加载，确保内存里的 store 也被清空
       setTimeout(() => location.reload(), 1200)
     } else {

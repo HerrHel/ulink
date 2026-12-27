@@ -14,7 +14,7 @@
  * 明确区分「数据已删」与「账号待人工删除」，前端据此提示用户。
  *
  * 接口：POST / { "action": "purge" }
- *   200 { ok, dataDeleted, imagesDeleted, accountPendingDeletion }
+ *   200 { ok, dataDeleted, imagesDeleted, imagesPending, imagesComplete, accountPendingDeletion }
  *   401 未登录 / 令牌无效
  *   503 上游故障（fail-closed，不谎报成功）
  *
@@ -32,6 +32,7 @@ const { parseAllowedOrigins, createCorsPolicy, sendJson, readJsonBody: readJsonB
 // 匿名 PoW 通行证（真源 cloudbase/_shared/abuse-guard.ts / tier-gate.ts，派生件勿手改）
 const { readPassSecrets, isPassScope, pickDifficulty, issuePassChallenge, redeemPass } = require('./abuse-guard.js')
 const { rpcConsume } = require('./tier-gate.js')
+const { deleteFiles } = require('./delete-files.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
@@ -137,15 +138,20 @@ const server = http.createServer(async (req, res) => {
       return
     }
     const uid = auth.uid
+    const started = Date.now()
 
     const app = getApp()
     const db = app.rdb()
 
     // ② 先取图片路径（purge 会删掉 groups，路径就找不回来了）
     let imagePaths = []
+    let imagesListed = false
     try {
       const r = await db.rpc('list_user_image_paths', { p_uid: uid })
-      if (!r.error && Array.isArray(r.data)) imagePaths = r.data.filter((p) => typeof p === 'string' && p)
+      if (!r.error && Array.isArray(r.data)) {
+        imagePaths = r.data.filter((p) => typeof p === 'string' && p)
+        imagesListed = true
+      } else console.error('[account] list_user_image_paths failed:', r.error)
     } catch (e) {
       console.error('[account] list_user_image_paths failed:', e)
       // 不阻断：PG 数据必须删，图片可后补
@@ -161,17 +167,13 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ④ 再删对象存储图片（best effort；失败只影响 imagesPending，不阻断注销）
+    //    只留 15 秒：函数 30 秒超时，没删完的由每日 maintenance 补删（list_closed_account_images）。
     let imagesDeleted = 0
     if (imagePaths.length > 0) {
-      try {
-        const fileList = imagePaths.map((p) => `cloud://${ENV_ID}.${IMAGES_BUCKET}/${p}`)
-        const del = await app.deleteFile({ fileList })
-        const list = (del && (del.fileList || (del.data && del.data.fileList))) || []
-        imagesDeleted = list.filter((f) => f && (f.code === 0 || f.code === '0' || f.status === 'ok')).length
-      } catch (e) {
-        console.error('[account] deleteFile failed:', e)
-        // 失败不谎报：图片删除结果为 0，由运维补删
-      }
+      const fileList = imagePaths.map((p) => `cloud://${ENV_ID}.${IMAGES_BUCKET}/${p}`)
+      const r = await deleteFiles(app, fileList, Math.min(Date.now() + 15000, started + 25000))
+      imagesDeleted = r.deleted
+      if (r.error) console.error('[account] deleteFile failed:', r.error)
     }
 
     sendJson(
@@ -182,6 +184,8 @@ const server = http.createServer(async (req, res) => {
         dataDeleted: purge.data && purge.data.ok === true,
         imagesDeleted,
         imagesPending: Math.max(0, imagePaths.length - imagesDeleted),
+        // false = 还有图片没删（或没查到清单），由每日任务补删，前端据此提示
+        imagesComplete: imagesListed && imagesDeleted >= imagePaths.length,
         // 账号本身由运营方人工核验后删除（云函数无管理密钥）
         accountPendingDeletion: true,
       },

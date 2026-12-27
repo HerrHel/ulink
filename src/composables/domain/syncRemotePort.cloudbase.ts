@@ -142,6 +142,11 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
       )
     },
 
+    async isAccountClosed() {
+      const r = await db.rpc<boolean>('my_account_closed')
+      return { data: r.data === true, error: toPortError(r.error) }
+    },
+
     async selectGraveyardIds(userId) {
       return fetchAllPages<{ table_name: string; item_id: string }>((from, to) =>
         runPageQuery<{ table_name: string; item_id: string }>(

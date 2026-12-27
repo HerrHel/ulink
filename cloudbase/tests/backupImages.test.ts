@@ -55,4 +55,20 @@ describe('组图片延迟清理', () => {
     expect(await owners()).toEqual([OTHER])
     expect(await su(db, 'SELECT 1 FROM private.group_image_queue WHERE user_id = $1', [U])).toEqual([])
   })
+
+  it('注销只列本人（含旧身份）目录；笔记里引用的他人图片不碰，没删完的由每日任务列出', async () => {
+    await makeUser(db, 'forker')
+    for (const n of ['forker/g/own.png', 'forker-2/g/x.png', 'legacy-f/g/old.png']) await image(n)
+    await su(db, `INSERT INTO legacy_identity_map (legacy_uuid, email, cb_sub) VALUES ('legacy-f', 'f@x.test', 'forker')`)
+    await group('forker', 'copy', `<img src="https://x/object/public/group-images/${OTHER}/g1/o.png">`)
+    const mine = ['forker/g/own.png', 'legacy-f/g/old.png']
+    expect((await su<{ p: string[] }>(db, `SELECT list_user_image_paths('forker') AS p`))[0].p).toEqual(mine)
+    const left = async () => (await su<{ p: string[] }>(db, 'SELECT list_closed_account_images() AS p'))[0].p
+    expect((await left()).filter((p) => mine.includes(p))).toEqual([])
+    await su(db, `SELECT purge_user_data('forker')`)
+    const now = await left()
+    expect(now).toEqual(expect.arrayContaining(mine))
+    expect(now).not.toContain('forker-2/g/x.png')
+    expect(now).not.toContain(`${OTHER}/g1/o.png`)
+  })
 })

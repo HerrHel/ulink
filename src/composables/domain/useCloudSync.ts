@@ -484,10 +484,14 @@ export function useCloudSync() {
   async function ensureLocalOwner(): Promise<boolean> {
     const userId = _getUserId()
     if (!userId) return true
+    // 账号可能已在其他设备注销。本机数据已归属它时服务端会拒绝写入，后台核对即可；
+    // 否则必须等结果：不能把游客数据并进一个已注销的账号，也不必为它换仓
+    const closed = import('./useAccountDeletion.js').then(m => m.checkClosedAccount(userId)).catch(() => false)
     if (getDataOwner() === userId && isSyncAllowedFor(userId)) {
       syncStore.ownerBlocked = false
       return true
     }
+    if (await closed || _getUserId() !== userId) return false
     // 换仓前把本实例未落盘的编辑写进「原归属账号」的现场，随后整体入仓
     let saved = false
     try { saved = await flushSaveAppData() } catch { /* 保护尚未落盘的旧账号编辑 */ }

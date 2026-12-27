@@ -607,8 +607,11 @@ export const zh = {
     deleteAccountProForever: '⚠️ 你是永久 PRO 会员。注销后会员立即失效，重新注册也不能恢复。',
     deleteAccountDoing: '正在注销…',
     deleteAccountConfirm:
-      '注销将立即删除云端的全部数据（书签、笔记、图片、用量记录），且无法恢复；订单记录依法去标识化保留 3 年后删除。确定要注销吗？',
+      '注销将立即删除云端的全部数据（书签、笔记、图片、用量记录），且无法恢复；该账号不能再登录使用，其他设备会退出登录。订单记录依法去标识化保留 3 年后删除。确定要注销吗？',
     deleteAccountDone: '云端数据已删除。账号记录将在核验后由我们手动移除。',
+    deleteAccountDoneImagesLater: '云端数据已删除，剩余图片会在一天内自动删完。账号记录将在核验后由我们手动移除。',
+    accountClosed: '该账号已注销，无法继续使用。如有疑问请联系 herr@ulink.ren',
+    accountClosedWipe: '该账号已注销，已退出登录。要清空它留在这台设备上的数据吗？从未上传过的内容（如私密空间）清空后无法找回；选择取消会继续留在本机。',
     deleteAccountFailed: '注销失败，请稍后重试；若持续失败请联系 herr@ulink.ren',
     membership: '会员与权益',
     transactions: '交易记录',

@@ -37,6 +37,8 @@ const AUTH_EXEC = [
   'get_public_group(p_gid text)',
   'list_my_api_tokens()',
   'list_purchase_plans()',
+  // 只回答「自己这个账号是否已注销」（20261227000010）
+  'my_account_closed()',
   'my_ai_access()',
   'my_entitlement()',
   // 扩展「保存网站密码」单独同意（20261210000001）：只认 auth.uid()，只追加

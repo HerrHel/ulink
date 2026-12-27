@@ -58,6 +58,8 @@ npm run release:manifest  # 发布清单：列出要发的迁移 / 函数 / 站�
 
 **按账号分仓（`src/lib/dataOwner.ts`，2026-11-26）**：本地数据带归属账号 `lv_data_owner`（登出/会话过期都不清）。入队/推送/拉取统一过同步总闸 `isSyncAllowedFor(uid)`，持久化写入过围栏 `isWriteAllowed()`；登录账号 ≠ 归属时整体换仓（主数据、私密空间、推送队列、账号相关 localStorage 收进 IDB `lv_acct_stash:<uid>`）后整页重载，从不删数据。**新增随账号走的本地键必须登记进 `ACCOUNT_SCOPED_KEYS`**，否则换号会串号。待同步标记落盘于 `lv_sync_dirty_v1`（`stores/dirtyPersist.ts`）。
 
+**账号注销（2026-12-27）**：`purge_user_data` 把账号标识哈希登记进 `private.closed_accounts`（满 1 年删），此后该账号本人的新增一律被触发器 `aa_reject_closed_account` 以 `account_closed` 拒绝，防止其他设备整库重传；**新增用户可写的归属表必须挂这个触发器**（守卫 `cloudbase/tests/lifecycle.test.ts`）。封禁期内注销只留 `banned_until`。图片只删本人目录（`list_user_image_paths`，不从笔记里提取地址），`_shared/delete-files.ts` 每批 50 个，没删完的由每日 maintenance 补删。前端 `useAccountDeletion.checkClosedAccount` 发现已注销即退出登录，先问再清空本机；`clearAllLocalData` 只清本账号的数据。
+
 **同步按字段合并（2026-12-25）**：`_trackChange(id, 字段, 改动前的行)` 首次改某字段时记下旧值指纹（`lib/fieldBase.ts`，随待同步标记落盘、随队列走），合并时只有一端改过的字段各取其新，同一字段两端都改才报冲突；排序 / 图标 / 置顶静默以本机为准，组成员三方合并。推送前先拉涉及的表核对，拉取失败就不推。**新增修改数据的入口必须先 `_trackChange` 再改值**，只标脏不记字段会整行推送，盖掉他端修改。标签也是三方合并（两端各加的都留下）；冲突挂起的修改原地留在队列、不重新入队；「保留本地」只推与云端不同的字段；核对时遇到本机没见过的分类 / 父书签先完整拉取再合并。改同步逻辑后加跑随机场景：`LV_FUZZ_FROM=1 LV_FUZZ_N=150 npx vitest run src/__tests__/composables/syncFuzz.test.ts`（全量单测默认只跑 60 个种子）。
 
 **主密码与私密空间（2026-12-26，细则见 AGENTS.md「E2E 加密」）**：改主密码时旧钥匙锁进校验数据 `keys`，旧密文仍可打开；密文上传前过 `canPushCipher()`；读这类数据用会抛错的 `idbRead`，**读失败不得当空处理**。**私密空间内容不得明文落盘或默认发给 AI**，新增落盘 / 外发先判断 `lib/privateSpace.ts`；自动锁定统一用 `lib/autoLock.ts`。

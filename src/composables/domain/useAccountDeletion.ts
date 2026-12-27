@@ -16,6 +16,10 @@ import { useAuthStore } from '../../stores/auth.js'
 import { useE2EStore } from '../../stores/e2e.js'
 import { useVaultStore } from '../../stores/vault.js'
 import { useDataStore } from '../../stores/data.js'
+import { getSyncRemotePort } from './syncRemotePort.js'
+import { dropStash, getDataOwner, readStash, requestReload } from '../../lib/dataOwner.js'
+import { showConfirm, toast } from '../../lib/toast.js'
+import { t } from '../../i18n/index.js'
 
 export type AccountDeletionError = 'unauthorized' | 'network' | 'not_configured' | 'failed'
 
@@ -24,56 +28,33 @@ export interface AccountDeletionResult {
   error?: AccountDeletionError
   /** 云端数据是否已清除 */
   dataDeleted?: boolean
+  /** 图片是否已全部删除；false 时由每日维护任务补删 */
+  imagesComplete?: boolean
   /** 待人工删除的账号记录 */
   accountPendingDeletion?: boolean
 }
 
-export async function purgeAccount(): Promise<AccountDeletionResult> {
-  const endpoint = edgeFnUrl('account')
-  if (!endpoint) return { ok: false, error: 'not_configured' }
+/** 本页正在注销 / 正在处理已注销账号：避免重复弹窗 */
+let _purging = false
+let _leaving = false
+let _lastCheck: { uid: string; at: number; closed: Promise<boolean> } | null = null
 
-  const token = await getApiToken()
-  if (!token) return { ok: false, error: 'unauthorized' }
-
-  let result: AccountDeletionResult
-  const abortCtrl = new AbortController()
-  const timer = setTimeout(() => abortCtrl.abort(), 15000)
+/** 当前登录账号是否已注销；查不到（离线、数据库未升级）按未注销处理 */
+async function isAccountClosed(): Promise<boolean> {
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ action: 'purge' }),
-      signal: abortCtrl.signal,
-    })
-    const body = (await res.json().catch(() => ({}))) as {
-      ok?: boolean
-      dataDeleted?: boolean
-      accountPendingDeletion?: boolean
-    }
-    if (res.ok && body.ok === true) {
-      result = {
-        ok: true,
-        dataDeleted: body.dataDeleted === true,
-        accountPendingDeletion: body.accountPendingDeletion === true,
-      }
-    } else if (res.status === 401) {
-      result = { ok: false, error: 'unauthorized' }
-    } else {
-      result = { ok: false, error: 'failed' }
-    }
+    const r = await getSyncRemotePort().isAccountClosed?.()
+    return !!r && !r.error && r.data === true
   } catch {
-    return { ok: false, error: 'network' }
-  } finally {
-    clearTimeout(timer)
+    return false
   }
+}
 
-  if (!result.ok) return result
-
-  // 云端已清 → 本机也清干净，避免下次登录把旧数据拉回来
+/** 清空本机属于当前归属账号的数据：落盘的、内存里的、密钥 */
+async function wipeLocalAccount(): Promise<void> {
   try {
     await clearAllLocalData()
   } catch {
-    /* 清不干净也要继续登出，下面会重载页面 */
+    /* 清不干净也要继续登出，之后会重载页面 */
   }
   // 安全加固：立即归零内存中的 E2E/Vault 密钥与数据，杜绝页面重载前内存滞留
   try { useE2EStore().lock() } catch { /* ignore */ }
@@ -96,6 +77,102 @@ export async function purgeAccount(): Promise<AccountDeletionResult> {
     const { useEntitlement } = await import('./useEntitlement.js')
     useEntitlement().clear()
   } catch { /* ignore */ }
+}
+
+/**
+ * 账号在别的设备上注销后，本机的登录态还在。返回 true 表示确已注销，调用方须停止同步。
+ *
+ * 先退出登录，再问用户要不要清空本机数据：这台设备上可能有从没上传过的内容（私密空间、
+ * 未同步的修改），直接清空就找不回来了。选择保留时归属不变，之后登录别的账号会照常换仓隔离。
+ * force：服务端刚以「已注销」拒绝写入时跳过一分钟内的查询缓存。
+ */
+export async function checkClosedAccount(uid: string, force = false): Promise<boolean> {
+  if (_purging || _leaving) return _leaving
+  // 一次启动会从多个入口核对，共用同一次查询
+  if (force || _lastCheck?.uid !== uid || Date.now() - _lastCheck.at > 60_000) {
+    _lastCheck = { uid, at: Date.now(), closed: isAccountClosed() }
+  }
+  if (!(await _lastCheck.closed)) return false
+  const auth = useAuthStore()
+  // 查询期间本页发起了注销、换了账号或已在处理
+  if (_purging || _leaving || auth.user?.id !== uid) return _leaving
+  _leaving = true
+  try {
+    await auth.signOut()
+    const live = getDataOwner() === uid
+    if (!live && !(await readStash(uid).catch(() => null))) {
+      toast(t('settings.accountClosed'), false)
+      return true
+    }
+    if (!(await showConfirm(t('settings.accountClosedWipe')))) return true
+    // 弹窗期间可能换了账号：只清仍属于已注销账号的那份
+    if (getDataOwner() === uid) {
+      await wipeLocalAccount()
+      requestReload()
+    } else await dropStash(uid)
+    return true
+  } finally {
+    _leaving = false
+  }
+}
+
+export async function purgeAccount(): Promise<AccountDeletionResult> {
+  const endpoint = edgeFnUrl('account')
+  if (!endpoint) return { ok: false, error: 'not_configured' }
+
+  const token = await getApiToken()
+  if (!token) return { ok: false, error: 'unauthorized' }
+  _purging = true
+  try {
+    return await _purge(endpoint, token)
+  } finally {
+    _purging = false
+  }
+}
+
+async function _purge(endpoint: string, token: string): Promise<AccountDeletionResult> {
+  let result: AccountDeletionResult
+  const abortCtrl = new AbortController()
+  const timer = setTimeout(() => abortCtrl.abort(), 35000) // 云函数自身 30 秒超时，等它给出结果
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: 'purge' }),
+      signal: abortCtrl.signal,
+    })
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean
+      dataDeleted?: boolean
+      imagesComplete?: boolean
+      accountPendingDeletion?: boolean
+    }
+    if (res.ok && body.ok === true) {
+      result = {
+        ok: true,
+        dataDeleted: body.dataDeleted === true,
+        imagesComplete: body.imagesComplete !== false,
+        accountPendingDeletion: body.accountPendingDeletion === true,
+      }
+    } else if (res.status === 401) {
+      result = { ok: false, error: 'unauthorized' }
+    } else {
+      result = { ok: false, error: 'failed' }
+    }
+  } catch {
+    result = { ok: false, error: 'network' }
+  } finally {
+    clearTimeout(timer)
+  }
+
+  // 没收到成功回执不代表没删：超时 / 断线时云端可能已经清完，以服务端登记为准
+  if (!result.ok && result.error !== 'unauthorized' && await isAccountClosed()) {
+    result = { ok: true, dataDeleted: true, imagesComplete: false, accountPendingDeletion: true }
+  }
+  if (!result.ok) return result
+
+  // 云端已清 → 本机也清干净，避免下次登录把旧数据拉回来
+  await wipeLocalAccount()
   try {
     await useAuthStore().signOut()
   } catch {

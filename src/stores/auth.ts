@@ -10,6 +10,7 @@ import { safeGetItem, safeSetItem, safeRemoveItem } from '../lib/storageSafe.js'
 import type { AuthUser, AuthSession } from '../lib/authDriver.js'
 import { clearAbusePasses } from '../lib/abuseGate.js'
 import { useExtPanelStore } from './extPanel.js'
+import { isSyncAllowedFor } from '../lib/dataOwner.js'
 
 export const K_CUSTOM_NICKNAME = 'lv_user_nickname'
 export const K_CUSTOM_AVATAR = 'lv_user_avatar'
@@ -184,15 +185,18 @@ export const useAuthStore = defineStore('auth', () => {
   /** 登录/会话恢复时把云端资料落到本地缓存，避免下次登出后彻底丢失 */
   function _syncFromMetadata(u: AuthUser | null) {
     if (!u) return
+    // 换仓前本机还是上一个账号的现场：此时落盘会随现场收进对方的分仓，换回去就显示成别人的昵称。
+    // 只更新内存，换仓重载后会再走一遍落盘。
+    const persist = isSyncAllowedFor(u.id)
     const name = _metaDisplayName(u)
     if (name && !customNickname.value) {
       customNickname.value = name
-      safeSetItem(K_CUSTOM_NICKNAME, name)
+      if (persist) safeSetItem(K_CUSTOM_NICKNAME, name)
     }
     const av = _metaAvatar(u)
     if (av && !customAvatar.value) {
       customAvatar.value = av
-      safeSetItem(K_CUSTOM_AVATAR, av)
+      if (persist) safeSetItem(K_CUSTOM_AVATAR, av)
     }
   }
 

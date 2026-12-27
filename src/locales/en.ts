@@ -626,8 +626,11 @@ export const en = {
     deleteAccountProForever: '⚠️ You have a lifetime PRO membership. It ends immediately when you delete the account and cannot be restored by signing up again.',
     deleteAccountDoing: 'Deleting…',
     deleteAccountConfirm:
-      'Deleting your account will immediately erase all cloud data (bookmarks, notes, images, usage records). This cannot be undone. Order records are de-identified and kept for 3 years as required by law, then deleted. Continue?',
+      'Deleting your account will immediately erase all cloud data (bookmarks, notes, images, usage records). This cannot be undone, the account can no longer be used, and your other devices will be signed out. Order records are de-identified and kept for 3 years as required by law, then deleted. Continue?',
     deleteAccountDone: 'Cloud data deleted. The account record will be removed by us after verification.',
+    deleteAccountDoneImagesLater: 'Cloud data deleted; remaining images will be removed within a day. The account record will be removed by us after verification.',
+    accountClosed: 'This account has been deleted and can no longer be used. Questions? Email herr@ulink.ren',
+    accountClosedWipe: 'This account has been deleted and you are signed out. Erase its data from this device? Anything never uploaded (such as your private space) cannot be recovered. Choose Cancel to keep it here.',
     deleteAccountFailed: 'Deletion failed. Please try again later, or email herr@ulink.ren if it persists.',
     membership: 'Membership',
     transactions: 'Transactions',

@@ -179,6 +179,14 @@ export async function readStash(owner: string): Promise<StashPayload | null> {
   return v && typeof v === 'object' && (v as StashPayload).v === 1 ? (v as StashPayload) : null
 }
 
+/** 删除某账号的本机分仓（该账号已注销且用户确认清空时） */
+export async function dropStash(owner: string): Promise<void> {
+  await idbSet(STASH_PREFIX + owner, null)
+  const idx = readStashIndex()
+  delete idx[owner]
+  _writeStashIndex(idx)
+}
+
 // ── 现场 ↔ 分仓 ──
 
 function _isScopedKey(k: string): boolean {

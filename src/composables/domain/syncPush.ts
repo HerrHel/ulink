@@ -808,6 +808,10 @@ export async function pushFromQueue(): Promise<boolean> {
         console.warn(`[sync] push 失败 table=${f.table} id=${f.itemId} error=${f.error}`)
       }
       const first = failedOps[0]
+      // 页面一直开着、账号在别处注销了：服务端拒绝写入，核对后退出登录
+      if (failedOps.some(f => f.error?.includes('account_closed'))) {
+        void import('./useAccountDeletion.js').then(m => m.checkClosedAccount(userId, true)).catch(() => {})
+      }
       if (first?.op?.data) console.warn(`[sync] 首条失败 op 原始 data:`, _redactOpData(first.op))
       syncStore.setSyncStatus('error')
       syncStore.setSyncError(`${failedOps.length} 项推送失败：${failedOps[0].error}`)

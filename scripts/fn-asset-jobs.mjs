@@ -143,6 +143,11 @@ export const JOBS = [
     from: 'cloudbase/_shared/http-kit.ts',
     to: `cloudbase/functions/${fn}/http-kit.js`,
   })),
+  // 分批删除云存储文件（单次上限 50）
+  ...['account', 'maintenance'].map((fn) => ({
+    from: 'cloudbase/_shared/delete-files.ts',
+    to: `cloudbase/functions/${fn}/delete-files.js`,
+  })),
   // 2026-11-30：身份分层 + 分池全局桶（P-2，abuse-guard 雏形，见 docs/CSP_ANTIABUSE_DESIGN.md）
   ...['check-link', 'ai-api'].map((fn) => ({
     from: 'cloudbase/_shared/tier-gate.ts',

@@ -44,6 +44,8 @@ export interface SyncRemotePort {
    * no-op，客户端预排除可避免每次 initialSync 反复入队注定失败的 op。
    */
   selectGraveyardIds(userId: string): Promise<SyncPortResult<Array<{ table_name: string; item_id: string }>>>
+  /** 当前登录账号是否已注销（注销后账号记录要人工核验才移除，期间登录态仍有效） */
+  isAccountClosed?(): Promise<SyncPortResult<boolean>>
 }
 
 /**

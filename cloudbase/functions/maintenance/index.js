@@ -17,6 +17,7 @@
 
 const cloudbase = require('@cloudbase/node-sdk')
 const { INTERNAL_HEADER, signInternal } = require('./internal-call.js')
+const { deleteFiles } = require('./delete-files.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
@@ -164,12 +165,12 @@ async function runCleanup() {
         .map((p) => `cloud://${ENV_ID}.${DEEP_MEDIA_BUCKET}/${p}`)
       if (fileList.length === 0) break
 
-      const del = await app.deleteFile({ fileList })
-      const results = (del && (del.fileList || (del.data && del.data.fileList))) || []
-      result.deepMediaDeleted += results.filter((f) => f && (f.code === 0 || f.code === '0' || f.status === 'ok')).length
+      const { deleted, error } = await deleteFiles(app, fileList)
+      result.deepMediaDeleted += deleted
+      if (error) throw new Error(error)
 
-      // 若当前批次小于 200，说明已全部扫清
-      if (listed.data.length < 200) break
+      // 若当前批次小于 200，说明已全部扫清；一个都没删掉就别原地重试
+      if (listed.data.length < 200 || !deleted) break
     }
   } catch (e) {
     const msg = `deep-media cleanup failed: ${(e && e.message) || e}`
@@ -177,24 +178,25 @@ async function runCleanup() {
     errors.push(msg)
   }
 
-  // 彻底删除超过 35 天的组笔记图片（客户端登记，见 queue_group_image_delete）
-  try {
-    for (let round = 0; round < 10; round++) {
-      const listed = await db.rpc('list_deleted_group_images', { p_keep_days: 35 })
-      if (listed.error) throw new Error(String(listed.error.message || listed.error))
-      const paths = Array.isArray(listed.data) ? listed.data.filter((p) => typeof p === 'string' && p) : []
-      if (!paths.length) break
-      const del = await app.deleteFile({ fileList: paths.map((p) => `cloud://${ENV_ID}.group-images/${p}`) })
-      const results = (del && (del.fileList || (del.data && del.data.fileList))) || []
-      const ok = results.filter((f) => f && (f.code === 0 || f.code === '0' || f.code === 'SUCCESS' || f.status === 'ok')).length
-      result.groupImagesDeleted += ok
-      // 一个都没删掉就别原地重试
-      if (paths.length < 200 || !ok) break
+  // 组笔记图片：彻底删除超过 35 天的（客户端登记，见 queue_group_image_delete），以及注销时没删完的
+  for (const [rpc, args] of [['list_deleted_group_images', { p_keep_days: 35 }], ['list_closed_account_images', {}]]) {
+    try {
+      for (let round = 0; round < 10; round++) {
+        const listed = await db.rpc(rpc, args)
+        if (listed.error) throw new Error(String(listed.error.message || listed.error))
+        const paths = Array.isArray(listed.data) ? listed.data.filter((p) => typeof p === 'string' && p) : []
+        if (!paths.length) break
+        const { deleted, error } = await deleteFiles(app, paths.map((p) => `cloud://${ENV_ID}.group-images/${p}`))
+        result.groupImagesDeleted += deleted
+        if (error) throw new Error(error)
+        // 一个都没删掉就别原地重试
+        if (paths.length < 200 || !deleted) break
+      }
+    } catch (e) {
+      const msg = `group image cleanup failed (${rpc}): ${(e && e.message) || e}`
+      console.error('[maintenance]', msg)
+      errors.push(msg)
     }
-  } catch (e) {
-    const msg = `group image cleanup failed: ${(e && e.message) || e}`
-    console.error('[maintenance]', msg)
-    errors.push(msg)
   }
 
   // 任一任务失败：写一条带 [ALERT] 前缀的明确告警日志，并抛异常让定时触发器把本次执行记录为失败
