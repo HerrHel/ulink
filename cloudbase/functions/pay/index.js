@@ -48,7 +48,10 @@ function getDb() {
       // 云函数内用环境 API Key 换取服务端权限；缺失时 SDK 会走默认凭证
       ...(API_KEY ? { accessKey: API_KEY } : {}),
     })
-    _db = app.rdb()
+    const rdb = app.rdb()
+    // SDK 的 rpc() 返回的不是 Promise：只有 then，没有 catch，直接链 .catch 会同步抛错
+    // （2026-12-26 起下单因此全部 500）。在这里统一包成真正的 Promise。
+    _db = { from: (table) => rdb.from(table), rpc: async (name, args) => rdb.rpc(name, args) }
   }
   return _db
 }
