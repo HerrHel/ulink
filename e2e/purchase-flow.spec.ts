@@ -109,7 +109,7 @@ async function installBackend(page: Page, opts: PayMockOptions = {}): Promise<Ba
         amountCents: PLANS.find((p) => p.planId === body.planId)?.priceCents ?? 0,
         channel: body.channel,
         status: 'pending',
-        qrCode: body.channel === 'alipay' ? 'https://qr.alipay.com/e2e-test' : 'weixin://wxpay/bizpayurl?pr=e2etest',
+        qrCode: body.channel === 'alipay' ? 'https://openapi.alipay.com/gateway.do?biz=qr_pay_mode' : 'weixin://wxpay/bizpayurl?pr=e2etest',
         payUrl: body.channel === 'alipay' ? 'https://openapi.alipay.com/gateway.do?e2e=1' : null,
         expiresAt: new Date(Date.now() + 15 * 60000).toISOString(),
       })
@@ -255,7 +255,10 @@ test.describe('购买流程（仅 prod 构建，CloudBase 形态）', () => {
     expect(backend.payRequests.filter((r) => r.action === 'create')).toHaveLength(0)
   })
 
-  test('切换支付宝：以 alipay 渠道重新下单，展示收银台跳转链接', async ({ page }) => {
+  test('切换支付宝：以 alipay 渠道重新下单，直接显示官方付款码与跳转链接', async ({ page }) => {
+    // 假的付款码页：真实环境里它会再跳到 alipay.com 的其他子域，一并验证安全策略放行
+    await page.route('https://openapi.alipay.com/**', (r) => r.fulfill({ contentType: 'text/html', body: "<script>location='https://excashier.alipay.com/e2e'</script>" }))
+    await page.route('https://excashier.alipay.com/**', (r) => r.fulfill({ contentType: 'text/html', body: '<b>alipay-code</b>' }))
     const backend = await installBackend(page, { paidAfterPolls: 999 })
     await gotoApp(page)
     await login(page)
@@ -267,6 +270,8 @@ test.describe('购买流程（仅 prod 构建，CloudBase 形态）', () => {
     await modal.getByTestId('channel-alipay').click()
     await expect.poll(() => backend.payRequests.filter((r) => r.action === 'create').map((r) => r.channel)).toEqual(['wechat', 'alipay'])
     await expect(modal.getByTestId('qr-brand-alipay')).toBeVisible()
+    await expect(modal.frameLocator('[data-testid="alipay-embed"]').getByText('alipay-code')).toBeVisible()
+    await expect(modal.locator('.pur-qr-frame img')).toHaveCount(0)
     await expect(modal.locator('a[href="https://openapi.alipay.com/gateway.do?e2e=1"]')).toBeVisible()
   })
 

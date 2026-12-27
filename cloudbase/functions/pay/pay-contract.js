@@ -25,6 +25,7 @@ __export(pay_exports, {
   PAY_CHANNELS: () => PAY_CHANNELS,
   PAY_ORDER_STATUSES: () => PAY_ORDER_STATUSES,
   PAY_SERVER_ERRORS: () => PAY_SERVER_ERRORS,
+  isAlipayEmbedUrl: () => isAlipayEmbedUrl,
   isPayAction: () => isPayAction,
   isPayChannel: () => isPayChannel,
   normalizeOrder: () => normalizeOrder,
@@ -61,6 +62,9 @@ var PAY_SERVER_ERRORS = [
   "unknown_action",
   "internal_error"
 ];
+function isAlipayEmbedUrl(url) {
+  return !!url && url.startsWith("https://openapi.alipay.com/gateway.do?") && url.includes("qr_pay_mode");
+}
 function isPayChannel(v) {
   return typeof v === "string" && PAY_CHANNELS.includes(v);
 }
@@ -137,6 +141,7 @@ function parseStatusRequest(body) {
   PAY_CHANNELS,
   PAY_ORDER_STATUSES,
   PAY_SERVER_ERRORS,
+  isAlipayEmbedUrl,
   isPayAction,
   isPayChannel,
   normalizeOrder,

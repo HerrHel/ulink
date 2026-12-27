@@ -1,7 +1,7 @@
 import type { Plugin } from 'vite';
 import { readFileSync } from 'node:fs';
 import { inlineScriptHashes, withScriptSources } from './bootShell';
-import { CSP_CONNECT_DIRECTIVE, CSP_CONNECT_DIRECTIVE_DEV } from '../../src/config/cspSources';
+import { CSP_FRAME_DIRECTIVE, CSP_CONNECT_DIRECTIVE, CSP_CONNECT_DIRECTIVE_DEV } from '../../src/config/cspSources';
 
 /* ── 安全 & 缓存 HTTP 响应头 ── */
 export const securityHeaders: Record<string, string> = {
@@ -26,7 +26,7 @@ export const securityHeaders: Record<string, string> = {
   'Content-Security-Policy': [
     "default-src 'self'",
     "script-src 'self' 'wasm-unsafe-eval'",
-    "frame-src 'self'",
+    CSP_FRAME_DIRECTIVE,
     "worker-src 'self' blob:",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
@@ -91,7 +91,7 @@ export function headersPlugin(): Plugin {
         const devCSP = [
           "default-src 'self'",
           "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-          "frame-src 'self'",
+          CSP_FRAME_DIRECTIVE,
           // HMR 断线重连的 blob Worker 心跳（waitForSuccessfulPing）必须放行 blob:
           "worker-src 'self' blob:",
           "style-src 'self' 'unsafe-inline'",

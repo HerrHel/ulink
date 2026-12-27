@@ -107,10 +107,13 @@ function signRSA2(content) {
   return createSign('RSA-SHA256').update(content, 'utf8').sign(privateKey(), 'base64')
 }
 
+/** 嵌入付款码边长（px），与前端二维码框内径一致 */
+const EMBED_QR_WIDTH = 172
+
 /**
  * 构造收银台跳转 URL（电脑网站支付与手机网站支付通用引擎）
  */
-function buildCashierUrl({ method, productCode, outTradeNo, subject, totalCents, timeoutMinutes = 30, returnUrl }) {
+function buildCashierUrl({ method, productCode, outTradeNo, subject, totalCents, timeoutMinutes = 30, returnUrl, embedWidth }) {
   if (!isAlipayConfigured()) throw new Error('alipay_not_configured')
 
   const bizContent = {
@@ -119,6 +122,8 @@ function buildCashierUrl({ method, productCode, outTradeNo, subject, totalCents,
     subject: String(subject).slice(0, 256),
     product_code: productCode,
     timeout_express: `${Math.max(5, timeoutMinutes + 5)}m`,
+    // 嵌入模式：页面只有一张真正的付款码，供收银台 iframe 直接显示
+    ...(embedWidth ? { qr_pay_mode: '4', qrcode_width: embedWidth } : {}),
   }
 
   const params = {
@@ -130,7 +135,8 @@ function buildCashierUrl({ method, productCode, outTradeNo, subject, totalCents,
     timestamp: nowTimestamp(),
     version: '1.0',
     notify_url: process.env.ALIPAY_NOTIFY_URL,
-    return_url: returnUrl || 'https://ulink.ren/#payment_success',
+    // 嵌入模式不跳回：否则付完款整个应用会在小框里再打开一遍（到账由轮询负责）
+    ...(embedWidth ? {} : { return_url: returnUrl || 'https://ulink.ren/#payment_success' }),
     biz_content: JSON.stringify(bizContent),
   }
 
@@ -143,16 +149,16 @@ function buildCashierUrl({ method, productCode, outTradeNo, subject, totalCents,
  * product_code: FAST_INSTANT_TRADE_PAY
  */
 async function createPagePayOrder({ outTradeNo, subject, totalCents, timeoutMinutes = 30, returnUrl }) {
-  const payUrl = buildCashierUrl({
+  const base = {
     method: 'alipay.trade.page.pay',
     productCode: 'FAST_INSTANT_TRADE_PAY',
     outTradeNo,
     subject,
     totalCents,
     timeoutMinutes,
-    returnUrl,
-  })
-  return { payUrl, qrCode: payUrl }
+  }
+  // qrCode 是可嵌入的付款码页面，不能再画成二维码：扫一个网址只会在手机上打开电脑收银台，还得再扫一次
+  return { payUrl: buildCashierUrl({ ...base, returnUrl }), qrCode: buildCashierUrl({ ...base, embedWidth: EMBED_QR_WIDTH }) }
 }
 
 /**
