@@ -116,7 +116,11 @@ export const purchaseEn = {
     // 合规修订：文案不写具体价格，月均金额由计价逻辑推导
     yearlySlogan: 'For frequent use. Price stays the same during your subscription',
     successTitle: 'Payment successful',
-    successDesc: 'Your plan is active. Go back to settings to see the current plan.',
+    successDesc: 'Your membership is active. All PRO features are ready to use.',
+    successPlan: 'Plan',
+    successPaid: 'Paid',
+    successUntil: 'Valid until',
+    successDone: 'Done',
     card: {
       lifetime: 'Lifetime',
       freeForever: 'Free forever',

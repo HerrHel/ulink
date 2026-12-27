@@ -125,7 +125,11 @@ export const purchaseZh = {
     // 合规修订：文案不写具体价格（顶部约定），月均金额由 perMonth 按 plans 推导
     yearlySlogan: '适合高频使用，订阅期内价格不变',
     successTitle: '支付成功',
-    successDesc: '权益已到账，返回设置即可查看当前方案。',
+    successDesc: '会员已到账，全部 PRO 功能现在就能用。',
+    successPlan: '套餐',
+    successPaid: '已支付',
+    successUntil: '会员有效期至',
+    successDone: '完成',
     card: {
       lifetime: '永久',
       freeForever: '永久免费使用',
