@@ -174,6 +174,8 @@ export function createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessi
         pendingReply = followUpRes.reply || ''
         pendingResults = []
         for (const call of followUpRes.toolCalls) {
+          // 「停止生成」后不再执行后续工具副作用（与首轮一致；已执行的照常持久化）
+          if (controller.signal.aborted) break
           const result = await executeToolCall(t, assistantTurn, controller, shared.runner, call)
           pendingResults.push(result)
           // 多轮工具链累积持久化：多轮对话回放 assistant→tool 协议链不失忆
@@ -188,6 +190,10 @@ export function createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessi
           }
         }
         sessions.value = updateSession(currentSessionId.value, chatTurns.value)
+        if (controller.signal.aborted) {
+          assistantTurn.loading = false
+          return 'stop'
+        }
       } catch (followUpErr: unknown) {
         // 续轮失败不覆盖前面已执行的真实结果，仅记录并收束
         console.warn('[ulink AI] tool result follow-up failed:', followUpErr)

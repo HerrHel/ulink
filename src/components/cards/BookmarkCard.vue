@@ -91,7 +91,8 @@
         <span class="group-inline-card" v-for="sub in children" :key="sub.id" contenteditable="false" :data-bm-id="sub.id" :draggable="!uiStore.touchUi" @click.stop="visitSub(sub)">
           <BrandLogo v-if="isOfficialSubBrand(sub)" :size="16" />
           <img v-else :src="subIconSrc(sub)" alt="" :class="{ 'dark-invert': isSubDarkInvert(sub) }" @load="onSubImgLoad($event, sub)" @error="onSubImgError($event, sub.title)">
-          <span class="gic-name">{{ displayText(sub.title) }}</span>
+          <span v-if="hlRegex" class="gic-name" v-html="highlight(displayText(sub.title), hlRegex, searchQuery)"></span>
+          <span v-else class="gic-name">{{ displayText(sub.title) }}</span>
           <span v-if="!isShareReadonly" class="gic-btn" @click.stop="doOpenDetail(sub.id)">{{ t('cards.detailBtn') }}</span>
         </span>
       </div>
@@ -118,7 +119,7 @@ import { favicon, getTagNames, copyToClipboard, domain, displayText, stripEntran
 import { analyzeImageElement } from '../../lib/iconAnalyzer.js'
 import { I } from '../../config/icons.js'
 import { decryptPasswordWithKey } from '../../crypto.js'
-import { highlight } from './highlight.js'
+import { highlight, buildHighlightRegex } from './highlight.js'
 import { usePasswordVisibility } from '../../composables/ui/usePasswordVisibility.js'
 import { useCardOverflow } from '../../composables/ui/useCardOverflow.js'
 import { openBmModal, deleteBookmarkWithUndo, addSub, openBookmark } from '../../composables/domain/useBookmark.js'
@@ -327,12 +328,7 @@ const searchQuery = computed(() => (uiStore.searchQuery || '').trim())
 // 搜索高亮：旧实现模板内直接 v-html="hlText(...)" 非缓存，每次重渲染（滚动/批量切换/
 // 账户展开等无关变更）都对 title/domain/notes 各 new RegExp + 正则循环。改用 computed 缓存
 // 三个高亮串；regex 提到 searchQuery 级 computed 共用，避免 N 张卡 ×3 字段重复编译正则。
-const hlRegex = computed<RegExp | null>(() => {
-  const q = searchQuery.value
-  if (!q) return null
-  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(escaped, 'gi')
-})
+const hlRegex = computed<RegExp | null>(() => buildHighlightRegex(searchQuery.value))
 const hlTitle = computed(() => hlRegex.value ? highlight(displayText(props.bookmark.title), hlRegex.value, searchQuery.value) : '')
 const hlDomain = computed(() => hlRegex.value ? highlight(domainStr.value, hlRegex.value, searchQuery.value) : '')
 const hlNotes = computed(() => hlRegex.value && props.bookmark.notes ? highlight(displayText(props.bookmark.notes), hlRegex.value, searchQuery.value) : '')

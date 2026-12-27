@@ -1,13 +1,13 @@
 <template>
-  <div class="search-suggest" v-show="visible && results.length > 0" role="listbox" :aria-label="t('search.suggestions')">
+  <div id="searchSuggestList" class="search-suggest" v-show="visible" role="listbox" :aria-label="t('search.suggestions')">
     <template v-for="(item, idx) in results" :key="item.id">
       <div v-if="item._divider" class="ss-divider">{{ item._divider }}</div>
       <!-- A3-002：active 用 selectable 下标，避免分隔线与键盘 activeIdx 错位 -->
       <div v-else class="search-suggest-item" :class="{ active: selectableIdxAt[idx] === activeIdx }"
-           role="option" :aria-selected="selectableIdxAt[idx] === activeIdx"
+           role="option" :id="'searchSuggestOpt' + selectableIdxAt[idx]" :aria-selected="selectableIdxAt[idx] === activeIdx"
            @click="select(item)" @mouseenter="activeIdx = selectableIdxAt[idx]">
         <span v-if="item._isGroup" class="ss-icon" aria-hidden="true" v-html="I.note"></span>
-        <img v-else :src="favicon(item.url || '')" alt="" @error="onFaviconError($event, item.title || item.url || '')">
+        <img v-else :src="iconOf(item).src" alt="" :class="{ 'dark-invert': iconOf(item).invert }" @error="onFaviconError($event, item.title || item.url || '')">
         <span class="ss-name" v-html="renderHighlight(item._highlights, item._isGroup ? 'name' : 'title', displayText(item._displayTitle || item.title || item.name || ''))"></span>
         <span v-if="item._semanticReason" class="ss-semantic-tag" :title="item._semanticReason">{{ item._semanticReason }}</span>
         <span class="ss-url">{{ item._isGroup ? tN('count.bookmarks', item.bookmarkIds?.length || 0) : domain(item.url || '') }}</span>
@@ -22,11 +22,11 @@ import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
 import { useToastStore } from '../../stores/toast.js'
 import { useAuthStore } from '../../stores/auth.js'
-import { favicon, domain, faviconInitials, displayText } from '../../utils.js'
+import { favicon, domain, faviconInitials, displayText, getOfficialDarkIcon, isDarkInvertSite } from '../../utils.js'
 import { renderHighlight } from './searchSuggestRender.js'
 import { openBookmark } from '../../composables/domain/useBookmark.js'
 import { toggleGroupFocus } from '../../composables/domain/useGroup.js'
-import { searchWithHighlights } from '../../lib/search.js'
+import { searchWithHighlights, isSearchPending } from '../../lib/search.js'
 import { I } from '../../config/icons.js'
 import { MAX_SUGGESTIONS } from '../../config/constants.js'
 import { isProUser } from '../../composables/domain/useEntitlement.js'
@@ -37,7 +37,7 @@ const ui = useUIStore()
 const dataStore = useDataStore()
 const toastStore = useToastStore()
 const authStore = useAuthStore()
-const visible = ref(false)
+const open = ref(false)
 const activeIdx = ref(-1)
 
 const results = computed<SearchResultItem[]>(() => {
@@ -78,16 +78,29 @@ const selectableIdxAt = computed(() => {
   return results.value.map(r => { if (!r._divider) n++; return n })
 })
 
+// 由结果推导，不在按键那一刻定死：首次搜索要等检索库加载，结果晚到时下拉也要出来
+const visible = computed(() => open.value && results.value.length > 0)
+const activeOptionId = computed(() => (visible.value && activeIdx.value >= 0 ? `searchSuggestOpt${activeIdx.value}` : undefined))
+
 function updateVisibility() {
-  const hasResults = results.value.length > 0
-  visible.value = !!ui.searchQuery?.trim() && !ui.focusedGroupId && hasResults
+  open.value = !!ui.searchQuery?.trim() && !ui.focusedGroupId
   activeIdx.value = -1
+  enterQueued = false
 }
 
-watch(() => ui.searchQuery, updateVisibility)
+// 大库：结果还没算完就按了回车，先记下，等这个词的结果到了再打开第一条
+let enterQueued = false
+watch(results, () => {
+  if (!enterQueued || isSearchPending(ui.searchQuery)) return
+  enterQueued = false
+  if (visible.value) select(selectable.value[0])
+})
+
+// sync：顶栏在回车时才把最后几个字同步过来，这里要当场换成新词的结果
+watch(() => ui.searchQuery, updateVisibility, { flush: 'sync' })
 
 function select(item: SearchResultItem) {
-  visible.value = false
+  open.value = false
   ui.searchQuery = ''
   if (item._isGroup) {
     toggleGroupFocus(item.id)
@@ -97,13 +110,19 @@ function select(item: SearchResultItem) {
   }
 }
 
-function hide() { visible.value = false }
+function hide() { open.value = false; enterQueued = false }
 
-function onDocClick(e: MouseEvent) { if (!(e.target as HTMLElement).closest('.search-wrapper')) visible.value = false }
+function onDocClick(e: MouseEvent) { if (!(e.target as HTMLElement).closest('.search-wrapper')) hide() }
 
-function onFocusIn(e: FocusEvent) { if ((e.target as HTMLElement).matches('.search-input')) updateVisibility() }
+function onFocusIn(e: FocusEvent) {
+  const el = e.target as HTMLElement
+  if (el.matches('.search-input')) updateVisibility()
+  else if (!el.closest('.search-wrapper')) hide() // Tab 走开后下拉不再挡着页面
+}
 
 function onKeydown(e: KeyboardEvent) {
+  if (!(e.target as HTMLElement | null)?.closest?.('.search-wrapper')) return
+  if (e.isComposing || e.keyCode === 229) return
   // A3-003 / M11：任一 modal / 面板 / 确认框 / Auth / 命令面板打开时不抢键
   if (
     Object.values(ui.modals).some(Boolean) ||
@@ -112,7 +131,13 @@ function onKeydown(e: KeyboardEvent) {
     toastStore.confirmOpen || authStore.authModalOpen ||
     document.querySelector('.cmd-mask.open')
   ) return
-  if (!visible.value) return
+  const shown = visible.value // 先取一次结果，大库才会开始检索这个词
+  if (e.key === 'Enter' && open.value && activeIdx.value < 0 && isSearchPending(ui.searchQuery)) {
+    e.preventDefault()
+    enterQueued = true
+    return
+  }
+  if (!shown) return
   const len = selectable.value.length
   if (e.key === 'ArrowDown') {
     e.preventDefault()
@@ -122,14 +147,11 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault()
     activeIdx.value = activeIdx.value > 0 ? activeIdx.value - 1 : len - 1
     scrollToActive()
-  } else if (e.key === 'Enter' && activeIdx.value >= 0) {
+  } else if (e.key === 'Enter') {
     e.preventDefault()
-    if (selectable.value[activeIdx.value]) select(selectable.value[activeIdx.value])
-  } else if (e.key === 'Enter' && selectable.value.length > 0) {
-    e.preventDefault()
-    select(selectable.value[0])
+    select(selectable.value[activeIdx.value] || selectable.value[0])
   } else if (e.key === 'Escape') {
-    visible.value = false
+    hide()
   }
 }
 
@@ -149,6 +171,15 @@ onUnmounted(() => {
   document.removeEventListener('keydown', onKeydown)
 })
 
+// 与书签卡片同一套图标：用户自定义的优先，深色模式下换深色版或反色
+function iconOf(item: SearchResultItem): { src: string; invert: boolean } {
+  const url = item.url || ''
+  const bm = dataStore.bookmarkMap[item.id]
+  const dark = ui.themeColor === 'dark' ? bm?.iconDark || getOfficialDarkIcon(url) : ''
+  const src = dark || favicon(url, bm?.icon)
+  return { src, invert: !dark && isDarkInvertSite(url, src, bm?.attributes) }
+}
+
 // favicon 加载失败时降级为首字母占位，避免破图
 function onFaviconError(e: Event, name?: string) {
   const img = e.target as HTMLImageElement
@@ -158,5 +189,5 @@ function onFaviconError(e: Event, name?: string) {
   }
 }
 
-defineExpose({ hide, visible })
+defineExpose({ hide, visible, activeOptionId })
 </script>

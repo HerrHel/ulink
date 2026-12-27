@@ -2,6 +2,14 @@ import { esc } from '../../utils.js'
 // pinyin-pro 经 search.ts 动态加载，不进首屏包
 import { pinyinMatch as match } from '../../lib/search.js'
 
+/** 搜索词 → 高亮正则：整串优先，多个词时每个词各自高亮（与多词检索口径一致）；空词返回 null */
+export function buildHighlightRegex(query: string): RegExp | null {
+  const q = query.trim()
+  if (!q) return null
+  const parts = [...new Set([q, ...q.split(/\s+/)])].sort((a, b) => b.length - a.length)
+  return new RegExp(parts.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi')
+}
+
 /**
  * 将字符下标合并为不重叠且按顺序递增的闭区间 [start, end]
  */
@@ -99,10 +107,9 @@ export function highlight(text: string, queryOrRegex: RegExp | string, rawQuery?
   // 3. 拼音匹配（优先连续匹配，其次离散匹配）
   let matchedIndices: number[] | null = null
   try {
-    matchedIndices = match(text, q, { continuous: true })
-    if (!matchedIndices || !matchedIndices.length) {
-      matchedIndices = match(text, q)
-    }
+    matchedIndices = match(text, q)
+    // 多个拼音词（「qd jj」）逐词匹配后合并
+    if (!matchedIndices?.length && /\s/.test(q)) matchedIndices = q.split(/\s+/).flatMap(w => match(text, w) || [])
   } catch {
     matchedIndices = null
   }

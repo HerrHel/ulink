@@ -1,0 +1,105 @@
+/**
+ * searchFuse.ts — 小库检索的 Fuse 引擎与多词匹配（由 search.ts 用到搜索时才加载，不进首屏）
+ */
+import Fuse from 'fuse.js'
+import { isThreePartCipher } from '../crypto.js'
+import { stripTags } from '../utils.js'
+import type { SiblingGroup } from '../types.js'
+
+export { Fuse as FuseClass }
+
+export interface FuseHit<T> {
+  item: T
+  matches?: ReadonlyArray<{ key?: string; value?: string; indices: ReadonlyArray<readonly [number, number]> }>
+}
+interface FuseLike<T> {
+  search: (q: string, opts?: { limit?: number }) => FuseHit<T>[]
+}
+
+/** 逐词检索最多几个词：粘贴整段文字时不必每次按键都查几十遍 */
+const MAX_TERMS = 6
+
+/**
+ * Fuse 检索 + 多词 AND。
+ * Fuse 把「前端 掘金」当成一个连续的词，词序不同或中间隔了字就搜不到；这里整串命中排在前面，
+ * 其后补上每个词都命中的条目，与大规模引擎（searchCore/hybridIndex）的口径一致。
+ * literal：Fuse 索引之外的字面命中（笔记正文），返回该词命中的条目，排在 Fuse 命中之后。
+ */
+export function fuseSearch<T extends { id: string }>(
+  fuse: FuseLike<T>,
+  q: string,
+  limit?: number,
+  literal?: (term: string) => T[],
+): FuseHit<T>[] {
+  const lookup = (term: string): FuseHit<T>[] => {
+    const hits = fuse.search(term)
+    const extra = literal?.(term) || []
+    if (!extra.length) return hits
+    const seen = new Set(hits.map(h => h.item.id))
+    return [...hits, ...extra.filter(item => !seen.has(item.id)).map(item => ({ item }))]
+  }
+  const out = lookup(q)
+  const terms = [...new Set(q.toLowerCase().split(/\s+/).filter(Boolean))]
+  if (terms.length > 1 && terms.length <= MAX_TERMS) {
+    let acc: Map<string, { hit: FuseHit<T>; rank: number }> | null = null
+    for (const term of terms) {
+      const next = new Map<string, { hit: FuseHit<T>; rank: number }>()
+      lookup(term).forEach((r, i) => {
+        const prev = acc?.get(r.item.id)
+        if (acc && !prev) return
+        next.set(r.item.id, {
+          hit: prev ? { item: r.item, matches: [...(prev.hit.matches || []), ...(r.matches || [])] } : r,
+          rank: (prev?.rank || 0) + i,
+        })
+      })
+      acc = next
+      if (!acc.size) break
+    }
+    const seen = new Set(out.map(r => r.item.id))
+    const extra = [...(acc?.values() || [])].filter(x => !seen.has(x.hit.item.id)).sort((a, b) => a.rank - b.rank)
+    out.push(...extra.map(x => x.hit))
+  }
+  return limit === undefined ? out : out.slice(0, limit)
+}
+
+/** 笔记正文的纯文本（小写）。按原文缓存，改一条笔记不必全部重算 */
+const _noteText = new Map<string, { html: string; text: string }>()
+
+/** 正文含该词的笔记 id；单个字母 / 数字几乎每篇都有，不查正文 */
+export function noteBodyMatcher(groups: SiblingGroup[]): (term: string) => Set<string> {
+  const texts = new Map<string, string>()
+  for (const g of groups) {
+    const html = g.notes || ''
+    if (!html || isThreePartCipher(html)) continue
+    let cached = _noteText.get(g.id)
+    if (cached?.html !== html) {
+      cached = { html, text: stripTags(html).toLowerCase() }
+      _noteText.set(g.id, cached)
+    }
+    texts.set(g.id, cached.text)
+  }
+  for (const id of _noteText.keys()) if (!texts.has(id)) _noteText.delete(id)
+  return (term) => {
+    const t = term.toLowerCase()
+    const out = new Set<string>()
+    if (/^[\x00-\x7f]?$/.test(t)) return out
+    for (const [id, text] of texts) if (text.includes(t)) out.add(id)
+    return out
+  }
+}
+
+/** 数据整体替换 / 离开私密空间时清掉缓存的明文 */
+export function clearNoteTextCache(): void {
+  _noteText.clear()
+}
+
+/** 合并重叠 / 相邻的闭区间，按起点升序（多词命中同一字段时用） */
+export function mergeMatchRanges(ranges: ReadonlyArray<readonly [number, number]>): Array<[number, number]> {
+  const out: Array<[number, number]> = []
+  for (const [start, end] of ranges.slice().sort((a, b) => a[0] - b[0])) {
+    const last = out[out.length - 1]
+    if (last && start <= last[1] + 1) last[1] = Math.max(last[1], end)
+    else out.push([start, end])
+  }
+  return out
+}

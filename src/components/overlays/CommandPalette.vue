@@ -4,7 +4,7 @@
       <div class="cmd-input-wrap">
         <span class="cmd-icon" aria-hidden="true" v-html="I.search"></span>
         <input class="cmd-input" data-testid="lv-cmd-input" v-model="query" :placeholder="t('cmd.placeholder')"
-               ref="inputRef" @keydown="onKeydown" @input="onInput">
+               :aria-label="t('cmd.placeholder')" ref="inputRef" @keydown="onKeydown" @input="onInput">
         <kbd class="cmd-kbd">Esc</kbd>
       </div>
       <div class="cmd-results" v-if="filtered.length">
@@ -32,6 +32,7 @@ import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { searchWithHighlights } from '../../lib/search.js'
+import { _bumpSearchVersionIfDirty } from '../../stores/dataGetters.js'
 import { I } from '../../config/icons.js'
 import { openBookmark } from '../../composables/domain/useBookmark.js'
 import { openBmModal } from '../../composables/domain/useBookmark.js'
@@ -83,6 +84,8 @@ const commands = computed<CommandItem[]>(() => [
 const searchResults = computed<SearchResultItem[]>(() => {
   const q = query.value.trim()
   if (!q) return []
+  // 列表没在搜索时没人递增索引版本：刚新增 / 改名的书签在这里会搜不到
+  _bumpSearchVersionIfDirty(ds)
   return searchWithHighlights(
     ds.bookmarks,
     ds.siblingGroups,
@@ -230,6 +233,8 @@ function scrollActiveIntoView() {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  // 输入法选词时的回车 / 方向键交还输入法
+  if (e.isComposing || e.keyCode === 229) return
   const total = totalItems()
   if (e.key === 'ArrowDown') {
     e.preventDefault()

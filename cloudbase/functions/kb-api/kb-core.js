@@ -254,7 +254,8 @@ var GRP_FIELDS = [
   { label: "name", weight: 0.55, pyOf: 0 },
   { label: "childTitle", weight: 0.3, pyOf: 2 },
   { label: "childTitle", weight: 0.25, pyOf: 2 },
-  { label: "name", weight: 0.9, pyOf: 0 }
+  { label: "name", weight: 0.9, pyOf: 0 },
+  { label: "notes", weight: 0.3, pyOf: -1 }
 ];
 var NOTES_PINYIN_MAX = 256;
 var COMPACT_RATIO = 0.3;
@@ -440,7 +441,8 @@ var HybridSearchIndex = class {
     const nPy = buildPinyinField(name, this.py);
     const cPy = buildPinyinField(ct, this.py, NOTES_PINYIN_MAX);
     const nCompact = compactField(name);
-    const raw = [name, attrs, ct, cu, "", "", "", "", ""];
+    const notes = htmlToPlainText(g.notes);
+    const raw = [name, attrs, ct, cu, "", "", "", "", "", notes];
     const fields = [
       name.toLowerCase(),
       attrs.toLowerCase(),
@@ -450,9 +452,10 @@ var HybridSearchIndex = class {
       nPy.ini,
       cPy.full,
       cPy.ini,
-      nCompact.text
+      nCompact.text,
+      notes.toLowerCase()
     ];
-    const pyMaps = pyMapsOf(9, [[4, nPy, "full"], [5, nPy, "ini"], [6, cPy, "full"], [7, cPy, "ini"]]);
+    const pyMaps = pyMapsOf(10, [[4, nPy, "full"], [5, nPy, "ini"], [6, cPy, "full"], [7, cPy, "ini"]]);
     pyMaps[8] = nCompact.map;
     this.putDoc({
       key: `g:${id}`,

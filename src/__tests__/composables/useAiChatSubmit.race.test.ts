@@ -22,15 +22,15 @@ function preflightRegion(): string {
 }
 
 describe('useAiChatSubmit 早退守卫（#22）', () => {
-  it('预处理早退区三次复位共享状态都落在 abortSlot.current === controller 守卫内', () => {
+  it('预处理早退区四次复位共享状态都落在 abortSlot.current === controller 守卫内', () => {
     const r = preflightRegion()
     const guards = (r.match(/abortSlot\.current === controller/g) || []).length
     const resets = (r.match(/aiLoading\.value = false/g) || []).length
     const slotClears = (r.match(/abortSlot\.current = null/g) || []).length
-    // catch / aborted / 超长提示词 三处
-    expect(guards).toBeGreaterThanOrEqual(3)
-    expect(resets).toBe(3)
-    expect(slotClears).toBe(3)
+    // AI 已关闭 / catch / aborted / 超长提示词 四处
+    expect(guards).toBeGreaterThanOrEqual(4)
+    expect(resets).toBe(4)
+    expect(slotClears).toBe(4)
     expect(guards).toBeGreaterThanOrEqual(resets)
     // 第一处 guard 必须出现在它保护的复位赋值之前
     expect(r.indexOf('abortSlot.current === controller')).toBeLessThan(r.indexOf('aiLoading.value = false'))

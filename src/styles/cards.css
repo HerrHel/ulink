@@ -986,6 +986,7 @@
 [data-theme="dark"] .bm-icon img.dark-invert,
 [data-theme="dark"] .group-inline-card img.dark-invert,
 [data-theme="dark"] .inline-card-logo img.dark-invert,
+[data-theme="dark"] .search-suggest-item img.dark-invert,
 [data-theme="dark"] .tile-folder-cell img.dark-invert {
   filter: invert(0.94) !important;
 }

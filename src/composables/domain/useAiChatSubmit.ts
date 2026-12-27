@@ -9,6 +9,7 @@
  * turnOutcome（失败收尾与结果摘要）。共享状态由 useAiChat Facade 显式注入。
  */
 import { wrapUntrustedData } from '../../lib/ai/mimoPrompt.js'
+import { fitPromptSections } from '../../lib/ai/promptBudget.js'
 import { containsVideoPlatformUrl, isVideoPlatformUrl, isVideoShortLink } from '../../lib/ai/videoPlatforms.js'
 import { normalizeWorkspaceTopic, extractWorkspaceTopic } from '../../lib/ai/siteActions.js'
 import { isWebsiteComparisonRequest } from '../../lib/ai/siteIntents.js'
@@ -181,6 +182,11 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
       // 违背「关闭后零网络请求」承诺。在真正外发前二次把关。
       if (isAiEnabled() === false) {
         toast(t('settings.aiDisabledTip'), false)
+        // 已进入「生成中」：不复位会一直转圈，之后再也发不出消息
+        if (abortSlot.current === controller) {
+          aiLoading.value = false
+          abortSlot.current = null
+        }
         return
       }
       loadingTextKey.value = 'ai.deepProcessing'
@@ -219,17 +225,14 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
       : ''
     const mediaSection = unifiedMedia.extraPrompt
     const questionLabel = t('ai.userQuestionLabel')
-    const mergedSections = [cardSection, fileSection, mediaSection].filter(Boolean).join('\n')
+    const sectionList = [cardSection, fileSection, mediaSection].filter(Boolean)
     let promptWithCards = raw
-    if (mergedSections) {
+    if (sectionList.length) {
       // 把「用户问题 + 结构化前缀」控制在服务端单条消息上限内：
       // 附件正文（单文件最多 15000 字）很容易越界，超出部分截断并显式告知，而不是整个请求被 413 拒绝。
-      const budget = MAX_USER_MESSAGE_CHARS - questionLabel.length - raw.length
-      let sections = mergedSections
-      if (sections.length > budget) {
-        const safeBudget = Math.max(0, budget - t('ai.attachmentTruncated').length)
-        sections = Array.from(sections).slice(0, safeBudget).join('') + t('ai.attachmentTruncated')
-      }
+      // 末尾的 1 是材料与问题之间的换行，漏算会让截断后的消息恰好超限 1 字被拒发
+      const budget = MAX_USER_MESSAGE_CHARS - questionLabel.length - raw.length - 1
+      const sections = fitPromptSections(sectionList, budget, t('ai.attachmentTruncated'))
       promptWithCards = `${sections}\n${questionLabel}${raw}`
     }
     if (promptWithCards.length > MAX_USER_MESSAGE_CHARS) {

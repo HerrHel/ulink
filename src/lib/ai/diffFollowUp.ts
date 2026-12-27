@@ -17,6 +17,19 @@ export interface DiffFollowUp {
   replies: string[]
 }
 
+/** 书签显示在哪张卡片上：一路找到最上层仍在的书签 */
+function cardIdOf(id: string, ds: ReturnType<typeof useDataStore>): string {
+  const seen = new Set<string>()
+  let cur = id
+  while (!seen.has(cur)) {
+    seen.add(cur)
+    const pid = ds.bookmarkMap[cur]?.parentId
+    if (!pid || !ds.bookmarkMap[pid] || ds.bookmarkMap[pid].deletedAt) break
+    cur = pid
+  }
+  return cur
+}
+
 /** 这次补上的标签里，带它的书签最多的一个（至少 2 个才值得搜） */
 function pickSearchTag(payload: DraftDiffPayload, ds: ReturnType<typeof useDataStore>): { name: string; n: number } | null {
   const applied = new Set(payload.items.filter((i) => i.selected).flatMap((i) => i.after?.tags || []).map((x) => x.trim().toLowerCase()))
@@ -25,8 +38,8 @@ function pickSearchTag(payload: DraftDiffPayload, ds: ReturnType<typeof useDataS
   for (const a of ds.customAttributes) {
     const name = displayText(a.name).trim()
     if (a.deletedAt || a.id === ATTR_IS_GROUP || !applied.has(name.toLowerCase())) continue
-    // 子书签收在父书签下、不单独列出，不计入，免得和搜索结果对不上
-    const n = ds.bookmarks.filter((b) => !b.deletedAt && !b.parentId && b.attributes?.[a.id]).length
+    // 按搜索会列出几张卡片来数：子书签没有自己的卡片，搜到它显示的是上级卡片，两者只算一张
+    const n = new Set(ds.bookmarks.filter((b) => !b.deletedAt && b.attributes?.[a.id]).map((b) => cardIdOf(b.id, ds))).size
     if (n >= 2 && n > (best?.n ?? 0)) best = { name, n }
   }
   return best
