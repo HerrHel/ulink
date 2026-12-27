@@ -3,6 +3,7 @@
 > 配套：`PAYMENT_INTEGRATION.md`（链路与接口契约）、`BILLING_OPS.md`（部署运维）、`PRICING.md`（定价）
 > 定位：**代码已就绪，只差支付宝侧账号 / 密钥 / 验收**。本手册只讲"怎么把已有代码跑起来"。
 > **状态（2026-11-02 更新）**：支付宝电脑网站支付（`alipay.trade.page.pay`）与手机网站支付（`alipay.trade.wap.pay`）已签约生效并完成配置！密钥三件套已注入 `.env.local` 与线上 CloudBase `pay` 云函数；网关路由 `/pay/notify/alipay` 验收通过；PC 端支持扫码+跳转收银台，移动端自动唤起支付宝 App。
+> **2026-12-27**：电脑端弹窗改用官方嵌入付款码（`qr_pay_mode=4`，iframe，`frame-src` 放行 `*.alipay.com`），扫一次即付；原先把收银台网址画成二维码，要扫两次。查单 RPC 须带回 `payUrl`，否则轮询后「跳转支付宝网页支付」会消失。
 
 ---
 

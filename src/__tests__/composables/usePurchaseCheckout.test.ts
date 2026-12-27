@@ -86,12 +86,12 @@ describe('usePurchaseCheckout', () => {
     handlers()!.onStop!('failed', null)
     expect(co.expired.value).toBe(true)
 
-    co.restart()
-    expect(co.stage.value).toBe('select')
-    expect(co.expired.value).toBe(false)
-
+    // 重新创建：直接换新码，不退回套餐页
     pay.create.mockResolvedValue(order('o2'))
-    await co.subscribe()
+    await co.restart()
+    expect(co.stage.value).toBe('paying')
+    expect(co.expired.value).toBe(false)
+    expect(pay.create).toHaveBeenCalledTimes(2)
     handlers()!.onPaid!(order('o2'))
     expect(co.stage.value).toBe('done')
     expect(onPaid).toHaveBeenCalledTimes(1)

@@ -169,13 +169,10 @@ export function usePurchaseCheckout(deps: PurchaseCheckoutDeps) {
     stage.value = 'select'
   }
 
-  /** 过期后重新开始：回到选择页并清空订单 */
-  function restart() {
-    cancelInFlight()
+  /** 过期后重新创建：按原套餐与渠道直接换新码，不退回选择页 */
+  async function restart(): Promise<void> {
     pay.reset()
-    qrDataUrl.value = ''
-    expired.value = false
-    stage.value = 'select'
+    await submit()
   }
 
   /** 弹窗打开：一切从头开始 */

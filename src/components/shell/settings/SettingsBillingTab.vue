@@ -238,7 +238,7 @@
     </div>
 
     <!-- 开放接口（API / MCP）：PRO 权益，个人访问令牌自助管理 -->
-    <SettingsApiTokensCard />
+    <SettingsApiTokensCard @upgrade="showPurchase = true" />
   </div>
 </template>
 

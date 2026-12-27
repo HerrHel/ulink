@@ -56,6 +56,7 @@
               data-testid="alipay-embed"
               sandbox="allow-scripts allow-same-origin allow-forms"
               scrolling="no"
+              @load="embedLoaded = true"
             ></iframe>
 
             <!-- 成功加载二维码 -->
@@ -110,10 +111,17 @@
               <div class="pur-spinner" aria-hidden="true"></div>
               <p class="pur-qr-state-text">{{ t('common.loading') }}</p>
             </div>
+
+            <!-- 支付宝付款码页面加载较慢：盖一层加载提示 -->
+            <div v-if="embedUrl && qrDataUrl && !creating && !embedLoaded" class="pur-qr-state pur-embed-loading" data-testid="alipay-embed-loading">
+              <div class="pur-spinner" aria-hidden="true"></div>
+              <p class="pur-qr-state-text">{{ t('common.loading') }}</p>
+            </div>
           </div>
 
           <template v-if="qrDataUrl && !creating">
             <p class="pur-scan-tip">{{ t(`purchase.scan.${channel}`) }}</p>
+            <p v-if="embedUrl && !expired" class="pur-countdown-tip">{{ t('purchase.alipaySlowHint') }}</p>
             <p class="pur-countdown-tip">
               {{ expired ? t('purchase.expired') : t('purchase.countdown', { time: countdown }) }}
             </p>
@@ -203,7 +211,7 @@
  * 收银台结算弹层：左侧渠道切换 + 二维码 / 各错误态 + 订单小结，右侧套餐权益与协议。
  * 纯展示组件——下单、轮询、倒计时状态机都在父级的 usePurchaseCheckout 里，这里只回传意图。
  */
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { t, useI18n } from '../../../i18n/index.js'
 import type { PaymentChannel, PaymentOrder } from '../../../composables/domain/usePayment.js'
 import { PAY_BRANDS, PAY_CHANNELS } from '../../../config/payBrands.js'
@@ -232,6 +240,9 @@ const emit = defineEmits<{
 const { locale } = useI18n()
 const isZh = computed(() => locale.value.startsWith('zh'))
 const embedUrl = computed(() => (props.channel === 'alipay' && isAlipayEmbedUrl(props.order?.qrCode) ? props.order.qrCode : ''))
+/** 付款码页面由支付宝加载，常要好几秒；换订单时重新显示加载中 */
+const embedLoaded = ref(false)
+watch(embedUrl, () => { embedLoaded.value = false })
 const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' ? 'alipay' : 'wechat'))
 </script>
 
@@ -380,6 +391,7 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
   margin: 4px 0 16px;
 }
 .pur-qr-frame {
+  position: relative;
   width: 190px;
   height: 190px;
   padding: 8px;
@@ -390,6 +402,11 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
   align-items: center;
   justify-content: center;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+.pur-embed-loading {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 .pur-qr-embed {
   width: 172px;
