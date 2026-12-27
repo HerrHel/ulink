@@ -8,14 +8,21 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header>
-    <strong>与链管理页</strong>
-    <span id="env" class="env"></span>
+  <aside id="side">
+    <div class="brand"><strong>与链管理页</strong><span id="env" class="env"></span></div>
     <nav id="nav" aria-label="页面"></nav>
-    <button id="refresh" type="button">刷新</button>
-  </header>
-  <main id="main" aria-live="polite"></main>
-  <dialog id="detail" class="drawer" aria-label="用户详情"></dialog>
+    <p class="keys muted small"><kbd>/</kbd> 搜用户　<kbd>↑</kbd><kbd>↓</kbd> 换用户<br><kbd>Esc</kbd> 关详情　<kbd>R</kbd> 刷新</p>
+  </aside>
+  <div id="page">
+    <header>
+      <h1 id="title"></h1>
+      <div id="tools"></div>
+      <span id="fresh" class="muted small" role="status"></span>
+      <button id="refresh" class="quiet" type="button">刷新</button>
+    </header>
+    <main id="main"></main>
+  </div>
+  <aside id="detail" aria-label="用户详情" hidden></aside>
   <dialog id="confirm" class="modal" aria-label="确认操作"></dialog>
   <div id="toast" role="status"></div>
   <script type="module" src="/app.js"></script>
