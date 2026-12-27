@@ -7,7 +7,7 @@
  *   断网后用同一 opId 重试不会重复生效。
  * - 隐私：不查询书签 / 笔记 / 对话正文、密码、ip_hash、兑换码明文。
  */
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomInt } from 'node:crypto'
 
 export class InputError extends Error {}
 
@@ -149,7 +149,22 @@ export const reads = {
     SELECT a.id, a.created_at, a.action, a.uid, u.email, a.object_id, a.detail
       FROM public.audit_log a LEFT JOIN auth.users u ON u.sub = a.uid
      WHERE a.action LIKE 'admin\\_%' ORDER BY a.id DESC LIMIT ${PAGE + 1} OFFSET ${offset(off)}`),
+
+  /** 兑换码只给后四位；与手机后台同一个数据库函数 */
+  codes: ({ offset: off } = {}) => `SELECT public.admin_codes(${offset(off)})::text AS j`,
 }
+
+/** 用户诊断取数（与手机后台同源）；异常判断与设备归类由服务端调 admin-core 完成 */
+export const diagReads = {
+  diag: (uid) => `SELECT public.admin_diag(${id(uid, '用户 ID')})::text AS j`,
+  devices: (uid) => `SELECT public.admin_devices(${id(uid, '用户 ID')})::text AS j`,
+}
+
+/** 刚创建的兑换码明文：只在创建成功的那次响应里返回 */
+export const createdCodes = (opId) => `SELECT (public.admin_op_result(${id(opId, '操作编号')})->'codes')::text AS j`
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const newCode = () => Array.from({ length: 8 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('')
 
 /** 组装写操作：去重 → 业务语句 → 审计，同一事务 */
 function write(opId, action, vars, body) {
@@ -214,6 +229,34 @@ export const writes = {
   v_detail := jsonb_build_object('note', ${reason});`)
   },
 
+  /** 创建兑换码：码在本机生成；重试时按编号去重，返回第一次生成的那批 */
+  codes: ({ plan, count, days, note: n }, opId) => {
+    const p = id(plan, '套餐')
+    const d = int(days, 1, 365, '有效期')
+    const codes = new Set()
+    for (const size = int(count, 1, 10, '数量'); codes.size < size;) codes.add(newCode())
+    const reason = note(n)
+    return write(opId, 'admin_codes', 'v_ids jsonb; v_until timestamptz;', `v_type := 'order';
+  IF NOT EXISTS (SELECT 1 FROM public.plans WHERE id = ${p} AND active AND id <> 'free' AND period_days > 0) THEN RAISE EXCEPTION 'admin_plan_inactive'; END IF;
+  v_until := now() + interval '${d} days';
+  WITH ins AS (
+    INSERT INTO public.orders (id, user_id, plan_id, amount_cents, currency, channel, status, idempotency_key, expires_at)
+    SELECT gen_random_uuid()::text, 'unassigned', ${p}, 0, 'CNY', 'redeem', 'pending', c, v_until FROM unnest(ARRAY[${[...codes].map(lit).join(',')}]) c
+    RETURNING id)
+  SELECT jsonb_agg(id) INTO v_ids FROM ins;
+  v_detail := jsonb_build_object('plan_id', ${p}, 'count', ${codes.size}, 'expires_at', v_until, 'order_ids', v_ids, 'note', ${reason});`)
+  },
+
+  /** 作废兑换码：已被使用的不会受影响 */
+  void: ({ orderId, note: n }, opId) => {
+    const o = id(orderId, '兑换码编号')
+    const reason = note(n)
+    return write(opId, 'admin_void', '', `v_type := 'order'; v_object := ${o};
+  UPDATE public.orders SET status = 'failed' WHERE id = v_object AND channel = 'redeem' AND status = 'pending';
+  IF NOT FOUND THEN RAISE EXCEPTION 'admin_code_not_pending'; END IF;
+  v_detail := jsonb_build_object('note', ${reason});`)
+  },
+
   /** 异常收款处理完做标记：不动订单状态与会员 */
   resolve: ({ orderId, note: n }, opId) => {
     const o = id(orderId, '订单号')
@@ -257,6 +300,8 @@ const REASONS = {
   admin_not_banned: '该用户当前没有被封禁',
   admin_order_not_found: '找不到这笔微信 / 支付宝订单',
   admin_not_unfulfilled: '这笔收款已经处理过了',
+  admin_plan_inactive: '这个套餐已停用',
+  admin_code_not_pending: '这个兑换码已被使用、已作废或已过期',
   admin_refund_not_paid: '这笔订单不是已支付状态',
   admin_refund_invalid_refund_amount: '退款金额不对',
   admin_refund_refund_exceeds_order: '累计退款超过了订单金额',

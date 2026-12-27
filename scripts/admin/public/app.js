@@ -52,6 +52,8 @@ const payReason = map({ user_gone: '付款时账号已注销，需要退款', re
 const reconcileStopped = (d) => !d.reconcile_at || Date.now() - new Date(d.reconcile_at) > 3600e3
 const metricName = map({ 'ai.tokens.monthly': 'AI token', 'ai.requests.monthly': 'AI 请求', 'ai.requests': 'AI 请求（计数）', 'ai.chars': 'AI 字符' })
 
+const codeState = map({ unused: '未使用', used: '已使用', void: '已作废', expired: '已过期' })
+
 /** 封禁超过 50 年即视为长期 */
 const banText = (v) => (new Date(v) - Date.now() > 50 * 365 * 864e5 ? '长期封禁' : `封禁至 ${time(v)}`)
 
@@ -171,6 +173,18 @@ const pages = {
     ], data, state.filter === 'unfulfilled' ? '没有待处理的收款' : '还没有订单'), pager(more))
   }],
 
+  codes: ['兑换码', async () => {
+    const { data, more } = await api('codes', { params: { offset: state.offset } })
+    return h('div', {}, h('div', { class: 'bar' }, h('button', { class: 'primary', type: 'button', onclick: () => askCodes(load) }, '创建兑换码')), table([
+      ['创建时间', (r) => time(r.created_at)], ['尾号', (r) => r.tail], ['套餐', (r) => planName(r.plan_id)],
+      ['状态', (r) => h('span', { class: `tag ${r.state === 'unused' ? 'good' : 'muted'}` }, codeState(r.state))],
+      ['有效期至', (r) => (r.expires_at ? time(r.expires_at) : '永久')],
+      ['使用者', (r) => (r.state === 'used' ? `${r.email || '已注销用户'}，${time(r.paid_at)}` : '—')],
+      ['用途', (r) => r.note || '—', 'wrap'],
+      ['', (r) => (r.state === 'unused' ? h('button', { class: 'danger', type: 'button', onclick: () => askVoid(r, load) }, '作废') : '')],
+    ], data, '还没有兑换码'), pager(more))
+  }],
+
   feedback: ['反馈', async () => {
     const { data, more } = await api('feedback', { params: { offset: state.offset } })
     return h('div', {}, table([
@@ -218,6 +232,56 @@ async function load() {
   $('refresh').disabled = false
 }
 
+// ── 用户诊断（事件文案与手机后台 admin-web/app.js 对应）──────
+const itemName = map({ bookmarks: '条书签', groups: '个分组', categories: '个分类' })
+const EVENTS = {
+  register: () => '注册',
+  login: () => '最近一次登录',
+  password: () => '设置或修改密码',
+  add: (e) => `新增 ${num(e.n)} ${itemName(e.item)}`,
+  edit: (e) => `修改 ${num(e.n)} ${itemName(e.item)}`,
+  trash: (e) => `把 ${num(e.n)} ${itemName(e.item)}移进回收站`,
+  purge: (e) => `彻底删除 ${num(e.n)} ${itemName(e.item)}`,
+  ai: (e) => (e.item === 'charges' ? `扣 AI 额度 ${num(e.n)} 次（一次提问扣 1 次）` : `向 AI 发出 ${num(e.n)} 个请求（一次提问可能发几个，不另外扣次）`),
+  error: (e) => `报错${e.n > 1 ? ` ${num(e.n)} 次` : ''}`,
+  order: (e) => `订单：${planName(e.note)}，${statusName(e.item)}`,
+  feedback: () => '提交反馈',
+}
+const BAD_EVENTS = new Set(['trash', 'purge', 'error'])
+const SHOWN = 10
+
+/** 单独加载，失败时不影响下面的资料 */
+async function loadDiag(uid, box) {
+  box.replaceChildren(h('p', { class: 'muted' }, '正在分析…'))
+  let d
+  try { d = (await api('diag', { params: { uid } })).data } catch (e) {
+    box.replaceChildren(errorBox(e), h('button', { type: 'button', onclick: () => loadDiag(uid, box) }, '重新分析'))
+    return
+  }
+  const rate = (n) => (d.live ? `${Math.round(n / d.live * 100)}%` : '—')
+  const stat = (name, value, extra) => h('div', { class: 'stat' }, name, h('b', {}, value), h('span', { class: 'muted small' }, extra))
+  const events = (list) => table([
+    ['时间', (e) => (time(e.at) === time(e.until) ? time(e.until) : `${time(e.at)} 至 ${time(e.until)}`)],
+    ['做了什么', (e) => [h('span', { class: BAD_EVENTS.has(e.kind) ? 'tag bad' : '' }, EVENTS[e.kind]?.(e) || e.kind),
+      ['error', 'feedback'].includes(e.kind) && h('div', { class: 'muted small' }, e.note)], 'wrap'],
+  ], list, '没有记录')
+  const list = h('div', {}, events(d.events.slice(0, SHOWN)))
+  const all = d.events.length > SHOWN && h('button', { type: 'button', class: 'more', onclick: () => { list.replaceChildren(events(d.events)); all.remove() } }, `查看全部 ${num(d.events.length)} 条`)
+  box.replaceChildren(
+    d.alerts.length ? h('ul', { class: 'alerts' }, d.alerts.map((a) => h('li', { class: a.level }, a.text))) : h('p', { class: 'tag good' }, '没有发现异常'),
+    h('div', { class: 'stats tight' },
+      stat('现有书签', num(d.live), `${num(d.categories)} 个分类`),
+      stat('已删除', num(d.trashed + d.purged), `彻底删除 ${num(d.purged)}`),
+      d.pro ? stat('AI', 'PRO', '不占试用') : stat('AI 试用剩余', num(Math.max(0, d.trial_limit - d.trial_used)), `共 ${num(d.trial_limit)} 次`),
+      stat('有备注', rate(d.noted), `${num(d.noted)} 条`),
+      stat('有标签', rate(d.tagged), `${num(d.tagged)} 条`),
+      stat('近 7 天报错', num(d.errors7), '次')),
+    ...(d.devices ? [h('h3', {}, '登录过的设备'),
+      table([['设备', (x) => x.name], ['最近登录', (x) => time(x.at)]], d.devices, '没有查到，可能登录已过期')] : []),
+    h('h3', {}, '用户操作时间线'), list, ...(all ? [all] : []),
+    h('p', { class: 'muted small' }, `由现存数据推算，不是完整的操作记录。扣次明细只保留约一天${d.total_events > d.events.length ? `；只列出最近 ${d.events.length} 条` : ''}。`))
+}
+
 // ── 用户详情 ────────────────────────────────────────────
 let currentUser = null
 async function openUser(uid) {
@@ -241,6 +305,7 @@ async function openUser(uid) {
     : e.pro ? `${e.plan_name || planName(e.plan_id)}，${e.expires_at ? `${time(e.expires_at)} 到期` : '永久'}（${sourceName(e.source)}）`
       : `已失效，${time(e.expires_at)} 到期`
   const fact = (k, v) => [h('dt', {}, k), h('dd', {}, v)]
+  const diag = h('div')
   box.replaceChildren(
     h('div', { class: 'head' }, h('h2', {}, u.email || '无邮箱账号'), close),
     h('dl', {},
@@ -254,16 +319,19 @@ async function openUser(uid) {
       u.banned_until
         ? h('button', { type: 'button', onclick: () => askUnban(u, after) }, '解除封禁')
         : h('button', { class: 'danger', type: 'button', onclick: () => askBan(u, after) }, '封禁')),
+    h('h3', {}, '诊断'), diag,
     h('h3', {}, '订单'),
     table([['下单时间', (r) => time(r.created_at)], ['套餐', (r) => planName(r.plan_id)], ['金额', amount, 'num'],
       ['渠道', (r) => channelName(r.channel)], ['状态', (r) => statusName(r.status)], ['', (r) => refundButton({ ...r, email: u.email }, after)]],
     u.orders, '没有订单'),
-    h('h3', {}, '最近记录'),
+    h('h3', {}, '账号与后台记录'),
     table([['时间', (r) => time(r.created_at)], ['事件', (r) => actionName(r.action)], ['原因', (r) => r.note || '—', 'wrap']], u.audit, '没有记录'))
+  loadDiag(uid, diag)
 }
 
 // ── 写操作：先填写并确认，再提交 ─────────────────────────
-function ask({ title, fields, effect, submit, danger, name, build, after }) {
+/** done：成功后不直接关闭，而是在弹窗里显示它返回的内容 */
+function ask({ title, fields, effect, submit, danger, name, build, after, noteLabel = '原因', done }) {
   const box = $('confirm')
   // 同一个弹窗始终用同一编号：失败后再点「确认」不会重复生效
   const opId = crypto.randomUUID()
@@ -288,8 +356,9 @@ function ask({ title, fields, effect, submit, danger, name, build, after }) {
       ok.textContent = '提交中…'
       failed.replaceChildren()
       try {
-        await api(name, { body })
-        box.close()
+        const { data } = await api(name, { body })
+        if (done) done(box, data)
+        else box.close()
         toast(`${title}成功`)
         after()
       } catch (err) {
@@ -302,7 +371,7 @@ function ask({ title, fields, effect, submit, danger, name, build, after }) {
       }
       busy = false
     },
-  }, h('h2', {}, title), fields, h('label', {}, '原因', note), result, failed, h('div', { class: 'row end' }, cancel, ok))
+  }, h('h2', {}, title), fields, h('label', {}, noteLabel, note), result, failed, h('div', { class: 'row end' }, cancel, ok))
   update()
   box.replaceChildren(form)
   box.showModal()
@@ -336,6 +405,40 @@ function askUnban(u, after) {
     title: '解除封禁', submit: '确认解除', name: 'unban', after,
     effect: () => `${who(u)} 将立即恢复正常。`,
     build: () => ({ uid: u.uid }),
+  })
+}
+
+function askCodes(after) {
+  const pick = (options) => h('select', {}, options.map(([v, t]) => h('option', { value: v }, t)))
+  const plan = pick(['plus_monthly', 'pro_quarterly', 'plus_yearly'].map((k) => [k, planName(k)]))
+  const count = h('input', { type: 'number', min: 1, max: 10, step: 1, value: 1, required: true })
+  const days = h('input', { type: 'number', min: 1, max: 365, step: 1, value: 30, required: true })
+  ask({
+    title: '创建兑换码', submit: '确认创建', name: 'codes', after, noteLabel: '用途',
+    fields: [h('label', {}, '套餐', plan), h('label', {}, '数量（最多 10 个）', count), h('label', {}, '多少天内有效', days)],
+    effect: () => (count.validity.valid && days.validity.valid ? `将创建 ${count.value} 个 ${planName(plan.value)} 兑换码，${days.value} 天内有效。` : '数量须为 1～10，有效期须为 1～365 天。'),
+    build: () => ({ plan: plan.value, count: count.valueAsNumber, days: days.valueAsNumber }),
+    done: showCodes,
+  })
+}
+
+/** 完整的码只显示这一次：没复制就关要先问 */
+function showCodes(box, { codes }) {
+  let saved = false
+  const close = () => { if (saved || window.confirm('兑换码还没有复制，关掉后就看不到了。确定关闭？')) box.close() }
+  const copy = h('button', { class: 'primary', type: 'button', onclick: async () => {
+    try { await navigator.clipboard.writeText(codes.join('\n')); saved = true; copy.textContent = '已复制' } catch { copy.textContent = '复制失败，请手动选中复制' }
+  } }, codes.length > 1 ? '复制全部' : '复制')
+  box.oncancel = (e) => { e.preventDefault(); close() }
+  box.replaceChildren(h('h2', {}, `已创建 ${codes.length} 个兑换码`), h('p', {}, '完整的码只在这里显示一次，请现在保存。'),
+    h('div', { class: 'codes' }, codes.map((c) => h('code', {}, c))), h('div', { class: 'row end' }, h('button', { type: 'button', onclick: close }, '关闭'), copy))
+}
+
+function askVoid(c, after) {
+  ask({
+    title: '作废兑换码', submit: '确认作废', danger: true, name: 'void', after,
+    effect: () => `尾号 ${c.tail} 的 ${planName(c.plan_id)} 兑换码将不能再使用，作废后不能恢复。`,
+    build: () => ({ orderId: c.id }),
   })
 }
 

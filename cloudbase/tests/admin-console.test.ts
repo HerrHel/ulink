@@ -3,6 +3,8 @@
  */
 import http from 'node:http'
 import { generateKeyPairSync } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import type { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -10,7 +12,7 @@ import { makeUser, openDb, su } from './harness'
 // @ts-expect-error 运维脚本为 .mjs，无类型声明
 import { createAdminServer } from '../../scripts/admin/server.mjs'
 // @ts-expect-error 同上
-import { lit } from '../../scripts/admin/queries.mjs'
+import { diagReads, lit, reads, writes } from '../../scripts/admin/queries.mjs'
 
 type J = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 const TOKEN = 'test-token'
@@ -156,6 +158,64 @@ describe('封禁与退款', () => {
     expect(await ids()).toEqual([])
     expect((await post('resolve', { orderId: 'x1' })).status).toBe(409)
     expect((await post('resolve', { orderId: 'o1' })).status).toBe(409)
+  })
+})
+
+describe('与手机后台功能对齐', () => {
+  const root = resolve(__dirname, '../..')
+  const src = (f: string) => readFileSync(resolve(root, f), 'utf8')
+  const core = src('cloudbase/_shared/admin-core.ts')
+
+  it('手机后台有的页面与操作，本机都要有', () => {
+    const views = [...core.match(/const VIEWS = new Set\(\[(.*?)\]\)/s)![1].matchAll(/'(\w+)'/g)].map((m) => m[1])
+    const ops = [...core.slice(core.indexOf('const OPS')).matchAll(/^ {2}\['(\w+)', \{/gm)].map((m) => m[1])
+    expect(views).toContain('diag')
+    expect(ops).toContain('codes')
+    expect(views.filter((v) => !(v in reads) && !(v in diagReads))).toEqual([])
+    expect(ops.filter((o) => !(o in writes))).toEqual([])
+  })
+  it('时间线的事件种类两边一致', () => {
+    const kinds = (f: string) => [...src(f).match(/const EVENTS = \{([\s\S]*?)\n\}/)![1].matchAll(/^ {2}(\w+):/gm)].map((m) => m[1])
+    expect(kinds('scripts/admin/public/app.js')).toEqual(kinds('admin-web/app.js'))
+  })
+
+  it('用户诊断：时间线、异常提醒与设备', async () => {
+    await su(db, `INSERT INTO error_logs (user_id, message, component) VALUES ('u1','boom','x')`)
+    const { status, json } = await get('diag?uid=u1')
+    expect(status).toBe(200)
+    expect(json.data.events.map((e: J) => e.kind)).toEqual(expect.arrayContaining(['register', 'error']))
+    expect(json.data.alerts.some((a: J) => a.text.includes('报错'))).toBe(true)
+    expect(json.data.devices).toEqual([])
+    expect((await get('diag?uid=nobody')).status).toBe(404)
+    expect((await get('diag')).status).toBe(400)
+  })
+
+  it('兑换码：明文只在创建时返回，重试不多建，作废后不能再作废', async () => {
+    const body = { plan: 'plus_monthly', count: 2, days: 30, opId: newOp() }
+    const first = await post('codes', body)
+    expect(first.status).toBe(200)
+    const { codes } = first.json.data
+    expect(codes).toHaveLength(2)
+    for (const c of codes) expect(c).toMatch(/^[A-HJ-NP-Z2-9]{8}$/)
+    expect((await post('codes', body)).json.data.codes).toEqual(codes)
+
+    const listed = await get('codes')
+    expect(listed.json.data.filter((c: J) => c.state === 'unused' && c.note === '测试')).toHaveLength(2)
+    expect(JSON.stringify(listed.json)).not.toContain(codes[0])
+    expect(JSON.stringify((await get('ops')).json)).not.toContain(codes[0])
+
+    const target = listed.json.data.find((c: J) => c.tail === codes[0].slice(-4))
+    expect((await post('void', { orderId: target.id })).status).toBe(200)
+    expect((await get('codes')).json.data.find((c: J) => c.id === target.id).state).toBe('void')
+    expect((await post('void', { orderId: target.id })).status).toBe(409)
+  })
+  it('兑换码参数越界或套餐不对时拒绝', async () => {
+    const ok = { plan: 'plus_monthly', count: 1, days: 30 }
+    expect((await post('codes', { ...ok, count: 11 })).status).toBe(400)
+    expect((await post('codes', { ...ok, days: 366 })).status).toBe(400)
+    expect((await post('codes', { ...ok, plan: 'free' })).status).toBe(409)
+    // 真实付款订单不能当兑换码作废
+    expect((await post('void', { orderId: 'o1' })).status).toBe(409)
   })
 })
 
