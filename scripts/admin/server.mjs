@@ -16,7 +16,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { openCloud, openDemo } from './db.mjs'
-import { InputError, PAGE_SIZE, explain, opResult, reads, writes } from './queries.mjs'
+import { InputError, PAGE_SIZE, explain, opResult, reads, refundTarget, writes } from './queries.mjs'
+import { channelReady, explainRefundError, refundToChannel } from './channel-refund.mjs'
 
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -79,13 +80,73 @@ export function createAdminServer(db, token) {
       }
       const name = url.pathname.slice('/api/'.length)
 
-      if (req.method === 'GET' && name === 'meta') return send(res, 200, { mode: db.mode, label: db.label })
+      // 本机是否配了渠道密钥：决定前端是否显示「一键原路退款」
+      const refundReady = db.mode === 'cloud'
+        ? { wechat: channelReady('wechat'), alipay: channelReady('alipay') }
+        : { wechat: false, alipay: false }
+      if (req.method === 'GET' && name === 'meta') {
+        return send(res, 200, { mode: db.mode, label: db.label, refund: refundReady })
+      }
       if (req.method === 'GET' && Object.hasOwn(reads, name)) {
         const data = await read(reads[name](Object.fromEntries(url.searchParams)))
         if (name === 'user' && !data) return send(res, 404, { error: '找不到这个用户' })
         // 多取一条用来判断有没有下一页
         const paged = Array.isArray(data) && data.length > PAGE_SIZE
         return send(res, 200, { data: paged ? data.slice(0, PAGE_SIZE) : data, more: paged })
+      }
+      // 一键原路退款：先调渠道退款接口，成功后用同一个 opId 登记（失败重试不会重复退钱）
+      if (req.method === 'POST' && name === 'channel-refund') {
+        if (req.headers.origin !== origin) return send(res, 403, { error: '来源不对' })
+        if (db.mode !== 'cloud') return send(res, 400, { error: '演示模式不能真实退款' })
+        const { opId, orderId, note } = await readBody(req)
+        if (typeof opId !== 'string' || typeof orderId !== 'string') throw new InputError('参数不对')
+        // 同一操作上次其实已完成、只是页面没收到结果：直接回成功，不再报「已经退过款」
+        const before = await read(opResult(opId))
+        if (before) return send(res, 200, { data: before })
+        const target = await read(refundTarget(orderId))
+        if (!target) return send(res, 404, { error: '找不到这笔订单' })
+        if (target.channel !== 'wechat' && target.channel !== 'alipay') {
+          return send(res, 400, { error: '只有微信 / 支付宝订单可以原路退款' })
+        }
+        if (target.status === 'refunded') return send(res, 409, { error: '这笔订单已经退过款了' })
+        if (target.status !== 'paid') return send(res, 409, { error: '这笔订单不是已支付状态，不能退款' })
+        const left = target.amount_cents - target.refunded_cents
+        if (left <= 0) return send(res, 409, { error: '这笔订单没有可退金额' })
+        // 先试构造登记 SQL：opId / 原因不合法会在这里抛 InputError，不会先退了钱却登记不上
+        writes.refund({ orderId, cents: left, note }, opId)
+        if (!refundReady[target.channel]) {
+          return send(res, 503, { error: `本机没有配置${target.channel === 'wechat' ? '微信' : '支付宝'}商户密钥（.env.local），请改用商户后台退款 + 登记退款` })
+        }
+        let channelRes
+        try {
+          channelRes = await refundToChannel({
+            channel: target.channel,
+            orderId: target.id,
+            transactionId: target.channel_order_id,
+            totalCents: target.amount_cents,
+            refundCents: left,
+            refundedBefore: target.refunded_cents,
+            reason: note,
+          })
+        } catch (e) {
+          console.error('✖ 渠道退款失败', e.code || '', e.message)
+          return send(res, 502, { error: explainRefundError(e) })
+        }
+        try {
+          await db.run(writes.refund({ orderId, cents: left, note }, opId, channelRes))
+          const done = await read(opResult(opId))
+          if (!done) return send(res, 502, { error: '渠道已受理退款，但本地登记结果没查到，请点「重试」，不会重复退钱' })
+          return send(res, 200, {
+            data: {
+              ...done,
+              channelRefund: { refundId: channelRes.refundId || null, outRefundNo: channelRes.outRefundNo || null, status: channelRes.status || null },
+            },
+          })
+        } catch (e) {
+          console.error('✖ 渠道退款已受理但本地登记失败', channelRes.refundId || '', e.message)
+          // 钱已经退了：必须先说清这一点，也不能回 409（页面会当成没生效而放开修改）
+          return send(res, 502, { error: `钱已原路退回，但登记没成功：${explain(e.message) || e.message}。请点「重试」，不会重复退钱` })
+        }
       }
       if (req.method === 'POST' && Object.hasOwn(writes, name)) {
         if (req.headers.origin !== origin) return send(res, 403, { error: '来源不对' })

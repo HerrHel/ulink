@@ -6,6 +6,8 @@ if (location.hash.length > 1) {
   history.replaceState(null, '', '/')
 }
 const token = sessionStorage.getItem('admin_token') || ''
+/** 本机配了哪些渠道的商户密钥（由 /api/meta 告知）；只有 true 的渠道才显示「一键原路退款」 */
+let refundChannels = { wechat: false, alipay: false }
 
 /** 建元素：h('button', { class, onclick }, 子节点…) */
 function h(tag, props = {}, ...children) {
@@ -73,7 +75,12 @@ const userLink = (r) => (r.email || r.uid
   : '—')
 const amount = (o) => yuan(o.amount_cents) + (o.refunded_cents ? `（已退 ${yuan(o.refunded_cents)}）` : '')
 const refundButton = (o, after) => o.status === 'paid' && ['wechat', 'alipay'].includes(o.channel)
-  ? h('button', { class: 'danger', type: 'button', onclick: () => askRefund(o, after) }, '登记退款')
+  ? [
+    refundChannels[o.channel] && o.amount_cents - (o.refunded_cents || 0) > 0
+      ? h('button', { class: 'danger', type: 'button', onclick: () => askAutoRefund(o, after) }, '一键原路退款')
+      : null,
+    h('button', { class: 'danger', type: 'button', onclick: () => askRefund(o, after) }, '登记退款'),
+  ].filter(Boolean)
   : ''
 
 // ── 各页面 ──────────────────────────────────────────────
@@ -355,6 +362,17 @@ function askRefund(o, after) {
   })
 }
 
+/** 一键原路退款：调渠道退款接口退回剩余全部金额，成功后自动登记并扣减会员天数 */
+function askAutoRefund(o, after) {
+  const left = o.amount_cents - (o.refunded_cents || 0)
+  ask({
+    title: '一键原路退款', submit: '确认退款', danger: true, name: 'channel-refund', after,
+    fields: h('p', {}, `将通过${channelName(o.channel)}支付退款接口，把 ${yuan(left)} 原路退回给付款人；成功后自动登记退款并扣减这笔订单的天数（等同商户后台退款 + 登记退款，但不用手动操作）。`),
+    effect: () => `${o.email || ''} 的这笔订单将记为全额退款 ${yuan(left)}，会扣掉这笔订单的天数；其他订单和人工延长的时长保留，扣完没有剩余时会员立即终止。接口受理后一般几分钟到账，最慢 1～3 个工作日。`,
+    build: () => ({ orderId: o.id }),
+  })
+}
+
 function openPage(page, filter = 'all') {
   Object.assign(state, { page, offset: 0, q: '', filter })
   $('main').replaceChildren()
@@ -366,8 +384,11 @@ for (const [key, [name]] of Object.entries(pages)) {
   $('nav').append(h('button', { type: 'button', 'data-page': key, onclick: () => openPage(key) }, name))
 }
 $('refresh').addEventListener('click', load)
-api('meta').then(({ mode, label }) => {
+api('meta').then(({ mode, label, refund }) => {
+  if (refund && typeof refund === 'object') refundChannels = { wechat: Boolean(refund.wechat), alipay: Boolean(refund.alipay) }
   $('env').textContent = mode === 'demo' ? '演示数据' : `线上 ${label}`
   $('env').classList.toggle('demo', mode === 'demo')
+  // meta 晚于首屏数据返回：拿到渠道配置后重绘一次，让「一键原路退款」按钮出现
+  if (refundChannels.wechat || refundChannels.alipay) load()
 }, () => {})
 load()
