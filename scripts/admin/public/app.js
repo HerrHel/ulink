@@ -21,6 +21,29 @@ function h(tag, props = {}, ...children) {
   return el
 }
 
+/** 线条图标，画法与主站 src/config/icons.ts 一致（24 格、线宽 2、圆角） */
+const ICONS = {
+  overview: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
+  users: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+  orders: 'M3 5h18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM1 10h22',
+  codes: 'M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7z',
+  feedback: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  errors: 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01',
+  ops: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 6v6l4 2',
+  moon: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z',
+  sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42',
+}
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS(ns, 'path')
+  path.setAttribute('d', ICONS[name])
+  svg.append(path)
+  return svg
+}
+
 async function api(name, { params, body } = {}) {
   const res = await fetch(`/api/${name}${params ? `?${new URLSearchParams(params)}` : ''}`, {
     method: body ? 'POST' : 'GET',
@@ -42,7 +65,7 @@ const channelName = map({ wechat: '微信', alipay: '支付宝', redeem: '兑换
 const statusName = map({ pending: '待支付', paid: '已支付', failed: '已关闭', refunded: '已退款' })
 const sourceName = map({ order: '购买', redeem: '兑换码', manual: '人工开通', trial: '试用' })
 const actionName = map({
-  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_refund: '登记退款', admin_resolve: '标记异常收款已处理', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
+  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_trial_reset: '重置 AI 试用', admin_refund: '登记退款', admin_resolve: '标记异常收款已处理', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
   admin_login: '登录线上后台', admin_device: '线上后台新设备验证',
   order_create: '创建订单', order_status: '订单状态变化', ban_set: '封禁生效', ban_lift: '封禁解除', share_on: '开启分享', share_off: '关闭分享', share_password_set: '修改分享密码',
 })
@@ -267,6 +290,7 @@ const pages = {
   ops: { name: '操作记录', view: async () => {
     const { data, more } = await api('ops', { params: { offset: state.offset } })
     const describe = ({ action, detail: d }) => [
+      action === 'admin_trial_reset' && `已用 ${d.used} 次清零，可再用 ${d.limit} 次`,
       action === 'admin_grant' && `+${d.days} 天，到期 ${day(d.expires_at)}`,
       action === 'admin_ban' && banText(d.banned_until),
       action === 'admin_codes' && `${planName(d.plan_id)} ${d.count} 个`,
@@ -292,7 +316,7 @@ const countTodo = () => api('overview').then(({ data }) => badge('orders', data.
 
 function showPage() {
   const spec = pages[state.page]
-  document.title = `${spec.name} · 与链管理页`
+  document.title = `${spec.name} · 与链后台`
   $('title').textContent = spec.name
   $('tools').replaceChildren(...(spec.tools?.() || []))
   $('main').replaceChildren()
@@ -477,6 +501,7 @@ function renderUser(entry, close) {
         u.banned_until && tag('bad', banText(u.banned_until)), h('span', { class: 'muted' }, ago(u.created_at), '注册'))), close),
     h('div', { class: 'acts' },
       !(e?.pro && !e.expires_at) && h('button', { type: 'button', onclick: () => askGrant(u, changed) }, '延长会员'),
+      u.ai_trial > 0 && h('button', { type: 'button', onclick: () => askTrialReset(u, diag?.trial_limit, changed) }, '重置试用'),
       u.banned_until ? h('button', { type: 'button', onclick: () => askUnban(u, changed) }, '解除封禁')
         : h('button', { class: 'danger', type: 'button', onclick: () => askBan(u, changed) }, '封禁'),
       u.email && copyButton('复制邮箱', u.email), copyButton('复制 ID', u.uid)), bar), body)
@@ -489,7 +514,7 @@ function renderUser(entry, close) {
 const NOTES = {
   grant: ['补偿', '活动赠送', '感谢反馈'], ban: ['违规内容', '恶意刷量', '滥用分享'], unban: ['误封', '申诉通过'],
   refund: ['用户申请退款', '重复付款'], 'channel-refund': ['用户申请退款', '重复付款', '测试订单'], resolve: ['已在商户后台退款', '已核对，无需退款'],
-  codes: ['送朋友', '活动赠送', '补偿', '测试'], void: ['不再需要', '发错了'],
+  'trial-reset': ['补偿', '感谢反馈', '测试账号'], codes: ['送朋友', '活动赠送', '补偿', '测试'], void: ['不再需要', '发错了'],
 }
 const lastNotes = new Map()
 
@@ -562,6 +587,14 @@ function askGrant(u, after) {
     fields: [h('label', {}, '增加天数', days), picks(days, [7, 30, 90, 365].map((n) => [n, `${n} 天`]))],
     effect: () => days.validity.valid ? `${who(u)} 的会员将延长到 ${day(new Date(base.getTime() + days.valueAsNumber * 864e5))}。` : '请输入 1～3660 天。',
     build: () => ({ uid: u.uid, days: days.valueAsNumber }),
+  })
+}
+
+function askTrialReset(u, limit, after) {
+  ask({
+    title: '重置 AI 试用', submit: '确认重置', name: 'trial-reset', after,
+    effect: () => `${who(u)} 已用的 ${u.ai_trial} 次将清零，可重新免费用${limit ? ` ${limit} 次` : ''} AI。${u.ent?.pro ? '对方现在是会员，不占试用，会员到期后才用得上。' : ''}`,
+    build: () => ({ uid: u.uid }),
   })
 }
 
@@ -690,8 +723,12 @@ document.addEventListener('visibilitychange', autoRefresh)
 
 // ── 启动 ────────────────────────────────────────────────
 Object.entries(pages).forEach(([key, { name }], i) => {
-  $('nav').append(h('button', { type: 'button', 'data-page': key, onclick: () => go(key) }, h('span', {}, name), h('span', { class: 'badge' }), h('kbd', {}, i + 1)))
+  $('nav').append(h('button', { type: 'button', 'data-page': key, onclick: () => go(key) }, icon(key), h('span', {}, name), h('span', { class: 'badge' }), h('kbd', {}, i + 1)))
 })
+const paintTheme = () => $('theme').replaceChildren(icon(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon'))
+$('theme').addEventListener('click', () => window.setAdminTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'))
+document.addEventListener('themechange', paintTheme)
+paintTheme()
 $('refresh').addEventListener('click', () => load({ quiet: true }))
 api('meta').then(({ mode, label, refund }) => {
   refundChannels = { wechat: Boolean(refund?.wechat), alipay: Boolean(refund?.alipay) }

@@ -2,6 +2,8 @@
  * 线上管理后台（admin-console 云函数）：admin_read 契约 + 登录边界 + 写操作 + HTTP 壳。
  */
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { PGlite } from '@electric-sql/pglite'
@@ -748,6 +750,19 @@ describe('HTTP 壳', () => {
     expect(csp).toContain("frame-ancestors 'none'")
     expect(csp).not.toContain('unsafe')
     expect(headers).toMatchObject({ 'Cross-Origin-Opener-Policy': 'same-origin', 'X-Frame-Options': 'DENY', 'Cache-Control': 'no-store' })
+  })
+  it('配色取自主站，深色跟随系统，用到的变量都有定义', () => {
+    const { html } = buildPage()
+    const css = /<style>([\s\S]*?)<\/style>/.exec(html)![1]
+    const site = readFileSync(resolve(__dirname, '../../src/styles/tokens.css'), 'utf8')
+    const [light, dark] = ['light', 'dark'].map((t) => /--surface:(#\w+)/.exec(site.slice(site.indexOf(`[data-theme="${t}"]{`)))![1])
+    const [head, night] = css.split('@media (prefers-color-scheme: dark)')
+    expect(head).toContain(`--surface:${light}`)
+    expect(night).toContain(`--surface:${dark}`)
+    // 手机状态栏颜色要与顶栏一致
+    for (const c of [light, dark]) expect(html).toContain(`name="theme-color" content="${c}"`)
+    const used = new Set([...css.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]))
+    expect([...used].filter((v) => !css.includes(`${v}:`))).toEqual([])
   })
   it('不开放跨域；接口地址不提供页面', async () => {
     await serve(handle, async (url) => {

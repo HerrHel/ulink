@@ -229,6 +229,21 @@ export const writes = {
   v_detail := jsonb_build_object('note', ${reason});`)
   },
 
+  /** 重置 AI 试用：已用次数归零；上限不变，老账号的保底次数保留 */
+  'trial-reset': ({ uid, note: n }, opId) => {
+    const u = id(uid, '用户 ID')
+    const reason = note(n)
+    return write(opId, 'admin_trial_reset', 'v_used integer;', `${requireUser(u)}
+  -- 注销后又登录、还没用过 AI 的账号，已用次数在 ai_trial_kept 里：先接回来，免得下次扣次时又带出旧次数
+  INSERT INTO public.ai_trial_usage (user_id, used, limit_floor)
+  SELECT v_uid, k.used, k.limit_floor FROM private.ai_trial_kept k WHERE k.uid_hash = private.uid_hash(v_uid)
+  ON CONFLICT (user_id) DO NOTHING;
+  SELECT used INTO v_used FROM public.ai_trial_usage WHERE user_id = v_uid FOR UPDATE;
+  IF coalesce(v_used, 0) = 0 THEN RAISE EXCEPTION 'admin_trial_unused'; END IF;
+  UPDATE public.ai_trial_usage SET used = 0, updated_at = now() WHERE user_id = v_uid;
+  v_detail := jsonb_build_object('used', v_used, 'limit', public._ai_trial_limit(v_uid), 'note', ${reason});`)
+  },
+
   /** 创建兑换码：码在本机生成；重试时按编号去重，返回第一次生成的那批 */
   codes: ({ plan, count, days, note: n }, opId) => {
     const p = id(plan, '套餐')
@@ -297,6 +312,7 @@ export const opResult = (opId) =>
 const REASONS = {
   admin_user_not_found: '找不到这个用户',
   admin_already_permanent: '该用户已是永久会员，无需延长',
+  admin_trial_unused: '该用户还没用过试用次数，无需重置',
   admin_not_banned: '该用户当前没有被封禁',
   admin_order_not_found: '找不到这笔微信 / 支付宝订单',
   admin_not_unfulfilled: '这笔收款已经处理过了',

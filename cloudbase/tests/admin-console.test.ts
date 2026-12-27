@@ -75,6 +75,25 @@ describe('服务端防护', () => {
   })
 })
 
+describe('页面文件', () => {
+  const page = async (path: string) => { const r = await fetch(`http://127.0.0.1:${port}${path}`); return { status: r.status, type: r.headers.get('content-type'), text: await r.text() } }
+
+  it('页面引用的样式、脚本、字体都能取到，配色用的是主站那一份', async () => {
+    const html = (await page('/')).text
+    const refs = [...html.matchAll(/(?:href|src)="(\/[^"]+)"/g)].map((m) => m[1])
+    expect(refs).toContain('/tokens.css')
+    for (const path of refs) expect((await page(path)).status, path).toBe(200)
+    // 样式里用到的变量主站都有定义，主站改名时这里会先报错
+    const tokens = (await page('/tokens.css')).text
+    const used = new Set([...(await page('/style.css')).text.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]))
+    expect([...used].filter((v) => !tokens.includes(`${v}:`))).toEqual([])
+  })
+
+  it('字体路径取不到别的文件', async () => {
+    for (const path of ['/fonts/..%2f..%2fpackage.json', '/fonts/gf/none.woff2', '/fonts/']) expect((await page(path)).status, path).toBe(404)
+  })
+})
+
 describe('读取', () => {
   it('全部只读接口可执行', async () => {
     for (const p of ['overview', 'users', 'orders', 'feedback', 'errors', 'ops', 'user?uid=u1']) {
@@ -126,6 +145,32 @@ describe('延长会员', () => {
     const note = `补偿 'x'; $$ DROP $adm_1$ \\`
     expect((await post('grant', { uid: 'u5', days: 1, note })).status).toBe(200)
     expect((await su<J>(db, `SELECT detail->>'note' AS v FROM audit_log WHERE uid = 'u5' AND action = 'admin_grant'`))[0].v).toBe(note)
+  })
+})
+
+describe('重置 AI 试用', () => {
+  const consume = async (uid: string) => (await su<J>(db, `SELECT public.consume_ai_access($1) AS r`, [uid]))[0].r
+
+  beforeAll(async () => { for (const u of ['t1', 't2', 't3']) await makeUser(db, u) })
+
+  it('用完的重置后能重新用满，老账号保底次数不变，重试不会再次清零', async () => {
+    await su(db, `INSERT INTO ai_trial_usage (user_id, used, limit_floor) VALUES ('t1', 30, 30)`)
+    expect((await consume('t1')).ok).toBe(false)
+    const body = { uid: 't1', opId: newOp() }
+    expect((await post('trial-reset', body)).json.data.detail).toMatchObject({ used: 30, limit: 30, note: '测试' })
+    expect(await consume('t1')).toMatchObject({ ok: true, used: 1, limit: 30 })
+    expect((await post('trial-reset', body)).status).toBe(200)
+    expect((await get('user?uid=t1')).json.data).toMatchObject({ ai_trial: 1 })
+  })
+  it('注销前用过的次数也一起清掉', async () => {
+    await su(db, `INSERT INTO private.ai_trial_kept (uid_hash, used, limit_floor) VALUES (private.uid_hash('t2'), 10, 0)`)
+    expect((await post('trial-reset', { uid: 't2' })).status).toBe(200)
+    expect(await consume('t2')).toMatchObject({ ok: true, used: 1, limit: 10 })
+  })
+  it('没用过的、不存在的、没填原因的都拒绝', async () => {
+    expect((await post('trial-reset', { uid: 't3' })).json.error).toContain('无需重置')
+    expect((await post('trial-reset', { uid: 'nobody' })).status).toBe(409)
+    expect((await post('trial-reset', { uid: 't1', note: '' })).status).toBe(400)
   })
 })
 

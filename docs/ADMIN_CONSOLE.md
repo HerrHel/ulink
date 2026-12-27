@@ -6,6 +6,8 @@
 
 页面在 EdgeOne Makers 免费版（项目 `ulink-admin`，不含任何密钥）；请求经同项目的边缘函数 `admin-web/edge-functions/admin-console.js` 送到 CloudBase 接口 `https://ulink.ren/admin-console`，登录与权限全部由后者校验。
 
+配色与圆角在打包时取自主站 `src/styles/tokens.css`，深浅色跟随手机系统；主站改色后重新构建并部署页面即可生效。字体用手机自带的，不下载主站字体。
+
 | 部分 | 位置 |
 | --- | --- |
 | 登录、会话、取数与写操作逻辑（真源） | `cloudbase/_shared/admin-core.ts` |

@@ -11,10 +11,22 @@ import { pathToFileURL } from 'node:url'
 
 const DIR = resolve(import.meta.dirname, '../../admin-web')
 const load = (f) => readFileSync(resolve(DIR, f), 'utf8').replace(/\r\n/g, '\n')
+const TOKENS = resolve(import.meta.dirname, '../../src/styles/tokens.css')
+
+/** 主站默认主题的颜色 / 圆角 / 字号变量；深色那组改为跟随系统，页面不用为此多跑一段脚本 */
+export function siteTokens() {
+  const css = readFileSync(TOKENS, 'utf8').replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\n\s*\n/g, '\n')
+  const block = (selector) => {
+    const at = css.indexOf(`\n${selector}{`)
+    if (at < 0) throw new Error(`主站 tokens.css 里找不到 ${selector}`)
+    return css.slice(css.indexOf('{', at), css.indexOf('\n}', at) + 2)
+  }
+  return `:root${block(':root,[data-theme="light"]')}\n@media (prefers-color-scheme: dark) { :root${block('[data-theme="dark"]')} }\n`
+}
 const hash = (s) => `'sha256-${createHash('sha256').update(s).digest('base64')}'`
 
 export function buildPage() {
-  const css = load('style.css')
+  const css = siteTokens() + load('style.css')
   const js = load('app.js')
   return {
     html: load('index.html').replace('/*STYLE*/', () => css).replace('/*SCRIPT*/', () => js),
