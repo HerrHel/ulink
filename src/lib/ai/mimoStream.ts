@@ -18,8 +18,15 @@ import { isAiEnabled } from './aiEnabled.js'
 export const DEFAULT_MIMO_BASE_URL = 'https://api.xiaomimimo.com/v1'
 export const DEFAULT_MIMO_MODEL = 'mimo-v2.6-flash'
 
-/** 历史上下文总字符预算：用户长粘贴不得撑爆上下文（约 10 万字 ≈ 几万 token） */
+/**
+ * 历史上下文总字符预算（不含媒体）：用户长粘贴不得撑爆上下文。
+ * mimo-guard 整个请求上限 12 万字，余下 2 万留给系统提示词、本轮提问与工具结果的隔离标记。
+ */
 const MAX_HISTORY_CHARS = 100000
+/** 历史条数上限：mimo-guard 整个请求最多 40 条，留出 system 与本轮 user 各一条 */
+const MAX_HISTORY_MESSAGES = 38
+/** 历史序列化字节上限（含内联图片）：网关入站约 512KB，余量留给系统提示词与工具定义 */
+const MAX_HISTORY_BYTES = 470_000
 
 export interface MiMoConfig {
   baseUrl: string
@@ -156,43 +163,101 @@ export interface MiMoChatMessage {
   tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>
 }
 
+/** 一组消息占用的预算：条数、文本字符（媒体块除外，口径同 mimo-guard）、序列化字节（含媒体） */
+function measureMessages(messages: MiMoChatMessage[]): { count: number; chars: number; bytes: number } {
+  const isMedia = (part: Record<string, unknown>) =>
+    ['image_url', 'image', 'video_url', 'input_audio', 'audio_url'].includes(String(part?.type))
+  let chars = 0
+  for (const m of messages) {
+    chars += typeof m.content === 'string'
+      ? m.content.length
+      : JSON.stringify((m.content || []).filter((part) => !isMedia(part))).length
+    chars += m.role.length + (m.tool_call_id?.length || 0)
+    if (m.tool_calls?.length) chars += JSON.stringify(m.tool_calls).length
+  }
+  return { count: messages.length, chars, bytes: new TextEncoder().encode(JSON.stringify(messages)).length }
+}
+
 /**
- * 历史上下文裁剪（唯一真源）：最近 4 轮为基线，tool 链（user → assistant.tool_calls → tool）
- * 必须整体连续不被切散，再叠加总量字符预算（新消息优先保留）。
+ * 切成不可拆分的消息组：assistant(tool_calls) 与紧随其后的全部 tool 结果为一组，其余每条一组。
+ * 空消息与找不到所属 tool_calls 的 tool 结果直接丢弃（后者会被上游判为非法请求）。
+ */
+function groupToolChains(messages: MiMoChatMessage[]): MiMoChatMessage[][] {
+  const groups: MiMoChatMessage[][] = []
+  for (const m of messages) {
+    if (m.role === 'tool') {
+      const last = groups[groups.length - 1]
+      if (last?.[0].tool_calls?.length) last.push(m)
+    } else if (m.content || m.tool_calls?.length) {
+      groups.push([m])
+    }
+  }
+  return groups
+}
+
+/**
+ * 历史上下文裁剪（唯一真源）：最近 4 条为基线，窗口里有 tool 结果时向前扩到那次提问的 user；
+ * 再叠加条数 / 字符 / 字节预算，从最新往旧按组保留，tool 链不会被切散。
+ *
+ * 末尾是 tool 结果即为 Agent 续轮（请求里不再另带提问），此时本轮 user 消息（含图片 / 音视频）
+ * 必定保留，预算不够先丢它之前的对话，再丢本轮较早的工具步骤。
  * 发送摘要（发送前透明披露）与实际请求共用本函数，保证「披露的即所发」。
  */
 export function selectHistorySlice(history: MiMoChatMessage[]): MiMoChatMessage[] {
   if (!history?.length) return []
   let start = Math.max(0, history.length - 4)
-  // 若切片边界会截断 tool 链（user → assistant.tool_calls → tool 结果必须连续完整），
-  // 向前扩展起点到链的开头，保证回传消息合法
-  if (history.slice(start).some((h) => h.role === 'tool')) {
-    while (start > 0 && history[start - 1].role !== 'user') {
-      start--
-    }
+  const firstTool = history.findIndex((h, i) => i >= start && h.role === 'tool')
+  if (firstTool >= 0) {
+    let asked = firstTool
+    while (asked > 0 && history[asked].role !== 'user') asked--
+    start = Math.min(start, asked)
   }
-  // 总量字符预算：用户长粘贴不得撑爆上下文——从最新往旧累计，超预算即丢弃更旧的
-  // 起点前推；tool 链起点保持在 user 消息边界，不切散协议链
-  let budget = MAX_HISTORY_CHARS
-  let end = history.length
-  for (let i = history.length - 1; i >= start; i--) {
-    // content 可能是多模态数组（4 张 data URL 约 25 万字符），
-    // 直接 .length 只数出 4，字符预算形同虚设、可能撑爆 512KB 入站上限。
-    const c = history[i].content
-    const size = (typeof c === 'string' ? c.length : c == null ? 0 : JSON.stringify(c).length) + 1
-    if (budget - size < 0 && i < end - 1) {
-      start = i + 1
-      // 若新起点落在 tool 链中间，回退到链头
-      if (history[start]?.role === 'tool') {
-        while (start > 0 && history[start - 1].role !== 'user') {
-          start--
-        }
-      }
+
+  const groups = groupToolChains(history.slice(start))
+  if (!groups.length) return []
+
+  // 续轮：本轮提问先占预算
+  const isFollowUp = history[history.length - 1].role === 'tool'
+  const pinned = isFollowUp ? groups.map((g) => g[0].role).lastIndexOf('user') : -1
+  const left = { count: MAX_HISTORY_MESSAGES, chars: MAX_HISTORY_CHARS, bytes: MAX_HISTORY_BYTES }
+  const take = (cost: typeof left) => {
+    left.count -= cost.count
+    left.chars -= cost.chars
+    left.bytes -= cost.bytes
+  }
+  const fits = (cost: typeof left) =>
+    cost.count <= left.count && cost.chars <= left.chars && cost.bytes <= left.bytes
+  if (pinned >= 0) take(measureMessages(groups[pinned]))
+
+  const kept: MiMoChatMessage[][] = []
+  let i = groups.length - 1
+  for (; i >= 0; i--) {
+    if (i === pinned) {
+      kept.unshift(groups[i])
+      continue
+    }
+    let group = groups[i]
+    // 最新一组必须带上；单轮并行调用多到自己就超限时，成对去掉最早的调用与结果
+    if (i === groups.length - 1) {
+      while (group.length > 2 && !fits(measureMessages(group))) group = dropOldestToolCall(group)
+    } else if (!fits(measureMessages(group))) {
       break
     }
-    budget -= size
+    take(measureMessages(group))
+    kept.unshift(group)
   }
-  return history.slice(start, end).filter((h) => h.content || h.tool_calls?.length || h.role === 'tool')
+  // 在本轮工具步骤处就用完预算时，提问还没放进来
+  if (pinned >= 0 && i > pinned) kept.unshift(groups[pinned])
+  return kept.flat()
+}
+
+/** 去掉一组工具链里最早的一次调用及其结果，保持 tool_calls 与 tool 结果一一对应 */
+function dropOldestToolCall([head, ...results]: MiMoChatMessage[]): MiMoChatMessage[] {
+  const dropped = results[0].tool_call_id
+  return [
+    { ...head, tool_calls: head.tool_calls?.filter((c) => c.id !== dropped) },
+    ...results.slice(1),
+  ]
 }
 
 /** SSE 流中 tool_calls 增量的聚合（唯一真源，普通流与缓冲尾行共用） */
