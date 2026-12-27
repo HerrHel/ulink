@@ -14,6 +14,7 @@ import type { AiCandidateBookmark } from '../../types/ai.js'
 import { parseCandidateDetails } from './candidateDetails.js'
 import { isPrivateUrl } from './urlGuard.js'
 import { fixUrl } from '../../utils.js'
+import { onLeavePrivateSpace } from '../privateSpace.js'
 
 export type ChatContentSegment =
   | { type: 'text'; html: string; rawText: string }
@@ -71,11 +72,35 @@ function _escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+/** 链接里的半角引号会撑破属性，转成百分号编码 */
+function _linkHtml(url: string, label: string): string {
+  const href = url.replace(/"/g, '%22').replace(/'/g, '%27')
+  return `<a href="${href}" target="_blank" rel="noopener noreferrer" class="chat-flow-link">${label}</a>`
+}
+
+/**
+ * 排版结果缓存：流式输出时每来几个字，整个对话的所有轮次都会重新排版一遍，
+ * 没有变化的段落直接取上次结果（最久没用到的先淘汰）。
+ */
+const HTML_CACHE_MAX = 300
+const _htmlCache = new Map<string, string>()
+// 私密空间的对话内容不留在内存里
+onLeavePrivateSpace(() => _htmlCache.clear())
+
 /**
  * 极简、安全的轻量 Markdown 格式化（消除 ## 与 **，带来原生杂志级纸质排版）
  */
 export function formatLightMarkdown(raw: string): string {
   if (!raw) return ''
+  let html = _htmlCache.get(raw)
+  if (html === undefined) html = _renderLightMarkdown(raw)
+  else _htmlCache.delete(raw)
+  _htmlCache.set(raw, html)
+  if (_htmlCache.size > HTML_CACHE_MAX) _htmlCache.delete(_htmlCache.keys().next().value as string)
+  return html
+}
+
+function _renderLightMarkdown(raw: string): string {
 
   // 0. 剔除 HTML 注释（如 <!-- suggestions: [...] -->），未闭合的流式注释也即刻遮盖
   let text = raw
@@ -84,7 +109,8 @@ export function formatLightMarkdown(raw: string): string {
 
   // 0.1 提取并占位围栏代码块 (```lang\n...\n```)，防止其内部代码被后续行内语法（行内代码/链接/加粗）干扰破坏
   const codeBlocks: string[] = []
-  text = text.replace(/```(?:[a-zA-Z0-9_-]+)?\n([\s\S]*?)```/g, (_, code) => {
+  // 流式输出中尚未闭合的代码块一直取到末尾，免得半截代码先被当成正文排版、闭合后又跳变
+  text = text.replace(/```[^\s`]*[ \t]*\n([\s\S]*?)(?:```|$)/g, (_, code) => {
     const idx = codeBlocks.length
     const cleanCode = _escapeHtml(code.replace(/\n+$/, ''))
     codeBlocks.push(`<pre class="chat-flow-pre"><code class="chat-flow-code">${cleanCode}</code></pre>`)
@@ -97,29 +123,35 @@ export function formatLightMarkdown(raw: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
 
-  // 2. 标题语法 (# / ## / ###)
-  text = text.replace(/^###\s+(.+)$/gm, '<h4 class="chat-flow-heading">$1</h4>')
-  text = text.replace(/^##?\s+(.+)$/gm, '<h3 class="chat-flow-heading">$1</h3>')
-
-  // 3. 加粗语法 (**text**)
-  text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-
-  // 4. 行内代码 (`code`)
-  text = text.replace(/`([^`\n]+)`/g, '<code class="chat-flow-code">$1</code>')
-
-  // 5. 链接识别与清理：先识别 Markdown 链接 [text](url)，再识别未被标签包裹的裸网址
-  text = text.replace(
-    /\[([^\]]+)\]\((https?:\/\/[a-zA-Z0-9\-._~:/?#\[\]@!$&*+,;=%]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer" class="chat-flow-link">$1</a>',
+  // 2. 行内代码与链接先换成占位符，里面的 * _ ~ | 等符号不再参与后面的排版
+  const tokens: string[] = []
+  const hold = (html: string) => `%%TK_${tokens.push(html) - 1}%%`
+  const restore = (s: string): string =>
+    s.replace(/%%TK_(\d+)%%/g, (m, n) => (tokens[Number(n)] === undefined ? m : restore(tokens[Number(n)])))
+  const emphasize = (s: string) =>
+    s
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*\w])\*(?!\s)([^*\n]+?)\*(?![*\w])/gm, (m, pre, body) => (/\s$/.test(body) ? m : `${pre}<em>${body}</em>`))
+      .replace(/~~(?!\s)([^~\n]+?)~~/g, '<del>$1</del>')
+  text = text.replace(/`([^`\n]+)`/g, (_, code) => hold(`<code class="chat-flow-code">${code}</code>`))
+  // Markdown 链接：地址可含中文与一层成对括号（维基百科条目常见）
+  text = text.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)\)/g, (_, label, url) =>
+    hold(_linkHtml(url, emphasize(label))),
   )
-  // 匹配已有 HTML 标签（如 <a ...>...</a> 或 <.../>）与裸露 URL，避免将 <a> 内的 URL 重复包裹导致嵌套 <a>
-  text = text.replace(
-    /(<a\b[^>]*>[\s\S]*?<\/a>|<[^>]+>)|(https?:\/\/[a-zA-Z0-9\-._~:/?#\[\]@!$&*+,;=%]+)/g,
-    (match, existingTag, url) => {
-      if (existingTag) return existingTag
-      return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="chat-flow-link">${url}</a>`
-    },
-  )
+  // 裸网址：紧跟在后面的标点、加粗符号、尖括号不算网址的一部分
+  text = text.replace(/https?:\/\/[a-zA-Z0-9\-._~:/?#[\]@!$&*+,;=%]+/g, (m) => {
+    const url = m.replace(/&[lg]t;.*$/, '').replace(/(?:[.,:!?]|\*\*?|~~)+$/, '')
+    return hold(_linkHtml(url, url)) + m.slice(url.length)
+  })
+
+  // 3. 加粗 / 斜体 / 删除线
+  text = emphasize(text)
+
+  // 4. 标题语法：一二级用 h3，三级及以下用 h4
+  text = text.replace(/^(#{1,6})[ \t]+(.+)$/gm, (_, marks, body) => {
+    const tag = marks.length > 2 ? 'h4' : 'h3'
+    return `<${tag} class="chat-flow-heading">${body}</${tag}>`
+  })
 
   // 6. 按行解析块级元素（标题、表格、列表、普通段落）
   const lines = text.split('\n')
@@ -179,6 +211,26 @@ export function formatLightMarkdown(raw: string): string {
       continue
     }
 
+    // 分隔线
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmedLine)) {
+      flushTextBuffer()
+      blocks.push('<hr class="chat-flow-hr">')
+      i++
+      continue
+    }
+
+    // 引用：连续的 > 行合成一段（此时 > 已转义）
+    if (trimmedLine.startsWith('&gt;')) {
+      flushTextBuffer()
+      const quoted: string[] = []
+      while (i < lines.length && lines[i].trim().startsWith('&gt;')) {
+        quoted.push(lines[i].trim().replace(/^&gt;\s?/, ''))
+        i++
+      }
+      blocks.push(`<blockquote class="chat-flow-quote">${quoted.join('<br>')}</blockquote>`)
+      continue
+    }
+
     // 检查是否为表格起始：当前行包含竖线，且下一行为表头分隔行 (如 |---|---|)
     if (i + 1 < lines.length) {
       const headerCells = splitTableRow(line)
@@ -220,7 +272,7 @@ export function formatLightMarkdown(raw: string): string {
             !trimmedData.includes('|') ||
             /^<h[34]\b/.test(trimmedData) ||
             /^[*-]\s/.test(trimmedData) ||
-            /^\d+\.\s/.test(trimmedData)
+            /^\d+[.)]\s/.test(trimmedData)
           ) {
             break
           }
@@ -263,17 +315,20 @@ export function formatLightMarkdown(raw: string): string {
     }
 
     // 有序列表行 (1. item)
-    const olMatch = line.match(/^(\s*)\d+\.\s+(.+)$/)
+    // 列表常被说明文字或空行隔开，续上原来的序号，否则每段都从 1 数起
+    const olMatch = line.match(/^\s*(\d{1,9})[.)]\s+(.+)$/)
     if (olMatch) {
       flushTextBuffer()
       const listItems: string[] = []
       while (i < lines.length) {
-        const itemMatch = lines[i].match(/^(\s*)\d+\.\s+(.+)$/)
+        const itemMatch = lines[i].match(/^\s*(\d{1,9})[.)]\s+(.+)$/)
         if (!itemMatch) break
         listItems.push(`<li>${itemMatch[2]}</li>`)
         i++
       }
-      blocks.push(`<ol class="chat-flow-list chat-flow-ol">${listItems.join('')}</ol>`)
+      const start = Number(olMatch[1])
+      const startAttr = start === 1 ? '' : ` start="${start}"`
+      blocks.push(`<ol class="chat-flow-list chat-flow-ol"${startAttr}>${listItems.join('')}</ol>`)
       continue
     }
 
@@ -283,13 +338,16 @@ export function formatLightMarkdown(raw: string): string {
   }
 
   flushTextBuffer()
-  const finalHtml = blocks.join('')
+  const finalHtml = restore(blocks.join(''))
 
   return DOMPurify.sanitize(finalHtml, {
     ALLOWED_TAGS: [
       'p',
       'strong',
       'em',
+      'del',
+      'blockquote',
+      'hr',
       'h3',
       'h4',
       'ul',
@@ -308,7 +366,7 @@ export function formatLightMarkdown(raw: string): string {
       'th',
       'td',
     ],
-    ALLOWED_ATTR: ['href', 'target', 'rel', 'class', 'style', 'align'],
+    ALLOWED_ATTR: ['href', 'target', 'rel', 'class', 'style', 'align', 'start'],
   })
 }
 

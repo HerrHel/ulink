@@ -144,7 +144,7 @@ composables 按职责分三组：
 
 ### 其他 lib 模块
 
-- `search.ts` — 统一检索入口（书签和组）：小库走 Fuse.js 模糊搜索 + pinyin-pro 拼音匹配；书签 ≥ 3000（组按 ×4 折算，阈值见 `searchClient.ts`）切到大规模引擎
+- `search.ts` — 统一检索入口（书签和组）：小库走 Fuse.js 模糊搜索 + pinyin-pro 拼音匹配；书签 ≥ 3000（组按 ×4 折算，阈值见 `searchClient.ts`）切到大规模引擎。小库的多关键词（顺序不限、各词都命中）、笔记正文字面匹配与 Fuse 本体在懒加载的 `searchFuse.ts`；回收站条目不进索引；命中子书签时列表显示其上级卡片（`dataGetters.filteredBookmarks`）
 - `searchClient.ts` — 大规模引擎主线程客户端（2026-12-01）：懒创建常驻 `searchCore/search.worker.ts`，按 `_searchVersion` + 字段指纹只发增量补丁；同步 getter 通过响应式 `resultTick` 读结果缓存，回包后自动重算；回包前沿用同查询上一版 / 同形态上一次结果，首次查询才 includes 降级（按词 AND）；Worker 不可用或出错时降级为同进程引擎（`hybridIndex`/`ragIndex` 动态 import）
 - `searchCore/` — 纯计算检索核心（Worker / 主线程通用，**不得引入 Vue / DOM / localStorage / utils.ts**）：
   - `hybridIndex.ts` — 增量 unigram/bigram 倒排（墓碑 + 追加保证有序，墓碑 >30% 压实）+ indexOf 校验零假阳性 + 字段权重 × 位置加成 × IDF；字段含原文、全拼、首字母、去空白标题（拼音/去空白命中经回映射表把高亮落回原文）；≥4 字符全落空时 bigram 重合率容错；组的成员标题随书签变更只重建受影响组

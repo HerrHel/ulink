@@ -247,6 +247,7 @@ export const aiZh = {
     wsTopicSuffixAlt: '工具箱',
     // 提示词侧：附件卡内容后追加的用户提问前缀
     userQuestionLabel: '用户具体问题：',
+    chatLogLabel: 'AI 对话记录',
     promptTooLong: '单条消息过长（上限 {max} 字符），请精简后重试。',
     attachmentTruncated: '\n…（附件内容过长，已截断）',
     foundCountGeneric: '为你找到 {n} 个匹配站点',

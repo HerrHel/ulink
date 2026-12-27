@@ -15,7 +15,7 @@
  * 4. 混合打分：关键词/拼音分 + 标签共现图谱分（tagGraph.ts）+ 使用频次先验。
  * 5. 组文档依赖成员书签标题：维护 书签 → 所属组 反向表，书签变更时只重建受影响组。
  */
-import { buildPinyinField, mergeRanges, queryGrams, type PinyinArrayFn, type PinyinField } from './text.js'
+import { buildPinyinField, htmlToPlainText, mergeRanges, queryGrams, type PinyinArrayFn, type PinyinField } from './text.js'
 import { TagCooccurrenceGraph } from './tagGraph.js'
 import type { DataPatch, HitKind, SearchHit, SearchOptions, SlimBookmark, SlimGroup } from './types.js'
 
@@ -42,7 +42,7 @@ const BM_FIELDS: FieldDef[] = [
   { label: 'title', weight: 0.9, pyOf: 0 },
 ]
 // 组字段布局：0 name, 1 attrNames, 2 childTitle, 3 childUrl, 4 namePy, 5 nameIni, 6 childTitlePy, 7 childTitleIni,
-//            8 nameCompact（去空白组名）
+//            8 nameCompact（去空白组名）, 9 notes（笔记正文纯文本）
 const GRP_FIELDS: FieldDef[] = [
   { label: 'name', weight: 1.0, pyOf: -1 },
   { label: 'attrNames', weight: 0.45, pyOf: -1 },
@@ -53,6 +53,7 @@ const GRP_FIELDS: FieldDef[] = [
   { label: 'childTitle', weight: 0.3, pyOf: 2 },
   { label: 'childTitle', weight: 0.25, pyOf: 2 },
   { label: 'name', weight: 0.9, pyOf: 0 },
+  { label: 'notes', weight: 0.3, pyOf: -1 },
 ]
 
 /** 笔记类长文本只取前 N 字算拼音（拼音是索引期最贵的一步；正文原文仍全量可搜） */
@@ -265,12 +266,13 @@ export class HybridSearchIndex {
     const nPy = buildPinyinField(name, this.py)
     const cPy = buildPinyinField(ct, this.py, NOTES_PINYIN_MAX)
     const nCompact = compactField(name)
-    const raw = [name, attrs, ct, cu, '', '', '', '', '']
+    const notes = htmlToPlainText(g.notes)
+    const raw = [name, attrs, ct, cu, '', '', '', '', '', notes]
     const fields = [
       name.toLowerCase(), attrs.toLowerCase(), ct.toLowerCase(), cu.toLowerCase(),
-      nPy.full, nPy.ini, cPy.full, cPy.ini, nCompact.text,
+      nPy.full, nPy.ini, cPy.full, cPy.ini, nCompact.text, notes.toLowerCase(),
     ]
-    const pyMaps = pyMapsOf(9, [[4, nPy, 'full'], [5, nPy, 'ini'], [6, cPy, 'full'], [7, cPy, 'ini']])
+    const pyMaps = pyMapsOf(10, [[4, nPy, 'full'], [5, nPy, 'ini'], [6, cPy, 'full'], [7, cPy, 'ini']])
     pyMaps[8] = nCompact.map
     this.putDoc({
       key: `g:${id}`, id, kind: 'grp', alive: true, fields, raw,

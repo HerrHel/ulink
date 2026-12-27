@@ -252,6 +252,7 @@ export const aiEn = {
     wsTopicSuffixAlt: 'Toolbox',
     // 提示词侧：附件卡内容后追加的用户提问前缀
     userQuestionLabel: 'User question: ',
+    chatLogLabel: 'AI conversation',
     promptTooLong: 'Message is too long (max {max} characters). Please shorten it and retry.',
     attachmentTruncated: '\n… (attachment content truncated due to length limit)',
     foundCountGeneric: 'Found {n} matching sites for you',

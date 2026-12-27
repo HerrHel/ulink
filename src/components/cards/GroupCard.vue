@@ -189,7 +189,7 @@ import { handleListCardKeydown } from '../../composables/interaction/listCardKey
 import { useListNav } from '../../composables/useListNav.js'
 import { t, tN } from '../../i18n/index.js'
 import type { Bookmark, SiblingGroup } from '../../types.js'
-import { highlight } from './highlight.js'
+import { highlight, buildHighlightRegex } from './highlight.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { readGroupBookmarkIds } from '../../lib/legacyFields.js'
 
@@ -278,12 +278,7 @@ const groupDisplayName = computed(() => {
 })
 
 const searchQuery = computed(() => (ui.searchQuery || '').trim())
-const hlRegex = computed<RegExp | null>(() => {
-  const q = searchQuery.value
-  if (!q) return null
-  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(escaped, 'gi')
-})
+const hlRegex = computed<RegExp | null>(() => buildHighlightRegex(searchQuery.value))
 const hlName = computed(() => hlRegex.value ? highlight(groupDisplayName.value, hlRegex.value, searchQuery.value) : '')
 
 const curCatName = computed(() => {

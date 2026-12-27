@@ -44,9 +44,14 @@
       <div class="search-box">
         <span aria-hidden="true" v-html="I.search"></span>
         <input type="text" class="search-input" :aria-label="t('shell.search')" id="searchInput" data-testid="lv-search-input" v-model="localQuery"
-               :placeholder="t('shell.searchPlaceholder')" autocomplete="off" @focus="preloadSearchLibs">
+               :placeholder="t('shell.searchPlaceholder')" autocomplete="off" @focus="preloadSearchLibs"
+               role="combobox" aria-autocomplete="list" aria-controls="searchSuggestList"
+               :aria-expanded="!!suggestRef?.visible" :aria-activedescendant="suggestRef?.activeOptionId"
+               ref="searchInputRef" @keydown.enter="onSearchEnter" @keydown.esc="onSearchEsc">
+        <button v-if="localQuery" type="button" class="search-clear" data-testid="lv-search-clear" :title="t('common.clear')" :aria-label="t('common.clear')"
+                @mousedown.prevent @click="clearSearch" v-html="I.close"></button>
       </div>
-      <SearchSuggest />
+      <SearchSuggest ref="suggestRef" />
     </div>
     <div class="header-right">
       <!-- Share readonly mode：右上角写类按钮整体换成「保存至我的库」+ 布局切换与主题切换 -->
@@ -182,6 +187,28 @@ watch(() => ui.searchQuery, (val) => {
     localQuery.value = val
   }
 })
+
+const searchInputRef = ref<HTMLInputElement | null>(null)
+const suggestRef = ref<InstanceType<typeof SearchSuggest> | null>(null)
+function flushSearch() {
+  if (_searchTimer) clearTimeout(_searchTimer)
+  ui.searchQuery = localQuery.value
+}
+/** 打完字立刻回车：先把还在防抖里的几个字同步过去，否则打开的是上一个词的第一条结果 */
+function onSearchEnter(e: KeyboardEvent) {
+  if (!e.isComposing && e.keyCode !== 229) flushSearch()
+}
+/** 下拉开着时 Esc 只收起下拉，再按一次才清空 */
+function onSearchEsc(e: KeyboardEvent) {
+  if (e.isComposing || suggestRef.value?.visible || !localQuery.value) return
+  e.stopPropagation()
+  clearSearch()
+}
+function clearSearch() {
+  localQuery.value = ''
+  flushSearch()
+  searchInputRef.value?.focus()
+}
 
 const focusedGroup = computed(() => {
   if (!ui.focusedGroupId) return null

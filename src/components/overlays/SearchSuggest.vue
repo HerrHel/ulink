@@ -1,10 +1,10 @@
 <template>
-  <div class="search-suggest" v-show="visible && results.length > 0" role="listbox" :aria-label="t('search.suggestions')">
+  <div id="searchSuggestList" class="search-suggest" v-show="visible" role="listbox" :aria-label="t('search.suggestions')">
     <template v-for="(item, idx) in results" :key="item.id">
       <div v-if="item._divider" class="ss-divider">{{ item._divider }}</div>
       <!-- A3-002：active 用 selectable 下标，避免分隔线与键盘 activeIdx 错位 -->
       <div v-else class="search-suggest-item" :class="{ active: selectableIdxAt[idx] === activeIdx }"
-           role="option" :aria-selected="selectableIdxAt[idx] === activeIdx"
+           role="option" :id="'searchSuggestOpt' + selectableIdxAt[idx]" :aria-selected="selectableIdxAt[idx] === activeIdx"
            @click="select(item)" @mouseenter="activeIdx = selectableIdxAt[idx]">
         <span v-if="item._isGroup" class="ss-icon" aria-hidden="true" v-html="I.note"></span>
         <img v-else :src="favicon(item.url || '')" alt="" @error="onFaviconError($event, item.title || item.url || '')">
@@ -37,7 +37,7 @@ const ui = useUIStore()
 const dataStore = useDataStore()
 const toastStore = useToastStore()
 const authStore = useAuthStore()
-const visible = ref(false)
+const open = ref(false)
 const activeIdx = ref(-1)
 
 const results = computed<SearchResultItem[]>(() => {
@@ -78,16 +78,20 @@ const selectableIdxAt = computed(() => {
   return results.value.map(r => { if (!r._divider) n++; return n })
 })
 
+// 由结果推导，不在按键那一刻定死：首次搜索要等检索库加载，结果晚到时下拉也要出来
+const visible = computed(() => open.value && results.value.length > 0)
+const activeOptionId = computed(() => (visible.value && activeIdx.value >= 0 ? `searchSuggestOpt${activeIdx.value}` : undefined))
+
 function updateVisibility() {
-  const hasResults = results.value.length > 0
-  visible.value = !!ui.searchQuery?.trim() && !ui.focusedGroupId && hasResults
+  open.value = !!ui.searchQuery?.trim() && !ui.focusedGroupId
   activeIdx.value = -1
 }
 
-watch(() => ui.searchQuery, updateVisibility)
+// sync：顶栏在回车时才把最后几个字同步过来，这里要当场换成新词的结果
+watch(() => ui.searchQuery, updateVisibility, { flush: 'sync' })
 
 function select(item: SearchResultItem) {
-  visible.value = false
+  open.value = false
   ui.searchQuery = ''
   if (item._isGroup) {
     toggleGroupFocus(item.id)
@@ -97,13 +101,19 @@ function select(item: SearchResultItem) {
   }
 }
 
-function hide() { visible.value = false }
+function hide() { open.value = false }
 
-function onDocClick(e: MouseEvent) { if (!(e.target as HTMLElement).closest('.search-wrapper')) visible.value = false }
+function onDocClick(e: MouseEvent) { if (!(e.target as HTMLElement).closest('.search-wrapper')) open.value = false }
 
 function onFocusIn(e: FocusEvent) { if ((e.target as HTMLElement).matches('.search-input')) updateVisibility() }
 
+// 输入法确认选词后，Chrome/Windows 会紧跟一个普通的回车；不能拿它当「打开第一条结果」
+let composedAt = -Infinity
+function onCompositionEnd() { composedAt = performance.now() }
+
 function onKeydown(e: KeyboardEvent) {
+  if (!(e.target as HTMLElement | null)?.closest?.('.search-wrapper')) return
+  if (e.isComposing || e.keyCode === 229 || (e.key === 'Enter' && performance.now() - composedAt < 60)) return
   // A3-003 / M11：任一 modal / 面板 / 确认框 / Auth / 命令面板打开时不抢键
   if (
     Object.values(ui.modals).some(Boolean) ||
@@ -129,7 +139,7 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault()
     select(selectable.value[0])
   } else if (e.key === 'Escape') {
-    visible.value = false
+    open.value = false
   }
 }
 
@@ -142,11 +152,13 @@ onMounted(() => {
   document.addEventListener('click', onDocClick)
   document.addEventListener('focusin', onFocusIn)
   document.addEventListener('keydown', onKeydown)
+  document.addEventListener('compositionend', onCompositionEnd)
 })
 onUnmounted(() => {
   document.removeEventListener('click', onDocClick)
   document.removeEventListener('focusin', onFocusIn)
   document.removeEventListener('keydown', onKeydown)
+  document.removeEventListener('compositionend', onCompositionEnd)
 })
 
 // favicon 加载失败时降级为首字母占位，避免破图
@@ -158,5 +170,5 @@ function onFaviconError(e: Event, name?: string) {
   }
 }
 
-defineExpose({ hide, visible })
+defineExpose({ hide, visible, activeOptionId })
 </script>
