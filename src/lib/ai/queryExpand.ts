@@ -15,7 +15,8 @@ import { safeGetItem, safeSetItem, safeJsonParse } from '../storageSafe.js'
 import { redactSensitivePatterns } from './secretFilter.js'
 import { queryExpandPrompt } from '../../contracts/aiHelperPrompts/queryExpand.js'
 import { askMiMoRaw, type MiMoChatMessage } from './mimoClient.js'
-import { inPrivateSpace } from '../privateSpace.js'
+import { inPrivateSpace, isPrivateAiBlocked, onLeavePrivateSpace } from '../privateSpace.js'
+import { getDataOwner, isWriteAllowed } from '../dataOwner.js'
 
 /** 持久化键（bump 版本号可整体作废旧缓存） */
 const K_EXPAND_CACHE = 'lv_ai_query_expand_v1'
@@ -35,16 +36,20 @@ const GARBAGE_TERM_RE = /^(抱歉|对不起|好的|你好|以下是|请注意|�
 /** 内存缓存 + 插入序镜像（BoundedCache 不可迭代，持久化序列化需要顺序） */
 const cache = createBoundedCache<string, string[]>(CACHE_MAX)
 const cacheKeys: string[] = []
-let cacheLoaded = false
+let cacheOwner: string | undefined
 
 /** 首次使用时从 localStorage 恢复持久化缓存（失败静默，仅内存生效） */
-function ensureCacheLoaded(): void {
-  if (cacheLoaded) return
-  cacheLoaded = true
+function ensureCacheLoaded(owner: string): void {
+  if (cacheOwner === owner) return
+  cache.clear()
+  cacheKeys.length = 0
+  cacheOwner = owner
   const record = safeJsonParse<Record<string, string[]>>(safeGetItem(K_EXPAND_CACHE), {})
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return
   const entries = Object.entries(record).slice(-CACHE_MAX)
   for (const [key, value] of entries) {
-    if (!Array.isArray(value)) continue
+    if (!Array.isArray(value) || !value.length || value.length > MAX_TERMS ||
+      !value.every(term => typeof term === 'string' && term.length <= MAX_TERM_LEN)) continue
     cache.set(key, value)
     cacheKeys.push(key)
   }
@@ -154,20 +159,22 @@ export async function expandQueryTerms(
   query: string,
   opts?: { signal?: AbortSignal; isZh?: boolean; turnId?: string }
 ): Promise<string[]> {
-  const key = normalizeExpandKey(query)
-  if (!key) return []
-
-  ensureCacheLoaded()
-  const cached = cache.get(key)
-  if (cached) return [...cached]
-
-  // 已中止不再发起请求
-  if (opts?.signal?.aborted) return []
+  const normalized = normalizeExpandKey(query)
+  if (!normalized || opts?.signal?.aborted || isPrivateAiBlocked() || !isWriteAllowed()) return []
+  const owner = getDataOwner()
+  const privateRequest = inPrivateSpace()
+  const key = (opts?.isZh === false ? 'en:' : 'zh:') + normalized
+  if (!privateRequest) {
+    ensureCacheLoaded(owner)
+    const cached = cache.get(key)
+    if (cached) return [...cached]
+  }
 
   try {
     // 内部超时与外部中止信号联动到同一个 controller
     const controller = new AbortController()
     const onAbort = () => controller.abort()
+    const release = privateRequest ? onLeavePrivateSpace(onAbort) : undefined
     opts?.signal?.addEventListener('abort', onAbort)
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
 
@@ -188,12 +195,15 @@ export async function expandQueryTerms(
       })
     } finally {
       clearTimeout(timer)
+      release?.()
       opts?.signal?.removeEventListener('abort', onAbort)
     }
 
+    if (controller.signal.aborted || privateRequest !== inPrivateSpace() ||
+      owner !== getDataOwner() || !isWriteAllowed()) return []
     const terms = parseExpandReply(reply)
     // 空结果不入缓存：模型偶发空回复不应长期污染同一 query
-    if (terms.length > 0) cacheSet(key, terms)
+    if (!privateRequest && terms.length > 0) cacheSet(key, [...terms])
     return terms
   } catch {
     // fail-open：网络/超时/未登录等任何失败不阻塞主问答流程

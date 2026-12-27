@@ -21,7 +21,7 @@ describe('sanitizeTurnId', () => {
 
 describe('一次扣费覆盖的请求数', () => {
   it('续轮与辅助任务的上限与迁移一致，且够客户端一次提问用', () => {
-    const sql = readFileSync(resolve('cloudbase/migrations/20261227000001_ai_turn_kinds.sql'), 'utf8')
+    const sql = readFileSync(resolve('cloudbase/migrations/20261227000001_ai_turn_kinds.sql'), 'utf8').replace(/\r\n/g, '\n')
     expect(sql).toContain(`followups < ${MAX_FOLLOWUPS_PER_TURN}\n`)
     expect(sql).toContain(`helpers < ${MAX_HELPERS_PER_TURN}\n`)
     const loop = readFileSync(resolve('src/composables/domain/aiChatSubmit/agentLoop.ts'), 'utf8')

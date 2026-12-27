@@ -50,7 +50,12 @@ async function backupDatabase(db) {
   if (r.error) {
     throw new Error('fn_create_db_backup: ' + String(r.error.message || r.error))
   }
-  return r.data
+  const backup = r.data
+  if (backup?.ok !== true || !(backup.bytes > 0) || !(backup.kept > 0)
+    || !['bookmarks', 'sibling_groups', 'categories', 'vault_sync', 'vault_items'].every(
+      table => Number.isSafeInteger(backup.row_counts?.[table]) && backup.row_counts[table] >= 0,
+    )) throw new Error('fn_create_db_backup: incomplete backup receipt')
+  return backup
 }
 
 /** 与 scripts/deploy-cloudbase-fn.mjs 里创建的触发器同名 */
@@ -67,7 +72,11 @@ async function runBilling() {
   const job = async (finished) => {
     const r = await db.rpc('billing_job', { p_finished: finished })
     if (r.error) throw new Error('billing_job: ' + String(r.error.message || r.error))
-    return r.data || {}
+    const state = r.data
+    if (![state?.orders, state?.alerts].every(n => Number.isSafeInteger(n) && n >= 0)) {
+      throw new Error('billing_job: invalid counters')
+    }
+    return state
   }
   const call = async (path, purpose) => {
     const res = await fetch(SITE + path, {
@@ -86,12 +95,14 @@ async function runBilling() {
   const step = async (name, run) => {
     try { result[name] = await run() } catch (e) { errors.push(String((e && e.message) || e)) }
   }
-  if ((await job(false)).orders > 0) await step('reconcile', () => call('/pay/internal/reconcile', 'reconcile'))
-  // 对账失败也要发提醒：两件事互不影响
-  if ((await job(false)).alerts > 0) await step('alerts', () => call('/admin-console', 'billing-alerts'))
+  const initial = await job(false)
+  if (initial.orders > 0) await step('reconcile', () => call('/pay/internal/reconcile', 'reconcile'))
+  // 只有对账可能改变本轮待提醒项。失败也要重查，部分订单可能已处理。
+  const current = initial.orders > 0 ? await job(false) : initial
+  if (current.alerts > 0) await step('alerts', () => call('/admin-console', 'billing-alerts'))
   if (errors.length) throw new Error(errors.join(' | '))
   await job(true)
-  return { ok: true, ...result }
+  return { ok: true, pendingOrders: initial.orders, pendingAlerts: current.alerts, ...result }
 }
 
 async function runCleanup() {
@@ -200,13 +211,19 @@ async function runCleanup() {
 
 // 定时触发器入口（导出名保持 main_handler 不变）
 exports.main_handler = async (event, context) => {
+  const started = Date.now()
+  const task = event?.TriggerName === BILLING_TRIGGER ? 'billing' : 'cleanup'
   try {
-    const result = event && event.TriggerName === BILLING_TRIGGER ? await runBilling() : await runCleanup()
-    console.log('[maintenance] done:', JSON.stringify(result))
+    const result = task === 'billing' ? await runBilling() : await runCleanup()
+    console.log('[maintenance] done:', JSON.stringify({
+      task, elapsedMs: Date.now() - started, pendingOrders: result.pendingOrders,
+      pendingAlerts: result.pendingAlerts, backupBytes: result.dbBackup?.bytes,
+      deepMediaDeleted: result.deepMediaDeleted, groupImagesDeleted: result.groupImagesDeleted,
+    }))
     return result
   } catch (e) {
     // 失败时记录 [ALERT] 并重新抛出，让定时触发器把本次执行判定为失败
-    console.error(`[ALERT] [maintenance] 执行失败：${(e && e.message) || e}`)
+    console.error(`[ALERT] [maintenance] task=${task} elapsedMs=${Date.now() - started} 执行失败：${(e && e.message) || e}`)
     throw e
   }
 }

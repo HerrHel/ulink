@@ -19,7 +19,10 @@ export function setPrivateSpace(on: boolean): void {
 }
 
 /** 离开私密空间时清掉内存里的私密内容 */
-export function onLeavePrivateSpace(fn: () => void): void { leaveHandlers.add(fn) }
+export function onLeavePrivateSpace(fn: () => void): () => void {
+  leaveHandlers.add(fn)
+  return () => { leaveHandlers.delete(fn) }
+}
 
 export function isPrivateAiBlocked(): boolean { return active && !aiAllowed }
 export function allowPrivateAi(): void { if (active) aiAllowed = true }

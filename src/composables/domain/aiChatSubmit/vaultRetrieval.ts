@@ -21,6 +21,8 @@ export async function retrieveVaultKnowledge(
   try {
     // 万级规模时召回在常驻检索 Worker 内完成（主线程只发增量补丁），小库走主线程同一内核
     const { ds } = deps
+    if (controller.signal.aborted ||
+      (!ds.bookmarks.some(b => !b.deletedAt) && !ds.siblingGroups.some(g => !g.deletedAt))) return undefined
     const data = { bookmarks: ds.bookmarks, groups: ds.siblingGroups, categories: ds.categories, customAttributes: ds.customAttributes }
     const ragChunks = await queryVaultContext(raw, data)
     if (ragChunks.length < 3 && shouldExpandQuery(raw) && !controller.signal.aborted) {
@@ -38,7 +40,7 @@ export async function retrieveVaultKnowledge(
         }
       }
     }
-    if (ragChunks.length > 0) {
+    if (!controller.signal.aborted && ragChunks.length > 0) {
       return vaultRAG.formatChunksForPrompt(ragChunks, 2200)
     }
   } catch (ragErr) {

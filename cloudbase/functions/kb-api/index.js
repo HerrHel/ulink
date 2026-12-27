@@ -45,7 +45,8 @@ const port = {
   stats: (uid) => rpc('api_kb_stats', { p_uid: uid }),
   corpus: (uid, max) => rpc('api_kb_corpus', { p_uid: uid, p_max: max }),
   keywordSearch: (uid, q, limit) => rpc('api_kb_keyword_search', { p_uid: uid, p_q: q, p_limit: limit }),
-  get: (uid, kind, id) => rpc('api_kb_get', { p_uid: uid, p_kind: kind, p_id: id }),
+  get: (uid, kind, id) => rpc('api_kb_detail', { p_uid: uid, p_kind: kind, p_id: id }),
+  categories: uid => rpc('api_kb_categories', { p_uid: uid }),
 }
 
 // 实例级单例：索引缓存跨请求复用（同一实例内）

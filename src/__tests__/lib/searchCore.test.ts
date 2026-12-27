@@ -152,6 +152,16 @@ describe('TagCooccurrenceGraph', () => {
 })
 
 describe('RagCore 增量一致性', () => {
+  it('同分时仅前五个来源提权，重复查询不会污染原始切片', () => {
+    const rag = new RagCore()
+    rag.applyPatch({ groups: ['z', 'y', 'x', 'w', 'v', 'a'].map(id =>
+      grp(id, '相同内容检索', [], { notes: '完全相同的摘要' })) })
+    const hits = rag.query('相同内容检索', 6)
+    expect(hits.map(h => h.sourceId)).toEqual(['v', 'w', 'x', 'y', 'z', 'a'])
+    expect(new Set(hits.map(h => h.score)).size).toBe(1)
+    hits[0].title = '改动返回值'
+    expect(rag.query('相同内容检索', 1)[0].title).not.toBe('改动返回值')
+  })
   const bookmarks: SlimBookmark[] = [
     bm('v', 'Vue.js 渐进式前端框架', { url: 'https://vuejs.org', notes: '<p>界面渲染框架</p>', categoryName: '开发' }),
     bm('p', 'Pinia 状态管理库', { url: 'https://pinia.vuejs.org', notes: '状态树管理工具' }),

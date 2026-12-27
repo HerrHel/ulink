@@ -187,8 +187,31 @@ describe('只读数据 RPC：凭证不出库、只看本人', () => {
     expect((await stats()).version).not.toBe(after.version)
   })
 
+  it('按需读取组与分类：按顺序取前 100 个有效成员，排除回收站和他人的同名记录', async () => {
+    await su(db, `INSERT INTO categories (user_id,id,name,"order") VALUES
+      ($1,'detail-cat','本人',1),($1,'detail-empty','空分类',2),($2,'detail-cat','他人',1)`, [FREE, PRO2])
+    await su(db, `INSERT INTO bookmarks (user_id,id,title,url,category_id,username)
+      SELECT $1,'detail-'||i,'标题','https://example.org/'||i,'detail-cat','private-ZZ'
+      FROM generate_series(1,102) i`, [FREE])
+    await su(db, `UPDATE bookmarks SET deleted_at=now() WHERE user_id=$1 AND id='detail-102'`, [FREE])
+    const ids = ['kb-b1', ...Array.from({ length: 102 }, (_, i) => 'detail-' + (102 - i))]
+    await su(db, `INSERT INTO sibling_groups (user_id,id,name,category_id,bookmark_ids,share_password_hash)
+      VALUES ($1,'detail-g','组','detail-cat',$2::jsonb,'hash-ZZ')`, [FREE, JSON.stringify(ids)])
+    const group = await rpc<{ bookmarks: { id: string }[] }>(db, 'service_role', null,
+      `api_kb_detail($1,'group','detail-g')`, [FREE])
+    expect(group).toMatchObject({ categoryName: '本人', bookmarkCount: 103 })
+    expect(group.bookmarks.map(b => b.id)).toEqual(ids.slice(2, 102))
+    expect(JSON.stringify(group)).not.toMatch(/private-ZZ|hash-ZZ|他人|bookmarkIds/)
+    expect(await rpc(db, 'service_role', null, `api_kb_detail($1,'bookmark','detail-102')`, [FREE])).toBeNull()
+    expect(await rpc(db, 'service_role', null, `api_kb_categories($1)`, [FREE])).toEqual({ categories: [
+      { id: 'detail-cat', name: '本人', bookmarks: 101, groups: 1 },
+      { id: 'detail-empty', name: '空分类', bookmarks: 0, groups: 0 },
+    ] })
+  })
+
   it('kb-api 专用函数对 anon / authenticated 不可达', async () => {
     const calls = [
+      `api_kb_detail('${PRO}', 'bookmark', 'kb-b1')`, `api_kb_categories('${PRO}')`,
       `api_resolve_token('x')`, `consume_api_access('${PRO}', '00000000-0000-4000-8000-000000000001'::uuid)`,
       `api_kb_stats('${PRO}')`, `api_kb_corpus('${PRO}')`, `api_kb_keyword_search('${PRO}', 'a')`, `api_kb_get('${PRO}', 'bookmark', 'kb-b1')`,
     ]

@@ -360,8 +360,9 @@ export async function reenqueueDeadDeletes(force = false): Promise<number> {
     return 0
   }
   // 墓碑已被成功删除清除的，同步清理本地去重集合
-  for (const key of Array.from(_deadDeletesQueued)) {
-    if (!list.some((d) => `${d.table}:${d.itemId}` === key)) _deadDeletesQueued.delete(key)
+  const retained = new Set(list.map(opKey))
+  for (const key of _deadDeletesQueued) {
+    if (!retained.has(key)) _deadDeletesQueued.delete(key)
   }
   const due = list.filter((d) => force || !_deadDeletesQueued.has(opKey(d)) || Date.now() - d.ts >= DEAD_RETRY_COOLDOWN_MS)
   if (!due.length) return 0
@@ -401,6 +402,10 @@ export async function pushFromQueue(): Promise<boolean> {
 
   const e2eGuard = useE2ECipher()
   const isLocked = e2eGuard.isE2EEnabled.value && !e2eGuard.isUnlocked.value
+  const initialKey = e2eGuard.getKey()
+  const initialEnabled = e2eGuard.isE2EEnabled.value
+  const preparationValid = () => stillCurrent() && e2eGuard.getKey() === initialKey &&
+    e2eGuard.isE2EEnabled.value === initialEnabled
 
   if (e2eGuard.isE2EEnabled.value) await flushPendingCanary()
   const rawOps = await drainSyncOps()
@@ -425,8 +430,18 @@ export async function pushFromQueue(): Promise<boolean> {
 
   try {
     const ds = useDataStore()
+    // 大队列的字段合并、版本历史、序列化均可能连续占满主线程。仅在超出时间片时让出。
+    let yieldAt = performance.now() + 16
+    let prepared = 0
+    const shouldYield = () => ++prepared % 128 === 0 && performance.now() >= yieldAt
+    const resume = async () => {
+      await new Promise<void>(resolve => setTimeout(resolve, 0))
+      yieldAt = performance.now() + 16
+      return preparationValid()
+    }
     // 组成员与笔记里的卡片取推送这一刻的：入队后可能已并入他端的增减，旧快照会把它们撤销
     for (const op of ops) {
+      if (shouldYield() && !await resume()) return false
       if (op.action !== 'upsert' || !op.data) continue
       // 并入过他端的修改后，修改时间不能退回入队时的：旧版客户端按它判断新旧
       if (op.data._changedFields && !op.data._isNew) {
@@ -465,18 +480,20 @@ export async function pushFromQueue(): Promise<boolean> {
     }
     const historyItems: Array<{ id: string; type: string; data: Record<string, unknown> }> = []
     const histE2e = useE2ECipher()
+    const deadByKey = new Map(listDeadUpserts().map(d => [opKey(d), d]))
     const existingByType: Record<'bookmark' | 'group', (id: string) => unknown> = {
       bookmark: (id) => ds.bookmarkMap[id],
       group: (id) => ds.groupMap[id],
     }
     for (const op of ops) {
+      if (shouldYield() && !await resume()) return false
       if (op.action === 'upsert') {
         const type = tableToEntityType[op.table as TableName]
         if (type !== 'bookmark' && type !== 'group') continue
         const itemKey = `${op.table}:${op.itemId}`
         if (lockedItemKeys.has(itemKey)) continue
         // 死信补推且之后没有新编辑：首次推送时已记过这一版，重复记会挤掉真正的历史版本
-        const dead = listDeadUpserts().find(d => opKey(d) === itemKey)
+        const dead = deadByKey.get(itemKey)
         const existing = existingByType[type](op.itemId) as { updatedAt?: number } | undefined
         if (dead && existing?.updatedAt === dead.updatedAt) continue
         if (existing) {
@@ -501,12 +518,14 @@ export async function pushFromQueue(): Promise<boolean> {
         }
       }
     }
-    if (!stillCurrent()) return false
+    if (!preparationValid()) return false
     _saveHistory(userId, historyItems).catch(() => {})
 
     // 收集的是「任务工厂」而非已启动的 Promise：每个工厂返回一组 op 结果。
     // 同一张表且是全量 upsert 的条目打包成批（最高 UPSERT_BATCH_SIZE 行），减少并发与 HTTP 往返。
-    const taskFactories: Array<() => Promise<Array<{ op: SyncOp; result: SyncPortResult }>>> = []
+    type RowResult = { op: SyncOp; result: SyncPortResult }
+    type BatchResult = RowResult[] & { retryRows?: () => Promise<RowResult[]> }
+    const taskFactories: Array<() => Promise<BatchResult>> = []
     const succeededIds: number[] = []
     // encFailedOps 保留对应 merged op 引用：retry 决策需用 merged.retries（即 _mergeOps 算的
     // maxRetries），而非末条 raw.retries（与 _mergeOps 不对称会致死信计数漂移，见 cleanup 段）。
@@ -540,20 +559,25 @@ export async function pushFromQueue(): Promise<boolean> {
           if (!batchRes.error && (batchRes.count == null || batchRes.count === rows.length)) {
             return batch.map(b => ({ op: b.op, result: batchRes }))
           }
-          // 批量失败时降级逐条重试，隔离错误单项，避免一损俱损
-          if (!stillCurrent()) return []
-          return Promise.all(
+          const retryRows = () => Promise.all(
             batch.map(b =>
               port.upsert(b.op.table, b.row)
                 .then(r => ({ op: b.op, result: r }))
                 .catch(e => ({ op: b.op, result: { data: null, error: { message: String(e?.message || e) } } }))
             )
           )
+          if (!stillCurrent()) return []
+          // 网络类错误先看同一并发窗口的结果。业务错误和部分命中仍逐行确认。
+          if (batchRes.error && classifySyncError(batchRes.error.message || '') === 'network') {
+            return Object.assign(batch.map(b => ({ op: b.op, result: batchRes })), { retryRows })
+          }
+          return retryRows()
         })
       }
     }
 
     for (const op of groupWrites(ops)) {
+      if (shouldYield() && !await resume()) return false
       if (op.action === 'delete') {
         flushUpsertBatch()
         taskFactories.push(() => port.delete(op.table, op.itemId, userId)
@@ -644,10 +668,22 @@ export async function pushFromQueue(): Promise<boolean> {
     // 不带 CORS 头被浏览器报成 Failed to fetch）照常累计到死信，不会永远卡在队里。
     const outageKeys = new Set<string>()
     for (let i = 0; i < taskFactories.length; i += PUSH_CONCURRENCY) {
-      if (!stillCurrent()) return false
+      if (!preparationValid()) return false
       const chunk = taskFactories.slice(i, i + PUSH_CONCURRENCY)
       const chunkResults = await Promise.all(chunk.map(f => f()))
       if (!stillCurrent()) return false
+      const deferred = chunkResults.map((list, index) => ({ index, retry: list.retryRows })).filter(d => d.retry)
+      if (deferred.length) {
+        // 整块像断网时只拆第一批探测，排除网关拒绝批量载荷。确实离线则其余保留原错误，留队不扣重试。
+        if (chunkResults.every(_isNetworkOutage)) {
+          const probe = deferred.shift()!
+          chunkResults[probe.index] = await probe.retry!()
+          if (!stillCurrent()) return false
+          if (_isNetworkOutage(chunkResults[probe.index])) deferred.length = 0
+        }
+        await Promise.all(deferred.map(async ({ index, retry }) => { chunkResults[index] = await retry!() }))
+        if (!stillCurrent()) return false
+      }
       const flat: Array<{ op: SyncOp; result: SyncPortResult }> = []
       for (const list of chunkResults) {
         for (const r of list) { results.push(r); flat.push(r) }

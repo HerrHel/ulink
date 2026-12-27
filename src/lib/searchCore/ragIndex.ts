@@ -275,7 +275,9 @@ export class RagCore {
     }
 
     const graphMaxWeight = graphNeighbors.reduce((m, n) => Math.max(m, n.weight), 0)
-    const scored: Array<{ chunk: RagChunk; score: number }> = []
+    // 关系提权只需要前五名。同分时沿用候选遍历顺序，与原先稳定排序一致。
+    const top: Array<{ sourceId: string; score: number }> = []
+    const scored: Array<{ chunk: RagChunk; score: number; reasons: string[]; rank: number }> = []
     for (const id of cand) {
       const rec = this.recs.get(id)!
       let score = this.bm25(queryTokens, rec)
@@ -303,21 +305,26 @@ export class RagCore {
         }
       }
       if (score > 0.5) {
-        scored.push({
-          chunk: { ...rec.chunk, score: Math.round(score * 10) / 10, matchedReason: reasons.join(' · ') },
-          score,
-        })
+        scored.push({ chunk: rec.chunk, score, reasons, rank: score })
+        if (top.length < 5 || score > top[4].score) {
+          let pos = top.length
+          while (pos && score > top[pos - 1].score) pos--
+          top.splice(pos, 0, { sourceId: rec.chunk.sourceId, score })
+          if (top.length > 5) top.pop()
+        }
       }
     }
     if (!scored.length) return []
 
     // 关系提权：排名前 5 的来源若是笔记组，其各段落一并提权（组笔记是高密度上下文）
-    scored.sort((a, b) => b.score - a.score)
-    const topSourceIds = new Set(scored.slice(0, 5).map(s => s.chunk.sourceId))
+    const topSourceIds = new Set(top.map(s => s.sourceId))
     for (const s of scored) {
-      if (s.chunk.sourceType === 'group_note' && topSourceIds.has(s.chunk.sourceId)) s.score += 2.0
+      if (s.chunk.sourceType === 'group_note' && topSourceIds.has(s.chunk.sourceId)) s.rank += 2.0
     }
-    scored.sort((a, b) => b.score - a.score || (a.chunk.id < b.chunk.id ? -1 : 1))
-    return scored.slice(0, maxChunks).map(s => s.chunk)
+    scored.sort((a, b) => b.rank - a.rank || (a.chunk.id < b.chunk.id ? -1 : 1))
+    // 只复制最终命中的切片并生成理由，展示分数仍为提权前的原分。
+    return scored.slice(0, maxChunks).map(s => ({
+      ...s.chunk, score: Math.round(s.score * 10) / 10, matchedReason: s.reasons.join(' · '),
+    }))
   }
 }

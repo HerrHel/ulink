@@ -62,6 +62,46 @@ describe('parseExpandReply 解析容错', () => {
 })
 
 describe('expandQueryTerms 请求与隐私', () => {
+  it('只有回收站内容时不请求模型扩展查询', async () => {
+    const { retrieveVaultKnowledge } = await import('../../composables/domain/aiChatSubmit/vaultRetrieval.js')
+    const ds = { bookmarks: [{ deletedAt: 123 }], siblingGroups: [] } as unknown as Parameters<typeof retrieveVaultKnowledge>[0]['ds']
+    expect(await retrieveVaultKnowledge({ ds, isZh: true }, '帮我找一下我的旅行攻略', new AbortController(), 'test-turn')).toBeUndefined()
+    expect(askMiMoRawMock).not.toHaveBeenCalled()
+  })
+
+  it('切换语言不会复用另一语言的扩展词，取消后不命中缓存', async () => {
+    const { expandQueryTerms } = await freshModule()
+    askMiMoRawMock.mockResolvedValueOnce('["地图"]').mockResolvedValueOnce('["maps"]')
+    expect(await expandQueryTerms('travel')).toEqual(['地图'])
+    expect(await expandQueryTerms('travel', { isZh: false })).toEqual(['maps'])
+    expect(await expandQueryTerms('travel', { signal: AbortSignal.abort() })).toEqual([])
+    expect(askMiMoRawMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('私密请求离开空间后即使模型晚返回也不使用、不落盘', async () => {
+    const { expandQueryTerms } = await freshModule()
+    const space = await import('../../lib/privateSpace.js')
+    space.setPrivateSpace(true)
+    try {
+      expect(await expandQueryTerms('私密问题')).toEqual([])
+      expect(askMiMoRawMock).not.toHaveBeenCalled()
+      space.allowPrivateAi()
+      askMiMoRawMock.mockResolvedValue('["地图"]')
+      const late = expandQueryTerms('私密问题')
+      space.setPrivateSpace(false)
+      expect(await late).toEqual([])
+      expect(localStorage.getItem(K_EXPAND_CACHE)).toBeNull()
+    } finally { space.setPrivateSpace(false) }
+  })
+
+  it('账号变动时不写入旧请求的结果', async () => {
+    const { expandQueryTerms } = await freshModule()
+    askMiMoRawMock.mockResolvedValue('["地图"]')
+    const late = expandQueryTerms('旅行攻略')
+    localStorage.setItem('lv_data_owner', 'another')
+    expect(await late).toEqual([])
+    expect(localStorage.getItem(K_EXPAND_CACHE)).toBeNull()
+  })
   it('外发 messages 仅含 query 与固定系统提示，不含书签库数据', async () => {
     const { expandQueryTerms } = await freshModule()
     askMiMoRawMock.mockResolvedValue('["行程","地图"]')

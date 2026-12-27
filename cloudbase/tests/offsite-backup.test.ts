@@ -112,6 +112,15 @@ describe('本机备份', () => {
     const plain = join(home, 'plain.json')
     await su(db, 'DELETE FROM db_backup')
     await su(db, 'DELETE FROM bookmarks')
+    const broken = join(home, 'broken.json')
+    const snapshot = JSON.parse(readFileSync(plain, 'utf8'))
+    delete snapshot.row_counts.bookmarks
+    writeFileSync(broken, JSON.stringify(snapshot))
+    expect((await restoreAll('--import', broken, '--yes')).out).toContain('未声明行数 bookmarks')
+    delete snapshot.tables.bookmarks
+    writeFileSync(broken, JSON.stringify(snapshot))
+    expect((await restoreAll('--import', broken, '--yes')).out).toContain('缺表 bookmarks')
+    expect(await su(db, 'SELECT day FROM db_backup')).toEqual([])
     expect((await restoreAll('--import', plain)).code).toBe(1)
     const imported = await restoreAll('--import', plain, '--yes')
     expect(imported.out).toContain('已导入')

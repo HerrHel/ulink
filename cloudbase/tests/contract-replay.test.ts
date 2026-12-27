@@ -120,7 +120,8 @@ describe('开放接口：数据库 → kb-api', () => {
     stats: (u) => svc(`api_kb_stats($1)`, [u]),
     corpus: (u, max) => svc(`api_kb_corpus($1, $2)`, [u, max]),
     keywordSearch: (u, q, n) => svc(`api_kb_keyword_search($1, $2, $3)`, [u, q, n]),
-    get: (u, k, id) => svc(`api_kb_get($1, $2, $3)`, [u, k, id]),
+    get: (u, k, id) => svc(`api_kb_detail($1, $2, $3)`, [u, k, id]),
+    categories: u => svc(`api_kb_categories($1)`, [u]),
   }
   const api = createKbHandler({ port })
   const get = (path: string, token?: string) => api.handle({ method: 'GET', path, headers: token ? { authorization: `Bearer ${token}` } : {}, body: null })
@@ -138,6 +139,7 @@ describe('开放接口：数据库 → kb-api', () => {
     expect(JSON.stringify(group.body)).toContain(`${A} 的组`)
     const cats = await get('/v1/categories', t.token)
     expect(JSON.stringify(cats.body)).toContain('空分类')
+    expect(api._cache.size()).toBe(0)
     const found = await api.handle({
       method: 'POST', path: '/mcp', headers: { authorization: `Bearer ${t.token}` },
       body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search', arguments: { query: '书签' } } },

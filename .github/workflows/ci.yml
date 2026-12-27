@@ -37,6 +37,11 @@ jobs:
       # 任何迁移回放失败、权限白名单漂移、越权回归都在这里红。见 cloudbase/tests/README.md、docs/DB_AUDIT_20261201.md。
       - name: DB contract tests
         run: npm run test:db
+      # 固定数据量，只断言数据完整性、请求数和离线恢复，不依赖 runner 的绝对耗时。
+      - name: Sync outage and recovery
+        run: npm run bench:sync
+        env:
+          LV_BENCH_N: '1500'
       # 单测 + 覆盖率门槛已拆到 unit（3 分片并行）+ coverage（合并判门槛）两个 job，见下方。
       # F2-001：audit 必须 blocking；豁免请用正式 allowlist，禁止 || true 吞错。
       # 拆两步：原 --omit=dev --audit-level=high 放过整条 dev 工具链漏洞与 prod moderate，

@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net'
 import Module, { createRequire } from 'node:module'
 import { generateKeyPairSync } from 'node:crypto'
 import { resolve } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { makeUser, openDb, rpc, run, su } from './harness'
 
 type J = Record<string, unknown>
@@ -165,9 +165,25 @@ describe('对账入口与定时任务', () => {
       expect(await su(db, `SELECT status FROM orders WHERE id = $1`, [o.order_id])).toEqual([{ status: 'paid' }])
       expect(await su(db, `SELECT ran_at > now() - interval '1 minute' AS ok FROM private.billing_job`)).toEqual([{ ok: true }])
       // 没有要查的订单：不再唤起
-      expect(await main_handler({ TriggerName: 'billing-reconcile' })).toEqual({ ok: true })
+      const calls = vi.spyOn(rdb, 'rpc')
+      try {
+        expect(await main_handler({ TriggerName: 'billing-reconcile' })).toMatchObject({ ok: true, pendingOrders: 0 })
+        expect(calls.mock.calls.map(([, args]) => args?.p_finished)).toEqual([false, true])
+      } finally { calls.mockRestore() }
       expect(paths).toEqual(['/pay/internal/reconcile'])
     } finally { globalThis.fetch = channelFetch }
+  })
+
+  it('缺失计数不能标记对账成功，缺失备份回执必须报警', async () => {
+    const { main_handler } = require(resolve('cloudbase/functions/maintenance/index.js'))
+    const calls = vi.spyOn(rdb, 'rpc')
+    try {
+      calls.mockResolvedValueOnce({ data: {}, error: null })
+      await expect(main_handler({ TriggerName: 'billing-reconcile' })).rejects.toThrow('invalid counters')
+      expect(calls).toHaveBeenCalledTimes(1)
+      calls.mockResolvedValueOnce({ data: { ok: true }, error: null })
+      await expect(main_handler({ TriggerName: 'daily-backup' })).rejects.toThrow('incomplete backup receipt')
+    } finally { calls.mockRestore() }
   })
 })
 

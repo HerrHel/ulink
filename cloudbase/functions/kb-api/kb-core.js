@@ -968,11 +968,13 @@ var IndexCache = class {
   }
   budget;
   map = /* @__PURE__ */ new Map();
+  totalDocs = 0;
   pending = /* @__PURE__ */ new Map();
   get(uid, version) {
     const e = this.map.get(uid);
     if (!e || e.version !== version) return null;
-    e.lastUsed = Date.now();
+    this.map.delete(uid);
+    this.map.set(uid, e);
     return e;
   }
   load(uid, version, read, log) {
@@ -980,12 +982,18 @@ var IndexCache = class {
     if (hit) return Promise.resolve(hit);
     const active = this.pending.get(uid);
     if (active?.version === version) return active.task;
+    this.invalidate(uid);
     const t0 = Date.now();
     const task = read().then((corpus) => {
       const e = this.build(version, corpus);
-      if (this.pending.get(uid)?.task === task) {
+      if (this.pending.get(uid)?.task === task && e.docs > 0 && e.docs <= this.budget) {
+        while (this.totalDocs + e.docs > this.budget) {
+          const oldest = this.map.keys().next();
+          if (oldest.done) break;
+          this.invalidate(oldest.value);
+        }
         this.map.set(uid, e);
-        this.evict(uid);
+        this.totalDocs += e.docs;
       }
       log(`[kb-api] index built docs=${e.docs} ms=${Date.now() - t0} cached_users=${this.size()}`);
       return e;
@@ -1010,21 +1018,16 @@ var IndexCache = class {
       index,
       bms: new Map(corpus.bookmarks.map((b) => [b.id, b])),
       grps: new Map(corpus.groups.map((g) => [g.id, g])),
-      cats: new Map(corpus.categories.map((c) => [c.id, c.name])),
-      categories: corpus.categories,
-      lastUsed: Date.now()
+      cats: new Map(corpus.categories.map((c) => [c.id, c.name]))
     };
     return e;
   }
-  evict(keep) {
-    let total = 0;
-    for (const e of this.map.values()) total += e.docs;
-    if (total <= this.budget) return;
-    const order = [...this.map.entries()].filter(([u]) => u !== keep).sort((a, b) => a[1].lastUsed - b[1].lastUsed);
-    for (const [u, e] of order) {
-      if (total <= this.budget) break;
-      this.map.delete(u);
-      total -= e.docs;
+  invalidate(uid) {
+    this.pending.delete(uid);
+    const old = this.map.get(uid);
+    if (old) {
+      this.totalDocs -= old.docs;
+      this.map.delete(uid);
     }
   }
   size() {
@@ -1119,12 +1122,6 @@ function createKbHandler(opts) {
     if (c.reason === "quota_exceeded") return errorBody(429, "quota_exceeded", `\u4ECA\u65E5\u5F00\u653E\u63A5\u53E3\u8C03\u7528\u6B21\u6570\u5DF2\u7528\u5B8C\uFF08${c.limit ?? ""} \u6B21\uFF09`);
     return errorBody(403, c.reason || "denied", "\u8BF7\u6C42\u88AB\u62D2\u7EDD");
   }
-  async function loadIndex(uid) {
-    const stats = await port.stats(uid);
-    if (stats.bookmarks + stats.groups > memIndexMax) return { mode: "keyword", stats };
-    const e = await cache.load(uid, stats.version, () => port.corpus(uid, memIndexMax), log);
-    return { mode: "index", e };
-  }
   function bmOut(b, cats, full) {
     const enc = { flag: false };
     const out = {
@@ -1132,7 +1129,7 @@ function createKbHandler(opts) {
       id: b.id,
       title: clean(b.title, enc),
       url: clean(b.url, enc),
-      category: b.categoryId ? cats?.get(b.categoryId) ?? null : null,
+      category: clean(b.categoryName ?? (b.categoryId ? cats?.get(b.categoryId) : null), enc),
       notes: full ? plainNotes(b.notes, NOTES_FULL_MAX, enc) : plainNotes(b.notes, NOTES_SNIPPET, enc),
       updatedAt: b.updatedAt ?? null
     };
@@ -1145,9 +1142,9 @@ function createKbHandler(opts) {
       kind: "group",
       id: g.id,
       name: clean(g.name, enc),
-      category: g.categoryId ? cats?.get(g.categoryId) ?? null : null,
+      category: clean(g.categoryName ?? (g.categoryId ? cats?.get(g.categoryId) : null), enc),
       notes: plainNotes(g.notes, full ? NOTES_FULL_MAX : NOTES_SNIPPET, enc),
-      bookmarkCount: g.bookmarkIds?.length ?? 0,
+      bookmarkCount: g.bookmarkCount ?? g.bookmarkIds?.length ?? 0,
       updatedAt: g.updatedAt ?? null
     };
     if (enc.flag) out.encrypted = true;
@@ -1162,8 +1159,11 @@ function createKbHandler(opts) {
         const q = str(args.query, "query");
         const limit = clampInt(args.limit, 10, 1, 50);
         const kinds = args.kinds === "bookmarks" ? "bm" : args.kinds === "groups" ? "grp" : "both";
-        const loaded = await loadIndex(uid);
-        if (loaded.mode === "keyword") {
+        const stats = await port.stats(uid);
+        const size = stats.bookmarks + stats.groups;
+        if (size === 0 || size > memIndexMax) {
+          cache.invalidate(uid);
+          if (size === 0) return wrap({ query: q, mode: "index", results: [] });
           const r = await port.keywordSearch(uid, q, limit);
           const results2 = [
             ...kinds === "grp" ? [] : r.bookmarks.map((b) => bmOut(b, null, false)),
@@ -1173,60 +1173,38 @@ function createKbHandler(opts) {
             query: q,
             mode: "keyword",
             results: results2,
-            hint: `\u4E66\u7B7E\u5E93\u8F83\u5927\uFF08${loaded.stats.bookmarks + loaded.stats.groups} \u6761\uFF09\uFF0C\u4E91\u7AEF\u4F7F\u7528\u5173\u952E\u8BCD\u5339\u914D\uFF1B\u9700\u8981\u66F4\u5B8C\u6574\u7684\u68C0\u7D22\u8BF7\u4F7F\u7528\u672C\u5730\u6A21\u5F0F\u3002`
+            hint: `\u4E66\u7B7E\u5E93\u8F83\u5927\uFF08${size} \u6761\uFF09\uFF0C\u4E91\u7AEF\u4F7F\u7528\u5173\u952E\u8BCD\u5339\u914D\uFF1B\u9700\u8981\u66F4\u5B8C\u6574\u7684\u68C0\u7D22\u8BF7\u4F7F\u7528\u672C\u5730\u6A21\u5F0F\u3002`
           });
         }
-        const { e } = loaded;
+        const e = await cache.load(uid, stats.version, () => port.corpus(uid, memIndexMax), log);
         const hits = e.index.search(q, { kinds, limit, groupLimit: limit });
         const results = hits.slice(0, limit * (kinds === "both" ? 2 : 1)).map((h) => h.kind === "bm" ? e.bms.get(h.id) && bmOut(e.bms.get(h.id), e.cats, false) : e.grps.get(h.id) && grpOut(e.grps.get(h.id), e.cats, false)).filter(Boolean).slice(0, limit);
         return wrap({ query: q, mode: "index", results });
       }
       case "get_bookmark": {
         const b = await port.get(uid, "bookmark", str(args.id, "id", 100));
-        if (!b) throw new ParamError("\u4E66\u7B7E\u4E0D\u5B58\u5728");
-        const cats = await catNames(uid);
-        return wrap({ item: bmOut(b, cats, true) });
+        if (!b?.id) throw new ParamError("\u4E66\u7B7E\u4E0D\u5B58\u5728");
+        return wrap({ item: bmOut(b, null, true) });
       }
       case "get_group": {
         const g = await port.get(uid, "group", str(args.id, "id", 100));
-        if (!g) throw new ParamError("\u7B14\u8BB0\u7EC4\u4E0D\u5B58\u5728");
-        const loaded = await loadIndex(uid);
-        const cats = loaded.mode === "index" ? loaded.e.cats : null;
-        const item = grpOut(g, cats, true);
-        if (loaded.mode === "index") {
-          item.bookmarks = (g.bookmarkIds || []).map((id) => loaded.e.bms.get(id)).filter(Boolean).slice(0, 100).map((b) => bmOut(b, cats, false));
-        }
+        if (!g?.id) throw new ParamError("\u7B14\u8BB0\u7EC4\u4E0D\u5B58\u5728");
+        const item = grpOut(g, null, true);
+        item.bookmarks = (g.bookmarks ?? []).slice(0, 100).map((b) => bmOut(b, null, false));
         return wrap({ item });
       }
       case "list_categories": {
-        const loaded = await loadIndex(uid);
-        if (loaded.mode === "keyword") {
-          return wrap({ categories: [], hint: "\u4E66\u7B7E\u5E93\u8F83\u5927\uFF0C\u4E91\u7AEF\u6682\u4E0D\u63D0\u4F9B\u5206\u7C7B\u7EDF\u8BA1\uFF1B\u8BF7\u4F7F\u7528 search\u3002" });
-        }
-        const { e } = loaded;
-        const count = /* @__PURE__ */ new Map();
-        for (const b of e.bms.values()) {
-          const k = b.categoryId || "";
-          const c = count.get(k) || { bookmarks: 0, groups: 0 };
-          c.bookmarks++;
-          count.set(k, c);
-        }
-        for (const g of e.grps.values()) {
-          const k = g.categoryId || "";
-          const c = count.get(k) || { bookmarks: 0, groups: 0 };
-          c.groups++;
-          count.set(k, c);
-        }
-        const enc = { flag: false };
+        const { categories } = await port.categories(uid);
         return wrap({
-          categories: e.categories.map((c) => ({ id: c.id, name: clean(c.name, enc), ...count.get(c.id) || { bookmarks: 0, groups: 0 } }))
+          categories: categories.map(({ id, name: name2, bookmarks, groups }) => ({
+            id,
+            name: clean(name2, { flag: false }),
+            bookmarks,
+            groups
+          }))
         });
       }
     }
-  }
-  async function catNames(uid) {
-    const loaded = await loadIndex(uid);
-    return loaded.mode === "index" ? loaded.e.cats : null;
   }
   async function handleMcp(req, auth) {
     if (req.method !== "POST") return { status: 405, headers: { allow: "POST" }, body: null };

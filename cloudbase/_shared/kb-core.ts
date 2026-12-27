@@ -26,11 +26,15 @@ import type { DataPatch, SearchHit } from '../../src/lib/searchCore/types'
 // ── 数据形状（与 20261209000005 的 RPC 输出一致） ──
 
 export interface CorpusBookmark {
+  categoryName?: string | null
   id: string; title: string | null; url: string | null; notes: string | null
   categoryId: string | null; parentId?: string | null; attributes?: Record<string, boolean>
   useCount?: number; updatedAt?: number; pinnedAt?: number | null; createdAt?: number
 }
 export interface CorpusGroup {
+  categoryName?: string | null
+  bookmarkCount?: number
+  bookmarks?: CorpusBookmark[]
   id: string; name: string | null; notes: string | null; categoryId: string | null
   attributes?: Record<string, boolean>; bookmarkIds?: string[]; useCount?: number; updatedAt?: number
 }
@@ -46,6 +50,7 @@ export type ResolveResult = { ok: true; uid: string; token_id: string; scopes: s
 export type ConsumeResult = { ok: boolean; reason?: string; scope?: string; limit?: number }
 
 export interface KbPort {
+  categories(uid: string): Promise<{ categories: Array<{ id: string; name: string; bookmarks: number; groups: number }> }>
   resolveToken(hash: string): Promise<ResolveResult>
   consume(uid: string, tokenId: string): Promise<ConsumeResult>
   stats(uid: string): Promise<KbStats>
@@ -114,19 +119,20 @@ interface Entry {
   bms: Map<string, CorpusBookmark>
   grps: Map<string, CorpusGroup>
   cats: Map<string, string>
-  categories: Corpus['categories']
-  lastUsed: number
 }
 
 class IndexCache {
   private map = new Map<string, Entry>()
+  private totalDocs = 0
   private pending = new Map<string, { version: KbVersion; task: Promise<Entry> }>()
   constructor(private budget: number) {}
 
   get(uid: string, version: KbVersion): Entry | null {
     const e = this.map.get(uid)
     if (!e || e.version !== version) return null
-    e.lastUsed = Date.now()
+    // Map 迭代顺序就是从最久未用到最近使用，同一毫秒内的访问也有确定顺序。
+    this.map.delete(uid)
+    this.map.set(uid, e)
     return e
   }
 
@@ -135,14 +141,20 @@ class IndexCache {
     if (hit) return Promise.resolve(hit)
     const active = this.pending.get(uid)
     if (active?.version === version) return active.task
+    this.invalidate(uid)
 
     const t0 = Date.now()
     const task: Promise<Entry> = read().then(corpus => {
       const e = this.build(version, corpus)
       // 版本切换后，旧任务只响应原请求，不覆盖新索引或淘汰其他用户。
-      if (this.pending.get(uid)?.task === task) {
+      if (this.pending.get(uid)?.task === task && e.docs > 0 && e.docs <= this.budget) {
+        while (this.totalDocs + e.docs > this.budget) {
+          const oldest = this.map.keys().next()
+          if (oldest.done) break
+          this.invalidate(oldest.value)
+        }
         this.map.set(uid, e)
-        this.evict(uid)
+        this.totalDocs += e.docs
       }
       log(`[kb-api] index built docs=${e.docs} ms=${Date.now() - t0} cached_users=${this.size()}`)
       return e
@@ -170,21 +182,16 @@ class IndexCache {
       bms: new Map(corpus.bookmarks.map((b) => [b.id, b])),
       grps: new Map(corpus.groups.map((g) => [g.id, g])),
       cats: new Map(corpus.categories.map((c) => [c.id, c.name])),
-      categories: corpus.categories,
-      lastUsed: Date.now(),
     }
     return e
   }
 
-  private evict(keep: string): void {
-    let total = 0
-    for (const e of this.map.values()) total += e.docs
-    if (total <= this.budget) return
-    const order = [...this.map.entries()].filter(([u]) => u !== keep).sort((a, b) => a[1].lastUsed - b[1].lastUsed)
-    for (const [u, e] of order) {
-      if (total <= this.budget) break
-      this.map.delete(u)
-      total -= e.docs
+  invalidate(uid: string): void {
+    this.pending.delete(uid)
+    const old = this.map.get(uid)
+    if (old) {
+      this.totalDocs -= old.docs
+      this.map.delete(uid)
     }
   }
 
@@ -291,13 +298,6 @@ export function createKbHandler(opts: KbOptions) {
     return errorBody(403, c.reason || 'denied', '请求被拒绝')
   }
 
-  async function loadIndex(uid: string): Promise<{ mode: 'index'; e: Entry } | { mode: 'keyword'; stats: KbStats }> {
-    const stats = await port.stats(uid)
-    if (stats.bookmarks + stats.groups > memIndexMax) return { mode: 'keyword', stats }
-    const e = await cache.load(uid, stats.version, () => port.corpus(uid, memIndexMax), log)
-    return { mode: 'index', e }
-  }
-
   function bmOut(b: CorpusBookmark, cats: Map<string, string> | null, full: boolean) {
     const enc = { flag: false }
     const out: Record<string, unknown> = {
@@ -305,7 +305,7 @@ export function createKbHandler(opts: KbOptions) {
       id: b.id,
       title: clean(b.title, enc),
       url: clean(b.url, enc),
-      category: b.categoryId ? (cats?.get(b.categoryId) ?? null) : null,
+      category: clean(b.categoryName ?? (b.categoryId ? cats?.get(b.categoryId) : null), enc),
       notes: full ? plainNotes(b.notes, NOTES_FULL_MAX, enc) : plainNotes(b.notes, NOTES_SNIPPET, enc),
       updatedAt: b.updatedAt ?? null,
     }
@@ -319,9 +319,9 @@ export function createKbHandler(opts: KbOptions) {
       kind: 'group',
       id: g.id,
       name: clean(g.name, enc),
-      category: g.categoryId ? (cats?.get(g.categoryId) ?? null) : null,
+      category: clean(g.categoryName ?? (g.categoryId ? cats?.get(g.categoryId) : null), enc),
       notes: plainNotes(g.notes, full ? NOTES_FULL_MAX : NOTES_SNIPPET, enc),
-      bookmarkCount: g.bookmarkIds?.length ?? 0,
+      bookmarkCount: g.bookmarkCount ?? g.bookmarkIds?.length ?? 0,
       updatedAt: g.updatedAt ?? null,
     }
     if (enc.flag) out.encrypted = true
@@ -338,8 +338,11 @@ export function createKbHandler(opts: KbOptions) {
         const q = str(args.query, 'query')
         const limit = clampInt(args.limit, 10, 1, 50)
         const kinds = args.kinds === 'bookmarks' ? 'bm' : args.kinds === 'groups' ? 'grp' : 'both'
-        const loaded = await loadIndex(uid)
-        if (loaded.mode === 'keyword') {
+        const stats = await port.stats(uid)
+        const size = stats.bookmarks + stats.groups
+        if (size === 0 || size > memIndexMax) {
+          cache.invalidate(uid)
+          if (size === 0) return wrap({ query: q, mode: 'index', results: [] })
           const r = await port.keywordSearch(uid, q, limit)
           const results = [
             ...(kinds === 'grp' ? [] : r.bookmarks.map((b) => bmOut(b, null, false))),
@@ -347,10 +350,10 @@ export function createKbHandler(opts: KbOptions) {
           ].slice(0, limit)
           return wrap({
             query: q, mode: 'keyword', results,
-            hint: `书签库较大（${loaded.stats.bookmarks + loaded.stats.groups} 条），云端使用关键词匹配；需要更完整的检索请使用本地模式。`,
+            hint: `书签库较大（${size} 条），云端使用关键词匹配；需要更完整的检索请使用本地模式。`,
           })
         }
-        const { e } = loaded
+        const e = await cache.load(uid, stats.version, () => port.corpus(uid, memIndexMax), log)
         const hits: SearchHit[] = e.index.search(q, { kinds, limit, groupLimit: limit })
         const results = hits.slice(0, limit * (kinds === 'both' ? 2 : 1))
           .map((h) => (h.kind === 'bm' ? e.bms.get(h.id) && bmOut(e.bms.get(h.id)!, e.cats, false) : e.grps.get(h.id) && grpOut(e.grps.get(h.id)!, e.cats, false)))
@@ -360,42 +363,25 @@ export function createKbHandler(opts: KbOptions) {
       }
       case 'get_bookmark': {
         const b = await port.get(uid, 'bookmark', str(args.id, 'id', 100)) as CorpusBookmark | null
-        if (!b) throw new ParamError('书签不存在')
-        const cats = await catNames(uid)
-        return wrap({ item: bmOut(b, cats, true) })
+        if (!b?.id) throw new ParamError('书签不存在')
+        return wrap({ item: bmOut(b, null, true) })
       }
       case 'get_group': {
         const g = await port.get(uid, 'group', str(args.id, 'id', 100)) as CorpusGroup | null
-        if (!g) throw new ParamError('笔记组不存在')
-        const loaded = await loadIndex(uid)
-        const cats = loaded.mode === 'index' ? loaded.e.cats : null
-        const item = grpOut(g, cats, true)
-        if (loaded.mode === 'index') {
-          item.bookmarks = (g.bookmarkIds || []).map((id) => loaded.e.bms.get(id)).filter(Boolean)
-            .slice(0, 100).map((b) => bmOut(b!, cats, false))
-        }
+        if (!g?.id) throw new ParamError('笔记组不存在')
+        const item = grpOut(g, null, true)
+        item.bookmarks = (g.bookmarks ?? []).slice(0, 100).map(b => bmOut(b, null, false))
         return wrap({ item })
       }
       case 'list_categories': {
-        const loaded = await loadIndex(uid)
-        if (loaded.mode === 'keyword') {
-          return wrap({ categories: [], hint: '书签库较大，云端暂不提供分类统计；请使用 search。' })
-        }
-        const { e } = loaded
-        const count = new Map<string, { bookmarks: number; groups: number }>()
-        for (const b of e.bms.values()) { const k = b.categoryId || ''; const c = count.get(k) || { bookmarks: 0, groups: 0 }; c.bookmarks++; count.set(k, c) }
-        for (const g of e.grps.values()) { const k = g.categoryId || ''; const c = count.get(k) || { bookmarks: 0, groups: 0 }; c.groups++; count.set(k, c) }
-        const enc = { flag: false }
+        const { categories } = await port.categories(uid)
         return wrap({
-          categories: e.categories.map((c) => ({ id: c.id, name: clean(c.name, enc), ...(count.get(c.id) || { bookmarks: 0, groups: 0 }) })),
+          categories: categories.map(({ id, name, bookmarks, groups }) => ({
+            id, name: clean(name, { flag: false }), bookmarks, groups,
+          })),
         })
       }
     }
-  }
-
-  async function catNames(uid: string): Promise<Map<string, string> | null> {
-    const loaded = await loadIndex(uid)
-    return loaded.mode === 'index' ? loaded.e.cats : null
   }
 
   // ── MCP（Streamable HTTP，无状态，只回 JSON，不开 SSE） ──
