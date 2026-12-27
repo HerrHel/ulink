@@ -47,8 +47,19 @@
             <span class="pur-qr-brand-name">{{ t(`purchase.channel.${channel}`) }}</span>
           </div>
           <div class="pur-qr-frame">
+            <!-- 支付宝电脑端：官方嵌入式付款码（扫一次直接付款） -->
+            <iframe
+              v-if="embedUrl && qrDataUrl && !creating"
+              :src="embedUrl"
+              :title="t('purchase.qrAlt')"
+              class="pur-qr-embed"
+              data-testid="alipay-embed"
+              sandbox="allow-scripts allow-same-origin allow-forms"
+              scrolling="no"
+            ></iframe>
+
             <!-- 成功加载二维码 -->
-            <img v-if="qrDataUrl && !creating" :src="qrDataUrl" :alt="t('purchase.qrAlt')" />
+            <img v-else-if="qrDataUrl && !creating" :src="qrDataUrl" :alt="t('purchase.qrAlt')" />
 
             <!-- 正在创建订单/生成二维码 -->
             <div v-else-if="creating" class="pur-qr-state pur-qr-loading-state">
@@ -196,6 +207,7 @@ import { computed } from 'vue'
 import { t, useI18n } from '../../../i18n/index.js'
 import type { PaymentChannel, PaymentOrder } from '../../../composables/domain/usePayment.js'
 import { PAY_BRANDS, PAY_CHANNELS } from '../../../config/payBrands.js'
+import { isAlipayEmbedUrl } from '../../../contracts/pay.js'
 import { yen, type TierCardView } from '../../../lib/purchasePlans.js'
 
 const props = defineProps<{
@@ -219,6 +231,7 @@ const emit = defineEmits<{
 
 const { locale } = useI18n()
 const isZh = computed(() => locale.value.startsWith('zh'))
+const embedUrl = computed(() => (props.channel === 'alipay' && isAlipayEmbedUrl(props.order?.qrCode) ? props.order.qrCode : ''))
 const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' ? 'alipay' : 'wechat'))
 </script>
 
@@ -377,6 +390,12 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
   align-items: center;
   justify-content: center;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+.pur-qr-embed {
+  width: 172px;
+  height: 172px;
+  border: 0;
+  flex: none;
 }
 .pur-qr-frame img {
   width: 100%;

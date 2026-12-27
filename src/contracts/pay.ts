@@ -93,6 +93,14 @@ export interface PaymentOrder {
   expiresAt: string | null
 }
 
+/**
+ * 支付宝电脑端的 qrCode 是「可嵌入的付款码页面」网址（qr_pay_mode=4），要放进 iframe 直接显示；
+ * 旧订单与手机端仍是普通网址，按二维码展示。只认支付宝网关，别的地址一律不嵌入。
+ */
+export function isAlipayEmbedUrl(url: string | null | undefined): url is string {
+  return !!url && url.startsWith('https://openapi.alipay.com/gateway.do?') && url.includes('qr_pay_mode')
+}
+
 export function isPayChannel(v: unknown): v is PayChannel {
   return typeof v === 'string' && (PAY_CHANNELS as readonly string[]).includes(v)
 }

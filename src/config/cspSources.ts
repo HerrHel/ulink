@@ -31,3 +31,6 @@ export const CSP_CONNECT_DIRECTIVE = `connect-src ${CSP_CONNECT_SOURCES.join(' '
 
 /** 开发环境额外放行 HMR 的 WebSocket */
 export const CSP_CONNECT_DIRECTIVE_DEV = `connect-src ${CSP_CONNECT_SOURCES.join(' ')} ws: wss:`
+
+/** 可嵌入的页面：自身 + 支付宝官方付款码（openapi 会依次跳到 unitradeprod、excashier 等子域） */
+export const CSP_FRAME_DIRECTIVE = "frame-src 'self' https://*.alipay.com"
