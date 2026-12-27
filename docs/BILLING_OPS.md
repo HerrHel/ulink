@@ -172,6 +172,7 @@ npm run admin             # 连线上数据库，自动打开浏览器；Ctrl+C 
 npm run admin -- --demo   # 本地临时库 + 假数据，练手用，不联网
 ```
 
+- 功能与手机后台对齐：用户诊断（异常提醒、登录设备、操作时间线）、兑换码创建与作废（2026-12-27 补上）；手机后台加了页面或操作而本机没有，`cloudbase/tests/admin-console.test.ts` 会失败。
 - Windows 可直接双击 `scripts/admin/open-admin.cmd`（自动挑空闲端口并打开浏览器，关掉窗口即停止）。
 - 只监听 `127.0.0.1`、不部署；代码在 `scripts/admin/`，契约测试 `cloudbase/tests/admin-console.test.ts`。
 - 直连腾讯云 API，密钥取 `~/.config/.cloudbase/auth.json` 或环境变量 `TENCENTCLOUD_SECRETID` / `TENCENTCLOUD_SECRETKEY`；不依赖 `tcb` 登录状态。

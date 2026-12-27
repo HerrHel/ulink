@@ -13,11 +13,15 @@ import http from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { openCloud, openDemo } from './db.mjs'
-import { InputError, PAGE_SIZE, explain, opResult, reads, refundTarget, writes } from './queries.mjs'
+import { InputError, PAGE_SIZE, createdCodes, diagReads, explain, opResult, reads, refundTarget, writes } from './queries.mjs'
 import { channelReady, explainRefundError, refundToChannel } from './channel-refund.mjs'
+
+// 异常判断与设备归类和手机后台共用一份
+const { diagnose, summarizeDevices } = createRequire(import.meta.url)('../../cloudbase/functions/admin-console/admin-core.js')
 
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -87,6 +91,13 @@ export function createAdminServer(db, token) {
       if (req.method === 'GET' && name === 'meta') {
         return send(res, 200, { mode: db.mode, label: db.label, refund: refundReady })
       }
+      if (req.method === 'GET' && name === 'diag') {
+        const uid = url.searchParams.get('uid')
+        // 设备读不到不影响诊断
+        const [d, devices] = await Promise.all([read(diagReads.diag(uid)), read(diagReads.devices(uid)).catch(() => null)])
+        if (!d) return send(res, 404, { error: '找不到这个用户' })
+        return send(res, 200, { data: { ...d, alerts: diagnose(d, Date.now()), devices: summarizeDevices(devices) } })
+      }
       if (req.method === 'GET' && Object.hasOwn(reads, name)) {
         const data = await read(reads[name](Object.fromEntries(url.searchParams)))
         if (name === 'user' && !data) return send(res, 404, { error: '找不到这个用户' })
@@ -154,6 +165,7 @@ export function createAdminServer(db, token) {
         await db.run(writes[name](input, opId))
         const done = await read(opResult(opId))
         if (!done) return send(res, 500, { error: '没有查到操作记录，请刷新后核对是否生效' })
+        if (name === 'codes') return send(res, 200, { data: { ...done, codes: await read(createdCodes(opId)) } })
         return send(res, 200, { data: done })
       }
       return send(res, 404, { error: '没有这个接口' })
