@@ -313,7 +313,7 @@ test.describe('AI 提问分流路由（mock）', () => {
 
     await expect(page.locator('.chat-flow-text').first()).toContainText('Figma 是在线界面设计与原型工具', { timeout: 15000 })
     await expect(page.locator('.chat-flow-text').last()).toContainText('主要做草图和流程图')
-    expect(pageCalls).toEqual([{ url: 'https://www.figma.com/design/mock' }])
+    expect(pageCalls).toEqual([{ url: 'https://www.figma.com/design/mock', maxChars: 1900 }])
     expect(mimoBodies).toHaveLength(1)
     expect(mimoBodies[0]).toContain('在线界面设计、交互原型和团队协作')
     expect(mimoBodies[0]).toContain('核心功能、特色、适用人群、收费情况和使用限制')
