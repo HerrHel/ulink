@@ -24,7 +24,7 @@
  *
  * 本模块不得 import persist / app 等上层 store（persist 依赖本模块做写入围栏）。
  */
-import { idbRead, idbSet, drainSyncOps, replaceAllSyncOps, type SyncOp } from '../stores/storage.js'
+import { idbRead, idbSet, idbKeysWithPrefix, drainSyncOps, replaceAllSyncOps, type SyncOp } from '../stores/storage.js'
 import { safeGetItem, safeSetItem, safeRemoveItem, safeJsonParse } from './storageSafe.js'
 
 export const K_DATA_OWNER = 'lv_data_owner'
@@ -179,9 +179,11 @@ export async function readStash(owner: string): Promise<StashPayload | null> {
   return v && typeof v === 'object' && (v as StashPayload).v === 1 ? (v as StashPayload) : null
 }
 
-/** 删除某账号的本机分仓（该账号已注销且用户确认清空时） */
+/** 删除某账号不在现场的本机数据：分仓、损坏数据原件、导入撤销快照（该账号已注销时） */
 export async function dropStash(owner: string): Promise<void> {
-  await idbSet(STASH_PREFIX + owner, null)
+  if (!owner) return
+  const corrupt = await idbKeysWithPrefix(`linkvault_corrupt:${owner}:`)
+  for (const k of [STASH_PREFIX + owner, `linkvault_preimport:${owner}`, ...corrupt]) await idbSet(k, null)
   const idx = readStashIndex()
   delete idx[owner]
   _writeStashIndex(idx)

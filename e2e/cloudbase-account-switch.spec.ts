@@ -208,4 +208,41 @@ test.describe('CloudBase 跨账号隔离（仅 prod 构建）', () => {
     expect(titlesOf(backend, A)).toContain('A标签页书签')
     expect(titlesOf(backend, A)).not.toContain('B标签页书签')
   })
+
+  test('账号在别的设备注销后：本机不回传数据，退出登录，选保留就留下、选清空就清干净', async ({ browser }) => {
+    const backend = createCloudBaseBackend(A)
+    const d = await newDevice(browser, backend, 'closed', A)
+    devices.push(d)
+    const { page } = d
+    await createBookmark(page, '注销前书签', 'https://before-close.example.com/')
+    await syncNow(page)
+    await expect.poll(() => titlesOf(backend, A), { timeout: 15000 }).toContain('注销前书签')
+
+    // 另一台设备注销：云端清空、不再接受写入。本机页面一直开着，继续新建书签
+    backend.closed.add(A.sub)
+    for (const store of backend.tables.values()) store.clear()
+    await createBookmark(page, '注销后书签', 'https://after-close.example.com/')
+    await syncNow(page)
+    const ask = page.locator('.modal-mask.open').filter({ hasText: '该账号已注销，已退出登录' })
+    await expect(ask).toBeVisible({ timeout: 20000 })
+    await ask.getByRole('button', { name: '取消' }).click()
+    await expect(card(page, '注销前书签')).toBeVisible()
+    await expect(card(page, '注销后书签')).toBeVisible()
+    await page.reload()
+    await expect(card(page, '注销后书签')).toBeVisible({ timeout: 20000 })
+    await expect(ask).toHaveCount(0) // 已退出登录，不再追问
+    expect(titlesOf(backend, A)).toEqual([])
+
+    // 再用这个账号登录：同样被退出，这次选清空
+    await loginViaUi(page).catch(() => {}) // 登录弹窗关闭后会紧接着弹出询问，等待「无弹窗」可能落空
+    await expect(ask).toBeVisible({ timeout: 20000 })
+    const loaded = page.waitForEvent('load', { timeout: 30000 })
+    await ask.getByRole('button', { name: '确定' }).click()
+    await loaded
+    await expect(grid(page)).toBeAttached({ timeout: 20000 })
+    await expect(card(page, '注销前书签')).toHaveCount(0)
+    await expect(card(page, '注销后书签')).toHaveCount(0)
+    expect(await page.evaluate((sub) => localStorage.getItem('lv_data_owner') === sub, A.sub)).toBe(false)
+    expect(titlesOf(backend, A)).toEqual([])
+  })
 })

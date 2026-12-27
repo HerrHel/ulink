@@ -186,8 +186,12 @@ export const useAuthStore = defineStore('auth', () => {
   function _syncFromMetadata(u: AuthUser | null) {
     if (!u) return
     // 换仓前本机还是上一个账号的现场：此时落盘会随现场收进对方的分仓，换回去就显示成别人的昵称。
-    // 只更新内存，换仓重载后会再走一遍落盘。
+    // 只更新内存（连同上一个账号留在内存里的一起换掉），换仓重载后会再走一遍落盘。
     const persist = isSyncAllowedFor(u.id)
+    if (!persist) {
+      customNickname.value = ''
+      customAvatar.value = ''
+    }
     const name = _metaDisplayName(u)
     if (name && !customNickname.value) {
       customNickname.value = name
@@ -686,8 +690,11 @@ export const useAuthStore = defineStore('auth', () => {
     return true
   }
 
-  async function signOut(): Promise<boolean> {
+  /** keepLocal：保留本机的 AI 对话（账号已在别处注销，云端没有备份，由用户决定要不要清空） */
+  async function signOut(opts?: { keepLocal?: boolean }): Promise<boolean> {
     authError.value = null
+    // 本机数据可能属于另一个账号（换仓失败、尚未换仓）：退出时不能连带清掉对方的资料与对话
+    const ownsLocal = !user.value || isSyncAllowedFor(user.value.id)
     // 主动登出：期间 SDK 可能抛无会话事件，标记后不再触发「抢救」，
     // 否则会拿还没清干净的 refresh_token 把人登回来。
     _manualSignOut = true
@@ -701,15 +708,19 @@ export const useAuthStore = defineStore('auth', () => {
     _setSessionHint(false)
     customNickname.value = ''
     customAvatar.value = ''
-    safeRemoveItem(K_CUSTOM_NICKNAME)
-    safeRemoveItem(K_CUSTOM_AVATAR)
+    if (ownsLocal) {
+      safeRemoveItem(K_CUSTOM_NICKNAME)
+      safeRemoveItem(K_CUSTOM_AVATAR)
+    }
 
     // 缺陷7：登出清空本机 AI 会话与同步游标（仅本机清理，不删除云端备份），
     // 防换账号后把上一账号的隐私对话加载进 UI；书签 IDB 数据不动（本地数据权威是有意设计）。
-    try {
-      const { clearAllSessions } = await import('../lib/ai/chatSessions.js')
-      clearAllSessions({ localOnly: true })
-    } catch { /* ignore */ }
+    if (ownsLocal && !opts?.keepLocal) {
+      try {
+        const { clearAllSessions } = await import('../lib/ai/chatSessions.js')
+        clearAllSessions({ localOnly: true })
+      } catch { /* ignore */ }
+    }
 
     // 清空内存限流记录与停止 ticker，避免换号或重登录残留
     limits.value.clear()

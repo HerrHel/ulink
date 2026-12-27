@@ -35,7 +35,7 @@ import { clearAllLocalData, clearAllSyncOps, idbGet, idbSet } from '../../stores
 import { __resetInitialSync, createMemorySyncPort, setSyncRemotePort, useCloudSync } from '../../composables/domain/useCloudSync.js'
 import { checkClosedAccount, purgeAccount } from '../../composables/domain/useAccountDeletion.js'
 import {
-  __resetDataOwnerForTest, __setReloadHandlerForTest, ensureOwnerFor, getDataOwner, K_DATA_OWNER, readStash, readStashIndex, STASH_PREFIX,
+  ACCOUNT_SCOPED_KEYS, __resetDataOwnerForTest, __setReloadHandlerForTest, ensureOwnerFor, getDataOwner, K_DATA_OWNER, readStash, readStashIndex, STASH_PREFIX,
 } from '../../lib/dataOwner.js'
 
 const session = (id: string, nickName: string) => ({ user: { id, email: `${id}@t.test`, user_metadata: { nickName, avatarUrl: `av-${id}` } } })
@@ -93,13 +93,15 @@ describe('账号已在别处注销', () => {
     expect(await idbGet('linkvault_v2')).toBeNull()
   })
 
-  it('选择保留：退出登录，本机数据和归属都不动', async () => {
+  it('选择保留：退出登录，本机数据（含云端已没有备份的 AI 对话）和归属都不动', async () => {
     const ds = await deviceOf(A, A)
+    localStorage.setItem('lv_ai_sessions_v1', '["chat"]')
     h.confirm.mockResolvedValue(false)
     setSyncRemotePort(createMemorySyncPort({ accountClosed: true }))
     expect(await checkClosedAccount(A)).toBe(true)
     expect(useAuthStore().isLoggedIn).toBe(false)
     expect(ds.bookmarks).toHaveLength(2)
+    expect(localStorage.getItem('lv_ai_sessions_v1')).toBe('["chat"]')
     expect(await idbGet('linkvault_v2')).toBeTruthy()
     expect(getDataOwner()).toBe(A)
     expect(reload).not.toHaveBeenCalled()
@@ -118,10 +120,14 @@ describe('账号已在别处注销', () => {
   it('本机现在是别的账号的数据：只清已注销账号的分仓', async () => {
     const ds = await deviceOf('other', A)
     await idbSet(STASH_PREFIX + A, { v: 1, owner: A })
+    for (const k of [`linkvault_corrupt:${A}:1`, `linkvault_preimport:${A}`]) await idbSet(k, 'x')
+    localStorage.setItem('lv_ai_sessions_v1', '["other"]')
     localStorage.setItem('lv_acct_stash_index', JSON.stringify({ [A]: { savedAt: 1, count: 1 }, keep: { savedAt: 1, count: 1 } }))
     setSyncRemotePort(createMemorySyncPort({ accountClosed: true }))
     expect(await checkClosedAccount(A)).toBe(true)
     expect(await readStash(A)).toBeNull()
+    for (const k of [`linkvault_corrupt:${A}:1`, `linkvault_preimport:${A}`]) expect(await idbGet(k), k).toBeNull()
+    expect(localStorage.getItem('lv_ai_sessions_v1')).toBe('["other"]')
     expect(Object.keys(readStashIndex())).toEqual(['keep'])
     expect(ds.bookmarks).toHaveLength(2)
     expect(getDataOwner()).toBe('other')
@@ -152,6 +158,32 @@ describe('本机发起注销', () => {
     expect(h.confirm).not.toHaveBeenCalled()
   })
 
+  it('本机现在是别的账号的数据：注销自己不清对方的书签、资料和对话', async () => {
+    await deviceOf('other', A)
+    await idbSet(STASH_PREFIX + A, { v: 1, owner: A })
+    localStorage.setItem('lv_user_nickname', '对方')
+    localStorage.setItem('lv_ai_sessions_v1', '["other"]')
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ ok: true, dataDeleted: true }), { status: 200 }))
+    setSyncRemotePort(createMemorySyncPort())
+    expect(await purgeAccount()).toMatchObject({ ok: true })
+    expect(((await idbGet('linkvault_v2')) as { bookmarks: unknown[] }).bookmarks).toHaveLength(2)
+    expect(localStorage.getItem('lv_user_nickname')).toBe('对方')
+    expect(localStorage.getItem('lv_ai_sessions_v1')).toBe('["other"]')
+    expect(getDataOwner()).toBe('other')
+    expect(await readStash(A)).toBeNull()
+    expect(useAuthStore().isLoggedIn).toBe(false)
+  })
+
+  it('注销成功后本机不残留任何随账号走的键', async () => {
+    await deviceOf(A, A)
+    for (const k of ACCOUNT_SCOPED_KEYS) localStorage.setItem(k, '{}')
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ ok: true, dataDeleted: true }), { status: 200 }))
+    setSyncRemotePort(createMemorySyncPort())
+    await purgeAccount()
+    const left = ACCOUNT_SCOPED_KEYS.filter((k) => !['', '[]', null].includes(localStorage.getItem(k)))
+    expect(left).toEqual([])
+  })
+
   it('请求超时且云端没删：报网络错误，本机不动', async () => {
     const ds = await deviceOf(A, A)
     abort()
@@ -174,6 +206,19 @@ describe('本机发起注销', () => {
 })
 
 describe('换号不串昵称', () => {
+  it('A 的登录过期后直接登录 B（没点退出）：不显示成 A 的昵称和头像，A 的资料也不被改', async () => {
+    localStorage.setItem(K_DATA_OWNER, 'A')
+    localStorage.setItem('lv_user_nickname', '甲')
+    localStorage.setItem('lv_user_avatar', 'av-A')
+    newPage()
+    const a = useAuthStore()
+    await a.init()
+    h.emit(session('B', '乙'))
+    expect(a.displayName).toBe('乙')
+    expect(a.avatar).toBe('av-B')
+    expect(localStorage.getItem('lv_user_nickname')).toBe('甲')
+  })
+
   it('A 退出 → B 登录 → 换回 A，显示的仍是 A 的昵称和头像', async () => {
     const login = async (id: string, name: string) => {
       const a = useAuthStore()

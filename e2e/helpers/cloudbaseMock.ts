@@ -50,6 +50,8 @@ export interface CbBackend {
   requests: CbRequestLog[]
   /** 置 true 时所有 rdb 请求返回 503（模拟云端故障） */
   down: boolean
+  /** 已注销账号的 sub：云端不再接受它的写入（复刻 aa_reject_closed_account） */
+  closed: Set<string>
   /** 读某表某 id 的当前行（不存在返回 undefined） */
   row(table: string, id: string): Row | undefined
   /** 直接写入云端行（模拟「另一台设备早已同步上来的数据」） */
@@ -88,6 +90,7 @@ export function createCloudBaseBackend(user: CbUser = CB_USER, extraUsers: CbUse
     graveyard,
     requests: [],
     down: false,
+    closed: new Set(),
     row: (table, id) => t(table).get(key(user.sub, id)),
     seed(table, row) {
       t(table).set(key(row.user_id ?? user.sub, row.id), { user_id: user.sub, deleted_at: null, ...stamp(), ...row })
@@ -488,11 +491,16 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
         return reply(route, 200, { plan_id: 'free', plan_name: '免费版', status: 'active', expires_at: null, features: {} })
       }
       if (fn === 'list_purchase_plans') return reply(route, 200, [])
+      if (fn === 'my_account_closed') return reply(route, 200, backend.closed.has(callerUid))
       return reply(route, 200, null)
     }
     if (target === 'deleted_item_graveyard') {
       const store = new Map(graveyardRows(backend).map((r) => [`${r.table_name}|${r.item_id}`, r]))
       backend.tables.set('deleted_item_graveyard', store)
+    }
+    const bearer = req.headers()['authorization'] || ''
+    if (req.method() === 'POST' && [...backend.closed].some((sub) => bearer.endsWith(`e2e-at.${sub}`))) {
+      return reply(route, 403, { message: 'account_closed', code: '42501' })
     }
     return handleRdb(backend, route, target, url, device)
   })

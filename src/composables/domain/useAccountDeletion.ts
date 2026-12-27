@@ -17,7 +17,7 @@ import { useE2EStore } from '../../stores/e2e.js'
 import { useVaultStore } from '../../stores/vault.js'
 import { useDataStore } from '../../stores/data.js'
 import { getSyncRemotePort } from './syncRemotePort.js'
-import { dropStash, getDataOwner, readStash, requestReload } from '../../lib/dataOwner.js'
+import { dropStash, getDataOwner, GUEST_OWNER, readStash, requestReload } from '../../lib/dataOwner.js'
 import { showConfirm, toast } from '../../lib/toast.js'
 import { t } from '../../i18n/index.js'
 
@@ -49,8 +49,14 @@ async function isAccountClosed(): Promise<boolean> {
   }
 }
 
-/** 清空本机属于当前归属账号的数据：落盘的、内存里的、密钥 */
-async function wipeLocalAccount(): Promise<void> {
+/** 清空本机属于该账号的数据：落盘的、内存里的、密钥 */
+async function wipeLocalAccount(uid: string): Promise<void> {
+  // 现场是另一个账号的数据（换仓失败、尚未换仓）：只删自己的分仓，不能碰对方的
+  const owner = getDataOwner()
+  if (owner !== uid && owner !== GUEST_OWNER) {
+    await dropStash(uid).catch(() => {})
+    return
+  }
   try {
     await clearAllLocalData()
   } catch {
@@ -98,7 +104,7 @@ export async function checkClosedAccount(uid: string, force = false): Promise<bo
   if (_purging || _leaving || auth.user?.id !== uid) return _leaving
   _leaving = true
   try {
-    await auth.signOut()
+    await auth.signOut({ keepLocal: true })
     const live = getDataOwner() === uid
     if (!live && !(await readStash(uid).catch(() => null))) {
       toast(t('settings.accountClosed'), false)
@@ -107,7 +113,7 @@ export async function checkClosedAccount(uid: string, force = false): Promise<bo
     if (!(await showConfirm(t('settings.accountClosedWipe')))) return true
     // 弹窗期间可能换了账号：只清仍属于已注销账号的那份
     if (getDataOwner() === uid) {
-      await wipeLocalAccount()
+      await wipeLocalAccount(uid)
       requestReload()
     } else await dropStash(uid)
     return true
@@ -131,6 +137,8 @@ export async function purgeAccount(): Promise<AccountDeletionResult> {
 }
 
 async function _purge(endpoint: string, token: string): Promise<AccountDeletionResult> {
+  // 清本机时登录态可能已失效，先记下是谁
+  const uid = useAuthStore().user?.id ?? getDataOwner()
   let result: AccountDeletionResult
   const abortCtrl = new AbortController()
   const timer = setTimeout(() => abortCtrl.abort(), 35000) // 云函数自身 30 秒超时，等它给出结果
@@ -172,7 +180,7 @@ async function _purge(endpoint: string, token: string): Promise<AccountDeletionR
   if (!result.ok) return result
 
   // 云端已清 → 本机也清干净，避免下次登录把旧数据拉回来
-  await wipeLocalAccount()
+  await wipeLocalAccount(uid)
   try {
     await useAuthStore().signOut()
   } catch {
