@@ -50,6 +50,8 @@ export interface CbBackend {
   requests: CbRequestLog[]
   /** 置 true 时所有 rdb 请求返回 503（模拟云端故障） */
   down: boolean
+  /** 账号资料（昵称 / 头像），按 sub 存；多台设备共享 */
+  profiles: Map<string, { name?: string; picture?: string }>
   /** 已注销账号的 sub：云端不再接受它的写入（复刻 aa_reject_closed_account） */
   closed: Set<string>
   /** 读某表某 id 的当前行（不存在返回 undefined） */
@@ -90,6 +92,7 @@ export function createCloudBaseBackend(user: CbUser = CB_USER, extraUsers: CbUse
     graveyard,
     requests: [],
     down: false,
+    profiles: new Map(),
     closed: new Set(),
     row: (table, id) => t(table).get(key(user.sub, id)),
     seed(table, row) {
@@ -347,10 +350,18 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
       })
     }
     if (path.includes('/auth/v1/')) {
+      const auth = req.headers()['authorization'] || ''
+      const u = backend.users.find((x) => auth.endsWith(`e2e-at.${x.sub}`)) ?? backend.user
+      if (path.endsWith('/user/basic/edit')) {
+        const b = req.postDataJSON() as { nickname?: string; avatar_url?: string }
+        const p = { ...backend.profiles.get(u.sub) }
+        if (b.nickname !== undefined) p.name = b.nickname
+        if (b.avatar_url !== undefined) p.picture = b.avatar_url
+        backend.profiles.set(u.sub, p)
+        return reply(route, 200, {})
+      }
       if (path.includes('/user/me')) {
-        const auth = req.headers()['authorization'] || ''
-        const u = backend.users.find((x) => auth.endsWith(`e2e-at.${x.sub}`)) ?? backend.user
-        return reply(route, 200, { sub: u.sub, email: u.email, name: u.email.split('@')[0], groups: [], created_at: new Date().toISOString() })
+        return reply(route, 200, { sub: u.sub, email: u.email, name: u.email.split('@')[0], groups: [], created_at: new Date().toISOString(), ...backend.profiles.get(u.sub) })
       }
       return reply(route, 200, {})
     }

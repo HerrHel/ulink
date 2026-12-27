@@ -513,3 +513,119 @@ describe('updateProfile 云端失败返回 false（#45）', () => {
     expect(ok).toBe(false)
   })
 })
+
+describe('其他设备改过的昵称 / 头像自动更新（refreshProfile）', () => {
+  const fetchUser = vi.fn()
+  const cloudUser = (nickName: string, avatarUrl = '', id = 'u1') => ({ id, email: 'a@b.com', user_metadata: { nickName, avatarUrl } })
+  let auth: ReturnType<typeof useAuthStore>
+  const again = async () => { vi.setSystemTime(Date.now() + 61_000); await auth.refreshProfile() }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    localStorage.clear()
+    localStorage.setItem('lv_data_owner', 'u1')
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    fetchUser.mockReset()
+    ;(drv as any).fetchUser = fetchUser
+    drv.updateUserMeta.mockImplementation(async (d) => ({ user: cloudUser(String(d.display_name ?? ''), String(d.avatar ?? '')) as any, error: null }))
+    auth = useAuthStore()
+    auth.user = cloudUser('旧名', '🦊') as any
+  })
+  afterEach(() => { vi.useRealTimers(); delete (drv as any).fetchUser })
+
+  it('其他设备改了昵称和头像：本机跟着更新并落盘', async () => {
+    await auth.updateProfile({ nickname: '旧名', avatar: '🦊' })
+    fetchUser.mockResolvedValue(cloudUser('新名', '🚀'))
+    await auth.refreshProfile()
+    expect([auth.displayName, auth.avatar]).toEqual(['新名', '🚀'])
+    expect(localStorage.getItem('lv_user_nickname')).toBe('新名')
+    expect(localStorage.getItem('lv_user_avatar')).toBe('🚀')
+  })
+
+  it('旧版本留下的资料（没有云端记录）：云端有值就更新，云端没有就保留本机的', async () => {
+    localStorage.setItem('lv_user_nickname', '旧名')
+    localStorage.setItem('lv_user_avatar', '🦊')
+    setActivePinia(createPinia())
+    auth = useAuthStore()
+    auth.user = cloudUser('旧名') as any
+    fetchUser.mockResolvedValue(cloudUser('新名'))
+    await auth.refreshProfile()
+    expect([auth.displayName, auth.avatar]).toEqual(['新名', '🦊'])
+  })
+
+  it('其他设备恢复了默认：本机也恢复默认', async () => {
+    await auth.updateProfile({ nickname: '旧名', avatar: '🦊' })
+    fetchUser.mockResolvedValue(cloudUser('', ''))
+    await auth.refreshProfile()
+    expect([auth.displayName, auth.avatar]).toEqual(['a', ''])
+  })
+
+  it('平台没收下的头像、保存失败的昵称：云端没变就不盖掉本机的', async () => {
+    await auth.updateProfile({ nickname: '旧名', avatar: '🦊' })
+    drv.updateUserMeta.mockResolvedValueOnce({ user: cloudUser('旧名', '🦊') as any, error: null })
+    await auth.updateProfile({ avatar: '🚀' })
+    drv.updateUserMeta.mockResolvedValueOnce({ user: null as any, error: { message: 'x' } })
+    await auth.updateProfile({ nickname: '没存上' })
+    fetchUser.mockResolvedValue(cloudUser('旧名', '🦊'))
+    await auth.refreshProfile()
+    expect([auth.displayName, auth.avatar]).toEqual(['没存上', '🚀'])
+  })
+
+  it('核对期间本机保存了新昵称：丢弃过时结果', async () => {
+    let done!: (u: unknown) => void
+    fetchUser.mockReturnValue(new Promise(r => { done = r }))
+    const p = auth.refreshProfile()
+    await vi.waitFor(() => expect(fetchUser).toHaveBeenCalled())
+    await auth.updateProfile({ nickname: '刚改的' })
+    done(cloudUser('更早的'))
+    await p
+    expect(auth.displayName).toBe('刚改的')
+  })
+
+  it('核对期间退出或换号：不把旧账号的资料写回来', async () => {
+    let done!: (u: unknown) => void
+    fetchUser.mockReturnValue(new Promise(r => { done = r }))
+    const p = auth.refreshProfile()
+    await vi.waitFor(() => expect(fetchUser).toHaveBeenCalled())
+    await auth.signOut()
+    done(cloudUser('新名'))
+    await p
+    expect(auth.displayName).toBe('')
+    expect(localStorage.getItem('lv_user_nickname')).toBeNull()
+    expect(localStorage.getItem('lv_user_nickname_cloud')).toBeNull()
+  })
+
+  it('本机数据属于别的账号：只改显示，不动对方落盘的资料', async () => {
+    localStorage.setItem('lv_data_owner', 'other')
+    localStorage.setItem('lv_user_nickname', '对方')
+    fetchUser.mockResolvedValue(cloudUser('新名'))
+    await auth.refreshProfile()
+    expect(auth.displayName).toBe('新名')
+    expect(localStorage.getItem('lv_user_nickname')).toBe('对方')
+  })
+
+  it('一分钟内只查一次；离线和取不到时不动', async () => {
+    await auth.updateProfile({ nickname: '旧名' })
+    fetchUser.mockResolvedValue(null)
+    await auth.refreshProfile()
+    await auth.refreshProfile()
+    expect(fetchUser).toHaveBeenCalledTimes(1)
+    expect(auth.displayName).toBe('旧名')
+    const spy = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    await again()
+    expect(fetchUser).toHaveBeenCalledTimes(1)
+    spy.mockRestore()
+    await auth.refreshProfile() // 离线那次不占用间隔
+    expect(fetchUser).toHaveBeenCalledTimes(2)
+  })
+
+  it('同一浏览器另一个标签页改了昵称：本页也跟上', async () => {
+    await auth.updateProfile({ nickname: '旧名' })
+    localStorage.setItem('lv_user_nickname', '新名')
+    localStorage.setItem('lv_user_nickname_cloud', '新名')
+    fetchUser.mockResolvedValue(cloudUser('新名'))
+    await auth.refreshProfile()
+    expect(auth.displayName).toBe('新名')
+  })
+})

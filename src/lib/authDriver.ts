@@ -59,6 +59,8 @@ export interface AuthDriver {
   refreshSession(): Promise<{ session: AuthSession | null; error: AuthErrorLike | null }>
   /** 订阅登录态变化；只回传 session，订阅/退订细节留在驱动内 */
   onAuthStateChange(cb: (session: AuthSession | null) => void): void
+  /** 向云端重取当前用户的完整资料（getSession 只读 SDK 的本机缓存，看不到其他设备的修改） */
+  fetchUser?(): Promise<AuthUser | null>
   /** 更新用户元数据（昵称/头像） */
   updateUserMeta(data: Record<string, unknown>): Promise<{ user: AuthUser | null; error: AuthErrorLike | null }>
   /** 发送邮箱验证码 */
@@ -299,6 +301,15 @@ export function createCloudBaseAuthDriver(
       if (auth()) subscribe()
       else {
         try { onCbReady(subscribe) } catch { /* 测试替身未提供 */ }
+      }
+    },
+
+    async fetchUser() {
+      try {
+        // 请求失败时 SDK 会退回本机缓存而不报错：拿到的就是上次见过的资料，上层比对后不会有动作
+        return mapSession({ user: (await auth()?.getUser?.())?.data?.user })?.user ?? null
+      } catch {
+        return null
       }
     },
 

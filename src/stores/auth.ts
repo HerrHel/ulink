@@ -14,6 +14,10 @@ import { isSyncAllowedFor } from '../lib/dataOwner.js'
 
 export const K_CUSTOM_NICKNAME = 'lv_user_nickname'
 export const K_CUSTOM_AVATAR = 'lv_user_avatar'
+/** 上述键加此后缀：上次见到的云端值，据此分辨「其他设备改过」与「本机的值没存上云」 */
+const CLOUD = '_cloud'
+/** 向云端核对昵称 / 头像的最短间隔 */
+const PROFILE_REFRESH_MS = 60_000
 /** 本机上次处于登录态的标记：登录组件下载完之前，靠它区分「正在恢复登录」与「访客」（只影响显示） */
 export const K_SESSION_HINT = 'lv_session_hint'
 
@@ -182,26 +186,50 @@ export const useAuthStore = defineStore('auth', () => {
     return _metaAvatar(user.value)
   })
 
+  /** 两项资料的处理方式相同：显示值、落盘键、云端字段的读法、保存时的入参名与上传键名 */
+  const PROFILE = [
+    { cur: customNickname, key: K_CUSTOM_NICKNAME, read: _metaDisplayName, arg: 'nickname', field: 'display_name' },
+    { cur: customAvatar, key: K_CUSTOM_AVATAR, read: _metaAvatar, arg: 'avatar', field: 'avatar' },
+  ] as const
+  function _store(key: string, v: string) {
+    if (v) safeSetItem(key, v)
+    else safeRemoveItem(key)
+  }
+
   /** 登录/会话恢复时把云端资料落到本地缓存，避免下次登出后彻底丢失 */
   function _syncFromMetadata(u: AuthUser | null) {
     if (!u) return
     // 换仓前本机还是上一个账号的现场：此时落盘会随现场收进对方的分仓，换回去就显示成别人的昵称。
     // 只更新内存（连同上一个账号留在内存里的一起换掉），换仓重载后会再走一遍落盘。
     const persist = isSyncAllowedFor(u.id)
-    if (!persist) {
-      customNickname.value = ''
-      customAvatar.value = ''
+    for (const { cur, key, read } of PROFILE) {
+      if (!persist) cur.value = ''
+      const cloud = read(u)
+      if (!cloud || cur.value) continue
+      cur.value = cloud
+      if (persist) {
+        _store(key, cloud)
+        safeSetItem(key + CLOUD, cloud)
+      }
     }
-    const name = _metaDisplayName(u)
-    if (name && !customNickname.value) {
-      customNickname.value = name
-      if (persist) safeSetItem(K_CUSTOM_NICKNAME, name)
-    }
-    const av = _metaAvatar(u)
-    if (av && !customAvatar.value) {
-      customAvatar.value = av
-      if (persist) safeSetItem(K_CUSTOM_AVATAR, av)
-    }
+  }
+
+  let _profileSaving = 0
+  let _profileRev = 0
+  let _profileCheckedAt = 0
+  /** 取其他设备改过的昵称 / 头像（启动、切回窗口、恢复联网时调用；规则见 profileRefresh.ts） */
+  async function refreshProfile(): Promise<void> {
+    const uid = user.value?.id
+    if (!uid || navigator.onLine === false || Date.now() - _profileCheckedAt < PROFILE_REFRESH_MS) return
+    _profileCheckedAt = Date.now()
+    const rev = _profileRev
+    const { pullProfile } = await import('./profileRefresh.js')
+    await pullProfile({
+      uid, user, session, fields: PROFILE, cloudSuffix: CLOUD,
+      fetchUser: async () => getAuthDriver().fetchUser?.(),
+      ownsLocal: () => isSyncAllowedFor(uid),
+      current: () => user.value?.id === uid && !_manualSignOut && !_profileSaving && rev === _profileRev,
+    })
   }
 
   function _ensureTicker() {
@@ -473,31 +501,19 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function updateProfile(data: { nickname?: string; avatar?: string }): Promise<boolean> {
-    if (data.nickname !== undefined) {
-      const trimmed = data.nickname.trim()
-      customNickname.value = trimmed
-      if (trimmed) {
-        safeSetItem(K_CUSTOM_NICKNAME, trimmed)
-      } else {
-        safeRemoveItem(K_CUSTOM_NICKNAME)
-      }
-    }
-    if (data.avatar !== undefined) {
-      const trimmed = data.avatar.trim()
-      customAvatar.value = trimmed
-      if (trimmed) {
-        safeSetItem(K_CUSTOM_AVATAR, trimmed)
-      } else {
-        safeRemoveItem(K_CUSTOM_AVATAR)
-      }
+    const updates: Record<string, unknown> = {}
+    const edited = PROFILE.filter(({ arg }) => data[arg] !== undefined)
+    for (const { cur, key, arg, field } of edited) {
+      const v = data[arg]!.trim()
+      cur.value = v
+      _store(key, v)
+      updates[field] = v
     }
 
     if (user.value) {
+      _profileRev++
+      _profileSaving++
       try {
-        const updates: Record<string, unknown> = {}
-        if (data.nickname !== undefined) updates.display_name = data.nickname.trim()
-        if (data.avatar !== undefined) updates.avatar = data.avatar.trim()
-
         const { user: updatedUser, error } = await getAuthDriver().updateUserMeta(updates)
         if (error) {
           console.warn('[auth] updateUser metadata failed:', error)
@@ -506,10 +522,13 @@ export const useAuthStore = defineStore('auth', () => {
         if (updatedUser) {
           user.value = updatedUser
           if (session.value) session.value.user = updatedUser
+          for (const { key, read } of edited) safeSetItem(key + CLOUD, read(updatedUser))
         }
       } catch (err) {
         console.warn('[auth] updateUser metadata error:', err)
         return false
+      } finally {
+        _profileSaving--
       }
     }
     return true
@@ -706,12 +725,13 @@ export const useAuthStore = defineStore('auth', () => {
     const { error } = await getAuthDriver().signOut()
     if (error) authError.value = error.message
     _setSessionHint(false)
-    customNickname.value = ''
-    customAvatar.value = ''
-    if (ownsLocal) {
-      safeRemoveItem(K_CUSTOM_NICKNAME)
-      safeRemoveItem(K_CUSTOM_AVATAR)
+    for (const { cur, key } of PROFILE) {
+      cur.value = ''
+      if (!ownsLocal) continue
+      safeRemoveItem(key)
+      safeRemoveItem(key + CLOUD)
     }
+    _profileCheckedAt = 0
 
     // 缺陷7：登出清空本机 AI 会话与同步游标（仅本机清理，不删除云端备份），
     // 防换账号后把上一账号的隐私对话加载进 UI；书签 IDB 数据不动（本地数据权威是有意设计）。
@@ -793,7 +813,7 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     user, session, loading, sdkUnavailable, isRestoring, authError, authModalOpen,
     isLoggedIn, userEmail,
-    customNickname, customAvatar, displayName, avatar, updateProfile,
+    customNickname, customAvatar, displayName, avatar, updateProfile, refreshProfile,
     init, ensureFreshSession, sendOtp, signInWithOAuth, verifyOtp, signOut, resetVerifyState,
     signInWithPassword, confirmSetPassword, sendPasswordReset,
     sendCooldownRemaining, verifyLockRemaining, cooldownTick,

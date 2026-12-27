@@ -46,6 +46,24 @@ describe('useAppLifecycle registerAuthRecoverListeners', () => {
     cleanup()
   })
 
+  it('切回窗口（focus）与切回前台时核对昵称 / 头像，卸载后不再核对', async () => {
+    setOnline(true)
+    setVisibility('visible')
+    const refreshProfile = vi.fn(async () => {})
+    const cleanup = registerAuthRecoverListeners({
+      auth: { isLoggedIn: true, authModalOpen: false, user: { id: 'A' }, ensureFreshSession: vi.fn(async () => false), refreshProfile },
+      ui: { shareMode: false }, subscribeRealtime: vi.fn(), bootstrapSignedInSession: vi.fn(),
+    })
+    window.dispatchEvent(new Event('focus'))
+    expect(refreshProfile).toHaveBeenCalledTimes(1)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushMicrotasks()
+    expect(refreshProfile).toHaveBeenCalledTimes(2)
+    cleanup()
+    window.dispatchEvent(new Event('focus'))
+    expect(refreshProfile).toHaveBeenCalledTimes(2)
+  })
+
   it('联网恢复（online）从启动断网状态接回登录后，触发 bootstrap 与 subscribeRealtime', async () => {
     setOnline(true)
     setVisibility('visible')

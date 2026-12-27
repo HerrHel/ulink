@@ -70,7 +70,7 @@ export const ACCOUNT_SCOPED_KEYS: readonly string[] = [
   'lv_ai_ambient_v1', 'lv_ai_query_expand_v1', 'lv_ai_sessions_v1', 'lv_ai_cur_session_v1',
   'lv_ai_sync_state_v1',
   // 资料 / 权益缓存
-  'lv_user_nickname', 'lv_user_avatar', 'lv_entitlement_v1', 'ulink_entitlement_v1',
+  'lv_user_nickname', 'lv_user_avatar', 'lv_user_nickname_cloud', 'lv_user_avatar_cloud', 'lv_entitlement_v1', 'ulink_entitlement_v1',
   // 死链检测（针对该账号的书签）
   'lv_deadLinkBaseline', 'lv_deadLinkHistory', 'lv_deadLinkWhitelist',
   // 未完成的付款订单号
