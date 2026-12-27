@@ -47,6 +47,24 @@ function setDragImage(e: DragEvent, el: Element, payload: DragPayload) {
 }
 function dragPayload(e: DragEvent): DragPayload | null { try { return JSON.parse(e.dataTransfer!.getData(PAYLOAD_KEY)); } catch (_) { return null; } }
 
+/**
+ * 交换两项位置。按名称 / 时间 / 常用排序时位置由规则决定，笔记置顶时笔记总在书签前面，
+ * 这两种情况换了刷新也会还原，故不换；
+ * 只是想换位的拖动给出提示，从笔记或暂存区拖出的已经完成移出，不再提示。
+ */
+function _trySwap(p: DragPayload, a: Bookmark | SiblingGroup, b: Bookmark | SiblingGroup): boolean {
+  const { sortMode, groupsOnTop } = useUIStore()
+  if (sortMode && sortMode !== 'order') {
+    if (!p.srcGid) toast(t('msg.reorderNeedsCustomSort'), false)
+    return false
+  }
+  if (groupsOnTop && 'bookmarkIds' in a !== 'bookmarkIds' in b) {
+    if (!p.srcGid) toast(t('msg.groupsOnTopNotice'), false)
+    return false
+  }
+  return _swapAndMarkDirty(a, b)
+}
+
 // ── DOM 元素交换 ──
 function swapCardsDOM(a: string | Element, b: string | Element) {
   const elA = typeof a === 'string' ? document.querySelector(a) : a
@@ -468,7 +486,7 @@ function handleGroupHeadDrop(e: DragEvent, head: Element, p: DragPayload) {
         const di = useUIStore().detailCards.indexOf(p.id);
         if (di >= 0) useUIStore().detailCards.splice(di, 1);
       }
-      if (_swapAndMarkDirty(a, b)) {
+      if (_trySwap(p, a, b)) {
         debouncedSaveAppData();
         swapCardsDOM('.group-card[data-group-id="' + a.id + '"]', '.group-card[data-group-id="' + b.id + '"]');
       }
@@ -480,9 +498,11 @@ function handleGroupHeadDrop(e: DragEvent, head: Element, p: DragPayload) {
     let dirty = false;
     if (p.srcGid && p.srcGid !== DRAG_SRC_DETAIL) { removeFromSrcGroup(p.srcGid, p.id); dirty = true; }
     if (p.srcGid === DRAG_SRC_DETAIL) { const di = useUIStore().detailCards.indexOf(p.id); if (di >= 0) useUIStore().detailCards.splice(di, 1); dirty = true; }
-    if (_swapAndMarkDirty(bm, sg)) {
+    if (_trySwap(p, bm, sg)) {
       debouncedSaveAppData();
       if (!dirty) { swapCardsDOM('.card[data-id="' + bm.id + '"]:not(.group-card)', '.group-card[data-group-id="' + sg.id + '"]'); }
+    } else if (dirty) {
+      debouncedSaveAppData(); // 没换位，但已移出原笔记 / 暂存区
     }
   }
 }
@@ -510,7 +530,7 @@ function handleBmCardDrop(e: DragEvent, card: Element, p: DragPayload) {
         const di = useUIStore().detailCards.indexOf(p.id);
         if (di >= 0) useUIStore().detailCards.splice(di, 1);
       }
-      if (_swapAndMarkDirty(sg, bm)) {
+      if (_trySwap(p, sg, bm)) {
         debouncedSaveAppData();
         swapCardsDOM('.group-card[data-group-id="' + sg.id + '"]', '.card[data-id="' + bm.id + '"]:not(.group-card)');
       }
@@ -528,17 +548,17 @@ function handleBmCardDrop(e: DragEvent, card: Element, p: DragPayload) {
         const di = useUIStore().detailCards.indexOf(p.id);
         if (di >= 0) useUIStore().detailCards.splice(di, 1);
       }
-      if (_swapAndMarkDirty(a, b)) {
+      if (_trySwap(p, a, b)) {
         debouncedSaveAppData();
         swapCardsDOM('.card[data-id="' + a.id + '"]:not(.group-card)', '.card[data-id="' + b.id + '"]:not(.group-card)');
       }
     } else if (p.srcGid === DRAG_SRC_DETAIL && a.parentId && !b.parentId) {
       const ds = useDataStore();
       ds.updateBookmark(a.id, { parentId: null });
+      debouncedSaveAppData();
       const di = useUIStore().detailCards.indexOf(p.id);
       if (di >= 0) useUIStore().detailCards.splice(di, 1);
-      if (_swapAndMarkDirty(a, b)) {
-        debouncedSaveAppData();
+      if (_trySwap(p, a, b)) {
         swapCardsDOM('.card[data-id="' + a.id + '"]:not(.group-card)', '.card[data-id="' + b.id + '"]:not(.group-card)');
       }
     } else {

@@ -28,6 +28,8 @@ vi.mock('../../stores/data.js', () => ({
     get groupMap() { return mockGroupMap },
     get _customCardOrder() { return mockCustomCardOrder },
     set _customCardOrder(v) { mockCustomCardOrder = v },
+    filteredGroups: [],
+    filteredBookmarks: [],
     _markDirty: markDirtyMock,
   }),
 }))
