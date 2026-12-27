@@ -15,6 +15,7 @@ import { bundleBudgetPlugin } from './build/plugins/bundleBudget';
 import { pwaOptions } from './build/pwa';
 import { manualChunks } from './build/manualChunks';
 import { compactPinyinPlugin } from './build/plugins/compactPinyin';
+import { slimRdbClientPlugin } from './build/plugins/slimRdbClient';
 
 /**
  * Vite 配置（2026-12-01 起只做「装配」：插件实现在 build/plugins/，PWA 与分包在 build/pwa.ts、build/manualChunks.ts，说明见 AGENTS.md「构建系统」）。
@@ -50,6 +51,7 @@ export default defineConfig({
   },
   plugins: [
     compactPinyinPlugin(),
+    slimRdbClientPlugin(),
     legalDocsPlugin({ dir: here('./docs/legal') }),
     metadataExtractorPlugin(),
     vue(),
@@ -68,7 +70,12 @@ export default defineConfig({
   worker: { plugins: () => [compactPinyinPlugin()] },
   // 仅浏览器构建。CloudBase Web SDK 也静态导入小程序适配器及其流实现。
   resolve: {
-    alias: [{ find: /^@cloudbase\/adapter-wx_mp$/, replacement: here('./build/webOnlyAdapter.ts') }],
+    alias: [
+      { find: /^@cloudbase\/adapter-wx_mp$/, replacement: here('./build/webOnlyAdapter.ts') },
+      // 该包的 browser 字段指向 UMD，只能整包打入；改用同版本 ESM，
+      // 用不到的部分才能剔除（补丁段由 slimRdbClientPlugin 剪掉）。
+      { find: /^@cloudbase\/wx-cloud-client-sdk$/, replacement: here('./node_modules/@cloudbase/wx-cloud-client-sdk/lib/wxCloudClientSDK.esm.js') },
+    ],
   },
   build: {
     outDir: 'dist',

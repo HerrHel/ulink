@@ -187,8 +187,6 @@ import { useI18n } from './i18n/index.js'
 import BrandLogo from './components/ui/BrandLogo.vue'
 import AppHeader from './components/shell/AppHeader.vue'
 import FilterBar from './components/shell/FilterBar.vue'
-import BatchBar from './components/shell/BatchBar.vue'
-import BatchBottom from './components/shell/BatchBottom.vue'
 import CardGrid from './components/cards/CardGrid.vue'
 import SiteBeian from './components/shell/SiteBeian.vue'
 import AppNav from './components/shell/AppNav.vue'
@@ -209,6 +207,9 @@ const DetailPanel = defineAsyncComponent({
   delay: ASYNC_SKELETON_DELAY,
 })
 // 往下滚才用得到，不进首屏包
+// 进入批量模式才可见，不占首屏
+const BatchBar = defineAsyncComponent(() => import('./components/shell/BatchBar.vue'))
+const BatchBottom = defineAsyncComponent(() => import('./components/shell/BatchBottom.vue'))
 const BackToTop = defineAsyncComponent(() => import('./components/shell/BackToTop.vue'))
 const EdgeStagingSidebar = defineAsyncComponent(() => import('./components/shell/EdgeStagingSidebar.vue'))
 const CornerInspectorCard = defineAsyncComponent(() => import('./components/shell/CornerInspectorCard.vue'))

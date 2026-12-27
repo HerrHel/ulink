@@ -46,15 +46,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import { useAppStore } from '../../stores/app.js'
 import { useUndoStore } from '../../stores/undo.js'
 import { I } from '../../config/icons.js'
 import AttrChips from './AttrChips.vue'
-import AttrDropdown from '../overlays/AttrDropdown.vue'
 import { toggleBatchMode } from '../../composables/domain/useBatch.js'
 import { useShareStore } from '../../stores/share.js'
 import { t } from '../../i18n/index.js'
+// 点开才可见：常驻挂载语义不变，代码在首屏渲染后再拉取
+const AttrDropdown = defineAsyncComponent(() => import('../overlays/AttrDropdown.vue'))
 
 const store = useAppStore()
 const undo = useUndoStore()
