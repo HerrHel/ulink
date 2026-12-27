@@ -39,7 +39,9 @@ export interface Corpus {
   categories: Array<{ id: string; name: string; order?: number }>
   attributes: Array<{ id: string; name: string }>
 }
-export interface KbStats { bookmarks: number; groups: number; version: number }
+// 迁移前为数字，迁移后为不透明的快照标识。
+type KbVersion = number | string
+export interface KbStats { bookmarks: number; groups: number; version: KbVersion }
 export type ResolveResult = { ok: true; uid: string; token_id: string; scopes: string[] } | { ok: false; reason: string }
 export type ConsumeResult = { ok: boolean; reason?: string; scope?: string; limit?: number }
 
@@ -106,7 +108,7 @@ function plainNotes(html: string | null | undefined, max: number, enc: { flag: b
 // ── 每用户内存索引缓存（LRU，按文档总数控内存） ──
 
 interface Entry {
-  version: number
+  version: KbVersion
   docs: number
   index: HybridSearchIndex
   bms: Map<string, CorpusBookmark>
@@ -118,16 +120,40 @@ interface Entry {
 
 class IndexCache {
   private map = new Map<string, Entry>()
+  private pending = new Map<string, { version: KbVersion; task: Promise<Entry> }>()
   constructor(private budget: number) {}
 
-  get(uid: string, version: number): Entry | null {
+  get(uid: string, version: KbVersion): Entry | null {
     const e = this.map.get(uid)
     if (!e || e.version !== version) return null
     e.lastUsed = Date.now()
     return e
   }
 
-  build(uid: string, version: number, corpus: Corpus): Entry {
+  load(uid: string, version: KbVersion, read: () => Promise<Corpus>, log: (msg: string) => void): Promise<Entry> {
+    const hit = this.get(uid, version)
+    if (hit) return Promise.resolve(hit)
+    const active = this.pending.get(uid)
+    if (active?.version === version) return active.task
+
+    const t0 = Date.now()
+    const task: Promise<Entry> = read().then(corpus => {
+      const e = this.build(version, corpus)
+      // 版本切换后，旧任务只响应原请求，不覆盖新索引或淘汰其他用户。
+      if (this.pending.get(uid)?.task === task) {
+        this.map.set(uid, e)
+        this.evict(uid)
+      }
+      log(`[kb-api] index built docs=${e.docs} ms=${Date.now() - t0} cached_users=${this.size()}`)
+      return e
+    }).finally(() => {
+      if (this.pending.get(uid)?.task === task) this.pending.delete(uid)
+    })
+    this.pending.set(uid, { version, task })
+    return task
+  }
+
+  private build(version: KbVersion, corpus: Corpus): Entry {
     // 服务端不建拼音（大模型查询用原文）、不建 RAG（合成留给客户端），见 P0① 内存实测
     const index = new HybridSearchIndex(null)
     const ctx = buildSlimContext(corpus.attributes as never, corpus.categories as never)
@@ -147,8 +173,6 @@ class IndexCache {
       categories: corpus.categories,
       lastUsed: Date.now(),
     }
-    this.map.set(uid, e)
-    this.evict(uid)
     return e
   }
 
@@ -270,12 +294,7 @@ export function createKbHandler(opts: KbOptions) {
   async function loadIndex(uid: string): Promise<{ mode: 'index'; e: Entry } | { mode: 'keyword'; stats: KbStats }> {
     const stats = await port.stats(uid)
     if (stats.bookmarks + stats.groups > memIndexMax) return { mode: 'keyword', stats }
-    const hit = cache.get(uid, stats.version)
-    if (hit) return { mode: 'index', e: hit }
-    const t0 = Date.now()
-    const corpus = await port.corpus(uid, memIndexMax)
-    const e = cache.build(uid, stats.version, corpus)
-    log(`[kb-api] index built docs=${e.docs} ms=${Date.now() - t0} cached_users=${cache.size()}`)
+    const e = await cache.load(uid, stats.version, () => port.corpus(uid, memIndexMax), log)
     return { mode: 'index', e }
   }
 

@@ -194,6 +194,48 @@ describe('kb-core：索引缓存与大库降级', () => {
   let state: ReturnType<typeof makePort>['state']
   beforeEach(() => { ({ port, state } = makePort()) })
 
+  const categories: KbRequest = { method: 'GET', path: '/v1/categories', headers: auth() }
+
+  it('REST 与 MCP 并发冷读只建一次索引，每次独立鉴权、计次和查版本', async () => {
+    const h = createKbHandler({ port })
+    const results = await Promise.all(Array.from({ length: 20 }, (_, i) =>
+      h.handle(i % 2 ? categories : call('search', { query: 'React' }))))
+    results.forEach((r, i) => {
+      expect(r.status).toBe(200)
+      expect(JSON.stringify(r.body)).toContain(i % 2 ? '开发' : 'React')
+    })
+    expect(port.resolveToken).toHaveBeenCalledTimes(20)
+    expect(state.consumeCalls).toBe(20)
+    expect(port.stats).toHaveBeenCalledTimes(20)
+    expect(state.corpusCalls).toBe(1)
+  })
+
+  it('不同用户独立加载，旧版本晚完成也不会覆盖新缓存', async () => {
+    let finish!: (data: Corpus) => void
+    const slow = new Promise<Corpus>(resolve => { finish = resolve })
+    vi.mocked(port.corpus).mockReturnValueOnce(slow)
+    const h = createKbHandler({ port })
+    const first = h.handle(categories)
+    await vi.waitFor(() => expect(port.corpus).toHaveBeenCalledOnce())
+    const other = await h.handle({ ...categories, headers: auth(TOKEN_B) })
+    expect(other.status).toBe(200)
+    state.version++
+    expect((await h.handle(categories)).status).toBe(200)
+    finish(corpus())
+    expect((await first).status).toBe(200)
+    await h.handle(categories)
+    expect(port.corpus).toHaveBeenCalledTimes(3)
+  })
+
+  it('并发读取失败后释放任务，下次可以重试', async () => {
+    vi.mocked(port.corpus).mockRejectedValueOnce(new Error('unavailable'))
+    const h = createKbHandler({ port })
+    const results = await Promise.all([h.handle(categories), h.handle(categories)])
+    expect(results.map(r => r.status)).toEqual([500, 500])
+    expect((await h.handle(categories)).status).toBe(200)
+    expect(port.corpus).toHaveBeenCalledTimes(2)
+  })
+
   it('同版本复用索引；版本变化（编辑 / 删除）后重建', async () => {
     const h = createKbHandler({ port })
     await h.handle(call('search', { query: 'React' }))

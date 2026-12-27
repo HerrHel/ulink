@@ -75,11 +75,11 @@ export async function fetchPageContentViaJina(
   const timeoutController = new AbortController()
   const timeoutId = setTimeout(() => timeoutController.abort(), timeoutMs)
 
-  const combinedSignal = options.signal
-    ? anySignal([options.signal, timeoutController.signal])
-    : timeoutController.signal
+  const abort = () => timeoutController.abort()
+  options.signal?.addEventListener('abort', abort, { once: true })
 
   try {
+    if (options.signal?.aborted) return { success: false, url: cleanUrl, error: t('ai.jinaTimeout') }
     const safeUrl = sanitizeUrlForExternalService(cleanUrl)
     // 用户可见隐私披露：本次请求会把目标 URL 经服务端发送给第三方 r.jina.ai（每次触发均提示，不做静默外送）
     if (!options.silentNotice) {
@@ -92,13 +92,12 @@ export async function fetchPageContentViaJina(
         'Content-Type': 'application/json',
         ...authHeaders,
       },
-      body: JSON.stringify({ url: safeUrl }),
-      signal: combinedSignal,
+      body: JSON.stringify({ url: safeUrl, maxChars: options.maxChars ?? 8000 }),
+      signal: timeoutController.signal,
     })
 
-    clearTimeout(timeoutId)
-
     if (!res.ok) {
+      void res.body?.cancel().catch(() => {})
       return {
         success: false,
         url: cleanUrl,
@@ -149,8 +148,7 @@ export async function fetchPageContentViaJina(
       markdown: text.slice(0, options.maxChars ?? 8000),
     }
   } catch (err: unknown) {
-    clearTimeout(timeoutId)
-    if (err instanceof Error && err.name === 'AbortError') {
+    if (timeoutController.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
       return {
         success: false,
         url: cleanUrl,
@@ -162,18 +160,8 @@ export async function fetchPageContentViaJina(
       url: cleanUrl,
       error: t('ai.jinaNetError', { msg: (err instanceof Error && err.message) || 'Unknown error' }),
     }
+  } finally {
+    clearTimeout(timeoutId)
+    options.signal?.removeEventListener('abort', abort)
   }
-}
-
-/** 组合多个 AbortSignal */
-function anySignal(signals: AbortSignal[]): AbortSignal {
-  const controller = new AbortController()
-  for (const s of signals) {
-    if (s.aborted) {
-      controller.abort()
-      return controller.signal
-    }
-    s.addEventListener('abort', () => controller.abort(), { once: true })
-  }
-  return controller.signal
 }

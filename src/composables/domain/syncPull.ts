@@ -89,14 +89,18 @@ export async function pullChanges(full = false): Promise<boolean> {
     const remotes: Record<EntityType, RemoteRow[]> = {
       category: [], bookmark: [], group: [], attribute: [],
     }
-    const freshByType: Record<EntityType, Set<string>> = {
-      category: new Set(), bookmark: new Set(), group: new Set(), attribute: new Set(),
+    // 同一份索引既用于合并判新，也用于锁定后回退游标，避免逐条扫描远端行。
+    const freshByType: Record<EntityType, Map<string, number>> = {
+      category: new Map(), bookmark: new Map(), group: new Map(), attribute: new Map(),
     }
     for (let i = 0; i < SYNC_ENTITY_ORDER.length; i++) {
       const type = SYNC_ENTITY_ORDER[i]
       const rows = (sinceResults[i].data ?? []) as Array<RemoteRow & { updated_at?: string }>
       if (freshFrom) {
-        for (const r of rows) if (r.updated_at && Date.parse(r.updated_at) > freshFrom) freshByType[type].add(r.id)
+        for (const r of rows) {
+          const at = Date.parse(r.updated_at ?? '')
+          if (at > freshFrom) freshByType[type].set(r.id, at)
+        }
       }
       remotes[type] = rows.map(r => FROM_REMOTE[type](r as AnyRemoteRow)).filter(Boolean) as RemoteRow[]
     }
@@ -270,9 +274,8 @@ export async function pullChanges(full = false): Promise<boolean> {
     const readable = unlocked && isUnlocked.value && getKey() === keyAtStart
     let lockedAt = readable ? 0 : syncStore.lockedSince()
     const onLocked = (type: EntityType) => (id: string) => {
-      const row = (sinceResults[SYNC_ENTITY_ORDER.indexOf(type)].data as Array<{ id: string; updated_at?: string }>).find(r => r.id === id)
-      const at = Date.parse(row?.updated_at ?? '')
-      if (!readable && freshByType[type].has(id) && at) lockedAt = lockedAt ? Math.min(lockedAt, at) : at
+      const at = freshByType[type].get(id)
+      if (!readable && at) lockedAt = lockedAt ? Math.min(lockedAt, at) : at
     }
     /** 本轮由全量对账推断软删的 id（墓碑重申须排除，见下） */
     const reconciledThisRound = new Set<string>()

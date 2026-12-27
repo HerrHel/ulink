@@ -968,13 +968,34 @@ var IndexCache = class {
   }
   budget;
   map = /* @__PURE__ */ new Map();
+  pending = /* @__PURE__ */ new Map();
   get(uid, version) {
     const e = this.map.get(uid);
     if (!e || e.version !== version) return null;
     e.lastUsed = Date.now();
     return e;
   }
-  build(uid, version, corpus) {
+  load(uid, version, read, log) {
+    const hit = this.get(uid, version);
+    if (hit) return Promise.resolve(hit);
+    const active = this.pending.get(uid);
+    if (active?.version === version) return active.task;
+    const t0 = Date.now();
+    const task = read().then((corpus) => {
+      const e = this.build(version, corpus);
+      if (this.pending.get(uid)?.task === task) {
+        this.map.set(uid, e);
+        this.evict(uid);
+      }
+      log(`[kb-api] index built docs=${e.docs} ms=${Date.now() - t0} cached_users=${this.size()}`);
+      return e;
+    }).finally(() => {
+      if (this.pending.get(uid)?.task === task) this.pending.delete(uid);
+    });
+    this.pending.set(uid, { version, task });
+    return task;
+  }
+  build(version, corpus) {
     const index = new HybridSearchIndex(null);
     const ctx = buildSlimContext(corpus.attributes, corpus.categories);
     const live = new Set(corpus.bookmarks.map((b) => b.id));
@@ -993,8 +1014,6 @@ var IndexCache = class {
       categories: corpus.categories,
       lastUsed: Date.now()
     };
-    this.map.set(uid, e);
-    this.evict(uid);
     return e;
   }
   evict(keep) {
@@ -1103,12 +1122,7 @@ function createKbHandler(opts) {
   async function loadIndex(uid) {
     const stats = await port.stats(uid);
     if (stats.bookmarks + stats.groups > memIndexMax) return { mode: "keyword", stats };
-    const hit = cache.get(uid, stats.version);
-    if (hit) return { mode: "index", e: hit };
-    const t0 = Date.now();
-    const corpus = await port.corpus(uid, memIndexMax);
-    const e = cache.build(uid, stats.version, corpus);
-    log(`[kb-api] index built docs=${e.docs} ms=${Date.now() - t0} cached_users=${cache.size()}`);
+    const e = await cache.load(uid, stats.version, () => port.corpus(uid, memIndexMax), log);
     return { mode: "index", e };
   }
   function bmOut(b, cats, full) {

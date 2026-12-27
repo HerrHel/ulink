@@ -366,6 +366,28 @@ describe('syncPull 解锁态正常解密路径（解密成功 push，不撤锁�
     e2e.setKey(_key as any)
   })
 
+  it('锁定时只记新行中最早的服务端时间，解锁后可重拉', async () => {
+    const username = await encrypt('账号', _key!)
+    useE2EStore().lock()
+    const sync = useSyncStore()
+    const ds = useDataStore()
+    const base = Date.parse('2026-12-01T12:00:00Z')
+    sync.setLockedSince(0)
+    sync.advancePull([{ updated_at: new Date(base).toISOString() }], 0, 0)
+    const bookmarks = [600000, 300000, 900000].map(offset => {
+      const id = 'locked-' + offset
+      const url = 'https://example.com/' + offset
+      ds.bookmarks.push(makeBm({ id, url }))
+      return { id, url, username, user_id: 'user-pp', title: 't', category_id: CAT_UNCATEGORIZED,
+        updated_at: new Date(base + offset).toISOString(), updated_at_num: 9000, created_at_num: 1000 }
+    })
+    setSyncRemotePort(createMemorySyncPort({ sinceRows: { bookmarks } }))
+    expect(await useCloudSync().pullFromCloud(false)).toBe(true)
+    expect(sync.lockedSince()).toBe(base + 300000)
+    expect(sync.pullSince(true)).toBeLessThan(base + 300000)
+    sync.setLockedSince(0)
+  })
+
   it('解锁态远端加密 username 被正常解密进本地明文（push 路径不走 break）', async () => {
     // 用真 key 加密一段明文 username 成三段密文，放远端 sinceRows
     const cipher = await encrypt('明文用户名-正常', _key!)

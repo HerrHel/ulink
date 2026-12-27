@@ -35,7 +35,7 @@ const glVal = parseInt(process.env.JINA_PROXY_RATE_LIMIT_GLOBAL_PER_MIN || '600'
 const GLOBAL_RATE_LIMIT_PER_MIN = Number.isFinite(glVal) && glVal > 0 ? glVal : 600
 const toVal = parseInt(process.env.JINA_PROXY_TIMEOUT_MS || '12000', 10)
 const UPSTREAM_TIMEOUT_MS = Number.isFinite(toVal) && toVal > 0 ? toVal : 12000
-const READ_MAX_CHARS = 30000
+const { readPrefix } = require('./read-prefix.js')
 
 /** DnsResolver 契约：resolve(hostname, 'A'|'AAAA') -> Promise<string[]> */
 const nodeDnsResolver = {
@@ -160,13 +160,6 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    // 全局日预算：与身份无关的最后一道闸
-    const budget = await consumeDailyBudget(db, 'jina-proxy', DAILY_BUDGET)
-    if (budget !== 'ok') {
-      sendJson(res, 503, budget === 'exhausted' ? BUDGET_EXHAUSTED_BODY : { error: 'Service temporarily unavailable' }, cors)
-      return
-    }
-
     let body
     try {
       body = await readJsonBody(req)
@@ -174,7 +167,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 400, { error: 'Invalid JSON body' }, cors)
       return
     }
-    const rawUrl = typeof body.url === 'string' ? body.url.trim() : ''
+    const rawUrl = typeof body?.url === 'string' ? body.url.trim() : ''
 
     let parsed
     try {
@@ -188,17 +181,27 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
+    // 通过输入检查后才消耗转发预算；分钟限流仍覆盖无效请求。
+    if (upstreamAbort.signal.aborted) return
+    const budget = await consumeDailyBudget(db, 'jina-proxy', DAILY_BUDGET)
+    if (budget !== 'ok') {
+      sendJson(res, 503, budget === 'exhausted' ? BUDGET_EXHAUSTED_BODY : { error: 'Service temporarily unavailable' }, cors)
+      return
+    }
+
     try {
       const up = await fetch('https://r.jina.ai/' + parsed.href, {
         headers: { Accept: 'text/markdown, text/plain, */*', 'X-No-Cache': 'true' },
         signal: AbortSignal.any([upstreamAbort.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
       })
       if (up.ok) {
-        const text = await up.text()
+        const text = await readPrefix(up.body, body.maxChars)
         if (text && text.trim()) {
-          sendJson(res, 200, { url: parsed.href, text: text.slice(0, READ_MAX_CHARS) }, cors)
+          sendJson(res, 200, { url: parsed.href, text }, cors)
           return
         }
+      } else {
+        await up.body?.cancel().catch(() => {})
       }
       sendJson(res, 502, { error: '页面读取失败 (HTTP ' + up.status + ')' }, cors)
     } catch (e) {

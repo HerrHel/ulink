@@ -373,7 +373,7 @@ export function _mergeIntoLocal<T extends { id: string; updatedAt?: number; dele
      */
     protectedIds?: ReadonlySet<string>
     /** 上次拉取之后才写进云端的行：即使修改时间更早（他端时钟慢），也是更新的内容 */
-    freshIds?: ReadonlySet<string>
+    freshIds?: Pick<ReadonlySet<string>, 'has'>
     /** 这一行有本机锁着看不懂的改动，没能合并 */
     onLocked?: (id: string) => void
   },

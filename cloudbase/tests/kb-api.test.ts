@@ -174,10 +174,17 @@ describe('只读数据 RPC：凭证不出库、只看本人', () => {
   })
 
   it('stats.version：物理删除也会让版本号变化（缓存失效）', async () => {
-    const v1 = (await rpc<{ version: number }>(db, 'service_role', null, `api_kb_stats($1)`, [PRO])).version
+    await su(db, `UPDATE bookmarks SET updated_at_num = 1800000000000 WHERE user_id = $1 AND id = 'kb-b1'`, [PRO])
+    const stats = () => rpc<{ version: string; bookmarks: number }>(db, 'service_role', null, `api_kb_stats($1)`, [PRO])
+    const before = await stats()
+    expect(before.bookmarks).toBe(1)
+    expect(await stats()).toEqual(before)
     await su(db, `DELETE FROM bookmarks WHERE user_id = $1 AND id = 'kb-b2'`, [PRO])
-    const v2 = (await rpc<{ version: number }>(db, 'service_role', null, `api_kb_stats($1)`, [PRO])).version
-    expect(v2).not.toBe(v1)
+    const after = await stats()
+    expect(after.bookmarks).toBe(1)
+    expect(after.version).not.toBe(before.version)
+    await su(db, `UPDATE bookmarks SET title = '离线修改', updated_at_num = 1 WHERE user_id = $1 AND id = 'kb-b1'`, [PRO])
+    expect((await stats()).version).not.toBe(after.version)
   })
 
   it('kb-api 专用函数对 anon / authenticated 不可达', async () => {

@@ -183,6 +183,17 @@ describe('localRAG.ts — 端侧混合 RAG 引擎单元测试', () => {
       expect(formatted).toContain('[REDACTED]')
     })
 
+    it('按最终外送内容去重，跳过超长条目并精确使用剩余预算', () => {
+      const first = engine.queryRelevantContext('内网凭证')[0]
+      const short = { ...first, content: '短摘要' }
+      const long = { ...first, content: '长'.repeat(150) }
+      const one = engine.formatChunksForPrompt([short])
+      expect(one).toContain('短摘要')
+      expect(engine.formatChunksForPrompt([short, { ...short, content: ' 短摘要 ' }])).toBe(one)
+      expect(engine.formatChunksForPrompt([long, short], one.length)).toBe(one)
+      expect(engine.formatChunksForPrompt([short], one.length - 1)).toBe('')
+    })
+
     it('分类名与标签同样脱敏截断（不得绕过 secretFilter 直出）', () => {
       const chunk = {
         sourceType: 'bookmark',

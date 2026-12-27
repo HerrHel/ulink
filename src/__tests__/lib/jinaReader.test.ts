@@ -56,10 +56,34 @@ describe('jinaReader — 隐私披露与护栏', () => {
       expect(String(endpoint)).not.toContain('r.jina.ai')
       // 目标 URL 走请求体交给服务端转发
       expect(String(init.body)).toContain('https://example.com/page')
+      expect(JSON.parse(String(init.body)).maxChars).toBe(8000)
       expect((init.headers as Record<string, string>).Authorization).toBe('Bearer test-token')
       // 每次触发均披露（防静默外送 URL）
       expect(toastMock).toHaveBeenCalledWith(t('ai.jinaThirdPartyNotice'))
     } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('响应头已到但正文卡住时仍超时，并释放外部取消监听', async () => {
+    vi.useFakeTimers()
+    const outer = new AbortController()
+    const remove = vi.spyOn(outer.signal, 'removeEventListener')
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => ({
+      ok: true,
+      json: () => new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+      }),
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const pending = fetchPageContentViaJina('https://example.com', { signal: outer.signal, timeoutMs: 100, maxChars: 1900 })
+      await vi.advanceTimersByTimeAsync(101)
+      expect((await pending).error).toBe(t('ai.jinaTimeout'))
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1].body)).maxChars).toBe(1900)
+      expect(remove).toHaveBeenCalledWith('abort', expect.any(Function))
+    } finally {
+      vi.useRealTimers()
       vi.unstubAllGlobals()
     }
   })
