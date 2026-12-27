@@ -7,3 +7,5 @@ scf_bootstrap text eol=lf
 cloudbase/functions/**/*.js text eol=lf
 # 带 #! 首行的脚本会被测试直接导入，CRLF 时首行会解析失败（Invalid or unexpected token）
 scripts/**/*.mjs text eol=lf
+# Windows 批处理必须是 CRLF，否则可能解析错行
+*.cmd text eol=crlf

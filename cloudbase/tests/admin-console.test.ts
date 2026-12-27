@@ -2,9 +2,10 @@
  * 本地管理页（scripts/admin）：SQL 契约 + 服务端防护，全部跑在 PGlite 上。
  */
 import http from 'node:http'
+import { generateKeyPairSync } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import type { PGlite } from '@electric-sql/pglite'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { makeUser, openDb, su } from './harness'
 // @ts-expect-error 运维脚本为 .mjs，无类型声明
 import { createAdminServer } from '../../scripts/admin/server.mjs'
@@ -20,10 +21,10 @@ let n = 0
 const newOp = () => `op-0000000000000000-${++n}`
 
 /** 用 node:http 而不是 fetch：需要伪造 Host / Origin */
-function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: J }> {
+function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, toPort = port): Promise<{ status: number; json: J }> {
   return new Promise((ok, fail) => {
     const req = http.request({
-      host: '127.0.0.1', port, path: `/api/${path}`, method,
+      host: '127.0.0.1', port: toPort, path: `/api/${path}`, method,
       headers: { 'X-Admin-Token': TOKEN, Origin: `http://127.0.0.1:${port}`, ...headers },
     }, (res) => {
       let text = ''
@@ -155,5 +156,121 @@ describe('封禁与退款', () => {
     expect(await ids()).toEqual([])
     expect((await post('resolve', { orderId: 'x1' })).status).toBe(409)
     expect((await post('resolve', { orderId: 'o1' })).status).toBe(409)
+  })
+})
+
+describe('一键原路退款：渠道确认退成才登记', () => {
+  const realFetch = globalThis.fetch
+  const envBefore = { ...process.env }
+  let cloud: http.Server
+  let cloudPort = 0
+  let failReads = 0
+  let sent: J[] = []
+  let reply: (biz: J) => J = () => ({})
+  const wx = (status: string) => () => ({ refund_id: 'wx-refund-1', status })
+  const refund = (orderId: string, opId = newOp()) =>
+    call('POST', 'channel-refund', { opId, orderId, note: '测试' }, { Origin: `http://127.0.0.1:${cloudPort}` }, cloudPort)
+  const order = async (id: string) => (await su<J>(db, `SELECT status, refunded_cents, raw_callback->'refund' AS refund FROM orders WHERE id = $1`, [id]))[0]
+
+  beforeAll(async () => {
+    const k = generateKeyPairSync('rsa', {
+      modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    })
+    Object.assign(process.env, {
+      WXPAY_APPID: 'app', WXPAY_MCHID: '1', WXPAY_SERIAL_NO: 'S', WXPAY_PRIVATE_KEY: k.privateKey, WXPAY_APIV3_KEY: 'k'.repeat(32),
+      WXPAY_PUBLIC_KEY: k.publicKey, WXPAY_PUBLIC_KEY_ID: 'P', WXPAY_NOTIFY_URL: 'https://example.test/n',
+      ALIPAY_APP_ID: 'app', ALIPAY_PRIVATE_KEY: k.privateKey, ALIPAY_PUBLIC_KEY: k.publicKey, ALIPAY_NOTIFY_URL: 'https://example.test/a',
+    })
+    // 渠道请求全部拦下，绝不外发
+    globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
+      const raw = String(init.body)
+      const form = raw.startsWith('{') ? null : new URLSearchParams(raw)
+      const biz: J = form ? { method: form.get('method'), ...JSON.parse(form.get('biz_content')!) } : JSON.parse(raw)
+      sent.push(biz)
+      return new Response(JSON.stringify(reply(biz)), { status: 200 })
+    }) as typeof fetch
+    cloud = createAdminServer({
+      mode: 'cloud', label: 'test',
+      run: async (sql: string) => {
+        if (failReads && sql.includes('audit_log') && sql.trimStart().startsWith('SELECT') && sent.length) { failReads--; throw new Error('连接超时') }
+        const r = await db.query<J>(sql)
+        return r.rows[0] ? Object.values(r.rows[0])[0] : null
+      },
+    }, TOKEN)
+    await new Promise<void>((ok) => { cloud.listen(0, '127.0.0.1', ok) })
+    cloudPort = (cloud.address() as AddressInfo).port
+  })
+  afterAll(async () => {
+    globalThis.fetch = realFetch
+    process.env = envBefore
+    await new Promise((ok) => { cloud.close(ok) })
+  })
+  beforeEach(async () => {
+    sent = []
+    failReads = 0
+    await su(db, `DELETE FROM orders WHERE id IN ('rw','ra')`)
+    await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, paid_at) VALUES
+      ('rw','u5','plus_monthly',1500,'wechat','paid','krw',now()), ('ra','u5','plus_monthly',1500,'alipay','paid','kra',now())`)
+    await su(db, `INSERT INTO entitlements (user_id, plan_id, status, source, expires_at) VALUES ('u5','plus_monthly','active','order', now() + interval '60 days')
+      ON CONFLICT (user_id) DO UPDATE SET plan_id = 'plus_monthly', status = 'active', expires_at = now() + interval '60 days'`)
+  })
+
+  it.each(['SUCCESS', 'PROCESSING'])('微信 %s：登记、扣这笔的天数、留下退款单号', async (status) => {
+    reply = wx(status)
+    expect((await refund('rw')).status).toBe(200)
+    expect(await order('rw')).toMatchObject({ status: 'refunded', refunded_cents: 1500, refund: { out_refund_no: 'RF_rw', refund_id: 'wx-refund-1' } })
+    expect(await daysLeft('u5')).toBeCloseTo(30, 1)
+  })
+
+  it.each(['CLOSED', 'ABNORMAL', ''])('微信「%s」：没退成，不登记也不扣会员', async (status) => {
+    reply = wx(status)
+    const r = await refund('rw')
+    expect(r.status).toBe(502)
+    expect(r.json.error).toContain('会员未变动')
+    expect((await order('rw')).status).toBe('paid')
+    expect(await daysLeft('u5')).toBeCloseTo(60, 1)
+  })
+
+  it('支付宝资金没变动：查到退款成功才登记，否则不登记', async () => {
+    let status: string | undefined
+    reply = (biz) => biz.method === 'alipay.trade.refund'
+      ? { alipay_trade_refund_response: { code: '10000', fund_change: 'N', trade_no: 'ali-1' } }
+      : { alipay_trade_fastpay_refund_query_response: { code: '10000', ...(status && { refund_status: status }) } }
+    const opId = newOp()
+    expect((await refund('ra', opId)).status).toBe(502)
+    expect((await order('ra')).status).toBe('paid')
+    expect(await daysLeft('u5')).toBeCloseTo(60, 1)
+
+    status = 'REFUND_SUCCESS'
+    expect((await refund('ra', opId)).status).toBe(200)
+    expect((await order('ra')).status).toBe('refunded')
+    // 两次用的是同一个退款单号，渠道不会重复退钱
+    expect(new Set(sent.map((x) => x.out_request_no))).toEqual(new Set(['RF_ra']))
+  })
+
+  it('已完成但页面没收到结果：同一操作重试回成功，不再请求渠道、不重复扣天数', async () => {
+    reply = wx('SUCCESS')
+    const opId = newOp()
+    failReads = 1
+    expect((await refund('rw', opId)).status).toBe(502)
+    expect((await order('rw')).status).toBe('refunded')
+    const again = await refund('rw', opId)
+    expect(again.status).toBe(200)
+    expect(again.json.data.detail.full_refund).toBe(true)
+    expect(sent).toHaveLength(1)
+    expect(await daysLeft('u5')).toBeCloseTo(30, 1)
+    // 换一个操作编号则明确告知已退过
+    expect((await refund('rw')).status).toBe(409)
+  })
+
+  it('原因为空：先被拒绝，不会先退了钱', async () => {
+    const r = await call('POST', 'channel-refund', { opId: newOp(), orderId: 'rw', note: '' }, { Origin: `http://127.0.0.1:${cloudPort}` }, cloudPort)
+    expect(r.status).toBe(400)
+    expect(sent).toHaveLength(0)
+  })
+
+  it('演示模式不能真实退款', async () => {
+    expect((await post('channel-refund', { orderId: 'rw' })).status).toBe(400)
+    expect(sent).toHaveLength(0)
   })
 })
