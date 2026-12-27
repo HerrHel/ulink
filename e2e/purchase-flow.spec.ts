@@ -96,6 +96,14 @@ async function installBackend(page: Page, opts: PayMockOptions = {}): Promise<Ba
     backend.payRequests.push(body)
 
     if (body.action === 'plans') return json(route, { ok: true, plans: PLANS })
+    if (body.action === 'transactions') {
+      const tx = (orderId: string, channel: string, status: string, amountCents: number) => ({
+        orderId, channel, status, amountCents, amountYen: (amountCents / 100).toFixed(2), currency: 'CNY', type: 'purchase', typeLabel: '', channelLabel: '', statusLabel: '',
+        planId: 'plus_monthly', planName: 'PRO 月付', createdAt: '2026-12-27T06:00:00Z', paidAt: status === 'paid' ? '2026-12-27T06:00:11Z' : null,
+      })
+      const list = backend.paid ? [tx('ord_e2e_2', 'alipay', 'refunded', 1500), tx('ord_e2e_1', 'wechat', 'paid', 1500)] : [tx('ord_e2e_0', 'redeem', 'paid', 0)]
+      return json(route, { ok: true, list, total: list.length })
+    }
 
     if (body.action === 'create') {
       const preset = opts.createResponses?.[createCount]
@@ -197,6 +205,12 @@ test.describe('购买流程（仅 prod 构建，CloudBase 形态）', () => {
 
     // 轮询：第 2 次查单返回 paid → 成功页
     await expect(page.getByTestId('purchase-done')).toBeVisible({ timeout: 30000 })
+    // 成功回执独占弹窗：套餐列表收起，写明套餐、金额与到期日
+    const receipt = page.getByTestId('purchase-success')
+    await expect(receipt).toContainText('PRO 月付')
+    await expect(receipt).toContainText('¥15 · 微信支付')
+    await expect(page.getByTestId('purchase-success-until')).toContainText('年')
+    await expect(modal.locator('.pur-tier-card')).toHaveCount(0)
     expect(backend.payRequests.filter((r) => r.action === 'status').length).toBeGreaterThanOrEqual(2)
     expect(backend.payRequests.every((r) => r.action !== 'status' || r.orderId === 'ord_e2e_1')).toBe(true)
 
@@ -301,5 +315,24 @@ test.describe('购买流程（仅 prod 构建，CloudBase 形态）', () => {
     await expect(page.getByTestId('purchase-done')).toBeVisible({ timeout: 40000 })
     expect(creates()).toBe(1)
     expect(await page.evaluate(() => localStorage.getItem('lv_pay_pending'))).toBeNull()
+  })
+
+  test('申请退款：只有真实付款才显示，点开已填好可退订单号与账号邮箱', async ({ page }) => {
+    const backend = await installBackend(page, {})
+    await gotoApp(page)
+    await login(page)
+    const drawer = await openSettings(page)
+    await drawer.getByTestId('settings-tab-account').click()
+    const card = drawer.getByTestId('lv-transactions-card')
+    await expect(card.getByText('ord_e2e_0')).toBeVisible()
+    await expect(card.getByTestId('lv-refund-apply')).toHaveCount(0)
+
+    backend.paid = true
+    await card.locator('.sp-tx-refresh-btn').click()
+    await card.getByTestId('lv-refund-apply').click()
+    const modal = page.locator('.modal-mask.open')
+    await expect(modal.getByRole('heading', { name: '申请退款' })).toBeVisible()
+    await expect(modal.locator('textarea')).toHaveValue(/ord_e2e_1/)
+    await expect(modal.locator('#lv-feedback-contact')).toHaveValue(USER.email)
   })
 })

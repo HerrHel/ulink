@@ -211,7 +211,10 @@
 
       <!-- 分页条 -->
       <div v-if="totalTx > 0" class="sp-tx-pagination">
-        <span class="sp-tx-total">{{ t('settings.txTotal', { total: totalTx }) }}</span>
+        <span class="sp-tx-total">
+          {{ t('settings.txTotal', { total: totalTx }) }}
+          <button v-if="refundable" type="button" class="sp-tx-refund" data-testid="lv-refund-apply" @click="applyRefund">{{ t('settings.refundApply') }}</button>
+        </span>
         <div class="sp-tx-pager">
           <button
             type="button"
@@ -248,6 +251,8 @@ import { computed, ref, onBeforeUnmount } from 'vue'
 import { I } from '../../../config/icons.js'
 import { toast, showConfirm } from '../../../lib/toast.js'
 import { copyToClipboard } from '../../../utils.js'
+import { pushNavState } from '../../../composables/interaction/useKeyboardOps.js'
+import { useUIStore } from '../../../stores/ui.js'
 import {
   redeemCode,
 
@@ -264,6 +269,7 @@ import { browserTimeZone, timeZoneLabel, formatLocalMoment } from '../../../lib/
 const { fetchTransactions, formatTxTime, prevTxPage, nextTxPage, hasNextTx, hasPrevTx, txPageSize, txPage, totalTx, loadingTx, transactions, refreshEntitlement, entitlement, auth, showPurchase, aiQuota } = useSettingsContext()
 
 const { locale } = useI18n()
+const uiStore = useUIStore()
 
 function formatTxType(type: string, fallback?: string): string {
   const map: Record<string, string> = {
@@ -284,6 +290,16 @@ function formatTxChannel(channel: string, fallback?: string): string {
     manual: t('settings.txChannelGift'),
   }
   return map[channel] || fallback || channel
+}
+
+/** 本页最近一笔真实付款（兑换码、赠送不算）；没有就不显示退款入口 */
+const refundable = computed(() => transactions.value.find((x) => x.status === 'paid' && x.amountCents > 0 && (x.channel === 'wechat' || x.channel === 'alipay')))
+function applyRefund() {
+  if (!refundable.value) return
+  uiStore.refundOrderId = refundable.value.orderId
+  pushNavState()
+  uiStore.overlays.feedback = true
+  uiStore.panels.settings = false
 }
 
 /** 备注按界面语言在前端拼：兑换码显示码，其余显示套餐名 */

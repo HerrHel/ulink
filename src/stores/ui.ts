@@ -142,6 +142,8 @@ export interface UIState {
   historyItemId: string
   historyItemType: 'bookmark' | 'group'
   settingsInitialTab: string
+  /** 非空 = 反馈弹窗以「申请退款」形态打开，值为订单号；弹窗打开时取走并清空 */
+  refundOrderId: string
   settingsMobileSubPage: string | null
   historyMax: number
   addToGid: string | null
@@ -219,6 +221,7 @@ export const useUIStore = defineStore('ui', {
       historyItemId: '',
       historyItemType: 'bookmark',
       settingsInitialTab: '',
+      refundOrderId: '',
       settingsMobileSubPage: null,
       historyMax: 10,
       modals: {

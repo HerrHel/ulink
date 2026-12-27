@@ -22,6 +22,7 @@ vi.mock('../../lib/toast.js', () => ({ toast: toastMock, showConfirm: vi.fn() })
 
 import SettingsFeedbackModal from '../../components/shell/settings/SettingsFeedbackModal.vue'
 import { useUIStore } from '../../stores/ui.js'
+import { useAuthStore } from '../../stores/auth.js'
 
 const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); await nextTick() }
 
@@ -92,6 +93,29 @@ describe('SettingsFeedbackModal', () => {
     }))
     expect(toastMock).toHaveBeenCalledWith(expect.any(String), true)
     expect(ui.overlays.feedback).toBe(false)
+    w.unmount()
+  })
+
+  it('申请退款：预填订单号与账号邮箱并提交；下次普通反馈不残留', async () => {
+    const ui = useUIStore()
+    useAuthStore().user = { id: 'u1', email: 'me@example.com' } as never
+    const w = mountModal()
+    ui.refundOrderId = 'ord_test_1'
+    ui.overlays.feedback = true
+    await flush()
+    expect(w.find('h2').text()).toBe('申请退款')
+    await w.find('.modal-foot .btn-primary').trigger('click')
+    await vi.waitFor(() => expect(cb.invokeCbFunction).toHaveBeenCalled())
+    const [fn, body] = cb.invokeCbFunction.mock.calls[0] as unknown as [string, { message: string; contact: string }]
+    expect(fn).toBe('send-feedback')
+    expect(body.message).toContain('【申请退款】订单号：ord_test_1')
+    expect(body.contact).toBe('me@example.com')
+    await vi.waitFor(() => expect(ui.overlays.feedback).toBe(false))
+
+    ui.overlays.feedback = true
+    await flush()
+    expect(w.find('h2').text()).toBe('反馈 / 建议')
+    expect((w.find('textarea').element as HTMLTextAreaElement).value).toBe('')
     w.unmount()
   })
 })
