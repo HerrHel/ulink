@@ -9,7 +9,10 @@
     @mousedown="onMaskMouseDown"
     @click="onMaskClick"
   >
-    <div class="modal pur-modal" @mousedown.stop @click.stop>
+    <div class="modal pur-modal" :class="{ 'is-done': stage === 'done' }" @mousedown.stop @click.stop>
+      <!-- 支付成功：独占弹窗，套餐列表不再显示 -->
+      <PurchaseSuccess v-if="stage === 'done'" :order="paidOrder" :expires-at="paidSynced ? entService.expiresAt.value : null" @close="close" />
+      <template v-else>
       <!-- 顶部标题与周期切换（极简克制风格） -->
       <div class="pur-head">
         <div class="pur-head-main">
@@ -123,26 +126,18 @@
           @change-channel="onChangeChannelWhilePaying"
         />
       </Transition>
+      </template>
 
-      <!-- ③ 支付成功 -->
-      <div v-if="stage === 'done'" class="pur-body pur-done">
-        <div class="pur-done-icon" aria-hidden="true">✓</div>
-        <h4>{{ t('purchase.successTitle') }}</h4>
-        <p>{{ t('purchase.successDesc') }}</p>
-        <button type="button" class="pur-primary" data-testid="purchase-done" @click="close">
-          {{ t('common.close') }}
-        </button>
-      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 会员收银台外壳：周期切换 + 套餐卡片网格 + 对比表 + 结算弹层 + 成功页。
+ * 会员收银台外壳：周期切换 + 套餐卡片网格 + 对比表 + 结算弹层 + 成功回执。
  * - 卡片数据推导（价格 / 立省 / 权益清单）→ lib/purchasePlans.ts（纯函数，可单测）
  * - 下单竞态 / 倒计时 / 轮询终态状态机 → composables/domain/usePurchaseCheckout.ts
- * - 子视图 → ./purchase/（PurchaseTierCard / PurchaseCompareTable / PurchaseCheckoutDialog）
+ * - 子视图 → ./purchase/（PurchaseTierCard / PurchaseCompareTable / PurchaseCheckoutDialog / PurchaseSuccess）
  */
 import { computed, ref, watch } from 'vue'
 import QRCode from 'qrcode'
@@ -172,6 +167,7 @@ import { trackFunnel } from '../../lib/funnel.js'
 import PurchaseTierCard from './purchase/PurchaseTierCard.vue'
 import PurchaseCompareTable from './purchase/PurchaseCompareTable.vue'
 import PurchaseCheckoutDialog from './purchase/PurchaseCheckoutDialog.vue'
+import PurchaseSuccess from './purchase/PurchaseSuccess.vue'
 
 const props = defineProps<{ visible: boolean; currentPlanId?: string }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'paid'): void }>()
@@ -217,6 +213,20 @@ function applyPlanSelection(list: PlanRow[]) {
 }
 applyPlanSelection(plans.value)
 
+/** 成功回执：到期日等权益刷新后才显示，刷新失败就不写日期 */
+const paidOrder = ref<PaymentOrder | null>(null)
+const paidSynced = ref(false)
+async function showPaid(o: PaymentOrder) {
+  paidOrder.value = o
+  paidSynced.value = false
+  try {
+    await entService.refresh()
+    paidSynced.value = true
+  } catch { /* 权益稍后会自动刷新 */ }
+  // 外层收到后也会刷新权益；放在后面发，避免把上面那次顶掉而读到旧到期日
+  emit('paid')
+}
+
 /** 上次没付完、现在还能付的订单 */
 const pendingOrder = ref<PaymentOrder | null>(null)
 
@@ -243,10 +253,9 @@ const checkout = usePurchaseCheckout({
     pendingOrder.value = null
     forgetPendingOrder()
   },
-  onPaid: () => {
+  onPaid: (o) => {
     forgetPendingOrder()
-    void entService.refresh().catch(() => {})
-    emit('paid')
+    void showPaid(o)
   },
 })
 const { stage, selectedChannel, qrDataUrl, countdown, expired } = checkout
@@ -304,8 +313,7 @@ async function loadPendingOrder() {
     return
   }
   stage.value = 'done'
-  void entService.refresh().catch(() => {})
-  emit('paid')
+  void showPaid(found.order)
 }
 
 async function resumePending() {
@@ -544,50 +552,12 @@ watch(effectivePlanId, () => applyPlanSelection(plans.value))
   color: var(--danger, #ef4444);
 }
 
-/* ── 支付成功 ── */
-.pur-done {
-  text-align: center;
-  padding: 60px 20px;
-}
-.pur-done-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 56px;
-  height: 56px;
-  margin: 0 auto 16px;
-  border-radius: 50%;
-  background: var(--accent-light);
-  color: var(--accent);
-  font-size: 1.75rem;
-  font-weight: 700;
-}
-.pur-done h4 {
-  margin: 0 0 8px;
-  font-size: var(--fs-lg, 1.1rem);
-  font-weight: 700;
-  color: var(--text);
-}
-.pur-done p {
-  margin: 0 0 24px;
-  font-size: var(--fs-sm, 0.82rem);
-  color: var(--text-secondary);
-}
-.pur-primary {
-  padding: 8px 32px;
-  min-height: 38px;
-  border: none;
-  border-radius: var(--radius-sm, 6px);
-  background: var(--accent);
-  color: var(--text-on-accent, #ffffff);
-  font: inherit;
-  font-weight: 600;
-  font-size: var(--fs-xs, 0.75rem);
-  cursor: pointer;
-}
-.pur-primary:hover {
-  background: var(--accent-hover, var(--accent-dark));
-  filter: brightness(1.08);
+/* ── 支付成功：收成一张窄回执 ── */
+@media (min-width: 641px) {
+  .modal.pur-modal.is-done {
+    width: min(420px, calc(100vw - 32px)) !important;
+    min-width: 0 !important;
+  }
 }
 
 /* ── 响应式适配 ── */

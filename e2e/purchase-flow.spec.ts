@@ -197,6 +197,12 @@ test.describe('购买流程（仅 prod 构建，CloudBase 形态）', () => {
 
     // 轮询：第 2 次查单返回 paid → 成功页
     await expect(page.getByTestId('purchase-done')).toBeVisible({ timeout: 30000 })
+    // 成功回执独占弹窗：套餐列表收起，写明套餐、金额与到期日
+    const receipt = page.getByTestId('purchase-success')
+    await expect(receipt).toContainText('PRO 月付')
+    await expect(receipt).toContainText('¥15 · 微信支付')
+    await expect(page.getByTestId('purchase-success-until')).toContainText('年')
+    await expect(modal.locator('.pur-tier-card')).toHaveCount(0)
     expect(backend.payRequests.filter((r) => r.action === 'status').length).toBeGreaterThanOrEqual(2)
     expect(backend.payRequests.every((r) => r.action !== 'status' || r.orderId === 'ord_e2e_1')).toBe(true)
 
