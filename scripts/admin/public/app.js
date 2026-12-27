@@ -21,6 +21,29 @@ function h(tag, props = {}, ...children) {
   return el
 }
 
+/** 线条图标，画法与主站 src/config/icons.ts 一致（24 格、线宽 2、圆角） */
+const ICONS = {
+  overview: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
+  users: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+  orders: 'M3 5h18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM1 10h22',
+  codes: 'M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7z',
+  feedback: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  errors: 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01',
+  ops: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 6v6l4 2',
+  moon: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z',
+  sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42',
+}
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS(ns, 'path')
+  path.setAttribute('d', ICONS[name])
+  svg.append(path)
+  return svg
+}
+
 async function api(name, { params, body } = {}) {
   const res = await fetch(`/api/${name}${params ? `?${new URLSearchParams(params)}` : ''}`, {
     method: body ? 'POST' : 'GET',
@@ -292,7 +315,7 @@ const countTodo = () => api('overview').then(({ data }) => badge('orders', data.
 
 function showPage() {
   const spec = pages[state.page]
-  document.title = `${spec.name} · 与链管理页`
+  document.title = `${spec.name} · 与链后台`
   $('title').textContent = spec.name
   $('tools').replaceChildren(...(spec.tools?.() || []))
   $('main').replaceChildren()
@@ -690,8 +713,12 @@ document.addEventListener('visibilitychange', autoRefresh)
 
 // ── 启动 ────────────────────────────────────────────────
 Object.entries(pages).forEach(([key, { name }], i) => {
-  $('nav').append(h('button', { type: 'button', 'data-page': key, onclick: () => go(key) }, h('span', {}, name), h('span', { class: 'badge' }), h('kbd', {}, i + 1)))
+  $('nav').append(h('button', { type: 'button', 'data-page': key, onclick: () => go(key) }, icon(key), h('span', {}, name), h('span', { class: 'badge' }), h('kbd', {}, i + 1)))
 })
+const paintTheme = () => $('theme').replaceChildren(icon(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon'))
+$('theme').addEventListener('click', () => window.setAdminTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'))
+document.addEventListener('themechange', paintTheme)
+paintTheme()
 $('refresh').addEventListener('click', () => load({ quiet: true }))
 api('meta').then(({ mode, label, refund }) => {
   refundChannels = { wechat: Boolean(refund?.wechat), alipay: Boolean(refund?.alipay) }

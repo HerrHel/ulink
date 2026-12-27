@@ -26,11 +26,17 @@ const { diagnose, summarizeDevices } = createRequire(import.meta.url)('../../clo
 const FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/theme.js': ['theme.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  // 颜色、圆角、字号直接用主站那一份，主站改了这里自动跟着变
+  '/tokens.css': ['../../../src/styles/tokens.css', 'text/css; charset=utf-8'],
+  '/logo.svg': ['../../../public/logo.svg', 'image/svg+xml'],
 }
+/** 主站自托管的字体：只放行 public/fonts 下的样式表与 woff2 */
+const FONT = /^\/fonts\/(?:gf\/)?[\w-]+\.(css|woff2)$/
 const HEADERS = {
   'Content-Security-Policy':
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
@@ -73,6 +79,13 @@ export function createAdminServer(db, token) {
       const url = new URL(req.url, origin)
 
       if (!url.pathname.startsWith('/api/')) {
+        const font = req.method === 'GET' && FONT.exec(url.pathname)
+        if (font) {
+          let data
+          try { data = readFileSync(resolve(import.meta.dirname, '../../public', url.pathname.slice(1))) } catch { return send(res, 404, { error: '没有这个字体' }) }
+          res.writeHead(200, { ...HEADERS, 'Content-Type': font[1] === 'css' ? 'text/css; charset=utf-8' : 'font/woff2', 'Cache-Control': 'max-age=86400' })
+          return res.end(data)
+        }
         const file = FILES[url.pathname]
         if (!file || req.method !== 'GET') return send(res, 404, { error: '没有这个页面' })
         res.writeHead(200, { ...HEADERS, 'Content-Type': file[1] })

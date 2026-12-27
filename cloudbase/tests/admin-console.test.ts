@@ -75,6 +75,25 @@ describe('服务端防护', () => {
   })
 })
 
+describe('页面文件', () => {
+  const page = async (path: string) => { const r = await fetch(`http://127.0.0.1:${port}${path}`); return { status: r.status, type: r.headers.get('content-type'), text: await r.text() } }
+
+  it('页面引用的样式、脚本、字体都能取到，配色用的是主站那一份', async () => {
+    const html = (await page('/')).text
+    const refs = [...html.matchAll(/(?:href|src)="(\/[^"]+)"/g)].map((m) => m[1])
+    expect(refs).toContain('/tokens.css')
+    for (const path of refs) expect((await page(path)).status, path).toBe(200)
+    // 样式里用到的变量主站都有定义，主站改名时这里会先报错
+    const tokens = (await page('/tokens.css')).text
+    const used = new Set([...(await page('/style.css')).text.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]))
+    expect([...used].filter((v) => !tokens.includes(`${v}:`))).toEqual([])
+  })
+
+  it('字体路径取不到别的文件', async () => {
+    for (const path of ['/fonts/..%2f..%2fpackage.json', '/fonts/gf/none.woff2', '/fonts/']) expect((await page(path)).status, path).toBe(404)
+  })
+})
+
 describe('读取', () => {
   it('全部只读接口可执行', async () => {
     for (const p of ['overview', 'users', 'orders', 'feedback', 'errors', 'ops', 'user?uid=u1']) {
