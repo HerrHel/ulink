@@ -5,7 +5,8 @@
  */
 import { describe, it, expect } from 'vitest'
 import { buildSendSummary } from '../../lib/ai/sendSummary.js'
-import { selectHistorySlice, type MiMoChatMessage } from '../../lib/ai/mimoStream.js'
+import { buildMiMoChatRequestBody, selectHistorySlice, type MiMoChatMessage } from '../../lib/ai/mimoStream.js'
+import { validateChatBody } from '../../../cloudbase/_shared/mimo-guard.js'
 import type { Category, CustomAttribute } from '../../types.js'
 
 const CATEGORIES: Category[] = [
@@ -73,6 +74,129 @@ describe('selectHistorySlice — 历史裁剪单一真源', () => {
     const slice = selectHistorySlice(history)
     expect(slice.length).toBeLessThan(4)
     expect(slice[0].role).not.toBe('tool')
+  })
+})
+
+describe('selectHistorySlice — Agent 续轮始终带上本轮提问', () => {
+  const OLD = [msg('user', '旧问题'), msg('assistant', '旧回答')]
+
+  /** 一轮工具步骤：assistant(tool_calls) + 对应条数的 tool 结果 */
+  function step(round: number, calls = 1, resultChars = 10): MiMoChatMessage[] {
+    const ids = Array.from({ length: calls }, (_, k) => `r${round}c${k}`)
+    return [
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: ids.map((id) => ({ id, type: 'function', function: { name: 'audit_vault', arguments: '{}' } })),
+      },
+      ...ids.map((id): MiMoChatMessage => ({ role: 'tool', content: '结'.repeat(resultChars), tool_call_id: id })),
+    ]
+  }
+  const steps = (n: number, calls = 1, resultChars = 10) =>
+    Array.from({ length: n }, (_, r) => step(r + 1, calls, resultChars)).flat()
+
+  /** 每个 tool_calls 都有且仅有对应的结果，且紧随其后 */
+  function expectChainIntact(slice: MiMoChatMessage[]) {
+    for (let i = 0; i < slice.length; i++) {
+      if (slice[i].role === 'tool') continue
+      const results: string[] = []
+      for (let j = i + 1; slice[j]?.role === 'tool'; j++) results.push(slice[j].tool_call_id!)
+      expect(results).toEqual((slice[i].tool_calls || []).map((c) => c.id))
+    }
+    expect(slice[0].role).not.toBe('tool')
+  }
+
+  /** 按生产口径组装续轮请求并过一遍服务端守卫 */
+  function guard(history: MiMoChatMessage[]) {
+    const body = buildMiMoChatRequestBody('', { categories: CATEGORIES, customAttributes: ATTRIBUTES, history }, 'm')
+    return { body, result: validateChatBody(body, { defaultModel: 'm', allowedModels: [] }) }
+  }
+
+  it.each([1, 2, 3, 4])('第 %i 轮：提问与本轮全部工具步骤都在', (n) => {
+    const current = [msg('user', '本轮问题'), ...steps(n)]
+    const slice = selectHistorySlice([...OLD, ...current])
+    expect(slice.slice(-current.length)).toEqual(current)
+    expectChainIntact(slice)
+    expect(guard([...OLD, ...current]).result.ok).toBe(true)
+  })
+
+  it('单轮并行调用多个工具时提问同样保留', () => {
+    const current = [msg('user', '本轮问题'), ...step(1, 5)]
+    expect(selectHistorySlice([...OLD, ...current])).toEqual(current)
+  })
+
+  it('上一次提问的工具链进入窗口时，连同那次提问一起带上', () => {
+    const history = [msg('user', 'q1'), ...step(1), msg('assistant', '结论'), msg('user', 'q2'), msg('assistant', 'a2')]
+    expect(selectHistorySlice(history)).toEqual(history)
+  })
+
+  it('字数超预算：保留提问与最近的步骤，丢掉较早的步骤', () => {
+    const history = [...OLD, msg('user', '本轮问题'), ...steps(4, 9, 3500)]
+    const slice = selectHistorySlice(history)
+    expect(slice[0]).toEqual(msg('user', '本轮问题'))
+    expect(slice.slice(-10)).toEqual(step(4, 9, 3500))
+    expect(slice.length).toBeLessThan(history.length)
+    expectChainIntact(slice)
+    expect(guard(history).result.ok).toBe(true)
+  })
+
+  it('条数超上限：整个请求不超过 40 条', () => {
+    const history = [...OLD, msg('user', '本轮问题'), ...steps(4, 12)]
+    const slice = selectHistorySlice(history)
+    expect(slice[0].content).toBe('本轮问题')
+    expect(slice.slice(-1)).toEqual(history.slice(-1))
+    expectChainIntact(slice)
+    expect(guard(history).result.ok).toBe(true)
+  })
+
+  it.each([
+    ['条数', 60, 10],
+    ['字数', 36, 3500],
+  ])('最新一轮自己就超%s时，调用与结果成对减少', (_label, calls, chars) => {
+    const history = [msg('user', '本轮问题'), ...step(1, calls, chars)]
+    const slice = selectHistorySlice(history)
+    expect(slice[0].content).toBe('本轮问题')
+    expect(slice.length).toBeGreaterThan(10)
+    expect(slice.slice(-1)).toEqual(history.slice(-1))
+    expectChainIntact(slice)
+    expect(guard(history).result.ok).toBe(true)
+  })
+
+  it('多模态提问原样保留，图片体积不挤掉工具步骤', () => {
+    const content = [
+      { type: 'text', text: '看图整理' },
+      ...Array.from({ length: 4 }, () => ({
+        type: 'image_url',
+        image_url: { url: 'data:image/jpeg;base64,' + 'A'.repeat(75000) },
+      })),
+      { type: 'video_url', video_url: { url: 'https://example.com/a.mp4' } },
+    ]
+    const current: MiMoChatMessage[] = [{ role: 'user', content }, ...steps(4)]
+    const slice = selectHistorySlice([...OLD, ...current])
+    expect(slice).toEqual(current)
+    expect(guard([...OLD, ...current]).result.ok).toBe(true)
+  })
+
+  it('图片加长工具结果：请求体不超过网关 512KB', () => {
+    const content = [
+      { type: 'text', text: '看图整理' },
+      { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + 'A'.repeat(390000) } },
+    ]
+    const history: MiMoChatMessage[] = [{ role: 'user', content }, ...steps(4, 3, 3500)]
+    const slice = selectHistorySlice(history)
+    expect(slice[0].content).toEqual(content)
+    expect(slice.slice(-4)).toEqual(step(4, 3, 3500))
+    expectChainIntact(slice)
+    expect(new TextEncoder().encode(JSON.stringify(guard(history).body)).length).toBeLessThan(512 * 1024)
+  })
+
+  it('发送摘要的条数与裁剪结果一致', () => {
+    const history = [...OLD, msg('user', '本轮问题'), ...steps(3)]
+    const s = buildSendSummary({
+      categories: CATEGORIES, customAttributes: ATTRIBUTES, contextSlice: {}, history, userPrompt: '',
+    })
+    expect(s.historyTurnsIncluded).toBe(selectHistorySlice(history).length)
+    expect(s.historyTurnsIncluded).toBe(7)
   })
 })
 
