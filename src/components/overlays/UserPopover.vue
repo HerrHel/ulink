@@ -260,13 +260,7 @@ watch(
 
 function openPurchase() {
   close()
-  if (memberIsPaid.value) {
-    uiStore.settingsInitialTab = 'account'
-    if (!uiStore.panels.settings) pushNavState()
-    uiStore.panels.settings = true
-  } else {
-    showPurchase.value = true
-  }
+  showPurchase.value = true
 }
 
 async function onPurchasePaid() {

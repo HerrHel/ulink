@@ -427,6 +427,11 @@ describe('UserPopover.vue', () => {
     expect(heroProBadge).not.toBeNull()
     expect(heroProBadge?.textContent).toBe('PRO')
 
+    // 已是 PRO：点击直接打开续费弹窗，不绕到设置页
+    upgradeBtn.click()
+    await vi.waitFor(() => expect(document.querySelector('.pur-modal')).not.toBeNull())
+    expect(useUIStore().panels.settings).toBe(false)
+
     wrapper.unmount()
   })
 })

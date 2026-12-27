@@ -98,6 +98,9 @@ describe('pay 下单', () => {
       const b = await call(`p-${ch}`, { action: 'create', planId: 'plus_monthly', channel: ch })
       expect(b.body).toMatchObject({ ok: true, orderId: a.body.orderId, reused: true })
       expect(created - before).toBe(1)
+      // 查单要带回 payUrl，否则轮询一次后「跳转网页支付」就消失
+      const s = await call(`p-${ch}`, { action: 'status', orderId: a.body.orderId })
+      expect(s.body.order).toMatchObject({ qrCode: a.body.qrCode, payUrl: a.body.payUrl })
     })
   }
 

@@ -55,6 +55,8 @@ describe('SettingsApiTokensCard', () => {
     expect(w.find('[data-testid="lv-api-not-entitled"]').exists()).toBe(true)
     expect(w.find('[data-testid="lv-api-create"]').exists()).toBe(false)
     expect(rpcMock).not.toHaveBeenCalled()
+    await w.find('[data-testid="lv-api-upgrade"]').trigger('click')
+    expect(w.emitted('upgrade')).toHaveLength(1)
   })
 
   it('显示 MCP 端点与已有令牌（只显示前缀）', async () => {

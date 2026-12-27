@@ -116,12 +116,13 @@ async function installBackend(page: Page, opts: PayMockOptions = {}): Promise<Ba
     }
 
     if (body.action === 'status') {
+      const ali = backend.payRequests.filter((r) => r.action === 'create').at(-1)?.channel === 'alipay'
       statusCount++
       const nowPaid = statusCount >= paidAfter
       if (nowPaid) backend.paid = true
       return json(route, {
         ok: true,
-        order: { orderId: body.orderId, planId: 'plus_monthly', amountCents: 1500, channel: 'wechat', status: nowPaid ? 'paid' : 'pending', qrCode: 'weixin://wxpay/bizpayurl?pr=e2etest', expiresAt: new Date(Date.now() + 15 * 60000).toISOString() },
+        order: { orderId: body.orderId, planId: 'plus_monthly', amountCents: 1500, channel: ali ? 'alipay' : 'wechat', status: nowPaid ? 'paid' : 'pending', qrCode: ali ? 'https://openapi.alipay.com/gateway.do?biz=qr_pay_mode' : 'weixin://wxpay/bizpayurl?pr=e2etest', payUrl: ali ? 'https://openapi.alipay.com/gateway.do?e2e=1' : null, expiresAt: new Date(Date.now() + 15 * 60000).toISOString() },
       })
     }
 
@@ -270,6 +271,12 @@ test.describe('购买流程（仅 prod 构建，CloudBase 形态）', () => {
     await modal.getByTestId('channel-alipay').click()
     await expect.poll(() => backend.payRequests.filter((r) => r.action === 'create').map((r) => r.channel)).toEqual(['wechat', 'alipay'])
     await expect(modal.getByTestId('qr-brand-alipay')).toBeVisible()
+    await expect(modal.frameLocator('[data-testid="alipay-embed"]').getByText('alipay-code')).toBeVisible()
+    await expect(modal.locator('.pur-qr-frame .pur-spinner')).toHaveCount(0)
+    // 轮询替换订单后，付款码与网页支付入口都还在
+    const polls = () => backend.payRequests.filter((r) => r.action === 'status').length
+    const n = polls()
+    await expect.poll(polls, { timeout: 15000 }).toBeGreaterThan(n + 1)
     await expect(modal.frameLocator('[data-testid="alipay-embed"]').getByText('alipay-code')).toBeVisible()
     await expect(modal.locator('.pur-qr-frame img')).toHaveCount(0)
     await expect(modal.locator('a[href="https://openapi.alipay.com/gateway.do?e2e=1"]')).toBeVisible()

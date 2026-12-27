@@ -186,6 +186,7 @@ export const purchaseEn = {
       toast: 'You have an unfinished order',
       paidToast: 'Payment received. Your membership is active',
     },
+    alipaySlowHint: 'The code is loaded by Alipay and can take 10+ seconds. If it stays blank, use the web link below.',
     scan: {
       wechat: 'Scan the QR code with WeChat to pay',
       alipay: 'Scan the QR code with Alipay to pay',

@@ -195,6 +195,7 @@ export const purchaseZh = {
       toast: '你有一笔未付完的订单',
       paidToast: '支付成功，会员已到账',
     },
+    alipaySlowHint: '付款码由支付宝加载，可能要等十几秒；一直空白请点下方网页支付。',
     scan: {
       wechat: '请用微信扫描二维码完成支付',
       alipay: '请用支付宝扫描二维码完成支付',

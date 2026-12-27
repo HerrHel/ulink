@@ -11,10 +11,13 @@
       </div>
     </div>
 
-    <!-- 未开通：只说明是 PRO 权益，不展示创建入口 -->
+    <!-- 未开通：说明是 PRO 权益并给出升级入口，不展示创建入口 -->
     <div v-if="!entitled" class="sp-card-row" data-testid="lv-api-not-entitled">
       <div class="sp-row-meta">
         <span class="sp-row-desc">{{ t('apiTokens.proOnly') }}</span>
+      </div>
+      <div class="sp-row-ctrl">
+        <button type="button" class="btn btn-secondary btn-sm" data-testid="lv-api-upgrade" @click="emit('upgrade')">{{ t('purchase.upgrade') }}</button>
       </div>
     </div>
 
@@ -79,6 +82,7 @@ const { features } = useEntitlement()
 const api = useApiTokens()
 const endpoint = kbApiBase()
 
+const emit = defineEmits<{ upgrade: [] }>()
 const entitled = computed(() => features.value?.['api.access'] === true || features.value?.['api.access'] === 1)
 const label = ref('')
 const days = ref<(typeof API_TOKEN_DAYS)[number]>(90)
