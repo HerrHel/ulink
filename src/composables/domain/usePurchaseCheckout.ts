@@ -40,6 +40,8 @@ export interface PurchaseCheckoutDeps {
   onDead?: () => void
   /** 支付成功 */
   onPaid?: (order: PaymentOrder) => void
+  /** 默认渠道（缺省微信；手机上微信扫码付不了，由调用方改成支付宝） */
+  defaultChannel?: PaymentChannel
   /** 可注入时钟（测试用） */
   now?: () => number
 }
@@ -52,7 +54,7 @@ export function usePurchaseCheckout(deps: PurchaseCheckoutDeps) {
   const now = deps.now ?? (() => Date.now())
 
   const stage = ref<CheckoutStage>('select')
-  const selectedChannel = ref<PaymentChannel>('wechat')
+  const selectedChannel = ref<PaymentChannel>(deps.defaultChannel ?? 'wechat')
   const qrDataUrl = ref('')
   const countdown = ref('')
   const expired = ref(false)

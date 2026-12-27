@@ -172,4 +172,73 @@ describe('usePayment.checkStatus / startPolling — 查单与轮询', () => {
     expect(onPaid).not.toHaveBeenCalled()
     expect(pay.polling.value).toBe(false)
   })
+
+  describe('从支付宝切回来', () => {
+    const show = (v: 'hidden' | 'visible') => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(v)
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    const statusCalls = () => fetchMock.mock.calls.slice(1).map(([, init]) => JSON.parse(init.body))
+    async function start(expiresInMs = 15 * 60_000) {
+      const o = { ...ORDER, expiresAt: new Date(Date.now() + expiresInMs).toISOString() }
+      respond(200, o)
+      const pay = usePayment()
+      await pay.create('plus_monthly', 'alipay')
+      const onPaid = vi.fn(); const onStop = vi.fn()
+      pay.startPolling({ onPaid, onStop })
+      return { pay, o, onPaid, onStop }
+    }
+
+    it('回到页面立刻向渠道查单，不等下一次定时', async () => {
+      const { o, onPaid } = await start()
+      show('hidden')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(statusCalls()).toHaveLength(0)
+      respond(200, { ok: true, order: { ...o, status: 'paid' } })
+      show('visible')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(statusCalls()).toEqual([expect.objectContaining({ action: 'status', sync: true })])
+      expect(onPaid).toHaveBeenCalledTimes(1)
+    })
+
+    it('查单在途时切回来不叠加请求，这次查完马上再查一次', async () => {
+      const { o, onPaid } = await start()
+      let done!: (v: unknown) => void
+      fetchMock.mockReturnValueOnce(new Promise((r) => { done = r }))
+      await vi.advanceTimersByTimeAsync(2000)
+      show('visible'); show('visible')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(statusCalls()).toHaveLength(1)
+      respond(200, { ok: true, order: { ...o, status: 'paid' } })
+      done({ ok: true, status: 200, json: async () => ({ ok: true, order: o }) })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(statusCalls()).toHaveLength(2)
+      expect(onPaid).toHaveBeenCalledTimes(1)
+    })
+
+    it('在支付宝停留到订单过期才回来：先问一次渠道，付了就算到账', async () => {
+      const { o, onPaid, onStop } = await start(1000)
+      respond(200, { ok: true, order: { ...o, status: 'paid' } })
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(onPaid).toHaveBeenCalledTimes(1)
+      expect(onStop).not.toHaveBeenCalled()
+    })
+
+    it('过期且没付：只多查一次就停', async () => {
+      const { o, onPaid, onStop } = await start(1000)
+      respond(200, { ok: true, order: o })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(statusCalls()).toHaveLength(1)
+      expect(onStop).toHaveBeenCalledWith('expired', expect.anything())
+      expect(onPaid).not.toHaveBeenCalled()
+    })
+
+    it('停止轮询后切回来不再查单', async () => {
+      const { pay } = await start()
+      pay.stopPolling()
+      show('visible')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(statusCalls()).toHaveLength(0)
+    })
+  })
 })

@@ -14,6 +14,7 @@ import { ref, computed, readonly, onBeforeUnmount, getCurrentInstance } from 'vu
 import { edgeFnUrl } from '../../lib/cloudbase.js'
 import { getApiToken } from '../../lib/authDriver.js'
 import { getCachedPlans } from './usePurchasePlans.js'
+import { isPhoneBrowser } from '../../lib/payDevice.js'
 
 import {
   normalizeOrder,
@@ -62,11 +63,17 @@ export function usePayment() {
   })
 
   let pollTimer: ReturnType<typeof setTimeout> | null = null
+  /** 当前轮询挂的「切回页面」监听，停止轮询时一并摘掉 */
+  let onVisible: (() => void) | null = null
 
   function stopPolling() {
     if (pollTimer !== null) {
       clearTimeout(pollTimer)
       pollTimer = null
+    }
+    if (onVisible) {
+      document.removeEventListener('visibilitychange', onVisible)
+      onVisible = null
     }
     polling.value = false
   }
@@ -135,7 +142,7 @@ export function usePayment() {
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ action: 'create', planId, channel, isMobile: typeof navigator !== 'undefined' && /Mobile|Android|iPhone|iPad/i.test(navigator.userAgent) }),
+        body: JSON.stringify({ action: 'create', planId, channel, isMobile: isPhoneBrowser() }),
         signal: controller.signal,
       }).finally(() => clearTimeout(timer))
       const body = (await res.json().catch(() => ({}))) as PayOrderWire & { error?: string; ok?: boolean }
@@ -194,6 +201,8 @@ export function usePayment() {
   /**
    * 开始轮询直到 paid / failed / 过期 / 主动停止。
    * 间隔 2s 起，每次 ×1.5，上限 10s；每第 3 次带 sync=true（避免频繁打渠道查单接口）。
+   * 手机去支付宝付款时本页在后台、定时器会被系统暂停，所以切回来立即向渠道查一次；
+   * 到期时也先查一次再判过期，避免最后一刻付了款却显示失效。
    */
   function startPolling(handlers?: PollHandlers | ((o: PaymentOrder) => void)): void {
     // 兼容旧签名 startPolling(onPaid)
@@ -208,17 +217,18 @@ export function usePayment() {
     const parsedExp = current.expiresAt ? new Date(current.expiresAt).getTime() : NaN
     const deadline = Number.isFinite(parsedExp) ? parsedExp : Date.now() + 30 * 60000
 
-    const tick = async () => {
+    let inFlight = false
+    let again = false
+
+    const tick = async (sync = false) => {
       pollTimer = null
-      if (!polling.value) return
-      if (Date.now() > deadline) {
-        stopPolling()
-        onStop?.('expired', order.value)
-        return
-      }
+      const last = Date.now() > deadline
       ticks += 1
-      const o = await checkStatus(current.orderId, ticks % 3 === 0)
-      if (!polling.value) return
+      inFlight = true
+      const o = await checkStatus(current.orderId, sync || last || ticks % 3 === 0)
+      inFlight = false
+      // 查单期间已停止，或已换成另一轮轮询
+      if (onVisible !== wake) return
       if (o?.status === 'paid') {
         stopPolling()
         onPaid?.(o)
@@ -229,11 +239,34 @@ export function usePayment() {
         onStop?.(o.status, o)
         return
       }
+      if (last) {
+        stopPolling()
+        onStop?.('expired', order.value)
+        return
+      }
+      if (again) {
+        again = false
+        void tick(true)
+        return
+      }
       delay = Math.min(Math.round(delay * 1.5), 10000)
-      if (polling.value) pollTimer = setTimeout(tick, delay)
+      pollTimer = setTimeout(() => void tick(), delay)
     }
 
-    pollTimer = setTimeout(tick, delay)
+    const wake = () => {
+      if (document.visibilityState !== 'visible') return
+      if (inFlight) {
+        again = true
+        return
+      }
+      if (pollTimer !== null) clearTimeout(pollTimer)
+      delay = 2000
+      void tick(true)
+    }
+    onVisible = wake
+    document.addEventListener('visibilitychange', wake)
+
+    pollTimer = setTimeout(() => void tick(), delay)
   }
 
   if (getCurrentInstance()) {
