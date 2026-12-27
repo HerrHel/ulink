@@ -73,7 +73,7 @@ function table(cols, rows, empty, openRow) {
       const target = openRow?.(r)
       return h('tr', !target ? {} : { class: 'go', 'data-uid': target.uid, onclick: (e) => {
         // 点按钮、或正在选中文字复制时不打开
-        if (!e.target.closest('button, a, summary') && !String(getSelection())) openUser(target.uid, target.email)
+        if (!e.target.closest('button, a, summary') && !String(window.getSelection())) openUser(target.uid, target.email)
       } }, cols.map(([, get, cls]) => h('td', { class: cls }, get(r))))
     }))))
 }
@@ -124,7 +124,7 @@ function refine(change) {
   remember(false)
   load()
 }
-addEventListener('popstate', (e) => {
+window.addEventListener('popstate', (e) => {
   if ($('confirm').open) { history.pushState({ ...state }, '', '/'); return }
   const before = state.page + state.filter + state.q + state.offset
   Object.assign(state, { page: 'overview', offset: 0, q: '', filter: 'all', uid: '' }, e.state)
@@ -135,7 +135,7 @@ addEventListener('popstate', (e) => {
 
 function pager(more, count) {
   if (!more && !state.offset) return null
-  const move = (d) => { state.offset += d; remember(false); load(); scrollTo(0, 0) }
+  const move = (d) => { state.offset += d; remember(false); load(); window.scrollTo(0, 0) }
   return h('div', { class: 'pager' },
     h('button', { type: 'button', disabled: !state.offset, onclick: () => move(-PAGE_SIZE) }, '上一页'),
     h('span', { class: 'muted' }, `第 ${num(state.offset + 1)}～${num(state.offset + count)} 条`),
@@ -280,7 +280,7 @@ const pages = {
 }
 
 /** 长文字先显示两行，点一下展开 */
-const clamp = (text) => h('div', { class: 'clamp', title: '点一下展开 / 收起', onclick: (e) => { if (!String(getSelection())) e.currentTarget.classList.toggle('clamp') } }, text)
+const clamp = (text) => h('div', { class: 'clamp', title: '点一下展开 / 收起', onclick: (e) => { if (!String(window.getSelection())) e.currentTarget.classList.toggle('clamp') } }, text)
 
 /** 左侧导航上的待处理数字 */
 function badge(page, n) {
@@ -296,7 +296,7 @@ function showPage() {
   $('title').textContent = spec.name
   $('tools').replaceChildren(...(spec.tools?.() || []))
   $('main').replaceChildren()
-  scrollTo(0, 0)
+  window.scrollTo(0, 0)
   for (const b of $('nav').children) {
     if (b.dataset.page === state.page) b.setAttribute('aria-current', 'page')
     else b.removeAttribute('aria-current')
@@ -664,7 +664,7 @@ function step(d) {
   clearTimeout(stepping)
   stepping = setTimeout(() => { if (next.isConnected && next.dataset.uid !== state.uid) openUser(next.dataset.uid) }, 150)
 }
-addEventListener('keydown', (e) => {
+window.addEventListener('keydown', (e) => {
   if ($('confirm').open || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
   const search = e.target.id === 'search'
   const typing = e.target.matches('input, select, textarea')
@@ -682,7 +682,7 @@ addEventListener('keydown', (e) => {
 
 /** 自动刷新：在前台、没在填东西、没选中文字时才刷，不打断操作 */
 function autoRefresh() {
-  if (document.hidden || $('confirm').open || document.activeElement?.matches('input, select') || String(getSelection())) return
+  if (document.hidden || $('confirm').open || document.activeElement?.matches('input, select') || String(window.getSelection())) return
   load({ quiet: true })
 }
 setInterval(autoRefresh, 30000)
