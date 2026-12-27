@@ -86,3 +86,27 @@ describe('SetPasswordModal — 微软邮箱的垃圾邮件提醒', () => {
     Object.assign(authState, old)
   })
 })
+
+describe('SetPasswordModal — 新密码要输两遍', () => {
+  it('两遍不一致时不能保存，一致后才放开', async () => {
+    const w = mount(SetPasswordModal, { props: { open: true } })
+    ;(w.vm as unknown as { step: string }).step = 'form'
+    await w.vm.$nextTick()
+    const save = () => w.find('#spSavePwBtn').element as HTMLButtonElement
+
+    await w.find('#spPasswordCodeInput').setValue('123456')
+    await w.find('#spNewPasswordInput').setValue('abcd1234')
+    expect(save().disabled).toBe(true)
+
+    await w.find('#spConfirmPasswordInput').setValue('abcd')
+    expect(w.find('.spm-mismatch').exists()).toBe(false) // 还在输入中，不提示
+    await w.find('#spConfirmPasswordInput').setValue('abcd9999')
+    expect(w.find('.spm-mismatch').exists()).toBe(true)
+    expect(save().disabled).toBe(true)
+
+    await w.find('#spConfirmPasswordInput').setValue('abcd1234')
+    expect(w.find('.spm-mismatch').exists()).toBe(false)
+    expect(save().disabled).toBe(false)
+    w.unmount()
+  })
+})

@@ -59,6 +59,16 @@
             </div>
             <p class="spm-rule">{{ t('settings.passwordRule') }}</p>
           </div>
+
+          <div class="form-group">
+            <label class="form-label" for="spConfirmPasswordInput">{{ t('settings.passwordConfirmLabel') }}</label>
+            <input
+              :type="showPw ? 'text' : 'password'" class="form-input" id="spConfirmPasswordInput"
+              v-model="password2" :placeholder="t('settings.passwordConfirmPlaceholder')"
+              autocomplete="new-password" :aria-invalid="mismatch" @keydown.enter="onSave"
+            />
+            <p v-if="mismatch" class="spm-rule spm-mismatch" role="alert">{{ t('settings.passwordMismatch') }}</p>
+          </div>
         </template>
 
         <p v-if="msg" class="spm-msg" :class="msgKind === 'ok' ? 'spm-msg--ok' : 'spm-msg--err'" role="status">
@@ -86,7 +96,7 @@
         </button>
         <button
           v-else class="btn btn-primary" id="spSavePwBtn"
-          :disabled="saving || code.length < 6 || !password" @click="onSave"
+          :disabled="saving || code.length < 6 || !password || password !== password2" @click="onSave"
         >
           {{ saving ? t('common.saving') : t('common.save') }}
         </button>
@@ -101,7 +111,7 @@
  *
  * 两步，刻意与 AuthModal 的验证码登录同构：
  *   ① 「将向 … 发送验证码」+ 主按钮「发送验证码」——这一步只有一个决定；
- *   ② 6 格验证码 + 新密码 + 「保存」。
+ *   ② 6 格验证码 + 新密码（输两遍，防手误）+ 「保存」。
  * 单屏同时摆出「6 个空格子 + 新密码框」会让人不知道先做什么（空格子在催你填，
  * 但码还没发），所以拆成两步，每屏只有一个主操作。
  */
@@ -123,6 +133,7 @@ const ui = useUIStore()
 const step = ref<'intro' | 'form'>('intro')
 const code = ref('')
 const password = ref('')
+const password2 = ref('')
 const showPw = ref(false)
 const sending = ref(false)
 const saving = ref(false)
@@ -131,12 +142,18 @@ const msgKind = ref<'ok' | 'err'>('ok')
 const codeRef = ref<HTMLInputElement | null>(null)
 let _saveGen = 0
 
+/** 确认框长度追上第一遍后才提示，避免刚敲第一个字就报不一致 */
+const mismatch = computed(() => password2.value.length > 0
+  && password2.value !== password.value
+  && (password2.value.length >= password.value.length || !password.value.startsWith(password2.value)))
+
 const cooldown = computed(() => auth.sendCooldownRemaining(auth.userEmail))
 
 function reset() {
   step.value = 'intro'
   code.value = ''
   password.value = ''
+  password2.value = ''
   showPw.value = false
   sending.value = false
   saving.value = false
@@ -202,6 +219,8 @@ async function onSendCode() {
 async function onSave() {
   if (saving.value || sending.value) return
   if (code.value.length < 6 || !password.value) return
+  // 验证码一次有效，两遍不一致时不能发请求
+  if (password.value !== password2.value) return
   const localGen = ++_saveGen
   saving.value = true
   msg.value = ''
@@ -255,6 +274,8 @@ async function onSave() {
   font-size:var(--fs-2xs);line-height:1.5;
   color:var(--text-muted);
 }
+
+.spm-mismatch{color:var(--danger)}
 
 .spm-msg{
   display:flex;align-items:flex-start;gap:6px;

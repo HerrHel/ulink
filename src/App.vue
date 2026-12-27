@@ -62,6 +62,7 @@
             </ErrorBoundary>
           </template>
         </div>
+        <BackToTop v-if="uiStore.activeView !== 'ai'" />
       </div>
       <BatchPopover v-if="!uiStore.shareMode" />
       <EdgeStagingSidebar v-if="!uiStore.shareMode" />
@@ -207,6 +208,8 @@ const DetailPanel = defineAsyncComponent({
   loadingComponent: DetailPanelSkeleton,
   delay: ASYNC_SKELETON_DELAY,
 })
+// 往下滚才用得到，不进首屏包
+const BackToTop = defineAsyncComponent(() => import('./components/shell/BackToTop.vue'))
 const EdgeStagingSidebar = defineAsyncComponent(() => import('./components/shell/EdgeStagingSidebar.vue'))
 const CornerInspectorCard = defineAsyncComponent(() => import('./components/shell/CornerInspectorCard.vue'))
 
