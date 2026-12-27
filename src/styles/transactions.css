@@ -265,6 +265,19 @@
 .sp-tx-total {
   font-variant-numeric: tabular-nums;
 }
+.sp-tx-refund {
+  margin-left: 10px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.sp-tx-refund:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
 .sp-tx-pager {
   display: inline-flex;
   align-items: center;
