@@ -226,18 +226,26 @@ export const writes = {
   },
 
   /** 登记退款：不发起渠道退款，只留痕；全额时由 mark_order_refunded 扣掉该订单的天数 */
-  refund: ({ orderId, cents, note: n }, opId) => {
+  // channel 只由服务端在渠道退款成功后传入（退款单号，便于对账），页面提交的内容进不来
+  refund: ({ orderId, cents, note: n }, opId, channel) => {
+    const ref = channel ? ` || jsonb_build_object('out_refund_no', ${lit(channel.outRefundNo)}, 'refund_id', ${lit(channel.refundId || '')})` : ''
     const o = id(orderId, '订单号')
     const c = int(cents, 1, 100_000_000, '退款金额（分）')
     const reason = note(n)
     return write(opId, 'admin_refund', 'v_r jsonb;', `v_type := 'order'; v_object := ${o};
   SELECT user_id INTO v_uid FROM public.orders WHERE id = v_object AND channel IN ${CASH};
   IF NOT FOUND THEN RAISE EXCEPTION 'admin_order_not_found'; END IF;
-  v_r := public.mark_order_refunded(v_object, ${c}, jsonb_build_object('operator', 'admin', 'note', ${reason}));
+  v_r := public.mark_order_refunded(v_object, ${c}, jsonb_build_object('operator', 'admin', 'note', ${reason})${ref});
   IF (v_r->>'ok')::boolean IS NOT TRUE THEN RAISE EXCEPTION 'admin_refund_%', v_r->>'reason'; END IF;
-  v_detail := v_r || jsonb_build_object('cents', ${c}, 'note', ${reason});`)
+  v_detail := v_r || jsonb_build_object('cents', ${c}, 'note', ${reason})${ref};`)
   },
 }
+
+/** 原路退款前读取订单（仅供服务端内部使用，不放进 reads 暴露给 GET） */
+export const refundTarget = (orderId) => one(`
+  SELECT o.id, o.user_id AS uid, o.channel, o.status, o.amount_cents,
+         coalesce(o.refunded_cents, 0) AS refunded_cents, o.channel_order_id
+    FROM public.orders o WHERE o.id = ${id(orderId, '订单号')}`)
 
 /** 写完按编号读回结果：读到才算成功 */
 export const opResult = (opId) =>

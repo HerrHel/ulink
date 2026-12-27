@@ -1,10 +1,11 @@
 /**
  * 微信支付 API v3 —— Native（扫码）支付
  *
- * 只实现本项目需要的三件事：
+ * 只实现本项目需要的几件事：
  *   1. `createNativeOrder()` 下单，拿到 `code_url`（前端渲染成二维码）
  *   2. `verifyNotify()`    验证回调签名（RSA-SHA256 + 平台证书）+ 解密 resource
  *   3. `queryOrder()`      主动查单（回调丢失时的兜底）
+ *   4. `createRefund()` / `queryRefund()` 退款（仅本机管理页「一键原路退款」调用，云函数 pay 不暴露）
  *
  * 依赖的环境变量（未配置则视为「支付未开通」，上层返回 503）：
  *   WXPAY_APPID           公众号/小程序 AppID（Native 支付必填）
@@ -257,11 +258,47 @@ function parsePaidNotify(headers, rawBody) {
   }
 }
 
+/**
+ * 申请退款（API v3 退款接口）。
+ * 同一 out_refund_no 重复请求只会退一笔（幂等），所以「本地登记失败后重试」是安全的。
+ * @param {{ outTradeNo: string, transactionId?: string|null, refundCents: number, totalCents: number, outRefundNo: string, reason?: string }} p
+ */
+async function createRefund({ outTradeNo, transactionId, refundCents, totalCents, outRefundNo, reason }) {
+  if (!isWxpayConfigured()) throw new Error('wxpay_not_configured')
+  const payload = {
+    ...(transactionId ? { transaction_id: transactionId } : { out_trade_no: outTradeNo }),
+    out_refund_no: outRefundNo,
+    ...(reason ? { reason: String(reason).slice(0, 80) } : {}),
+    amount: { refund: refundCents, total: totalCents, currency: 'CNY' },
+  }
+  const json = await apiRequest('POST', '/v3/refund/domestic/refunds', payload)
+  return {
+    refundId: json?.refund_id || null,
+    outRefundNo: json?.out_refund_no || outRefundNo,
+    // SUCCESS / CLOSED / PROCESSING / ABNORMAL
+    status: json?.status || null,
+    raw: json,
+  }
+}
+
+/** 查询退款状态（GET /v3/refund/domestic/refunds/{out_refund_no}） */
+async function queryRefund(outRefundNo) {
+  if (!isWxpayConfigured()) throw new Error('wxpay_not_configured')
+  const json = await apiRequest(
+    'GET',
+    `/v3/refund/domestic/refunds/${encodeURIComponent(outRefundNo)}`,
+    null,
+  )
+  return { refundId: json?.refund_id || null, status: json?.status || null, raw: json }
+}
+
 module.exports = {
   isWxpayConfigured,
   createNativeOrder,
   queryOrder,
   closeOrder,
+  createRefund,
+  queryRefund,
   verifyNotify,
   decryptResource,
   parsePaidNotify,

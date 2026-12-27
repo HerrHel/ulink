@@ -244,6 +244,85 @@ async function queryOrder(outTradeNo) {
 }
 
 /**
+ * 申请退款（alipay.trade.refund，全额或部分）。
+ * 同一 out_request_no 重复请求不会重复退钱；refund_amount 单位是「元」。
+ * fund_change === 'Y' 才表示本次退款成功；'N' 可能是之前已用同一 out_request_no 退过，也可能没退成，
+ * 必须再用 queryRefund 确认，不能当成功。
+ */
+async function refundOrder({ outTradeNo, refundCents, outRequestNo, reason }) {
+  if (!isAlipayConfigured()) throw new Error('alipay_not_configured')
+  const biz = {
+    out_trade_no: outTradeNo,
+    refund_amount: centsToYuan(refundCents),
+    out_request_no: outRequestNo,
+  }
+  if (reason) biz.refund_reason = String(reason).slice(0, 256)
+  const params = {
+    app_id: process.env.ALIPAY_APP_ID,
+    method: 'alipay.trade.refund',
+    format: 'JSON',
+    charset: 'utf-8',
+    sign_type: 'RSA2',
+    timestamp: nowTimestamp(),
+    version: '1.0',
+    biz_content: JSON.stringify(biz),
+  }
+  params.sign = signRSA2(buildRequestSignContent(params))
+
+  const res = await fetch(gateway(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
+    body: new URLSearchParams(params).toString(),
+    signal: AbortSignal.timeout(Number(process.env.ALIPAY_API_TIMEOUT_MS || 10000)),
+  })
+  const json = await res.json()
+  const node = json?.alipay_trade_refund_response || {}
+  if (node.code !== '10000') {
+    const err = new Error('alipay_refund_failed: ' + (node.sub_msg || node.sub_code || node.code || 'no_response'))
+    err.code = node.sub_code || node.code || 'NO_RESPONSE'
+    throw err
+  }
+  return {
+    refundId: node.trade_no || null,
+    outRequestNo: outRequestNo,
+    status: node.fund_change === 'Y' ? 'SUCCESS' : 'UNCONFIRMED',
+    raw: node,
+  }
+}
+
+/**
+ * 查询退款结果（alipay.trade.fastpay.refund.query）。
+ * 只有 refund_status === 'REFUND_SUCCESS' 才算退成；没返回该字段＝没收到请求或退款失败。
+ */
+async function queryRefund({ outTradeNo, outRequestNo }) {
+  if (!isAlipayConfigured()) throw new Error('alipay_not_configured')
+  const params = {
+    app_id: process.env.ALIPAY_APP_ID,
+    method: 'alipay.trade.fastpay.refund.query',
+    format: 'JSON',
+    charset: 'utf-8',
+    sign_type: 'RSA2',
+    timestamp: nowTimestamp(),
+    version: '1.0',
+    biz_content: JSON.stringify({ out_trade_no: outTradeNo, out_request_no: outRequestNo }),
+  }
+  params.sign = signRSA2(buildRequestSignContent(params))
+  const res = await fetch(gateway(), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
+    body: new URLSearchParams(params).toString(),
+    signal: AbortSignal.timeout(Number(process.env.ALIPAY_API_TIMEOUT_MS || 10000)),
+  })
+  const node = (await res.json())?.alipay_trade_fastpay_refund_query_response || {}
+  if (node.code !== '10000') {
+    const err = new Error('alipay_refund_query_failed: ' + (node.sub_msg || node.sub_code || node.code || 'no_response'))
+    err.code = node.sub_code || node.code || 'NO_RESPONSE'
+    throw err
+  }
+  return { status: node.refund_status === 'REFUND_SUCCESS' ? 'SUCCESS' : 'UNCONFIRMED', raw: node }
+}
+
+/**
  * 验证回调签名。
  * @param {Record<string,string>} params 已 urldecode 的表单参数
  */
@@ -295,6 +374,8 @@ module.exports = {
   createWapPayOrder,
   createOrder,
   queryOrder,
+  refundOrder,
+  queryRefund,
   verifyNotify,
   parsePaidNotify,
   centsToYuan,
