@@ -34,6 +34,8 @@ ON CONFLICT DO NOTHING;
 
 ## 本机异地备份
 
+[只读拉取与离线文件恢复演练](RELIABILITY_DRILLS.md#异地恢复)可在独立内存数据库中逐表核对数据，无需写入生产库。
+
 `scripts/pull-offsite-backup.mjs` 把最新一份每日备份拉到自己的电脑上加密保存。库或云环境没了，还能从这里取。
 
 ```powershell

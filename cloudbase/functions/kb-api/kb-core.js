@@ -43,15 +43,6 @@ function queryGrams(term) {
   for (let i = 0; i < term.length - 1; i++) out.add(term.slice(i, i + 2));
   return [...out];
 }
-function addFieldGrams(field, into) {
-  for (let i = 0; i < field.length; i++) {
-    const c = field[i];
-    if (c === " " || c === "\n" || c === "	") continue;
-    into.add(c);
-    const n = field[i + 1];
-    if (n !== void 0 && n !== " " && n !== "\n" && n !== "	") into.add(c + n);
-  }
-}
 var EMPTY_PY = { full: "", ini: "", fullMap: [], iniMap: [] };
 function buildPinyinField(text, py, maxLen = Infinity) {
   if (!text || !py || !CJK_RE.test(text)) return EMPTY_PY;
@@ -294,6 +285,10 @@ var HybridSearchIndex = class {
   get hasPinyin() {
     return !!this.py;
   }
+  /** 首次 AI 检索时借用当前存活记录，避免长期保留历史补丁。 */
+  snapshot() {
+    return { reset: true, bookmarks: [...this.bmSrc.values()], groups: [...this.grpSrc.values()] };
+  }
   stats() {
     let postings = 0;
     for (const p of this.postings.values()) postings += p.length;
@@ -420,7 +415,6 @@ var HybridSearchIndex = class {
       fields,
       raw,
       pyMaps,
-      grams: [],
       useCount: b.useCount || 0,
       title,
       url: b.url || ""
@@ -468,7 +462,6 @@ var HybridSearchIndex = class {
       fields,
       raw,
       pyMaps,
-      grams: [],
       useCount: g.useCount || 0,
       title: name,
       bookmarkIds: g.bookmarkIds
@@ -481,18 +474,28 @@ var HybridSearchIndex = class {
   }
   putDoc(rec) {
     this.removeDoc(rec.key, false);
-    const grams = /* @__PURE__ */ new Set();
-    for (const f of rec.fields) if (f) addFieldGrams(f, grams);
-    rec.grams = [...grams];
     const slot = this.slots.length;
     this.slots.push(rec);
     this.byKey.set(rec.key, slot);
     this.alive[rec.kind]++;
-    for (const g of rec.grams) {
-      const list = this.postings.get(g);
-      if (list) list.push(slot);
-      else this.postings.set(g, [slot]);
+    for (const field of rec.fields) {
+      let prev = -1;
+      for (let i = 0; i < field.length; i++) {
+        const c = field.charCodeAt(i);
+        if (c === 32 || c === 10 || c === 9) {
+          prev = -1;
+          continue;
+        }
+        this.append(c, slot);
+        if (prev >= 0) this.append(pairKey(prev, c), slot);
+        prev = c;
+      }
     }
+  }
+  append(key, slot) {
+    const list = this.postings.get(key);
+    if (!list) this.postings.set(key, [slot]);
+    else if (list[list.length - 1] !== slot) list.push(slot);
   }
   removeDoc(key, dropGraph = true) {
     const slot = this.byKey.get(key);
@@ -515,19 +518,25 @@ var HybridSearchIndex = class {
   }
   /** 压实：丢弃墓碑，按旧槽位顺序重新编号并重建倒排表（无需重算拼音） */
   compact() {
-    const live = this.slots.filter((s) => s.alive);
-    this.slots = live;
-    this.byKey.clear();
-    this.postings.clear();
+    const remap = new Int32Array(this.slots.length).fill(-1);
+    let count = 0;
+    for (let i = 0; i < this.slots.length; i++) {
+      const rec = this.slots[i];
+      if (!rec.alive) continue;
+      this.byKey.set(rec.key, count);
+      remap[i] = count;
+      this.slots[count++] = rec;
+    }
+    this.slots.length = count;
     this.dead = 0;
-    for (let i = 0; i < live.length; i++) {
-      const rec = live[i];
-      this.byKey.set(rec.key, i);
-      for (const g of rec.grams) {
-        const list = this.postings.get(g);
-        if (list) list.push(i);
-        else this.postings.set(g, [i]);
+    for (const [key, list] of this.postings) {
+      let n = 0;
+      for (const old of list) {
+        const slot = remap[old];
+        if (slot >= 0) list[n++] = slot;
       }
+      if (n) list.length = n;
+      else this.postings.delete(key);
     }
   }
   // ───────────────────────── 查询 ─────────────────────────
@@ -537,7 +546,7 @@ var HybridSearchIndex = class {
     if (!grams.length) return EMPTY;
     const lists = [];
     for (const g of grams) {
-      const l = this.postings.get(g);
+      const l = this.postings.get(gramKey(g));
       if (!l) return EMPTY;
       lists.push(l);
     }
@@ -552,7 +561,7 @@ var HybridSearchIndex = class {
     const need = Math.max(2, Math.ceil(grams.length * ratio));
     const counter = /* @__PURE__ */ new Map();
     for (const g of grams) {
-      for (const s of this.postings.get(g) || EMPTY) counter.set(s, (counter.get(s) || 0) + 1);
+      for (const s of this.postings.get(gramKey(g)) || EMPTY) counter.set(s, (counter.get(s) || 0) + 1);
     }
     const out = /* @__PURE__ */ new Map();
     for (const [s, c] of counter) if (c >= need) out.set(s, c / grams.length);
@@ -756,6 +765,12 @@ function binaryHas(arr, x) {
     else hi = mid - 1;
   }
   return false;
+}
+function pairKey(a, b) {
+  return (a + 1) * 65536 + b;
+}
+function gramKey(g) {
+  return g.length === 1 ? g.charCodeAt(0) : pairKey(g.charCodeAt(0), g.charCodeAt(1));
 }
 
 // src/crypto.ts

@@ -15,7 +15,7 @@
  * 4. 混合打分：关键词/拼音分 + 标签共现图谱分（tagGraph.ts）+ 使用频次先验。
  * 5. 组文档依赖成员书签标题：维护 书签 → 所属组 反向表，书签变更时只重建受影响组。
  */
-import { addFieldGrams, buildPinyinField, mergeRanges, queryGrams, type PinyinArrayFn, type PinyinField } from './text.js'
+import { buildPinyinField, mergeRanges, queryGrams, type PinyinArrayFn, type PinyinField } from './text.js'
 import { TagCooccurrenceGraph } from './tagGraph.js'
 import type { DataPatch, HitKind, SearchHit, SearchOptions, SlimBookmark, SlimGroup } from './types.js'
 
@@ -72,7 +72,6 @@ interface DocRec {
   raw: string[]
   /** 拼音回映射表（拼音字段下标 → 原文字符下标数组） */
   pyMaps: Array<number[] | null>
-  grams: string[]
   useCount: number
   title: string
   url?: string
@@ -93,7 +92,7 @@ const EMPTY: readonly number[] = []
 export class HybridSearchIndex {
   private slots: DocRec[] = []
   private byKey = new Map<string, number>()
-  private postings = new Map<string, number[]>()
+  private postings = new Map<number, number[]>()
   private dead = 0
   private alive = { bm: 0, grp: 0 }
   private py: PinyinArrayFn | null
@@ -118,6 +117,11 @@ export class HybridSearchIndex {
   }
 
   get hasPinyin(): boolean { return !!this.py }
+
+  /** 首次 AI 检索时借用当前存活记录，避免长期保留历史补丁。 */
+  snapshot(): DataPatch {
+    return { reset: true, bookmarks: [...this.bmSrc.values()], groups: [...this.grpSrc.values()] }
+  }
 
   stats(): HybridIndexStats {
     let postings = 0
@@ -240,7 +244,7 @@ export class HybridSearchIndex {
     this.putDoc({
       key: `b:${id}`, id, kind: 'bm', alive: true, fields, raw,
       pyMaps,
-      grams: [], useCount: b.useCount || 0, title, url: b.url || '',
+      useCount: b.useCount || 0, title, url: b.url || '',
     })
     this.setBookmarkConcepts(b)
   }
@@ -271,7 +275,7 @@ export class HybridSearchIndex {
     this.putDoc({
       key: `g:${id}`, id, kind: 'grp', alive: true, fields, raw,
       pyMaps,
-      grams: [], useCount: g.useCount || 0, title: name, bookmarkIds: g.bookmarkIds,
+      useCount: g.useCount || 0, title: name, bookmarkIds: g.bookmarkIds,
     })
     const concepts: Array<{ key: string; label?: string }> = []
     for (const a of g.attrNames) if (a) concepts.push({ key: `a:${a.toLowerCase()}`, label: a })
@@ -282,18 +286,27 @@ export class HybridSearchIndex {
 
   private putDoc(rec: DocRec): void {
     this.removeDoc(rec.key, false)
-    const grams = new Set<string>()
-    for (const f of rec.fields) if (f) addFieldGrams(f, grams)
-    rec.grams = [...grams]
     const slot = this.slots.length
     this.slots.push(rec)
     this.byKey.set(rec.key, slot)
     this.alive[rec.kind]++
-    for (const g of rec.grams) {
-      const list = this.postings.get(g)
-      if (list) list.push(slot)
-      else this.postings.set(g, [slot])
+    // 同一文档连续写入，用倒排表末尾去重，无需为每条文档保留 gram 集合。
+    for (const field of rec.fields) {
+      let prev = -1
+      for (let i = 0; i < field.length; i++) {
+        const c = field.charCodeAt(i)
+        if (c === 32 || c === 10 || c === 9) { prev = -1; continue }
+        this.append(c, slot)
+        if (prev >= 0) this.append(pairKey(prev, c), slot)
+        prev = c
+      }
     }
+  }
+
+  private append(key: number, slot: number): void {
+    const list = this.postings.get(key)
+    if (!list) this.postings.set(key, [slot])
+    else if (list[list.length - 1] !== slot) list.push(slot)
   }
 
   private removeDoc(key: string, dropGraph = true): void {
@@ -320,19 +333,25 @@ export class HybridSearchIndex {
 
   /** 压实：丢弃墓碑，按旧槽位顺序重新编号并重建倒排表（无需重算拼音） */
   compact(): void {
-    const live = this.slots.filter(s => s.alive)
-    this.slots = live
-    this.byKey.clear()
-    this.postings.clear()
+    const remap = new Int32Array(this.slots.length).fill(-1)
+    let count = 0
+    for (let i = 0; i < this.slots.length; i++) {
+      const rec = this.slots[i]
+      if (!rec.alive) continue
+      this.byKey.set(rec.key, count)
+      remap[i] = count
+      this.slots[count++] = rec
+    }
+    this.slots.length = count
     this.dead = 0
-    for (let i = 0; i < live.length; i++) {
-      const rec = live[i]
-      this.byKey.set(rec.key, i)
-      for (const g of rec.grams) {
-        const list = this.postings.get(g)
-        if (list) list.push(i)
-        else this.postings.set(g, [i])
+    for (const [key, list] of this.postings) {
+      let n = 0
+      for (const old of list) {
+        const slot = remap[old]
+        if (slot >= 0) list[n++] = slot
       }
+      if (n) list.length = n
+      else this.postings.delete(key)
     }
   }
 
@@ -344,7 +363,7 @@ export class HybridSearchIndex {
     if (!grams.length) return EMPTY
     const lists: number[][] = []
     for (const g of grams) {
-      const l = this.postings.get(g)
+      const l = this.postings.get(gramKey(g))
       if (!l) return EMPTY
       lists.push(l)
     }
@@ -360,7 +379,7 @@ export class HybridSearchIndex {
     const need = Math.max(2, Math.ceil(grams.length * ratio))
     const counter = new Map<number, number>()
     for (const g of grams) {
-      for (const s of this.postings.get(g) || EMPTY) counter.set(s, (counter.get(s) || 0) + 1)
+      for (const s of this.postings.get(gramKey(g)) || EMPTY) counter.set(s, (counter.get(s) || 0) + 1)
     }
     const out = new Map<number, number>()
     for (const [s, c] of counter) if (c >= need) out.set(s, c / grams.length)
@@ -579,4 +598,10 @@ function binaryHas(arr: readonly number[], x: number): boolean {
     else hi = mid - 1
   }
   return false
+}
+
+// 与 queryGrams 的 UTF-16 切片一致，单字和双字使用不相交的区间。
+function pairKey(a: number, b: number): number { return (a + 1) * 65536 + b }
+function gramKey(g: string): number {
+  return g.length === 1 ? g.charCodeAt(0) : pairKey(g.charCodeAt(0), g.charCodeAt(1))
 }

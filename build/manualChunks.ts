@@ -69,6 +69,10 @@ export function manualChunks(id: string): string | undefined {
   // 知识表只留 domainSets（registrableDomain 首屏要用）；其余数据表的使用方自 2026-12-22 起
   // 全部懒加载，归进来反而会把它们拖回首屏。
   const norm = id.replace(/\\/g, '/')
+  // 搜索 Worker 不可用时两种索引同时加载，复用同一份依赖和压缩字典。
+  if (/\/src\/lib\/searchCore\/(?:hybridIndex|tagGraph|ragIndex)\.ts$/.test(norm)) return 'search-index'
+  // 弹窗共用的小型表单工具，避免每个工具都产生独立请求。
+  if (/\/src\/(?:composables\/ui\/(?:useMaskClose|useIconPreview)|components\/modals\/validatePwResetInput)\.ts$/.test(norm)) return 'form-utils'
   // 同一操作流程中的小型异步视图共用依赖，避免为每个弹窗单独生成加载清单。
   if (/\/components\/modals\/(?:E2E\w+|Vault\w+|SetPassword)Modal\.vue/.test(norm)) return 'security-dialogs'
   // 与弹窗同包：弹窗开着时改密 / 重置所需代码必定已下载，断网也不会卡住

@@ -99,21 +99,28 @@ function encrypt(text, publicKey) {
   return Buffer.concat([MAGIC, len, wrapped, iv, cipher.getAuthTag(), body])
 }
 
-async function decrypt(file, out) {
-  if (!out) fail('用 --out 指定明文写到哪里')
-  const data = readFileSync(file)
+function unseal(data, privateKey, passphrase) {
   if (!data.subarray(0, 5).equals(MAGIC)) fail('不是本脚本生成的备份文件')
   const n = data.readUInt16BE(5)
-  const passphrase = await askPassphrase('备份口令：')
   let key
   try {
-    key = privateDecrypt({ key: readFileSync(PRIVATE_KEY), passphrase, ...oaep }, data.subarray(7, 7 + n))
+    key = privateDecrypt({ key: privateKey, passphrase, ...oaep }, data.subarray(7, 7 + n))
   } catch {
     fail('口令不对，或 private.pem 与这份备份不配套')
   }
   const decipher = createDecipheriv('aes-256-gcm', key, data.subarray(7 + n, 19 + n))
   decipher.setAuthTag(data.subarray(19 + n, 35 + n))
-  writeFileSync(out, gunzipSync(Buffer.concat([decipher.update(data.subarray(35 + n)), decipher.final()])))
+  return gunzipSync(Buffer.concat([decipher.update(data.subarray(35 + n)), decipher.final()]))
+}
+
+async function readBackup(file) {
+  const passphrase = await askPassphrase('备份口令：')
+  return unseal(readFileSync(file), readFileSync(PRIVATE_KEY), passphrase)
+}
+
+async function decrypt(file, out) {
+  if (!out) fail('用 --out 指定明文写到哪里')
+  writeFileSync(out, await readBackup(file))
   console.log(`已解密到 ${out}（含全部用户数据，用完删掉）`)
 }
 
@@ -127,11 +134,11 @@ function query(sql) {
     try {
       const out = execFileSync(exe, argv, { encoding: 'utf8', stdio: 'pipe', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS, MSYS_NO_PATHCONV: '1' } })
       const rows = JSON.parse(out.slice(out.indexOf('{')))?.data?.Rows
-      if (!rows) fail(`返回里没有数据：${out.slice(-400)}`)
+      if (!rows) fail('查询返回格式异常')
       const row = rows[0]
       return row ? (typeof row === 'string' ? JSON.parse(row) : row)[0] : null
-    } catch (e) {
-      if (n >= 5) fail(`查询失败：${`${e.stderr || ''}${e.stdout || ''}`.slice(-400) || e.message}`)
+    } catch {
+      if (n >= 5) fail('查询重试失败，请核对 CLI 登录状态与网络')
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000 * n)
     }
   }
@@ -144,7 +151,11 @@ function download(day) {
   const from = `FROM (SELECT payload::text AS t FROM public.db_backup WHERE day = '${day}') s`
   const meta = JSON.parse(query(`SELECT jsonb_build_object('chars', length(t), 'md5', md5(t))::text ${from}`))
   let text = ''
-  for (let at = 1; at <= meta.chars; at += CHUNK) text += query(`SELECT substr(t, ${at}, ${CHUNK}) ${from}`)
+  if (!Number.isSafeInteger(CHUNK) || CHUNK <= 0) fail('分段字符数无效')
+  for (let at = 1; at <= meta.chars; at += CHUNK) {
+    text += query(`SELECT substr(t, ${at}, ${CHUNK}) ${from}`)
+    if (args.includes('--drill-latest')) console.log(`已拉取 ${Math.min(at - 1 + CHUNK, meta.chars)}/${meta.chars} 字符`)
+  }
   if (createHash('md5').update(text).digest('hex') !== meta.md5) fail('下载内容与云端不一致，未保存')
   return text
 }
@@ -213,6 +224,20 @@ try {
   if (existsSync(join(repo, '.git')) && (DIR + sep).startsWith(repo + sep)) fail('存放目录不能放在代码仓库里')
   if (args.includes('--init')) await init()
   else if (args.includes('--schedule')) schedule()
+  else if (args.includes('--drill-file') || args.includes('--drill-latest')) {
+    const { drill } = await import('./offsite-drill.mjs')
+    if (args.includes('--drill-file')) {
+      console.log('文件恢复演练', await drill((await readBackup(value('--drill-file'))).toString()))
+    } else {
+      const day = query('SELECT day::text FROM public.db_backup ORDER BY day DESC LIMIT 1')
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) fail('备份日期无效')
+      const raw = download(day)
+      const pair = generateKeyPairSync('rsa', { modulusLength: 3072 })
+      const recovered = unseal(encrypt(raw, pair.publicKey), pair.privateKey).toString()
+      if (recovered !== raw) fail('加密往返不一致')
+      console.log('最新快照恢复演练（临时密钥）', day, await drill(recovered))
+    }
+  }
   else if (args.includes('--decrypt')) await decrypt(value('--decrypt'), value('--out'))
   else if (args.length) fail(`不认识的参数：${args.join(' ')}`)
   else {

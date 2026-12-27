@@ -2,19 +2,19 @@
  * search.worker.ts — 常驻检索 Worker（关键词/拼音倒排 + 标签图谱 + RAG）
  *
  * 生命周期：首次需要时由 searchClient 创建，页面存续期间常驻，持有两份增量索引：
- *   HybridSearchIndex（搜索框 / 建议列表 / 命令面板）+ RagCore（AI 对话端侧 RAG）。
+ *   HybridSearchIndex（搜索框 / 建议列表 / 命令面板）+ DeferredRag（AI 对话端侧 RAG）。
  * 主线程只发增量补丁与查询，重活（拼音、倒排、打分）全部在此线程完成，主线程零阻塞。
  *
  * 顺序保证：postMessage 天然 FIFO，且本文件串行处理（拼音库未就绪前消息排队），
  * 因此某个 epoch 的查询一定在该 epoch 的补丁之后执行。
  */
 import { HybridSearchIndex } from './hybridIndex.js'
-import { RagCore } from './ragIndex.js'
+import { DeferredRag } from './ragIndex.js'
 import type { PinyinArrayFn } from './text.js'
 import type { WorkerRequest, WorkerResponse } from './types.js'
 
 const index = new HybridSearchIndex(null)
-const rag = new RagCore()
+const rag = new DeferredRag(() => index.snapshot())
 let docCount = 0
 
 const post = (msg: WorkerResponse) => (self as unknown as Worker).postMessage(msg)

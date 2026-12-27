@@ -101,6 +101,20 @@ describe('本机备份', () => {
     expect(JSON.parse(readFileSync(out, 'utf8')).tables.bookmarks[0].title).toBe('秘密标题')
   })
 
+  it('加密文件和新下载的快照均可在隔离库恢复，不写出明文', async () => {
+    const file = join(dir(), backups()[0])
+    const before = readdirSync(dir()).sort()
+    const r = await pull(PASS, '--drill-file', file)
+    expect(r.out).toContain('文件恢复演练')
+    expect(r.out).not.toContain('秘密标题')
+    expect(r.code).toBe(0)
+    expect((await pull('wrong-passphrase-x', '--drill-file', file)).code).toBe(1)
+    const latest = await pull('', '--drill-latest')
+    expect(latest.out).toContain('最新快照恢复演练')
+    expect(latest.code).toBe(0)
+    expect(readdirSync(dir()).sort()).toEqual(before)
+  }, 120000)
+
   it('同一天不重复下载，超过 30 天的删掉', async () => {
     writeFileSync(join(dir(), 'db-2000-01-01.ulbk'), 'old')
     expect((await pull('')).out).toContain('已经拉过')

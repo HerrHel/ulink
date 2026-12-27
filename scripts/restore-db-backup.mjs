@@ -413,20 +413,7 @@ if (args.includes('--self-test')) {
 }
 
 // 外键依赖顺序：被依赖（父表）在前、依赖方（子表）在后，供 INSERT 正序使用
-const ORDER = [
-  'plans', 'categories', 'sibling_groups', 'bookmarks', 'custom_attributes',
-  'public_category_shares', 'user_security', 'entitlements', 'usage_ledger',
-  'orders', 'feedback_messages', 'error_logs', 'link_check_history',
-  'data_history', 'deleted_item_graveyard', 'legacy_identity_map', 'audit_log',
-  // 20261201000007（审计 F-05）起进快照；无外键，放最后
-  'ai_trial_usage', 'user_quota_tz',
-  // 20261208000005（F-02 残余）起进快照；无外键
-  'group_share_keys',
-  // user_security 删除会级联清除保险柜。旧备份缺表时必须拒绝恢复。
-  'vault_sync', 'vault_items',
-  // 20261215000002：AI 对话与个人记忆云同步（无外键）
-  'ai_chat_sessions', 'ai_user_profiles',
-]
+import { ORDER } from './backup-tables.mjs'
 // 后加进快照的表 → 首次出现在哪一天的备份（北京时间，fn_create_db_backup 按北京日期落 day）。
 // 早于该日的旧备份里缺这些表是正常的：恢复时不 DELETE 也不 INSERT，保持现状（试用计数 / 时区保持当前值，
 // 比清零更安全），并在输出里明确提示；该日及之后的备份缺表仍按 #16 一律拒绝。

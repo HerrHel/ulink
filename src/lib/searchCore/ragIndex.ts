@@ -328,3 +328,28 @@ export class RagCore {
     }))
   }
 }
+
+/** 普通搜索只需倒排索引。第一次 AI 查询才从最新数据建切片，此后沿用增量更新。 */
+export class DeferredRag {
+  private core: RagCore | undefined
+  constructor(private readonly snapshot: () => DataPatch) {}
+
+  get size(): number { return this.core?.size ?? 0 }
+
+  applyPatch(patch: DataPatch): void {
+    if (patch.reset) this.core = undefined
+    else if (this.core) {
+      try { this.core.applyPatch(patch) }
+      catch (err) { this.core = undefined; throw err }
+    }
+  }
+
+  query(...args: Parameters<RagCore['query']>): RagChunk[] {
+    if (!this.core) {
+      const core = new RagCore()
+      core.applyPatch(this.snapshot())
+      this.core = core
+    }
+    return this.core.query(...args)
+  }
+}

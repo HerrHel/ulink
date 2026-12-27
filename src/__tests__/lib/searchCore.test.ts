@@ -5,7 +5,7 @@ import { describe, it, expect, beforeAll, afterEach } from 'vitest'
 import { pinyin } from 'pinyin-pro'
 import { HybridSearchIndex } from '../../lib/searchCore/hybridIndex.js'
 import { TagCooccurrenceGraph } from '../../lib/searchCore/tagGraph.js'
-import { RagCore } from '../../lib/searchCore/ragIndex.js'
+import { DeferredRag, RagCore } from '../../lib/searchCore/ragIndex.js'
 import { SlimDiffer, buildSlimContext } from '../../lib/searchCore/slim.js'
 import { buildPinyinField, type PinyinArrayFn } from '../../lib/searchCore/text.js'
 import type { DataPatch, SlimBookmark, SlimGroup } from '../../lib/searchCore/types.js'
@@ -262,6 +262,28 @@ describe('searchClient Worker 桥接（异步假 Worker + Vue computed）', () =
     clearSearchCache()
   })
 
+  it('换库后清空尚在构建的查询，迟到的结果不会作为下一次查询的过渡内容', async () => {
+    const messages: Array<{ type: string; reqId?: number; epoch?: number }> = []
+    let reply: (data: unknown) => void = () => {}
+    class DelayedWorker {
+      onmessage: ((e: { data: unknown }) => void) | null = null
+      constructor() { reply = data => this.onmessage?.({ data }) }
+      postMessage(m: typeof messages[number]) { messages.push(m) }
+      terminate() {}
+    }
+    ;(globalThis as { Worker?: unknown }).Worker = DelayedWorker
+    largeScaleSearch._resetForTest()
+    largeScaleSearch.sync({ bookmarks: [{ id: 'old', title: 'old' } as Bookmark], customAttributes: [] })
+    const q = largeScaleSearch.queryAsync('old', { kinds: 'bm' })
+    const rag = largeScaleSearch.ragQuery('old', 1, [])
+    expect(messages.some(m => m.type === 'rag')).toBe(true)
+    largeScaleSearch.reset()
+    for (const m of messages) reply({ ...m, hits: [{ id: 'old' }], chunks: [{ sourceId: 'old' }], ms: 1 })
+    expect(await q).toEqual([])
+    expect(await rag).toBeNull()
+    expect(largeScaleSearch.query('old', { kinds: 'bm' })).toBeNull()
+  })
+
   it('computed 先拿降级结果，Worker 回包后自动重算；改数据后先给上一版结果不闪降级', async () => {
     const { computed, nextTick } = await import('vue')
     // 假 Worker：与 search.worker.ts 同协议，异步（宏任务）回包
@@ -302,5 +324,39 @@ describe('searchClient Worker 桥接（异步假 Worker + Vue computed）', () =
     expect(r2).toEqual(['b1'])
     await new Promise(r => setTimeout(r, 10))
     expect([...(searchBookmarkIds(bookmarks, 'kfgj', [], version, false, false) || [])].sort()).toEqual(['b1', 'b3'])
+  })
+})
+
+describe('大库冷启动', () => {
+  it('重复字符和 UTF-16 边界在改名、删除与压实后保持一致', () => {
+    const index = new HybridSearchIndex()
+    const rows = [bm('x', 'aa 哈哈'), bm('y', '🍐🍐'), bm('z', 'a\uffff\uffffb')]
+    index.applyPatch({ bookmarks: rows })
+    index.applyPatch({ removedBookmarks: ['x'], bookmarks: [bm('y', '🍐新标题🍐')] })
+    const clean = new HybridSearchIndex()
+    clean.applyPatch(index.snapshot())
+    index.compact()
+    expect(index.stats()).toEqual(clean.stats())
+    for (const q of ['aa', '🍐', '🍐新', '🍐🍐', '\uffff\uffff', '标题']) {
+      expect(index.search(q, { kinds: 'bm' })).toEqual(clean.search(q, { kinds: 'bm' }))
+    }
+    expect(ids(index.search('\uffff\uffff', { kinds: 'bm' }))).toEqual(['z'])
+    expect(ids(index.search('🍐新', { kinds: 'bm' }))).toEqual(['y'])
+  })
+  it('首次召回之前的删除、之后的增量及换库均不残留旧记录', () => {
+    const index = new HybridSearchIndex()
+    const rag = new DeferredRag(() => index.snapshot())
+    function apply(patch: DataPatch) { index.applyPatch(patch); rag.applyPatch(patch) }
+    apply({ bookmarks: [bm('a', 'pineapple'), bm('b', 'banana')] })
+    apply({ removedBookmarks: ['a'] })
+    expect(rag.size).toBe(0)
+    expect(rag.query('pineapple')).toEqual([])
+    expect(rag.query('banana')[0].sourceId).toBe('b')
+    apply({ bookmarks: [bm('b', 'kiwifruit')] })
+    expect(rag.query('kiwifruit')[0].sourceId).toBe('b')
+    apply({ reset: true, bookmarks: [bm('c', 'peach')] })
+    expect(rag.size).toBe(0)
+    expect(rag.query('kiwifruit')).toEqual([])
+    expect(rag.query('peach')[0].sourceId).toBe('c')
   })
 })
