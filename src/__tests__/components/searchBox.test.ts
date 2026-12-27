@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { nextTick, ref } from 'vue'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
 import { preloadSearchLibs, clearSearchCache } from '../../lib/search.js'
-import { _swallowImeEnter } from '../../composables/interaction/useKeyboard.js'
+import { _swallowImeEnter, _markComposed } from '../../composables/interaction/useKeyboard.js'
 import { buildHighlightRegex, highlight } from '../../components/cards/highlight.js'
+import { largeScaleSearch } from '../../lib/searchClient.js'
 import AppHeader from '../../components/shell/AppHeader.vue'
 import CommandPalette from '../../components/overlays/CommandPalette.vue'
 
@@ -50,9 +51,35 @@ describe('顶栏搜索框', () => {
   it('输入法选词的回车不打开网站', async () => {
     await settle('苹果')
     press(input, 'Enter', { isComposing: true })
-    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
-    press(input, 'Enter') // Windows Chrome 紧跟着补发的那一下
     expect(opened).toEqual([])
+  })
+
+  it('大库结果还没算完就按回车：等新词的结果到了再打开，不打开上一个词的', async () => {
+    const tick = ref(0)
+    const hit = (id: string) => ({ kind: 'bm', id, title: id, url: `https://${id}.com`, score: 1 })
+    vi.spyOn(largeScaleSearch, 'shouldHandle').mockReturnValue(true)
+    vi.spyOn(largeScaleSearch, 'sync').mockImplementation(() => {})
+    vi.spyOn(largeScaleSearch, 'isPending').mockImplementation(() => tick.value === 0)
+    vi.spyOn(largeScaleSearch, 'query').mockImplementation(() =>
+      ({ hits: [hit(tick.value ? 'banana' : 'apple')], stale: !tick.value }) as never)
+    await w.find('.search-input').setValue('香蕉')
+    press(input, 'Enter')
+    expect(opened).toEqual([])
+    tick.value++
+    await nextTick()
+    expect(opened).toEqual(['banana'])
+    vi.restoreAllMocks()
+  })
+
+  it('Tab 离开搜索框后下拉收起', async () => {
+    await settle('苹果')
+    const list = w.find('#searchSuggestList').element as HTMLElement
+    expect(list.style.display).toBe('')
+    const other = document.body.appendChild(document.createElement('button'))
+    other.focus()
+    await nextTick()
+    expect(list.style.display).toBe('none')
+    other.remove()
   })
 
   it('焦点不在搜索框时按回车不打开网站', async () => {
@@ -126,11 +153,19 @@ describe('输入法与高亮', () => {
     press(box.querySelector('input')!, 'Enter')
     press(box.querySelector('p')!, 'Enter', { isComposing: true })
     expect(hit).toHaveBeenCalledTimes(2)
+    // Windows 的 Chrome 选完词紧跟着补发的那一下
+    _markComposed()
+    press(box.querySelector('input')!, 'Enter')
+    expect(hit).toHaveBeenCalledTimes(2)
     window.removeEventListener('keydown', _swallowImeEnter, true)
     box.remove()
   })
 
-  it('多个关键词各自高亮', () => {
+  it('多个关键词各自高亮', async () => {
+    await preloadSearchLibs()
+    expect(highlight('前端学习：掘金', buildHighlightRegex('jj qd')!, 'jj qd')).toBe('<mark class="card-hl">前端</mark>学习：<mark class="card-hl">掘金</mark>')
+    // 纯字母标题不把零散字母标出来
+    expect(highlight('Getting Started', buildHighlightRegex('git')!, 'git')).toBe('Getting Started')
     expect(highlight('前端学习：掘金', buildHighlightRegex('掘金 前端')!)).toBe('<mark class="card-hl">前端</mark>学习：<mark class="card-hl">掘金</mark>')
     expect(buildHighlightRegex('  ')).toBeNull()
   })

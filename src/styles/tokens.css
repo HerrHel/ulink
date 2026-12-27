@@ -125,7 +125,7 @@
   --text:#EDEDF0;
   --text-secondary:#A1A1AA;
   /* B1-002：暗色 muted 相对 surface/#25252B ≥4.5 */
-  --text-muted:#71717A;
+  --text-muted:#8E8E98;
   /* 效率主题深色模式（德国精工烤蓝·天平绝杀版）：纯正精工烤蓝钢 #4A90F7 作为效率主色，
      与温润星芒米白 #E2E7BF 双环咬合，收敛漫反射泛光，刀锋边缘、精细工业雕刻感拉满。 */
   --accent:#4A90F7;

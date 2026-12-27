@@ -100,10 +100,14 @@ function ensureSearchLibs(): boolean {
  * 库未就绪时返回 null（调用方降级为不高亮），并顺带触发加载。
  * 搜索框聚焦时预拉，程序化查询也会触发加载。
  */
-export function pinyinMatch(text: string, query: string, opts?: { continuous?: boolean }): number[] | null {
+export function pinyinMatch(text: string, query: string): number[] | null {
   if (!text || !query) return null
   if (!matchFn) { ensureSearchLibs(); return null }
-  return matchFn(text, query, opts)
+  const run = matchFn(text, query, { continuous: true })
+  if (run?.length) return run
+  // 分散命中只对汉字有意义；纯字母会把「Getting Started」里零散的 g、i、t 都标出来
+  const loose = matchFn(text, query)
+  return loose?.some(i => /[\u3400-\u9fff]/.test(text[i])) ? loose : null
 }
 
 /** 测试/预热：等待 fuse/pinyin 动态 import 完成 */
@@ -679,7 +683,7 @@ export function searchWithHighlights(
       // 拼音/首字母命中时，若中文标题未被精确命中高亮，用 matchFn 补齐中文高亮段
       if (!highlights.title && matchFn && bmItem.title) {
         try {
-          const matchedIndices = matchFn(bmItem.title, q, { continuous: true }) || matchFn(bmItem.title, q)
+          const matchedIndices = pinyinMatch(bmItem.title, q)
           if (matchedIndices && matchedIndices.length) {
             highlights.title = _buildHighlightSegments(bmItem.title, _indicesToRanges(matchedIndices))
           }
@@ -701,7 +705,7 @@ export function searchWithHighlights(
         const grpItem = r.item as GroupSearchItem
         if (!highlights.name && matchFn && grpItem.name) {
           try {
-            const matchedIndices = matchFn(grpItem.name, q, { continuous: true }) || matchFn(grpItem.name, q)
+            const matchedIndices = pinyinMatch(grpItem.name, q)
             if (matchedIndices && matchedIndices.length) {
               highlights.name = _buildHighlightSegments(grpItem.name, _indicesToRanges(matchedIndices))
             }
@@ -773,3 +777,6 @@ export function clearSearchCache(): void {
   _bmBaseRef = null; _bmBaseItems = []; _bmBaseAttrs = null; _bmFuse = null; _bmVersion = -1
   _grpBaseRef = null; _grpBaseItems = []; _grpBaseMap = null; _grpBaseAttrs = null; _grpFuse = null; _grpVersion = -1; _grpLiteral = undefined
 }
+
+/** 大库在后台线程检索：该词的结果没回来前，建议列表里还是上一个词的 */
+export const isSearchPending = (q: string): boolean => largeScaleSearch.isPending(q.trim())

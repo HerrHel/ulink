@@ -7,7 +7,7 @@
            role="option" :id="'searchSuggestOpt' + selectableIdxAt[idx]" :aria-selected="selectableIdxAt[idx] === activeIdx"
            @click="select(item)" @mouseenter="activeIdx = selectableIdxAt[idx]">
         <span v-if="item._isGroup" class="ss-icon" aria-hidden="true" v-html="I.note"></span>
-        <img v-else :src="favicon(item.url || '')" alt="" @error="onFaviconError($event, item.title || item.url || '')">
+        <img v-else :src="iconOf(item).src" alt="" :class="{ 'dark-invert': iconOf(item).invert }" @error="onFaviconError($event, item.title || item.url || '')">
         <span class="ss-name" v-html="renderHighlight(item._highlights, item._isGroup ? 'name' : 'title', displayText(item._displayTitle || item.title || item.name || ''))"></span>
         <span v-if="item._semanticReason" class="ss-semantic-tag" :title="item._semanticReason">{{ item._semanticReason }}</span>
         <span class="ss-url">{{ item._isGroup ? tN('count.bookmarks', item.bookmarkIds?.length || 0) : domain(item.url || '') }}</span>
@@ -22,11 +22,11 @@ import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
 import { useToastStore } from '../../stores/toast.js'
 import { useAuthStore } from '../../stores/auth.js'
-import { favicon, domain, faviconInitials, displayText } from '../../utils.js'
+import { favicon, domain, faviconInitials, displayText, getOfficialDarkIcon, isDarkInvertSite } from '../../utils.js'
 import { renderHighlight } from './searchSuggestRender.js'
 import { openBookmark } from '../../composables/domain/useBookmark.js'
 import { toggleGroupFocus } from '../../composables/domain/useGroup.js'
-import { searchWithHighlights } from '../../lib/search.js'
+import { searchWithHighlights, isSearchPending } from '../../lib/search.js'
 import { I } from '../../config/icons.js'
 import { MAX_SUGGESTIONS } from '../../config/constants.js'
 import { isProUser } from '../../composables/domain/useEntitlement.js'
@@ -85,7 +85,16 @@ const activeOptionId = computed(() => (visible.value && activeIdx.value >= 0 ? `
 function updateVisibility() {
   open.value = !!ui.searchQuery?.trim() && !ui.focusedGroupId
   activeIdx.value = -1
+  enterQueued = false
 }
+
+// 大库：结果还没算完就按了回车，先记下，等这个词的结果到了再打开第一条
+let enterQueued = false
+watch(results, () => {
+  if (!enterQueued || isSearchPending(ui.searchQuery)) return
+  enterQueued = false
+  if (visible.value) select(selectable.value[0])
+})
 
 // sync：顶栏在回车时才把最后几个字同步过来，这里要当场换成新词的结果
 watch(() => ui.searchQuery, updateVisibility, { flush: 'sync' })
@@ -101,19 +110,19 @@ function select(item: SearchResultItem) {
   }
 }
 
-function hide() { open.value = false }
+function hide() { open.value = false; enterQueued = false }
 
-function onDocClick(e: MouseEvent) { if (!(e.target as HTMLElement).closest('.search-wrapper')) open.value = false }
+function onDocClick(e: MouseEvent) { if (!(e.target as HTMLElement).closest('.search-wrapper')) hide() }
 
-function onFocusIn(e: FocusEvent) { if ((e.target as HTMLElement).matches('.search-input')) updateVisibility() }
-
-// 输入法确认选词后，Chrome/Windows 会紧跟一个普通的回车；不能拿它当「打开第一条结果」
-let composedAt = -Infinity
-function onCompositionEnd() { composedAt = performance.now() }
+function onFocusIn(e: FocusEvent) {
+  const el = e.target as HTMLElement
+  if (el.matches('.search-input')) updateVisibility()
+  else if (!el.closest('.search-wrapper')) hide() // Tab 走开后下拉不再挡着页面
+}
 
 function onKeydown(e: KeyboardEvent) {
   if (!(e.target as HTMLElement | null)?.closest?.('.search-wrapper')) return
-  if (e.isComposing || e.keyCode === 229 || (e.key === 'Enter' && performance.now() - composedAt < 60)) return
+  if (e.isComposing || e.keyCode === 229) return
   // A3-003 / M11：任一 modal / 面板 / 确认框 / Auth / 命令面板打开时不抢键
   if (
     Object.values(ui.modals).some(Boolean) ||
@@ -122,7 +131,13 @@ function onKeydown(e: KeyboardEvent) {
     toastStore.confirmOpen || authStore.authModalOpen ||
     document.querySelector('.cmd-mask.open')
   ) return
-  if (!visible.value) return
+  const shown = visible.value // 先取一次结果，大库才会开始检索这个词
+  if (e.key === 'Enter' && open.value && activeIdx.value < 0 && isSearchPending(ui.searchQuery)) {
+    e.preventDefault()
+    enterQueued = true
+    return
+  }
+  if (!shown) return
   const len = selectable.value.length
   if (e.key === 'ArrowDown') {
     e.preventDefault()
@@ -132,14 +147,11 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault()
     activeIdx.value = activeIdx.value > 0 ? activeIdx.value - 1 : len - 1
     scrollToActive()
-  } else if (e.key === 'Enter' && activeIdx.value >= 0) {
+  } else if (e.key === 'Enter') {
     e.preventDefault()
-    if (selectable.value[activeIdx.value]) select(selectable.value[activeIdx.value])
-  } else if (e.key === 'Enter' && selectable.value.length > 0) {
-    e.preventDefault()
-    select(selectable.value[0])
+    select(selectable.value[activeIdx.value] || selectable.value[0])
   } else if (e.key === 'Escape') {
-    open.value = false
+    hide()
   }
 }
 
@@ -152,14 +164,21 @@ onMounted(() => {
   document.addEventListener('click', onDocClick)
   document.addEventListener('focusin', onFocusIn)
   document.addEventListener('keydown', onKeydown)
-  document.addEventListener('compositionend', onCompositionEnd)
 })
 onUnmounted(() => {
   document.removeEventListener('click', onDocClick)
   document.removeEventListener('focusin', onFocusIn)
   document.removeEventListener('keydown', onKeydown)
-  document.removeEventListener('compositionend', onCompositionEnd)
 })
+
+// 与书签卡片同一套图标：用户自定义的优先，深色模式下换深色版或反色
+function iconOf(item: SearchResultItem): { src: string; invert: boolean } {
+  const url = item.url || ''
+  const bm = dataStore.bookmarkMap[item.id]
+  const dark = ui.themeColor === 'dark' ? bm?.iconDark || getOfficialDarkIcon(url) : ''
+  const src = dark || favicon(url, bm?.icon)
+  return { src, invert: !dark && isDarkInvertSite(url, src, bm?.attributes) }
+}
 
 // favicon 加载失败时降级为首字母占位，避免破图
 function onFaviconError(e: Event, name?: string) {

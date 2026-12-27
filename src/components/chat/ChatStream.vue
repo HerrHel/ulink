@@ -505,6 +505,10 @@ function canShowSuggestedReplies(turn: ChatTurn, tIdx: number): boolean {
   line-height: 1.65;
 }
 
+.chat-flow-text :deep(.chat-flow-list .chat-flow-list) {
+  margin: 2px 0;
+}
+
 .chat-flow-text :deep(.chat-flow-ol) {
   list-style: decimal;
 }

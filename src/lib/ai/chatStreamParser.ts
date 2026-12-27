@@ -72,6 +72,50 @@ function _escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+interface ListLine {
+  indent: number
+  /** 有序列表的序号；无序为 null */
+  num: number | null
+  body: string
+}
+
+function parseListLine(line: string): ListLine | null {
+  const m = line.match(/^(\s*)(?:[*+-]|(\d{1,9})[.)])\s+(.+)$/)
+  if (!m) return null
+  // 任务列表的勾选框换成符号
+  const body = m[3].replace(/^\[([ xX])\]\s+/, (_, x) => (x === ' ' ? '☐ ' : '☑ '))
+  return { indent: m[1].replace(/\t/g, '    ').length, num: m[2] ? Number(m[2]) : null, body }
+}
+
+/**
+ * 从第 from 行起渲染一个列表，缩进更深的行作为上一项的子列表。
+ * 列表常被说明文字或空行隔开，有序列表接着原来的序号，否则每段都从 1 数起。
+ */
+function renderList(lines: string[], from: number): { html: string; next: number } {
+  const first = parseListLine(lines[from])!
+  const ordered = first.num !== null
+  const items: string[] = []
+  let i = from
+  while (i < lines.length) {
+    const cur = parseListLine(lines[i])
+    if (!cur) break
+    // 差 1 格多半是没对齐，仍算同级
+    if (cur.indent > first.indent + 1) {
+      const sub = renderList(lines, i)
+      items[items.length - 1] += sub.html
+      i = sub.next
+      continue
+    }
+    if (cur.indent < first.indent || (cur.num !== null) !== ordered) break
+    items.push(cur.body)
+    i++
+  }
+  const inner = items.map((x) => `<li>${x}</li>`).join('')
+  if (!ordered) return { html: `<ul class="chat-flow-list">${inner}</ul>`, next: i }
+  const start = first.num === 1 ? '' : ` start="${first.num}"`
+  return { html: `<ol class="chat-flow-list chat-flow-ol"${start}>${inner}</ol>`, next: i }
+}
+
 /** 链接里的半角引号会撑破属性，转成百分号编码 */
 function _linkHtml(url: string, label: string): string {
   const href = url.replace(/"/g, '%22').replace(/'/g, '%27')
@@ -131,7 +175,7 @@ function _renderLightMarkdown(raw: string): string {
   const emphasize = (s: string) =>
     s
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[^*\w])\*(?!\s)([^*\n]+?)\*(?![*\w])/gm, (m, pre, body) => (/\s$/.test(body) ? m : `${pre}<em>${body}</em>`))
+      .replace(/(^|[^*\w])\*(?![\s.])([^*\n]+?)\*(?![*\w])/gm, (m, pre, body) => (/\s$/.test(body) ? m : `${pre}<em>${body}</em>`))
       .replace(/~~(?!\s)([^~\n]+?)~~/g, '<del>$1</del>')
   text = text.replace(/`([^`\n]+)`/g, (_, code) => hold(`<code class="chat-flow-code">${code}</code>`))
   // Markdown 链接：地址可含中文与一层成对括号（维基百科条目常见）
@@ -299,36 +343,12 @@ function _renderLightMarkdown(raw: string): string {
       }
     }
 
-    // 无序列表行 (- item / * item)
-    const listMatch = line.match(/^(\s*)[*-]\s+(.+)$/)
-    if (listMatch) {
+    // 列表：按缩进嵌套
+    if (parseListLine(line)) {
       flushTextBuffer()
-      const listItems: string[] = []
-      while (i < lines.length) {
-        const itemMatch = lines[i].match(/^(\s*)[*-]\s+(.+)$/)
-        if (!itemMatch) break
-        listItems.push(`<li>${itemMatch[2]}</li>`)
-        i++
-      }
-      blocks.push(`<ul class="chat-flow-list">${listItems.join('')}</ul>`)
-      continue
-    }
-
-    // 有序列表行 (1. item)
-    // 列表常被说明文字或空行隔开，续上原来的序号，否则每段都从 1 数起
-    const olMatch = line.match(/^\s*(\d{1,9})[.)]\s+(.+)$/)
-    if (olMatch) {
-      flushTextBuffer()
-      const listItems: string[] = []
-      while (i < lines.length) {
-        const itemMatch = lines[i].match(/^\s*(\d{1,9})[.)]\s+(.+)$/)
-        if (!itemMatch) break
-        listItems.push(`<li>${itemMatch[2]}</li>`)
-        i++
-      }
-      const start = Number(olMatch[1])
-      const startAttr = start === 1 ? '' : ` start="${start}"`
-      blocks.push(`<ol class="chat-flow-list chat-flow-ol"${startAttr}>${listItems.join('')}</ol>`)
+      const list = renderList(lines, i)
+      blocks.push(list.html)
+      i = list.next
       continue
     }
 

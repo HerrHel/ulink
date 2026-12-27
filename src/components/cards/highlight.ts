@@ -107,10 +107,9 @@ export function highlight(text: string, queryOrRegex: RegExp | string, rawQuery?
   // 3. 拼音匹配（优先连续匹配，其次离散匹配）
   let matchedIndices: number[] | null = null
   try {
-    matchedIndices = match(text, q, { continuous: true })
-    if (!matchedIndices || !matchedIndices.length) {
-      matchedIndices = match(text, q)
-    }
+    matchedIndices = match(text, q)
+    // 多个拼音词（「qd jj」）逐词匹配后合并
+    if (!matchedIndices?.length && /\s/.test(q)) matchedIndices = q.split(/\s+/).flatMap(w => match(text, w) || [])
   } catch {
     matchedIndices = null
   }

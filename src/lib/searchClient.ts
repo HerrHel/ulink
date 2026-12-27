@@ -222,6 +222,13 @@ class LargeScaleSearchClient {
     return stale ? { hits: stale, stale: true } : null
   }
 
+  /** 建议列表的这个词是否还没算完（此刻 query 给的是上一个词的过渡结果） */
+  isPending(q: string): boolean {
+    const head = `${this.epoch}|both|`
+    for (const key of this.inflight) if (key.startsWith(head) && key.endsWith(`|${q}`)) return true
+    return false
+  }
+
   /** 异步查询（AI 对话等可等待的场景） */
   async queryAsync(q: string, opts: SearchOptions): Promise<SearchHit[]> {
     const generation = this.generation

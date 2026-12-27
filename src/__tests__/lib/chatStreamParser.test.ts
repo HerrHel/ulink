@@ -34,6 +34,13 @@ describe('chatStreamParser', () => {
       expect(html).toContain('start="3"><li>C</li>')
     })
 
+    it('多层列表按缩进嵌套，任务列表显示勾选框', () => {
+      const html = formatLightMarkdown('1. A\n   - x\n   - y\n2. B\n\n- [ ] 待办\n- [x] 完成')
+      expect(html).toContain('<ol class="chat-flow-list chat-flow-ol"><li>A<ul class="chat-flow-list"><li>x</li><li>y</li></ul></li><li>B</li></ol>')
+      expect(html).toContain('<li>☐ 待办</li><li>☑ 完成</li>')
+      expect(formatLightMarkdown('匹配 *.js、*.ts 文件')).toContain('*.js、*.ts')
+    })
+
     it('四级标题、引用、分隔线、斜体、删除线都排版，不露出原始符号', () => {
       const html = formatLightMarkdown('#### 小节\n> 引用\n> 第二行\n\n---\n\n这是*斜体*和~~删掉~~，2*3*4 不变')
       expect(html).toContain('<h4 class="chat-flow-heading">小节</h4>')

@@ -91,7 +91,8 @@
         <span class="group-inline-card" v-for="sub in children" :key="sub.id" contenteditable="false" :data-bm-id="sub.id" :draggable="!uiStore.touchUi" @click.stop="visitSub(sub)">
           <BrandLogo v-if="isOfficialSubBrand(sub)" :size="16" />
           <img v-else :src="subIconSrc(sub)" alt="" :class="{ 'dark-invert': isSubDarkInvert(sub) }" @load="onSubImgLoad($event, sub)" @error="onSubImgError($event, sub.title)">
-          <span class="gic-name">{{ displayText(sub.title) }}</span>
+          <span v-if="hlRegex" class="gic-name" v-html="highlight(displayText(sub.title), hlRegex, searchQuery)"></span>
+          <span v-else class="gic-name">{{ displayText(sub.title) }}</span>
           <span v-if="!isShareReadonly" class="gic-btn" @click.stop="doOpenDetail(sub.id)">{{ t('cards.detailBtn') }}</span>
         </span>
       </div>
