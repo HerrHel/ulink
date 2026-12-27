@@ -132,6 +132,7 @@ export async function openDemo() {
              CASE WHEN i % 3 > 0 THEN '{"a":true}' ELSE '{}' END::jsonb, now() - interval '5 days', now() - make_interval(hours => i % 40) FROM generate_series(1, 120) i;
     INSERT INTO deleted_item_graveyard (user_id, table_name, item_id, deleted_at)
       SELECT '100002', 'bookmarks', 'd2-' || i, now() - interval '3 hours' FROM generate_series(1, 12) i;
+    INSERT INTO ai_trial_usage (user_id, used, limit_floor) VALUES ('100003', 30, 30), ('100004', 10, 0);
     INSERT INTO private.ai_turn_charges (uid, turn_id, tier, created_at) VALUES ('100001', 'demo-turn', 'trial', now() - interval '3 minutes'), ('100001', 'demo-turn', 'trial', now() - interval '2 minutes');
     INSERT INTO error_logs (user_id, message, component, created_at) VALUES ('100001', 'TypeError: Cannot read properties of undefined (reading ''length'') at importBookmarks', 'import', now() - interval '26 hours');
     INSERT INTO error_logs (message, component) VALUES ('TypeError: x is undefined','editor'), ('TypeError: x is undefined','editor');`)

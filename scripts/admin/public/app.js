@@ -65,7 +65,7 @@ const channelName = map({ wechat: '微信', alipay: '支付宝', redeem: '兑换
 const statusName = map({ pending: '待支付', paid: '已支付', failed: '已关闭', refunded: '已退款' })
 const sourceName = map({ order: '购买', redeem: '兑换码', manual: '人工开通', trial: '试用' })
 const actionName = map({
-  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_refund: '登记退款', admin_resolve: '标记异常收款已处理', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
+  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_trial_reset: '重置 AI 试用', admin_refund: '登记退款', admin_resolve: '标记异常收款已处理', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
   admin_login: '登录线上后台', admin_device: '线上后台新设备验证',
   order_create: '创建订单', order_status: '订单状态变化', ban_set: '封禁生效', ban_lift: '封禁解除', share_on: '开启分享', share_off: '关闭分享', share_password_set: '修改分享密码',
 })
@@ -290,6 +290,7 @@ const pages = {
   ops: { name: '操作记录', view: async () => {
     const { data, more } = await api('ops', { params: { offset: state.offset } })
     const describe = ({ action, detail: d }) => [
+      action === 'admin_trial_reset' && `已用 ${d.used} 次清零，可再用 ${d.limit} 次`,
       action === 'admin_grant' && `+${d.days} 天，到期 ${day(d.expires_at)}`,
       action === 'admin_ban' && banText(d.banned_until),
       action === 'admin_codes' && `${planName(d.plan_id)} ${d.count} 个`,
@@ -500,6 +501,7 @@ function renderUser(entry, close) {
         u.banned_until && tag('bad', banText(u.banned_until)), h('span', { class: 'muted' }, ago(u.created_at), '注册'))), close),
     h('div', { class: 'acts' },
       !(e?.pro && !e.expires_at) && h('button', { type: 'button', onclick: () => askGrant(u, changed) }, '延长会员'),
+      u.ai_trial > 0 && h('button', { type: 'button', onclick: () => askTrialReset(u, diag?.trial_limit, changed) }, '重置试用'),
       u.banned_until ? h('button', { type: 'button', onclick: () => askUnban(u, changed) }, '解除封禁')
         : h('button', { class: 'danger', type: 'button', onclick: () => askBan(u, changed) }, '封禁'),
       u.email && copyButton('复制邮箱', u.email), copyButton('复制 ID', u.uid)), bar), body)
@@ -512,7 +514,7 @@ function renderUser(entry, close) {
 const NOTES = {
   grant: ['补偿', '活动赠送', '感谢反馈'], ban: ['违规内容', '恶意刷量', '滥用分享'], unban: ['误封', '申诉通过'],
   refund: ['用户申请退款', '重复付款'], 'channel-refund': ['用户申请退款', '重复付款', '测试订单'], resolve: ['已在商户后台退款', '已核对，无需退款'],
-  codes: ['送朋友', '活动赠送', '补偿', '测试'], void: ['不再需要', '发错了'],
+  'trial-reset': ['补偿', '感谢反馈', '测试账号'], codes: ['送朋友', '活动赠送', '补偿', '测试'], void: ['不再需要', '发错了'],
 }
 const lastNotes = new Map()
 
@@ -585,6 +587,14 @@ function askGrant(u, after) {
     fields: [h('label', {}, '增加天数', days), picks(days, [7, 30, 90, 365].map((n) => [n, `${n} 天`]))],
     effect: () => days.validity.valid ? `${who(u)} 的会员将延长到 ${day(new Date(base.getTime() + days.valueAsNumber * 864e5))}。` : '请输入 1～3660 天。',
     build: () => ({ uid: u.uid, days: days.valueAsNumber }),
+  })
+}
+
+function askTrialReset(u, limit, after) {
+  ask({
+    title: '重置 AI 试用', submit: '确认重置', name: 'trial-reset', after,
+    effect: () => `${who(u)} 已用的 ${u.ai_trial} 次将清零，可重新免费用${limit ? ` ${limit} 次` : ''} AI。${u.ent?.pro ? '对方现在是会员，不占试用，会员到期后才用得上。' : ''}`,
+    build: () => ({ uid: u.uid }),
   })
 }
 

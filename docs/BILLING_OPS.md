@@ -177,7 +177,8 @@ npm run admin -- --demo   # 本地临时库 + 假数据，练手用，不联网
 - Windows 可直接双击 `scripts/admin/open-admin.cmd`（自动挑空闲端口并打开浏览器，关掉窗口即停止）。
 - 只监听 `127.0.0.1`、不部署；代码在 `scripts/admin/`，契约测试 `cloudbase/tests/admin-console.test.ts`。
 - 直连腾讯云 API，密钥取 `~/.config/.cloudbase/auth.json` 或环境变量 `TENCENTCLOUD_SECRETID` / `TENCENTCLOUD_SECRETKEY`；不依赖 `tcb` 登录状态。
-- 延长会员 / 封禁 / 解封 / 登记退款都要填原因，与 `audit_log`（`admin_*`）同一事务提交，按操作编号去重，断网重试不会重复生效。
+- 重置 AI 试用（仅本机后台）：用户详情里「重置试用」，把已用次数清零，上限不变（老账号仍是 30 次）；没用过的不显示按钮。
+- 延长会员 / 封禁 / 解封 / 登记退款 / 重置试用都要填原因，与 `audit_log`（`admin_*`）同一事务提交，按操作编号去重，断网重试不会重复生效。
 - 用户端找回未付完的订单（2026-12-26）：下单时本机记订单号 `lv_pay_pending`（随账号走，不存二维码），刷新、重新登录或再开收银台时先查单，
   已付款就刷新会员并提示，还能付就给「继续支付」，不重新下单（`composables/domain/pendingOrder.ts`）。`orders.expires_at` 是付款截止时间，账单里不能当会员有效期显示。
 - 登记退款不会打款，仍需先在商户后台退款（见 §6.5）。**2026-12-27 起本机管理页支持「一键原路退款」**：已支付的微信/支付宝订单旁有该按钮，点它直接调渠道退款接口、成功后自动完成登记与会员天数扣减（`scripts/admin/channel-refund.mjs`，密钥取 `.env.local` 的 `WXPAY_*` / `ALIPAY_*`，仍只在本机、不走云函数；演示模式不显示）。手机在线后台（admin.ulink.ren）目前只有「登记退款」，没有原路退款。封禁后不能使用 AI、购买或兑换会员、新开分享（2026-12-26 起 AI 与兑换也拦）；不拦登录，也不会关闭已公开的分享。

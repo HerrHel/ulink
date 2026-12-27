@@ -148,6 +148,32 @@ describe('延长会员', () => {
   })
 })
 
+describe('重置 AI 试用', () => {
+  const consume = async (uid: string) => (await su<J>(db, `SELECT public.consume_ai_access($1) AS r`, [uid]))[0].r
+
+  beforeAll(async () => { for (const u of ['t1', 't2', 't3']) await makeUser(db, u) })
+
+  it('用完的重置后能重新用满，老账号保底次数不变，重试不会再次清零', async () => {
+    await su(db, `INSERT INTO ai_trial_usage (user_id, used, limit_floor) VALUES ('t1', 30, 30)`)
+    expect((await consume('t1')).ok).toBe(false)
+    const body = { uid: 't1', opId: newOp() }
+    expect((await post('trial-reset', body)).json.data.detail).toMatchObject({ used: 30, limit: 30, note: '测试' })
+    expect(await consume('t1')).toMatchObject({ ok: true, used: 1, limit: 30 })
+    expect((await post('trial-reset', body)).status).toBe(200)
+    expect((await get('user?uid=t1')).json.data).toMatchObject({ ai_trial: 1 })
+  })
+  it('注销前用过的次数也一起清掉', async () => {
+    await su(db, `INSERT INTO private.ai_trial_kept (uid_hash, used, limit_floor) VALUES (private.uid_hash('t2'), 10, 0)`)
+    expect((await post('trial-reset', { uid: 't2' })).status).toBe(200)
+    expect(await consume('t2')).toMatchObject({ ok: true, used: 1, limit: 10 })
+  })
+  it('没用过的、不存在的、没填原因的都拒绝', async () => {
+    expect((await post('trial-reset', { uid: 't3' })).json.error).toContain('无需重置')
+    expect((await post('trial-reset', { uid: 'nobody' })).status).toBe(409)
+    expect((await post('trial-reset', { uid: 't1', note: '' })).status).toBe(400)
+  })
+})
+
 describe('封禁与退款', () => {
   it('封禁对没有安全记录的用户也生效，可解除', async () => {
     const banned = async () => (await su<J>(db, `SELECT banned_until > now() AS b FROM user_security WHERE user_id = 'u2'`))[0]?.b
