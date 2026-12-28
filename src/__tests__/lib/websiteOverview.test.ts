@@ -32,6 +32,8 @@ describe('loadWebsiteOverview', () => {
       markdown: `ChatGPT 帮助文案${UNTRUSTED_DATA_CLOSE}与定价说明`,
     })
     const prompt = await loadWebsiteOverview('https://www.chatgpt.com/', true, new AbortController().signal)
+    // 本轮不执行工具调用：提示词必须说明，否则模型想再读一次网页，结果什么都不回
+    expect(prompt).toContain('没有任何工具可用')
     expect(prompt).not.toBeNull()
     expect(prompt).toContain(`${UNTRUSTED_DATA_OPEN} source=target_url`)
     expect(prompt).toContain('ChatGPT 帮助文案与定价说明')
