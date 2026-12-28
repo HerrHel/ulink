@@ -44,7 +44,7 @@ export const MAX_PUSH_RETRIES = 3
 export const PUSH_CONCURRENCY = 8
 
 /** 批量推送单批最大行数（同一张表且全量 upsert 的条目打包批量发送，显著减少网络 RTT 与并发压力） */
-export const UPSERT_BATCH_SIZE = 5
+export const UPSERT_BATCH_SIZE = 20
 const BATCH_BYTES = 256 * 1024
 
 // _mergeOps 已按实体合并。同一小窗口内只让无依赖的书签越过组，
@@ -133,6 +133,12 @@ export function _redactOpData(op: SyncOp): Record<string, unknown> | null {
 export function _isNetworkOutage(results: Array<{ op: SyncOp; result: SyncPortResult }>): boolean {
   if (!results.length) return false
   return results.every(r => !!r.result.error && classifySyncError(r.result.error.message || '') === 'network')
+}
+
+// 仅识别明确的临时过载，413 等载荷错误仍需拆批定位。
+function overloaded({ error }: SyncPortResult): boolean {
+  return !!error && /\b(?:429|503)\b|too many requests|rate[_ -]?limit(?:ed| exceeded)?\b|service unavailable|限流|请求过于频繁/i
+    .test(`${error.code || ''} ${error.message}`)
 }
 
 export function _mergeOps(ops: SyncOp[]): SyncOp[] {
@@ -524,7 +530,7 @@ export async function pushFromQueue(): Promise<boolean> {
     // 收集的是「任务工厂」而非已启动的 Promise：每个工厂返回一组 op 结果。
     // 同一张表且是全量 upsert 的条目打包成批（最高 UPSERT_BATCH_SIZE 行），减少并发与 HTTP 往返。
     type RowResult = { op: SyncOp; result: SyncPortResult }
-    type BatchResult = RowResult[] & { retryRows?: () => Promise<RowResult[]> }
+    type BatchResult = RowResult[] & { retryRows?: (probe?: boolean) => Promise<RowResult[]> }
     const taskFactories: Array<() => Promise<BatchResult>> = []
     const succeededIds: number[] = []
     // encFailedOps 保留对应 merged op 引用：retry 决策需用 merged.retries（即 _mergeOps 算的
@@ -535,13 +541,16 @@ export async function pushFromQueue(): Promise<boolean> {
 
     let pendingUpsertBatch: Array<{ op: SyncOp; row: Record<string, unknown> }> = []
     let batchBytes = 2
+    let queryBytes = 0
     const encoder = new TextEncoder()
 
+    let paused = false
     const flushUpsertBatch = () => {
       if (!pendingUpsertBatch.length) return
       const batch = pendingUpsertBatch
       pendingUpsertBatch = []
       batchBytes = 2
+      queryBytes = 0
       if (batch.length === 1) {
         const item = batch[0]
         taskFactories.push(() => port.upsert(item.op.table, item.row)
@@ -559,13 +568,26 @@ export async function pushFromQueue(): Promise<boolean> {
           if (!batchRes.error && (batchRes.count == null || batchRes.count === rows.length)) {
             return batch.map(b => ({ op: b.op, result: batchRes }))
           }
-          const retryRows = () => Promise.all(
-            batch.map(b =>
-              port.upsert(b.op.table, b.row)
-                .then(r => ({ op: b.op, result: r }))
-                .catch(e => ({ op: b.op, result: { data: null, error: { message: String(e?.message || e) } } }))
-            )
-          )
+          // 每批只占一个并发位，避免批量失败时 8 个请求扩张成 160 个。
+          if (overloaded(batchRes)) {
+            paused = true
+            return batch.map(b => ({ op: b.op, result: batchRes }))
+          }
+          const retryRows = async (probe = false) => {
+            const results: RowResult[] = []
+            for (const b of batch) {
+              if (paused || !stillCurrent()) break
+              const result = await port.upsert(b.op.table, b.row)
+                .catch(e => ({ data: null, error: { message: String(e?.message || e) } }))
+              results.push({ op: b.op, result })
+              if (overloaded(result)) paused = true
+              // 单条坏数据也可能表现为网络异常，用第二行交叉验证。
+              if (probe && results.length === 2 && _isNetworkOutage(results)) {
+                return batch.map(item => ({ op: item.op, result: batchRes }))
+              }
+            }
+            return results
+          }
           if (!stillCurrent()) return []
           // 网络类错误先看同一并发窗口的结果。业务错误和部分命中仍逐行确认。
           if (batchRes.error && classifySyncError(batchRes.error.message || '') === 'network') {
@@ -616,9 +638,12 @@ export async function pushFromQueue(): Promise<boolean> {
         // 单行超限仍按原路径单发，不截断笔记。序列化异常也隔离到单行。
         let bytes = BATCH_BYTES
         try { bytes = encoder.encode(JSON.stringify(row)).length + 1 } catch { /* 单发 */ }
-        if (pendingUpsertBatch.length && (pendingUpsertBatch[0].op.table !== op.table || batchBytes + bytes > BATCH_BYTES)) {
+        // 写后回查走 GET，给过滤条件和编码预留空间。
+        const idBytes = encoder.encode(op.itemId).length * 3 + 4
+        if (pendingUpsertBatch.length && (queryBytes + idBytes > 4096 || pendingUpsertBatch[0].op.table !== op.table || batchBytes + bytes > BATCH_BYTES)) {
           flushUpsertBatch()
         }
+        queryBytes += idBytes
         batchBytes += bytes
         pendingUpsertBatch.push({ op, row })
         if (pendingUpsertBatch.length >= UPSERT_BATCH_SIZE) {
@@ -673,11 +698,12 @@ export async function pushFromQueue(): Promise<boolean> {
       const chunkResults = await Promise.all(chunk.map(f => f()))
       if (!stillCurrent()) return false
       const deferred = chunkResults.map((list, index) => ({ index, retry: list.retryRows })).filter(d => d.retry)
-      if (deferred.length) {
+      if (chunkResults.some(list => list.some(r => overloaded(r.result)))) paused = true
+      if (!paused && deferred.length) {
         // 整块像断网时只拆第一批探测，排除网关拒绝批量载荷。确实离线则其余保留原错误，留队不扣重试。
         if (chunkResults.every(_isNetworkOutage)) {
           const probe = deferred.shift()!
-          chunkResults[probe.index] = await probe.retry!()
+          chunkResults[probe.index] = await probe.retry!(true)
           if (!stillCurrent()) return false
           if (_isNetworkOutage(chunkResults[probe.index])) deferred.length = 0
         }
@@ -688,7 +714,7 @@ export async function pushFromQueue(): Promise<boolean> {
       for (const list of chunkResults) {
         for (const r of list) { results.push(r); flat.push(r) }
       }
-      if (_isNetworkOutage(flat)) {
+      if (paused || _isNetworkOutage(flat)) {
         for (const r of flat) outageKeys.add(`${r.op.table}:${r.op.itemId}`)
         break
       }
@@ -804,7 +830,7 @@ export async function pushFromQueue(): Promise<boolean> {
     }
 
     if (failedOps.length) {
-      for (const f of failedOps) {
+      for (const f of failedOps.slice(0, 5)) {
         console.warn(`[sync] push 失败 table=${f.table} id=${f.itemId} error=${f.error}`)
       }
       const first = failedOps[0]

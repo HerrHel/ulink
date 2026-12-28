@@ -204,7 +204,7 @@ describe(`Sync × E2E × IDB 万级压测（${N} 书签 + ${G} 笔记组）`, ()
       await measure(`第 ${round} 轮 pushFromQueue（第 1 轮 200 次请求后断网，之后全断）`, () => pushFromQueue())
       note(`  第 ${round} 轮请求数 / 剩余队列`, `${stats.calls} / ${await syncOpsCount()}`)
       expect(remote.upserts.length + await syncOpsCount()).toBe(total)
-      if (round > 1) expect(stats.calls).toBeLessThanOrEqual(13) // 8 个并发批次 + 至多 5 条单行探测
+      if (round > 1) expect(stats.calls).toBeLessThanOrEqual(10) // 8 个并发批次 + 至多 2 条单行探测
     }
     const dead = JSON.parse(localStorage.getItem('lv_sync_dead_upserts') || '[]').length
     note('  3 轮后仍在队列（未丢）', `${await syncOpsCount()} / ${total}`)

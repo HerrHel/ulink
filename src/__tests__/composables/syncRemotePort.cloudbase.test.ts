@@ -167,6 +167,14 @@ describe('createCloudBaseSyncPort — upsert', () => {
     ])
   })
 
+  it('回查出错不能当成写入确认', async () => {
+    const { client } = makeFakeDb(call => ({
+      data: null, error: call.op === 'select' ? { message: 'Failed to fetch' } : null,
+    }))
+    const result = await createCloudBaseSyncPort(client).upsert('bookmarks', { id: 'b1', user_id: 'u1' })
+    expect(result.error?.message).toBe('Failed to fetch')
+  })
+
   it('批量 upsert 回查按 in(ids) 命中 N 行 → count=N', async () => {
     const { client, calls } = makeFakeDb((call) => {
       if (call.op === 'upsert') return { data: null, error: null }
@@ -237,6 +245,14 @@ describe('createCloudBaseSyncPort — update 的 count 契约', () => {
       { method: 'eq', args: ['id', 'b1'] },
       { method: 'eq', args: ['user_id', 'u1'] },
     ])
+  })
+
+  it('更新后的回查错误保留限流信号', async () => {
+    const { client } = makeFakeDb(call => ({
+      data: null, error: call.op === 'select' ? { code: '429', message: 'too many requests' } : null,
+    }))
+    const result = await createCloudBaseSyncPort(client).update('bookmarks', 'b1', 'u1', { title: 'y' })
+    expect(result.error?.code).toBe('429')
   })
 
   it('无匹配行（count=0）如实返回 0，不被当成成功', async () => {

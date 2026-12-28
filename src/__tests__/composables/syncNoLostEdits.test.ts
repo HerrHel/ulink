@@ -228,8 +228,11 @@ describe('第 5 条：移出队列的修改会自动补推', () => {
     expect(cloud.title()).toBe('t-x')
     expect(useSyncStore().pendingCount).toBe(1)
 
-    await vi.advanceTimersByTimeAsync(11 * MIN)
-    await flush()
+    // 每分钟让当前轮完成，避免一次跳过 11 分钟把所有轮询都压进同一个慢请求。
+    for (let i = 0; i < 11; i++) {
+      await vi.advanceTimersByTimeAsync(MIN)
+      await navigator.locks.request('linkvault-sync', { mode: 'exclusive' }, async () => {})
+    }
     expect(cloud.title()).toBe('新标题')
     expect(useSyncStore().pendingCount).toBe(0)
   })

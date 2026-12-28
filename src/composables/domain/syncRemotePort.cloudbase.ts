@@ -19,6 +19,7 @@ import {
   runPageQuery,
   type PageableQuery,
   type SyncPortError,
+  type SyncPortResult,
   type SyncRemotePort,
   type SyncTable,
 } from './syncPortCore.js'
@@ -42,15 +43,15 @@ async function resolveUpdateCount(
   id: string,
   userId: string,
   nativeCount: number | null | undefined,
-): Promise<number | null> {
-  if (typeof nativeCount === 'number') return nativeCount
+): Promise<Pick<SyncPortResult, 'count' | 'error'>> {
+  if (typeof nativeCount === 'number') return { count: nativeCount, error: null }
   const c = await db
     .from(table)
     .select('*', { count: 'exact', head: true })
     .eq('id', id)
     .eq('user_id', userId)
-  if (c.error) return null
-  return typeof c.count === 'number' ? c.count : null
+  if (c.error) return { error: toPortError(c.error) }
+  return { count: typeof c.count === 'number' ? c.count : null, error: null }
 }
 
 /** 只取 since（服务器时间，毫秒）之后写入的行；0 = 不过滤，写入时间为空的行也要拉到 */
@@ -81,7 +82,8 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
           .select('*', { count: 'exact', head: true })
           .eq('user_id', userId)
           .in('id', ids)
-        count = c.error ? null : (typeof c.count === 'number' ? c.count : null)
+        if (c.error) return { data: null, error: toPortError(c.error) }
+        count = typeof c.count === 'number' ? c.count : null
       }
       return { data: r.data, error: null, count }
     },
@@ -94,8 +96,8 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
         .eq('user_id', userId)
       const error = toPortError(r.error)
       if (error) return { data: null, error }
-      const count = await resolveUpdateCount(db, table, id, userId, r.count)
-      return { data: r.data, error: null, count }
+      const confirmation = await resolveUpdateCount(db, table, id, userId, r.count)
+      return { data: r.data, ...confirmation }
     },
 
     async delete(table, id, userId) {
