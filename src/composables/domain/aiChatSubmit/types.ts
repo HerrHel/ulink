@@ -24,6 +24,8 @@ export interface UnifiedMediaPayload {
   images: string[]
   mediaParts: Array<Record<string, unknown>>
   extraPrompt: string
+  /** 有视频是整段直传的 */
+  directVideo?: boolean
 }
 
 /**
@@ -38,6 +40,8 @@ export interface SubmitRun {
   /** 本次提问附加了文件 */
   hasFiles: boolean
   unifiedMedia: UnifiedMediaPayload
+  /** 整段直传的视频被上游拒收时：改为端侧拆解，返回新的媒体与提示词 */
+  degradeVideo?: () => Promise<{ unifiedMedia: UnifiedMediaPayload; promptWithCards: string }>
   assistantTurn: ChatTurn
   controller: AbortController
   failTurn: (err: unknown) => void

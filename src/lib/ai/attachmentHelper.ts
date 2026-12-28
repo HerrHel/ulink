@@ -24,6 +24,9 @@ export interface AttachedMediaFile {
   textContent?: string // 文本/代码/数据类文件的提取正文
 }
 
+/** 视频直连 MiMo 的单次最长安全秒数（超过将自动转为端侧音画拆解） */
+export const MAX_DIRECT_VIDEO_DURATION_SEC = 30
+
 /** 端侧音画拆解的最长支持秒数：30 分钟（1800 秒） */
 export const MAX_DECOMPOSE_VIDEO_DURATION_SEC = 30 * 60
 
