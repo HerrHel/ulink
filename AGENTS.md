@@ -130,6 +130,9 @@ composables 按职责分三组：
 
 **主密码与私密空间的规则（2026-12-26）**
 - **旧钥匙不扔**：主密码派生的旧钥匙由新钥匙锁好放进校验数据的 `keys`（`lib/masterKey.ts`，读写与云端比对在 `domain/masterCanary.ts`），所以改密码后历史版本、私密空间里的旧密文仍能打开。设置 / 改密 / 重置在 `domain/e2eKeyOps.ts`、恢复密钥在 `lib/masterRecovery.ts`，两者与安全弹窗同包，不进首屏。上传密文前过 `canPushCipher()`：本机主密码落后于云端时密文留在队列。
+- **弱主密码**（2026-12-27）：设置 / 重置 / 修改主密码的弹窗经 `lib/passwordStrength.ts` 拦下太容易猜的；解锁与「跟随其他设备」输入的是已有密码，**不得加这项检查**，否则老用户进不来。
+- **旧历史补加密**（2026-12-27）：开启加密前的历史快照含明文账号与 base64 密码，每次解锁后由 `domain/historySeal.ts` 在本机加密后经 `my_plain_history` / `seal_my_history` 写回（只收密文）；没加密的密码上云前由 `encryptItem` 换成密文，锁定时留在队列。
+- **服务器抓用户给的网址**（2026-12-27）：校验 DNS 后必须连校验过的 IP（`_shared/pinned-request.ts`，只要状态码的用 `check-link/pinned-fetch.js`），**不要校验完再 `fetch(域名)`**，对方可在第二次解析时改指内网。
 - **读失败不等于没有**：私密空间、换仓、校验数据一律用会抛错的 `idbRead` 或三态返回，读不到就中止，不得当空数据覆盖。
 - **私密空间不留明文**：是否在私密空间看 `lib/privateSpace.ts`。版本历史（`stores/vaultHistory.ts`）与 AI 对话（`lv_ai_vault_sessions_v1`）落盘前加密；AI 学习、检索派生缓存、死链记录不收私密内容。AI 默认不发送，每次进入后先经 `ai/privateAi.ts` 询问。新增会落盘或外发书签内容的功能必须先判断这里。
 - **锁定时跳过的他端改动**记在 `lv_sync_locked_since`，解锁后从那里重新拉取。

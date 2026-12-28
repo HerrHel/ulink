@@ -28,6 +28,7 @@ export const e2eVaultZh = {
     enableBiometric: '启用指纹解锁',
     next: '下一步',
     confirmEnable: '确认开启',
+    pwTooWeak: '太容易被猜到：避开连号、重复和常见词，或换成几个不相关的词连在一起',
     masterPwTooShort: '主密码至少 8 位',
     pwMismatch: '两次密码不一致',
     recoveryKeyGenFail: '生成恢复密钥失败：{msg}',

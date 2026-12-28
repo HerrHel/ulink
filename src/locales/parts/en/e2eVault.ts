@@ -31,6 +31,7 @@ export const e2eVaultEn = {
     enableBiometric: 'Enable fingerprint unlock',
     next: 'Next',
     confirmEnable: 'Confirm',
+    pwTooWeak: 'Too easy to guess. Avoid sequences, repeats and common words, or string a few unrelated words together',
     masterPwTooShort: 'Master password must be at least 8 characters',
     pwMismatch: 'Passwords do not match',
     recoveryKeyGenFail: 'Failed to generate recovery key: {msg}',

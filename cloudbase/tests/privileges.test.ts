@@ -41,6 +41,9 @@ const AUTH_EXEC = [
   'my_account_closed()',
   'my_ai_access()',
   'my_entitlement()',
+  // 旧历史补加密（20261229000001）：只认 auth.uid()，写回只收密文
+  'my_plain_history(p_after bigint, p_limit integer)',
+  'seal_my_history(p_items jsonb)',
   // 扩展「保存网站密码」单独同意（20261210000001）：只认 auth.uid()，只追加
   'record_my_ext_consent(p_kind text, p_granted boolean, p_policy_version text, p_ext_version text)',
   'queue_group_image_delete(p_group_id text)',

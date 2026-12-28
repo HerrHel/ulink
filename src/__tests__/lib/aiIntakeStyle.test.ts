@@ -62,6 +62,9 @@ describe('服务端提示词：一句话、像人写的', () => {
   })
 })
 
+// 目标网页走固定 IP 的连接，这里转给下面模拟的 fetch
+vi.mock('../../../cloudbase/_shared/pinned-request.js', () => ({ requestPinned: (u: URL) => fetch(u.href) }))
+
 describe('服务端闸门：AI_ALLOWED 决定是否调用大模型', () => {
   const PAGE = '<html><head><title>Iconfont 图标库</title><meta name="description" content="阿里巴巴矢量图标库，提供海量图标"></head><body></body></html>'
   let mimoCalls: Array<{ prompt: string }> = []

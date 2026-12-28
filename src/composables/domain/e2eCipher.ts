@@ -7,8 +7,8 @@
  */
 import { computed } from 'vue'
 import { useE2EStore } from '../../stores/e2e.js'
-import { encrypt, decryptForDisplay, isThreePartCipher } from '../../crypto.js'
-import { ENCRYPT_FIELDS, LEGACY_DECRYPT_FIELDS, _fieldsNeedUnlock } from '../../lib/e2eFields.js'
+import { encrypt, decryptForDisplay, isThreePartCipher, safeDecodePassword } from '../../crypto.js'
+import { ENCRYPT_FIELDS, LEGACY_DECRYPT_FIELDS, _fieldsNeedUnlock, isPlainPassword } from '../../lib/e2eFields.js'
 import type { EntityType } from '../../types.js'
 
 export function useE2ECipher() {
@@ -76,6 +76,11 @@ export function useE2ECipher() {
     for (const f of fields) {
       const val = result[f]
       if (typeof val === 'string' && val) result[f] = await encryptField(val)
+    }
+    // 旧备份导入等途径带进来的 base64 密码：本机那份解锁时会换掉，上云的这份现在就得是密文
+    if (type === 'bookmark' && isE2EEnabled.value && isPlainPassword(result.password)) {
+      const [salt, iv, data] = (await encrypt(safeDecodePassword(result.password) || result.password, key)).split('.')
+      result.password = { encrypted: true, salt, iv, data }
     }
     return result as T
   }

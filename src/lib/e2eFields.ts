@@ -5,6 +5,7 @@
  * （TECH_DEBT A 类：加解密纯定义 vs 状态编排分离）。
  */
 import type { EntityType } from '../types.js'
+import { isThreePartCipher } from '../crypto.js'
 
 // ── 需要加密的字段 ──
 // E2E 启用时由全局 CryptoKey 加密的字段。
@@ -51,6 +52,11 @@ export const LEGACY_DECRYPT_FIELDS: Record<EntityType, readonly string[]> = {
   attribute: ['name'] as const,
 }
 
+/** 还没加密的密码（开启加密前保存、或从旧备份导入的 base64）：开了加密就不能原样上云 */
+export function isPlainPassword(v: unknown): v is string {
+  return typeof v === 'string' && !!v && !isThreePartCipher(v)
+}
+
 /**
  * 判定「该数据在 E2E 锁定态（启用未解锁、key 不在内存）下是否必须等解锁才能推送」。
  *
@@ -71,6 +77,7 @@ export function _fieldsNeedUnlock(
 ): boolean {
   const sens: readonly string[] = ENCRYPT_FIELDS[type]
   if (!sens || sens.length === 0) return false
+  if (type === 'bookmark' && isPlainPassword(data.password) && (!changedFields?.length || changedFields.includes('password'))) return true
   if (changedFields && changedFields.length > 0) {
     return changedFields.some(f => sens.includes(f))
   }
