@@ -2,7 +2,7 @@
  * #22：媒体预处理 catch / aborted / 超长提示词三处早退无条件写
  * aiLoading=false、abortSlot.current=null，会抹掉被停止/切会话接管后的新请求状态。
  *
- * useAiChatSubmit 依赖链极重（mimoClient / cloudAiClient / agent / 多个 store），
+ * useAiChatSubmit 依赖链极重（llmClient / cloudAiClient / agent / 多个 store），
  * 直接实例化跑完整 handleAiSubmit 成本高且脆弱；这里以「源码接线不变式」钉住
  * 三处早退都必须带 abortSlot.current === controller 守卫（对照 finally 已有的正确
  * 写法），防止守卫被删。guard 先于同块的复位赋值出现，即状态写入落在守卫内。

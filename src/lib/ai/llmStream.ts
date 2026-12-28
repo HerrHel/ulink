@@ -1,8 +1,8 @@
 /**
- * mimoStream.ts — MiMo 传输与 SSE 流解析层（自 mimoClient.ts 拆出）
+ * llmStream.ts — MiMo 传输与 SSE 流解析层（自 llmClient.ts 拆出）
  * 职责：官方 Edge Function 鉴权通道请求、SSE 流式消费（思考流/正文流/tool_calls 增量聚合）、
- * think 标签容错拆分与 Agent 工具调用解析。提示词组装见 mimoPrompt.ts，回复解析见 mimoReply.ts，
- * 公开导出统一经 mimoClient.ts Facade。
+ * think 标签容错拆分与 Agent 工具调用解析。提示词组装见 llmPrompt.ts，回复解析见 llmReply.ts，
+ * 公开导出统一经 llmClient.ts Facade。
  */
 
 import type { Category, CustomAttribute } from '../../types.js'
@@ -11,25 +11,25 @@ import { t } from '../../i18n/index.js'
 import { ULINK_AGENT_TOOLS } from './tools.js'
 import { edgeFnUrl } from '../cloudbase.js'
 import { getApiToken } from '../authDriver.js'
-import { buildUlinkSystemPrompt, fitSystemPromptBudget, wrapUntrustedData, type DynamicContextSlice } from './mimoPrompt.js'
-import { parseMiMoReply } from './mimoReply.js'
+import { buildUlinkSystemPrompt, fitSystemPromptBudget, wrapUntrustedData, type DynamicContextSlice } from './llmPrompt.js'
+import { parseLlmReply } from './llmReply.js'
 import { isAiEnabled } from './aiEnabled.js'
 import { pickImageUrls } from './imageParts.js'
 
-export const DEFAULT_MIMO_BASE_URL = 'https://api.xiaomimimo.com/v1'
-export const DEFAULT_MIMO_MODEL = 'mimo-v2.6-flash'
+export const DEFAULT_LLM_BASE_URL = 'https://api.xiaomimimo.com/v1'
+export const DEFAULT_LLM_MODEL = 'mimo-v2.6-flash'
 
 /**
  * 历史上下文总字符预算（不含媒体）：用户长粘贴不得撑爆上下文。
- * mimo-guard 整个请求上限 12 万字，余下 2 万留给系统提示词、本轮提问与工具结果的隔离标记。
+ * chat-guard 整个请求上限 12 万字，余下 2 万留给系统提示词、本轮提问与工具结果的隔离标记。
  */
 const MAX_HISTORY_CHARS = 100000
-/** 历史条数上限：mimo-guard 整个请求最多 40 条，留出 system 与本轮 user 各一条 */
+/** 历史条数上限：chat-guard 整个请求最多 40 条，留出 system 与本轮 user 各一条 */
 const MAX_HISTORY_MESSAGES = 38
 /** 历史序列化字节上限（含内联图片）：网关入站约 512KB，余量留给系统提示词与工具定义 */
 const MAX_HISTORY_BYTES = 470_000
 
-export interface MiMoConfig {
+export interface LlmConfig {
   baseUrl: string
   model: string
   enabled: boolean
@@ -40,10 +40,10 @@ export interface MiMoConfig {
  * 产品策略：AI 功能为与链会员专属能力，统一经由官方服务端鉴权通道转发。
  * 暂不允许用户调用自己的第三方 API，本地大模型（如 Ollama）未来再考虑开放接口。
  */
-export function getMiMoConfig(): MiMoConfig {
+export function getLlmConfig(): LlmConfig {
   return {
-    baseUrl: DEFAULT_MIMO_BASE_URL,
-    model: DEFAULT_MIMO_MODEL,
+    baseUrl: DEFAULT_LLM_BASE_URL,
+    model: DEFAULT_LLM_MODEL,
     enabled: isAiEnabled(),
   }
 }
@@ -68,7 +68,7 @@ function resolveTraceId(provided?: string): string {
  * 带有限重试的 fetch：**仅对 HTTP 5xx** 重试，最多 2 次，退避 400ms / 800ms；
  * 响应带 Retry-After（秒，0~5s 内）时优先采用。2xx 立即返回（绝不重放已成功建立的
  * SSE 流，避免重复计费）。
- * ⚠️ 429 一律不重试：mimo-chat 把「分钟限流 / 日配额 / 月额度耗尽」都返回 429，
+ * ⚠️ 429 一律不重试：ai-chat 把「分钟限流 / 日配额 / 月额度耗尽」都返回 429，
  * 这些是终局性拒绝。若当可重试错误处理，一次用户点击会连发 3 次，把
  * consume_rate_limit 计数、日配额与 reserve_quota 预扣同时放大 3 倍。
  * 重试前读空被丢弃响应的 body 以释放连接；signal 取消立即停止重试。
@@ -85,7 +85,7 @@ async function fetchWithRetry(
     const response = await fetch(endpoint, init)
     if (response.ok) return response
     // 429 是「限流 / 日配额 / 月额度耗尽」的终局性拒绝，绝不能重试（见函数头注释）
-    // mimo-chat 的 502 发生在 reserve_quota / 日配额 / 限流计数之后，重试会把
+    // ai-chat 的 502 发生在 reserve_quota / 日配额 / 限流计数之后，重试会把
     // 一次点击放大成 3 份计费。只有服务端明确标记「本次未计费」才允许重试。
     const retryable = response.headers?.get?.('x-ulink-retry-safe') === '1'
     if (!retryable || attempt >= backoffs.length || signal?.aborted) {
@@ -116,7 +116,7 @@ async function fetchWithRetry(
   }
 }
 
-export interface MiMoStreamCallbacks {
+export interface LlmStreamCallbacks {
   onReasoningDelta?: (delta: string, accumulatedReasoning: string) => void
   onContentDelta?: (delta: string, accumulatedContent: string) => void
   onToolCall?: (toolCall: AgentToolCall) => void
@@ -142,30 +142,30 @@ export interface AgentToolCall {
 /**
  * SSE 流中断（响应体被掐断 / 上游报错）。
  * 携带已生成的部分内容：上层据此保留已输出片段，而不是整段替换成失败文案。
- * 用标记字段而非 instanceof 判定，避免测试 mock 掉 mimoClient Facade 后判定失效。
+ * 用标记字段而非 instanceof 判定，避免测试 mock 掉 llmClient Facade 后判定失效。
  */
-export class MiMoStreamError extends Error {
+export class LlmStreamError extends Error {
   readonly isStreamError = true
   partialContent: string
   partialReasoning: string
   constructor(rawMessage: string, partialContent: string, partialReasoning: string) {
     super(rawMessage || 'stream interrupted')
-    this.name = 'MiMoStreamError'
+    this.name = 'LlmStreamError'
     this.partialContent = partialContent
     this.partialReasoning = partialReasoning
   }
 }
 
 /** 对话消息（含 tool 回传，支持真 Agent 循环） */
-export interface MiMoChatMessage {
+export interface LlmChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
   content: string | Array<Record<string, unknown>>
   tool_call_id?: string
   tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>
 }
 
-/** 一组消息占用的预算：条数、文本字符（媒体块除外，口径同 mimo-guard）、序列化字节（含媒体） */
-function measureMessages(messages: MiMoChatMessage[]): { count: number; chars: number; bytes: number } {
+/** 一组消息占用的预算：条数、文本字符（媒体块除外，口径同 chat-guard）、序列化字节（含媒体） */
+function measureMessages(messages: LlmChatMessage[]): { count: number; chars: number; bytes: number } {
   const isMedia = (part: Record<string, unknown>) =>
     ['image_url', 'image', 'video_url', 'input_audio', 'audio_url'].includes(String(part?.type))
   let chars = 0
@@ -183,8 +183,8 @@ function measureMessages(messages: MiMoChatMessage[]): { count: number; chars: n
  * 切成不可拆分的消息组：assistant(tool_calls) 与紧随其后的全部 tool 结果为一组，其余每条一组。
  * 空消息与找不到所属 tool_calls 的 tool 结果直接丢弃（后者会被上游判为非法请求）。
  */
-function groupToolChains(messages: MiMoChatMessage[]): MiMoChatMessage[][] {
-  const groups: MiMoChatMessage[][] = []
+function groupToolChains(messages: LlmChatMessage[]): LlmChatMessage[][] {
+  const groups: LlmChatMessage[][] = []
   for (const m of messages) {
     if (m.role === 'tool') {
       const last = groups[groups.length - 1]
@@ -204,7 +204,7 @@ function groupToolChains(messages: MiMoChatMessage[]): MiMoChatMessage[][] {
  * 必定保留，预算不够先丢它之前的对话，再丢本轮较早的工具步骤。
  * 发送摘要（发送前透明披露）与实际请求共用本函数，保证「披露的即所发」。
  */
-export function selectHistorySlice(history: MiMoChatMessage[]): MiMoChatMessage[] {
+export function selectHistorySlice(history: LlmChatMessage[]): LlmChatMessage[] {
   if (!history?.length) return []
   let start = Math.max(0, history.length - 4)
   const firstTool = history.findIndex((h, i) => i >= start && h.role === 'tool')
@@ -230,7 +230,7 @@ export function selectHistorySlice(history: MiMoChatMessage[]): MiMoChatMessage[
     cost.count <= left.count && cost.chars <= left.chars && cost.bytes <= left.bytes
   if (pinned >= 0) take(measureMessages(groups[pinned]))
 
-  const kept: MiMoChatMessage[][] = []
+  const kept: LlmChatMessage[][] = []
   let i = groups.length - 1
   for (; i >= 0; i--) {
     if (i === pinned) {
@@ -253,7 +253,7 @@ export function selectHistorySlice(history: MiMoChatMessage[]): MiMoChatMessage[
 }
 
 /** 去掉一组工具链里最早的一次调用及其结果，保持 tool_calls 与 tool 结果一一对应 */
-function dropOldestToolCall([head, ...results]: MiMoChatMessage[]): MiMoChatMessage[] {
+function dropOldestToolCall([head, ...results]: LlmChatMessage[]): LlmChatMessage[] {
   const dropped = results[0].tool_call_id
   return [
     { ...head, tool_calls: head.tool_calls?.filter((c) => c.id !== dropped) },
@@ -282,12 +282,12 @@ function mergeToolCallDelta(
   }
 }
 
-/** askMiMoStream 请求体组装所需上下文（与 askMiMoStream 的 context 同构的子集） */
-export interface MiMoChatRequestContext {
+/** askLlmStream 请求体组装所需上下文（与 askLlmStream 的 context 同构的子集） */
+export interface LlmChatRequestContext {
   categories: Category[]
   customAttributes: CustomAttribute[]
   isZh?: boolean
-  history?: Array<MiMoChatMessage>
+  history?: Array<LlmChatMessage>
   enableTools?: boolean
   contextSlice?: DynamicContextSlice
   profilePrompt?: string
@@ -296,15 +296,15 @@ export interface MiMoChatRequestContext {
 }
 
 /**
- * 对话请求体组装（纯函数，唯一真源）：askMiMoStream 与真模型 golden 评测共用，
+ * 对话请求体组装（纯函数，唯一真源）：askLlmStream 与真模型 golden 评测共用，
  * 保证评测打出去的 system / history / tools 与生产逐字一致。
  */
-export function buildMiMoChatRequestBody(
+export function buildLlmChatRequestBody(
   userQuery: string,
-  context: MiMoChatRequestContext,
+  context: LlmChatRequestContext,
   model: string,
 ): Record<string, any> {
-  // 先把动态情境压进 mimo-guard 单条 4000 字上限（超了整轮 413），再组装
+  // 先把动态情境压进 chat-guard 单条 4000 字上限（超了整轮 413），再组装
   const fitted = fitSystemPromptBudget({
     categories: context.categories,
     customAttributes: context.customAttributes,
@@ -320,7 +320,7 @@ export function buildMiMoChatRequestBody(
     profilePrompt: fitted.profilePrompt,
   })
 
-  const messages: MiMoChatMessage[] = [{ role: 'system', content: systemPrompt }]
+  const messages: LlmChatMessage[] = [{ role: 'system', content: systemPrompt }]
 
   // 加入最近几轮历史上下文（裁剪规则见 selectHistorySlice，与发送摘要共用同一真源）
   // #9：工具结果（尤其 read_webpage 抓回的网页正文）是提示词注入的主要载体，
@@ -369,18 +369,18 @@ export function buildMiMoChatRequestBody(
 
 /**
  * 向小米 MiMo 发起专家级流式对话请求（支持 SSE 深度思考流动、打字机正文与 Function Calling）。
- * 统一经 Edge Function `mimo-chat` 服务端转发（API 密钥仅存于 Supabase Function secrets，
+ * 统一经 Edge Function `ai-chat` 服务端转发（API 密钥仅存于 Supabase Function secrets，
  * 不出后端、不入前端），需登录态；无客户端直连通道，也无 BYOK。
  * userQuery 传空字符串表示 Agent 循环续轮（history 中已含 assistant.tool_calls 与 tool 结果）。
  */
-export async function askMiMoStream(
+export async function askLlmStream(
   userQuery: string,
   context: {
     categories: Category[]
     customAttributes: CustomAttribute[]
     isZh?: boolean
     signal?: AbortSignal
-    history?: Array<MiMoChatMessage>
+    history?: Array<LlmChatMessage>
     enableTools?: boolean
     contextSlice?: DynamicContextSlice
     /** 个人记忆小节（aiProfile.buildProfilePrompt 生成） */
@@ -394,7 +394,7 @@ export async function askMiMoStream(
     /** 同一次用户提问的标识（X-Ulink-Turn-Id）：服务端按它计次，改写 / 主对话 / 续轮只扣一次 */
     turnId?: string
   },
-  callbacks?: MiMoStreamCallbacks
+  callbacks?: LlmStreamCallbacks
 ): Promise<{
   reply: string
   reasoning: string
@@ -405,14 +405,14 @@ export async function askMiMoStream(
   model: string
   toolCalls?: AgentToolCall[]
 }> {
-  const config = getMiMoConfig()
+  const config = getLlmConfig()
   if (!config.enabled) {
     throw new Error(t('ai.errDisabled'))
   }
 
-  const requestBody = buildMiMoChatRequestBody(userQuery, context, config.model)
+  const requestBody = buildLlmChatRequestBody(userQuery, context, config.model)
 
-  // 官方统一鉴权通道：AI 功能为会员服务，请求严格经由 CloudBase 云函数 mimo-chat 服务端转发校验
+  // 官方统一鉴权通道：AI 功能为会员服务，请求严格经由 CloudBase 云函数 ai-chat 服务端转发校验
   // 会话令牌：CloudBase 模式同样携带 —— 服务端据此按 uid 计量与限流（收费的前提）；
   // 未登录 / 令牌缺失时服务端回退 IP 哈希限流，功能不受影响。
   let token = ''
@@ -422,7 +422,7 @@ export async function askMiMoStream(
     token = ''
   }
   const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
-  const endpoint = edgeFnUrl('mimo-chat')
+  const endpoint = edgeFnUrl('ai-chat')
   if (!endpoint) {
     throw new Error(t('ai.errNotConfigured'))
   }
@@ -533,7 +533,7 @@ export async function askMiMoStream(
   function consumeSseData(dataStr: string) {
     try {
       const json = JSON.parse(dataStr)
-      // 服务端在流式中断时补发的错误帧（mimo-chat handleStreamError）：必须显式识别，
+      // 服务端在流式中断时补发的错误帧（ai-chat handleStreamError）：必须显式识别，
       // 否则会被当成「无 delta 的普通块」忽略，中断就伪装成正常结束
       if (json && typeof json === 'object' && json.error) {
         serverStreamError = String(json.error)
@@ -627,7 +627,7 @@ export async function askMiMoStream(
       // 断流前把暂存的不完整标签吐出，避免最后几个字符静默丢失
       flushTagCarry()
       // 响应体被掐断（浏览器报 TypeError: network error）：带上已生成片段，别让上层只能显示一句失败
-      throw new MiMoStreamError(
+      throw new LlmStreamError(
         streamErr instanceof Error ? streamErr.message : String(streamErr),
         accumulatedContent,
         accumulatedReasoning
@@ -641,7 +641,7 @@ export async function askMiMoStream(
   // 流结束：吐出不完整标签暂存的字符，再判断服务端是否补发过中断错误
   flushTagCarry()
   if (serverStreamError) {
-    throw new MiMoStreamError(serverStreamError, accumulatedContent, accumulatedReasoning)
+    throw new LlmStreamError(serverStreamError, accumulatedContent, accumulatedReasoning)
   }
 
   // 解析并构建完整的 toolCalls
@@ -670,7 +670,7 @@ export async function askMiMoStream(
     }
   }
 
-  const { cleanText, candidates, suggestedReplies } = parseMiMoReply(
+  const { cleanText, candidates, suggestedReplies } = parseLlmReply(
     accumulatedContent,
     context.categories,
     context.customAttributes
@@ -691,21 +691,21 @@ export async function askMiMoStream(
 /**
  * 轻量非流式单轮请求（无 tools，供查询改写等内部小任务使用）：
  * 仅发送调用方给定的 messages（调用方负责不带入库数据），返回 assistant 文本。
- * 鉴权通道与 askMiMoStream 完全一致（Edge Function `mimo-chat` 服务端转发）。
+ * 鉴权通道与 askLlmStream 完全一致（Edge Function `ai-chat` 服务端转发）。
  */
-export async function askMiMoRaw(
-  messages: MiMoChatMessage[],
+export async function askLlmRaw(
+  messages: LlmChatMessage[],
   opts?: {
     signal?: AbortSignal
     temperature?: number
     traceId?: string
-    /** 结构化小任务传 false 关掉思考（mimo-guard 2026-11-29 起放行 thinking；旧 guard 静默忽略） */
+    /** 结构化小任务传 false 关掉思考（chat-guard 2026-11-29 起放行 thinking；旧 guard 静默忽略） */
     thinking?: boolean
     /** 同一次用户提问的标识：服务端按它计次（改写 / 主对话 / 续轮只扣一次） */
     turnId?: string
   }
 ): Promise<string> {
-  const config = getMiMoConfig()
+  const config = getLlmConfig()
   if (!config.enabled) {
     throw new Error(t('ai.errDisabled'))
   }
@@ -718,7 +718,7 @@ export async function askMiMoRaw(
     token = ''
   }
   const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
-  const endpoint = edgeFnUrl('mimo-chat')
+  const endpoint = edgeFnUrl('ai-chat')
   if (!endpoint) {
     throw new Error(t('ai.errNotConfigured'))
   }
@@ -768,14 +768,14 @@ export async function askMiMoRaw(
 /**
  * 向小米 MiMo 发起专家级对话请求（完整等待返回）
  */
-export async function askMiMo(
+export async function askLlm(
   userQuery: string,
   context: {
     categories: Category[]
     customAttributes: CustomAttribute[]
     isZh?: boolean
     signal?: AbortSignal
-    history?: Array<MiMoChatMessage>
+    history?: Array<LlmChatMessage>
     enableTools?: boolean
   },
 ): Promise<{
@@ -786,5 +786,5 @@ export async function askMiMo(
   rawText: string
   model: string
 }> {
-  return askMiMoStream(userQuery, context)
+  return askLlmStream(userQuery, context)
 }

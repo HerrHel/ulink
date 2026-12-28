@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { parseMiMoReply } from '../../lib/ai/mimoReply.js'
+import { parseLlmReply } from '../../lib/ai/llmReply.js'
 import { parseTurnContentSegments } from '../../lib/ai/chatStreamParser.js'
 import { saveCandidate } from '../../lib/ai/candidateSave.js'
 import { useDataStore } from '../../stores/data.js'
@@ -18,7 +18,7 @@ describe('AI 推荐卡存入', () => {
     ds.customAttributes = [{ id: 'f', name: 'FREE', type: 'boolean' }]
     ds._syncMaps()
     const first = parseTurnContentSegments(raw, ds.categories, ds.customAttributes).allCandidates[0]
-    const second = parseMiMoReply(raw, ds.categories, ds.customAttributes).candidates[0]
+    const second = parseLlmReply(raw, ds.categories, ds.customAttributes).candidates[0]
     expect(first).toEqual(second)
     expect(ds.customAttributes).toHaveLength(1)
     const bm = saveCandidate(ds, first)!

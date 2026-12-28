@@ -8,9 +8,9 @@
  *   - assistant 轮有工具链时还原 assistant(tool_calls) → tool(结果) → assistant(结论) 协议序列，
  *     多轮对话不再对已执行的工具结果失忆；tool 结果统一过 sanitizeToolResult 并补状态标记；
  *   - 助手回放限长 3500；用户轮限长 3800（与发送上限一致：问题在末尾，截短会把问题本身截掉），
- *     都低于 mimo-guard 单条 4000 字符硬上限。
+ *     都低于 chat-guard 单条 4000 字符硬上限。
  */
-import { sanitizeToolResult, type MiMoChatMessage } from './mimoClient.js'
+import { sanitizeToolResult, type LlmChatMessage } from './llmClient.js'
 import { inferToolExecStatus, formatToolResultForModel } from './toolResult.js'
 import type { ChatTurn } from './chatSessions.js'
 
@@ -22,8 +22,8 @@ const replayText = (s: string) => (s || '').slice(0, REPLAY_MSG_MAX_LEN)
 export function buildReplayHistory(
   turns: readonly ChatTurn[],
   opts: { excludeIds: ReadonlySet<string>; isZh: boolean },
-): MiMoChatMessage[] {
-  const history: MiMoChatMessage[] = []
+): LlmChatMessage[] {
+  const history: LlmChatMessage[] = []
   for (const t of turns) {
     if (t.loading || opts.excludeIds.has(t.id)) continue
     if (t.role === 'user') {

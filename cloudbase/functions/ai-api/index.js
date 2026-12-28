@@ -9,7 +9,7 @@
  *   - 本层只做 Node http ⇄ Web Request/Response 的转译 + action 分流。
  *
  * 路由：`/ai-api?action=candidates` / `/ai-api?action=extract`
- * 凭据：MIMO_API_KEY 由部署脚本注入；缺失时 handler 自身 503（不部署假 key）。
+ * 凭据：LLM_API_KEY 由部署脚本注入；缺失时 handler 自身 503（不部署假 key）。
  */
 
 const http = require('http')
@@ -21,7 +21,7 @@ const { readDailyBudget, consumeDailyBudget, BUDGET_EXHAUSTED_BODY } = require('
 /** 全局日预算（两个 action 合计）：触顶当天 503，0 = 关闭 */
 const DAILY_BUDGET = readDailyBudget(process.env.AIAPI_DAILY_BUDGET, 5000)
 
-// 2026-11-14 审计 #8：ai-api 直耗 MIMO_API_KEY，原先没有任何全局配额，
+// 2026-11-14 审计 #8：ai-api 直耗 LLM_API_KEY，原先没有任何全局配额，
 // 且 cf-guard 的限流键取的是客户端可伪造的 CF-Connecting-IP（换头即绕过）。
 // 这里加一层 DB 计数的全局硬闸，fail-closed（与 check-link 同口径）。
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
@@ -212,8 +212,8 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    if (!process.env.MIMO_API_KEY) {
-      sendJson(res, 503, { success: false, error: 'mimo_key_not_configured' }, req)
+    if (!process.env.LLM_API_KEY) {
+      sendJson(res, 503, { success: false, error: 'llm_key_not_configured' }, req)
       return
     }
 
@@ -225,7 +225,7 @@ const server = http.createServer(async (req, res) => {
     // 先读体校验上限，再扣全球限流与个人额度，避免 413 超大请求白扣次数
     const bodyBuffer = req.method === 'POST' ? await readBody(req) : undefined
 
-    // 准入：验签取 uid → 分池全局桶 → 个人桶，先于转发到 MIMO（fail-closed）
+    // 准入：验签取 uid → 分池全局桶 → 个人桶，先于转发到 LLM（fail-closed）
     // （handler 内的 cf-guard 也会再验一次 token 是否有效）
     const quota = await admit(req, action)
     if (!quota.ok) {
@@ -252,7 +252,7 @@ const server = http.createServer(async (req, res) => {
     const webReq = toWebRequest(req, bodyBuffer)
     const context = {
       request: webReq,
-      env: { MIMO_API_KEY: process.env.MIMO_API_KEY, AI_ALLOWED: access.allowed },
+      env: { LLM_API_KEY: process.env.LLM_API_KEY, AI_ALLOWED: access.allowed },
     }
 
     const webRes =

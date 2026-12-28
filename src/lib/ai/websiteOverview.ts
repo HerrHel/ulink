@@ -1,8 +1,8 @@
 import { isCompleteUrlCandidate } from '../../utils.js'
-import { fetchPageContentViaJina } from './jinaReader.js'
+import { fetchPageContent } from './pageReader.js'
 import { CURATED_SITES } from './knowledge/curatedSites.js'
 import { DOMAIN_SIMILAR_MAP } from './knowledge/similarSites.js'
-import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN, wrapUntrustedData } from './mimoPrompt.js'
+import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN, wrapUntrustedData } from './llmPrompt.js'
 
 /** 仅接受独立网址，保留 URL 路径、参数和端口。 */
 export function getSingleWebsiteUrl(input: string): URL | null {
@@ -20,7 +20,7 @@ export function getSingleWebsiteUrl(input: string): URL | null {
 }
 
 export async function loadWebsiteOverview(publicUrl: string, isZh: boolean, signal: AbortSignal): Promise<string | null> {
-  const page = await fetchPageContentViaJina(publicUrl, { signal, timeoutMs: 9000, maxChars: 1900 })
+  const page = await fetchPageContent(publicUrl, { signal, timeoutMs: 9000, maxChars: 1900 })
   if (signal.aborted) return null
 
   const host = new URL(publicUrl).hostname.replace(/^www\.|\.$/g, '')

@@ -2,10 +2,10 @@
  * useAiChatSendSummary.test.ts — 发送前透明摘要的接线回归锁。
  * 覆盖：真实提交主流程（mock 网络通道）中，MiMo 分支必须为用户轮挂上 sendSummary，
  * 且计数/字符规模与实际注入一致；历史轮次披露随会话增长。
- * 断言确认 askMiMoStream 被真实调用（目标分支确被执行，防「测试通过但从未走到被测逻辑」假绿）。
+ * 断言确认 askLlmStream 被真实调用（目标分支确被执行，防「测试通过但从未走到被测逻辑」假绿）。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { selectHistorySlice } from '../../lib/ai/mimoStream.js'
+import { selectHistorySlice } from '../../lib/ai/llmStream.js'
 
 const mockState = vi.hoisted(() => {
   const state = {
@@ -43,8 +43,8 @@ vi.mock('../../lib/ai/cloudAiClient.js', () => ({
   extractBookmarksFromVideo: vi.fn(async () => ({ bookmarks: [], videoTitle: '' })),
 }))
 
-vi.mock('../../lib/ai/mimoClient.js', () => ({
-  askMiMoStream: vi.fn(async () => ({
+vi.mock('../../lib/ai/llmClient.js', () => ({
+  askLlmStream: vi.fn(async () => ({
     reply: '回答',
     reasoning: '',
     cleanText: '回答',
@@ -53,7 +53,7 @@ vi.mock('../../lib/ai/mimoClient.js', () => ({
     model: 'test-model',
     toolCalls: undefined,
   })),
-  getMiMoConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
+  getLlmConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
   sanitizeToolResult: (s: string) => s,
 }))
 
@@ -66,10 +66,10 @@ vi.mock('../../lib/ai/siteCommander.js', () => ({
 }))
 
 import { useAiChat } from '../../composables/domain/useAiChat.js'
-import { askMiMoStream } from '../../lib/ai/mimoClient.js'
+import { askLlmStream } from '../../lib/ai/llmClient.js'
 import { K_AI_SESSIONS, K_AI_CUR_SESSION } from '../../lib/ai/chatSessions.js'
 
-const streamMock = vi.mocked(askMiMoStream)
+const streamMock = vi.mocked(askLlmStream)
 
 describe('useAiChat — 发送前透明摘要接线', () => {
   beforeEach(() => {

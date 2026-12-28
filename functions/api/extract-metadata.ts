@@ -11,7 +11,7 @@
  */
 
 import { cfCorsHeaders, guardCfRequest, cfPreflightResponse } from '../_lib/cf-guard.js'
-// SSRF 纯逻辑真源（与 check-link / jina-proxy 同一份）：字面量 + IPv4/IPv6 私有段判断
+// SSRF 纯逻辑真源（与 check-link / read-page 同一份）：字面量 + IPv4/IPv6 私有段判断
 import {
   isPrivateHost as isPrivateIpOrHost,
   parseIPv4Hostname,
@@ -111,10 +111,10 @@ async function resolvePublic(hostname: string): Promise<string[] | null> {
   }
 }
 
-/** 与 src/lib/ai/mimoPrompt.ts 同口径：分类/标签注入上限，防大库全量拼接把请求顶成 413 */
+/** 与 src/lib/ai/llmPrompt.ts 同口径：分类/标签注入上限，防大库全量拼接把请求顶成 413 */
 const MAX_CATEGORY_NAMES = 60
 const MAX_ATTR_NAMES = 60
-/** 单条 name 截断长度（同 mimoPrompt MAX_TEXT_LEN） */
+/** 单条 name 截断长度（同 llmPrompt MAX_TEXT_LEN） */
 const MAX_NAME_LEN = 200
 /** 控制字符、零宽/双向控制符统一清洗（防不可见字符注入提示词） */
 const CTRL_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g
@@ -185,7 +185,7 @@ export function sanitizeIntakeHabits(raw: unknown): IntakeHabits {
 /**
  * 分类 / 标签选项清单（2026-11-29 token 审计）：旧实现发 [{"id","name"}] JSON，每个 ID 约 15 字符，
  * 模型还得把 ID 原样抄回（多耗输出、偶尔抄错）。改为「编号.名称」清单，模型只回编号，
- * 由服务端按编号映射回 ID。只读数据限量 + 单条消毒与 mimoPrompt 的 MAX_* 对齐。
+ * 由服务端按编号映射回 ID。只读数据限量 + 单条消毒与 llmPrompt 的 MAX_* 对齐。
  */
 export function buildIntakeChoiceClauses(
   categories: Array<{ id: string; name: string }>,
@@ -569,18 +569,18 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
 
     // 若 HTML 未提取到标题（如纯 JS 动态单页应用），自动平滑降级至 Jina Reader
     if (!title && res && res.ok) {
-      const jinaTargets = [targetUrl.href]
+      const readerTargets = [targetUrl.href]
       if (!targetUrl.hostname.startsWith('www.') && targetUrl.hostname.split('.').length === 2) {
-        jinaTargets.push(`https://www.${targetUrl.hostname}${targetUrl.pathname}${targetUrl.search}`)
+        readerTargets.push(`https://www.${targetUrl.hostname}${targetUrl.pathname}${targetUrl.search}`)
       }
-      for (const jt of jinaTargets) {
+      for (const jt of readerTargets) {
         try {
-          const jinaRes = await fetch(`https://r.jina.ai/${jt}`, {
+          const readerRes = await fetch(`https://r.jina.ai/${jt}`, {
             headers: { Accept: 'text/plain' },
             signal: upstreamSignal(6000),
           })
-          if (jinaRes.ok) {
-            const text = await jinaRes.text()
+          if (readerRes.ok) {
+            const text = await readerRes.text()
             const tm = text.match(/^Title:\s*(.+)$/im)
             const dm = text.match(/^Description:\s*(.+)$/im)
             if (tm && tm[1].trim()) title = decodeHtmlEntities(tm[1].trim())
@@ -610,9 +610,9 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
     // ⚠️ 密钥只能来自环境绑定，**绝不允许硬编码兜底**：
     // 一旦写进源码就会进版本历史，即使后续删除也无法真正撤销（需轮换密钥）。
     // 缺 key 时跳过 LLM 提炼，由后续本地多级分类兜底（功能降级但不报错）。
-    const mimoKey = (context.env as any)?.MIMO_API_KEY as string | undefined
-    if (!mimoKey) {
-      console.warn('[extract-metadata] MIMO_API_KEY 未绑定，跳过 LLM 提炼（降级本地分类）')
+    const llmKey = (context.env as any)?.LLM_API_KEY as string | undefined
+    if (!llmKey) {
+      console.warn('[extract-metadata] LLM_API_KEY 未绑定，跳过 LLM 提炼（降级本地分类）')
     }
     // 套餐闸门（2026-11-21）：AI 提炼为 PRO 专属 / 免费终身试用。由 Node 适配层
     // （cloudbase/functions/ai-api/index.js）按 consume_ai_access 结果注入 AI_ALLOWED；
@@ -620,20 +620,20 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
     const aiAllowed = (context.env as any)?.AI_ALLOWED !== false
     // 本次是否真正产出了 AI 结果：适配层据此在失败 / 跳过时退还已扣的次数
     let aiStatus: 'used' | 'skipped' | 'failed' = 'skipped'
-    if (mimoKey && aiAllowed) {
+    if (llmKey && aiAllowed) {
       aiStatus = 'failed'
       try {
-        // 只读数据限量 + 单条消毒：与 mimoPrompt 的 MAX_* / sanitizeForPrompt 对齐，
+        // 只读数据限量 + 单条消毒：与 llmPrompt 的 MAX_* / sanitizeForPrompt 对齐，
         // 防大库全量拼接撑爆请求、防 name 里控制字符/反引号注入提示词
         const { attrClause, catClause, catIds, attrIds } = buildIntakeChoiceClauses(availableCategories, availableAttributes)
 
         const llmPrompt = buildIntakePrompt({ url: cleanUrl, title, description, attrClause, catClause, styleSamples, habits })
 
-        const mimoRes = await fetch('https://api.xiaomimimo.com/v1/chat/completions', {
+        const llmRes = await fetch('https://api.xiaomimimo.com/v1/chat/completions', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${mimoKey}`,
+            Authorization: `Bearer ${llmKey}`,
           },
           body: JSON.stringify({
             model: 'mimo-v2.6-flash',
@@ -647,8 +647,8 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
           signal: upstreamSignal(10000),
         })
 
-        if (mimoRes.ok) {
-          const mData = await mimoRes.json()
+        if (llmRes.ok) {
+          const mData = await llmRes.json()
           const mRaw = mData.choices?.[0]?.message?.content?.trim() || ''
           const mJson = mRaw.replace(/^\`\`\`json\s*/i, '').replace(/^\`\`\`\s*/i, '').replace(/\`\`\`$/i, '').trim()
           const parsed = JSON.parse(mJson)

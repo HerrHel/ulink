@@ -14,7 +14,7 @@ import type { AiCandidateBookmark, AiVideoExtractResult } from '../../types/ai.j
 import { domain } from '../../utils.js'
 import { t } from '../../i18n/index.js'
 import { getSmartPrefill } from './smartPrefill.js'
-import { fetchPageContentViaJina } from './jinaReader.js'
+import { fetchPageContent } from './pageReader.js'
 import { fetchVideoExtractServer, generateVideoSummary } from './videoExtract.js'
 import {
   extractDeepLinksFromText,
@@ -146,7 +146,7 @@ export async function extractBookmarksFromVideo(
       if (server.comments.length) contentParts.push({ text: server.comments.join('\n'), source: '评论区' })
       if (server.markdown) contentParts.push({ text: server.markdown, source: '正文' })
     } else {
-      const pageData = await fetchPageContentViaJina(targetUrl, { timeoutMs: 8000, maxChars: 30000 })
+      const pageData = await fetchPageContent(targetUrl, { timeoutMs: 8000, maxChars: 30000 })
       if (pageData.success) {
         if (pageData.url) canonicalUrl = pageData.url
         if (pageData.title) pageTitle = pageData.title

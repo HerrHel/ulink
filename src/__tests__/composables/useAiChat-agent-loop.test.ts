@@ -59,9 +59,9 @@ vi.mock('../../lib/ai/cloudAiClient.js', () => ({
   extractBookmarksFromVideo: vi.fn(async () => ({ bookmarks: [], videoTitle: '' })),
 }))
 
-vi.mock('../../lib/ai/mimoClient.js', () => ({
-  askMiMoStream: vi.fn(),
-  getMiMoConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
+vi.mock('../../lib/ai/llmClient.js', () => ({
+  askLlmStream: vi.fn(),
+  getLlmConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
   sanitizeToolResult: (s: string) => s,
 }))
 
@@ -77,11 +77,11 @@ vi.mock('../../lib/ai/siteCommander.js', () => ({
 }))
 
 import { useAiChat } from '../../composables/domain/useAiChat.js'
-import { askMiMoStream } from '../../lib/ai/mimoClient.js'
+import { askLlmStream } from '../../lib/ai/llmClient.js'
 import { dispatchSiteCommand } from '../../lib/ai/siteCommander.js'
 import { searchWebsitesByIntent } from '../../lib/ai/cloudAiClient.js'
 
-const streamMock = vi.mocked(askMiMoStream)
+const streamMock = vi.mocked(askLlmStream)
 
 interface FakeToolCall {
   id: string
@@ -340,16 +340,16 @@ describe('useAiChat — 真 Agent 多步工具链循环', () => {
     cmdMock.mockReset()
     cmdMock.mockImplementation(async () => ({ handled: false, reply: '' }))
 
-    // 挂起第一次 askMiMoStream，模拟生成中
-    let resolveFirst!: (v: Awaited<ReturnType<typeof askMiMoStream>>) => void
+    // 挂起第一次 askLlmStream，模拟生成中
+    let resolveFirst!: (v: Awaited<ReturnType<typeof askLlmStream>>) => void
     streamMock.mockReturnValueOnce(
-      new Promise<Awaited<ReturnType<typeof askMiMoStream>>>((r) => { resolveFirst = r }),
+      new Promise<Awaited<ReturnType<typeof askLlmStream>>>((r) => { resolveFirst = r }),
     )
 
     const ai = useAiChat()
     ai.aiQuery.value = '先看看这个'
     const p1 = ai.handleAiSubmit()
-    // 等首问走到挂起的 askMiMoStream
+    // 等首问走到挂起的 askLlmStream
     await new Promise((r) => setTimeout(r, 0))
     expect(streamMock).toHaveBeenCalledTimes(1)
 
@@ -388,7 +388,7 @@ describe('useAiChat — 真 Agent 多步工具链循环', () => {
 
   it('流式中断保留已生成片段并复位思考态，不把英文异常透给用户', async () => {
     streamMock.mockReset()
-    // mimoStream 中断时上抛的 MiMoStreamError 形状（标记 + 已生成片段）
+    // llmStream 中断时上抛的 LlmStreamError 形状（标记 + 已生成片段）
     streamMock.mockRejectedValueOnce(
       Object.assign(new Error('network error'), {
         isStreamError: true,

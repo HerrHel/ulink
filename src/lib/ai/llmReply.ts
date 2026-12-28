@@ -1,8 +1,8 @@
 /**
- * mimoReply.ts — 模型回复解析层（自 mimoClient.ts 拆出）
+ * llmReply.ts — 模型回复解析层（自 llmClient.ts 拆出）
  * 职责：从回复文本中提炼 ```ulink-card``` 结构化候选卡片（整块与随文嵌入格式通吃），
  * 并对 URL 做协议/内网地址安全校验（防提示词注入伪造钓鱼或 SSRF 内网探针）。
- * 提示词组装见 mimoPrompt.ts，传输见 mimoStream.ts，公开导出统一经 mimoClient.ts Facade。
+ * 提示词组装见 llmPrompt.ts，传输见 llmStream.ts，公开导出统一经 llmClient.ts Facade。
  */
 
 import type { Category, CustomAttribute } from '../../types.js'
@@ -10,12 +10,12 @@ import type { AiCandidateBookmark } from '../../types/ai.js'
 import { parseCandidateDetails } from './candidateDetails.js'
 import { isPrivateUrl } from './urlGuard.js'
 import { fixUrl } from '../../utils.js'
-import { FENCE } from './mimoPrompt.js'
+import { FENCE } from './llmPrompt.js'
 
 /**
  * 从模型回复中解析候选卡片（向前兼容整块与随文嵌入格式）
  */
-export function parseMiMoReply(
+export function parseLlmReply(
   replyText: string,
   categories: Category[] = [],
   attributes: CustomAttribute[] = []
@@ -34,7 +34,7 @@ export function parseMiMoReply(
         suggestedReplies = parsed.map(s => String(s).trim()).filter(Boolean)
       }
     } catch (e) {
-      console.warn('[mimoReply] Failed to parse suggestions comment:', e)
+      console.warn('[llmReply] Failed to parse suggestions comment:', e)
     }
   }
 
@@ -57,7 +57,7 @@ export function parseMiMoReply(
           }
         }
       } catch (err) {
-        console.warn('[mimoClient] Failed to parse ulink-card JSON:', err, rawJson)
+        console.warn('[llmClient] Failed to parse ulink-card JSON:', err, rawJson)
       }
     }
   }

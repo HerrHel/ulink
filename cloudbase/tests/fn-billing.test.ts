@@ -70,7 +70,7 @@ beforeAll(async () => {
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
   })
   Object.assign(process.env, {
-    CLOUDBASE_ENV_ID: 'test-env', CLOUDBASE_APIKEY: 'test', MIMO_API_KEY: 'test', ALLOWED_ORIGINS: 'http://localhost:5173',
+    CLOUDBASE_ENV_ID: 'test-env', CLOUDBASE_APIKEY: 'test', LLM_API_KEY: 'test', ALLOWED_ORIGINS: 'http://localhost:5173',
     ALIPAY_APP_ID: 'app', ALIPAY_PRIVATE_KEY: keys.privateKey, ALIPAY_PUBLIC_KEY: keys.publicKey,
   })
   M._load = function (this: unknown, r: string, ...rest: unknown[]) {

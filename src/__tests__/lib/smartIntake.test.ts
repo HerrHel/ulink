@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { cleanWebTitle, cleanWebDescription, fetchUrlMetadataAsync } from '../../lib/ai/smartIntake.js'
-import * as jinaReader from '../../lib/ai/jinaReader.js'
+import * as pageReader from '../../lib/ai/pageReader.js'
 
 describe('smartIntake — 全网通用 AI 智能页面摄入与清洗', () => {
   it('cleanWebTitle：正确剥离常见网站追加的 SEO 品牌尾巴', () => {
@@ -45,7 +45,7 @@ describe('smartIntake — 全网通用 AI 智能页面摄入与清洗', () => {
   })
 
   it('fetchUrlMetadataAsync：正常抓取并清洗网页标题和描述', async () => {
-    vi.spyOn(jinaReader, 'fetchPageContentViaJina').mockResolvedValueOnce({
+    vi.spyOn(pageReader, 'fetchPageContent').mockResolvedValueOnce({
       success: true,
       url: 'https://example.com/article',
       title: '从零开始学投资理财 - 雪球',

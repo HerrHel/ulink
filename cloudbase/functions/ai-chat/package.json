@@ -1,7 +1,7 @@
 {
-  "name": "ulink-jina-proxy",
+  "name": "ulink-ai-chat",
   "version": "1.0.0",
-  "description": "ulink jina-proxy CloudBase HTTP 云函数",
+  "description": "ulink ai-chat CloudBase HTTP 云函数",
   "main": "index.js",
   "private": true,
   "scripts": {

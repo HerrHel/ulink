@@ -16,7 +16,7 @@ import { getLocale } from '../../i18n/index.js'
 import { stripTags } from '../../utils.js'
 import { refreshAiAccessSoon } from '../../composables/domain/useEntitlement.js'
 import { MAX_NEW_TAGS, MAX_TAGS_PER_ITEM, enrichPrompt } from '../../contracts/aiHelperPrompts/enrich.js'
-import { askMiMoRaw, getMiMoConfig, type MiMoChatMessage } from './mimoClient.js'
+import { askLlmRaw, getLlmConfig, type LlmChatMessage } from './llmClient.js'
 import { describeForLlm } from './inboxLlmClassify.js'
 import { buildProfileRules } from './aiProfile.js'
 
@@ -133,7 +133,7 @@ export function cleanTag(raw: string): string {
 }
 
 /** 组装一批的消息（纯函数） */
-export function buildEnrichMessages(lines: string[], tagNames: string[], opts: EnrichOptions, rules: string[], zh = true): MiMoChatMessage[] {
+export function buildEnrichMessages(lines: string[], tagNames: string[], opts: EnrichOptions, rules: string[], zh = true): LlmChatMessage[] {
   let used = 0
   const tags = tagNames.filter((n) => (used += n.length + 3) <= TAGS_CHAR_BUDGET)
   const system = enrichPrompt(opts, rules, zh)
@@ -193,7 +193,7 @@ export async function planBatchEnrich(
     suggestions: [], total: targets.length, reviewed: 0, unknown: 0, remaining: targets.length, newTags: [], error: '', aborted: false,
   }
   if (!targets.length) return plan
-  if (!getMiMoConfig().enabled) return { ...plan, error: 'disabled' }
+  if (!getLlmConfig().enabled) return { ...plan, error: 'disabled' }
 
   const zh = getLocale() === 'zh-CN'
   const existing = new Map(usableTags(data.customAttributes).map((a) => [a.name.trim().toLowerCase(), a.name.trim()]))
@@ -214,7 +214,7 @@ export async function planBatchEnrich(
     ctx?.signal?.addEventListener('abort', onAbort)
     const timer = setTimeout(onAbort, TIMEOUT_MS)
     try {
-      const reply = await askMiMoRaw(
+      const reply = await askLlmRaw(
         buildEnrichMessages(batch.map((x) => x.text), [...vocabulary.values()], opts, rules, zh),
         { signal: controller.signal, temperature: 0.1, thinking: false, turnId },
       )

@@ -90,7 +90,7 @@ export const shareAppZh = {
     fillFailed: '代填未完成。请聚焦网页上的空密码框，再从右键菜单重试。',
     readerTitle: '阅读视图',
     readerSummary: '摘要',
-    readerFetch: '通过 Jina 获取正文',
+    readerFetch: '获取网页正文',
     readerLoading: '正在获取正文…',
     readerOpenOriginal: '在新标签打开',
     readerFailed: '无法获取正文，请在新标签打开。',

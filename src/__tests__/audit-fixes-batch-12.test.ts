@@ -7,7 +7,7 @@ import { inferUrlSemantics } from '../lib/ai/universalUrlInference.js'
 import { candidateToBookmark } from '../lib/ai/candidateSave.js'
 import { usePayment } from '../composables/domain/usePayment.js'
 import { decide, isPrivateOrLocalHost } from '../lib/deadLinkDecision.js'
-import { parseMiMoReply } from '../lib/ai/mimoReply.js'
+import { parseLlmReply } from '../lib/ai/llmReply.js'
 import { ambientHub } from '../lib/ai/ambientInsights.js'
 import { runAmbientGroomingScan } from '../lib/ai/ambientGrooming.js'
 import {
@@ -171,15 +171,15 @@ describe('Audit Fixes Batch 12', () => {
     })
   })
 
-  // 7. mimoReply.ts
-  describe('7. mimoReply parseMiMoReply soft-deleted category exclusion', () => {
+  // 7. llmReply.ts
+  describe('7. llmReply parseLlmReply soft-deleted category exclusion', () => {
     it('不匹配已软删除的同名分类', () => {
       const cats: Category[] = [
         { id: 'cat-dead', name: '设计', icon: '', color: '', order: 0, deletedAt: Date.now() },
         { id: 'cat-active', name: '编程', icon: '', color: '', order: 1 },
       ]
       const reply = '```ulink-card\n{"title": "Figma", "url": "https://figma.com", "suggestedCategory": "设计"}\n```'
-      const { candidates } = parseMiMoReply(reply, cats, [])
+      const { candidates } = parseLlmReply(reply, cats, [])
       expect(candidates[0].categoryId).toBeUndefined()
     })
   })

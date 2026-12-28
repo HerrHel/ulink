@@ -15,9 +15,9 @@ import type { Category } from '../../types.js'
 // 27 条演示书签里 21 条被塞进「免费工具合集」。改为可建议新分类（确认应用时才建，可撤销）。
 
 const askMock = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/ai/mimoClient.js', () => ({
-  askMiMoRaw: askMock,
-  getMiMoConfig: () => ({ enabled: true }),
+vi.mock('../../lib/ai/llmClient.js', () => ({
+  askLlmRaw: askMock,
+  getLlmConfig: () => ({ enabled: true }),
 }))
 
 /** 最小数据层：只实现解析器与 applyDraftDiff 用到的方法 */

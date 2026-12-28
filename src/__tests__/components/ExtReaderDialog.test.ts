@@ -4,12 +4,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
-const jinaMock = vi.hoisted(() => ({
+const readerMock = vi.hoisted(() => ({
   fetch: vi.fn(),
 }))
 
-vi.mock('../../lib/ai/jinaReader.js', () => ({
-  fetchPageContentViaJina: (...args: unknown[]) => jinaMock.fetch(...args),
+vi.mock('../../lib/ai/pageReader.js', () => ({
+  fetchPageContent: (...args: unknown[]) => readerMock.fetch(...args),
 }))
 
 import ExtReaderDialog from '../../components/shell/ExtReaderDialog.vue'
@@ -77,8 +77,8 @@ describe('ExtReaderDialog 侧栏阅读视图', () => {
     w.unmount()
   })
 
-  it('点击获取正文调用 fetchPageContentViaJina，成功后展示简介与正文并隐藏按钮', async () => {
-    jinaMock.fetch.mockResolvedValueOnce({
+  it('点击获取正文调用 fetchPageContent，成功后展示简介与正文并隐藏按钮', async () => {
+    readerMock.fetch.mockResolvedValueOnce({
       success: true,
       url: 'https://example.com/post',
       description: '一句话摘要',
@@ -87,7 +87,7 @@ describe('ExtReaderDialog 侧栏阅读视图', () => {
     const w = mount(ExtReaderDialog)
     await w.find('button.btn-outline').trigger('click')
     await flushPromises()
-    expect(jinaMock.fetch).toHaveBeenCalledWith(
+    expect(readerMock.fetch).toHaveBeenCalledWith(
       'https://example.com/post',
       expect.objectContaining({ signal: expect.any(AbortSignal), maxChars: 24000 }),
     )
@@ -98,7 +98,7 @@ describe('ExtReaderDialog 侧栏阅读视图', () => {
   })
 
   it('Jina 返回失败或抛异常时展示可读错误并允许重试', async () => {
-    jinaMock.fetch.mockResolvedValueOnce({
+    readerMock.fetch.mockResolvedValueOnce({
       success: false,
       url: 'https://example.com/post',
       error: '抓取服务超时',
@@ -109,7 +109,7 @@ describe('ExtReaderDialog 侧栏阅读视图', () => {
     expect(w.find('[role="status"]').text()).toBe('抓取服务超时')
     expect((w.find('button.btn-outline').element as HTMLButtonElement).disabled).toBe(false)
 
-    jinaMock.fetch.mockRejectedValueOnce(new Error('network boom'))
+    readerMock.fetch.mockRejectedValueOnce(new Error('network boom'))
     await w.find('button.btn-outline').trigger('click')
     await flushPromises()
     expect(w.find('[role="status"]').text()).toBe('无法获取正文，请在新标签打开。')
@@ -118,7 +118,7 @@ describe('ExtReaderDialog 侧栏阅读视图', () => {
 
   it('请求进行中卸载、切换空间或点击取消均会终止请求并清空状态', async () => {
     let capturedSignal: AbortSignal | undefined
-    jinaMock.fetch.mockImplementationOnce((_url: string, opts: { signal: AbortSignal }) => {
+    readerMock.fetch.mockImplementationOnce((_url: string, opts: { signal: AbortSignal }) => {
       capturedSignal = opts.signal
       return new Promise(() => {})
     })

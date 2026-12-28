@@ -19,8 +19,8 @@ test.describe('AI 对话与个人记忆多端同步', () => {
     const a = await newDevice(browser, backend, 'A')
     devices.push(a)
 
-    // Mock mimo-chat SSE（含思考过程与正文回答）
-    await a.page.route((u) => /\/(functions\/v1\/)?mimo-chat$/.test(u.pathname), async (route) => {
+    // Mock ai-chat SSE（含思考过程与正文回答）
+    await a.page.route((u) => /\/(functions\/v1\/)?ai-chat$/.test(u.pathname), async (route) => {
       const events = [
         { choices: [{ delta: { reasoning_content: '内部冗长思考过程_DO_NOT_SYNC' } }] },
         { choices: [{ delta: { content: '已记住你的偏好：只推荐开源白板工具。' } }] },

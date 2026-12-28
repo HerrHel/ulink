@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 /**
- * mimo-chat 转发层守卫单测（对齐 ssrf-guard.test.ts 的纯逻辑直测模式）。
- * 目标：cloudbase/_shared/mimo-guard.ts（零 Deno 依赖）。
+ * ai-chat 转发层守卫单测（对齐 ssrf-guard.test.ts 的纯逻辑直测模式）。
+ * 目标：cloudbase/_shared/chat-guard.ts（零 Deno 依赖）。
  */
 import {
   validateChatBody,
@@ -12,7 +12,7 @@ import {
   MAX_MESSAGES_DEFAULT,
   MAX_MESSAGE_CHARS_DEFAULT,
   MAX_TOTAL_CHARS_DEFAULT,
-} from '../../cloudbase/_shared/mimo-guard.js'
+} from '../../cloudbase/_shared/chat-guard.js'
 
 const opts = {
   defaultModel: 'mimo-v2.6-flash',
@@ -21,7 +21,7 @@ const opts = {
 
 const okMessages = [{ role: 'user', content: '你好' }]
 
-describe('mimo-guard.validateChatBody', () => {
+describe('chat-guard.validateChatBody', () => {
   it('合法请求放行：返回 model/messages/stream，未显式请求时不流式', () => {
     const res = validateChatBody({ messages: okMessages }, opts)
     expect(res.ok).toBe(true)
@@ -138,7 +138,7 @@ describe('mimo-guard.validateChatBody', () => {
   })
 })
 
-describe('mimo-guard CORS (S9 fail-closed)', () => {
+describe('chat-guard CORS (S9 fail-closed)', () => {
   it('无 Origin（非浏览器）不设 CORS 头', () => {
     expect(isOriginAllowed(null, ['https://ulink.ren'])).toBe(true)
     const h = buildCorsHeaders(null, ['https://ulink.ren'])
@@ -158,7 +158,7 @@ describe('mimo-guard CORS (S9 fail-closed)', () => {
   })
 })
 
-describe('mimo-guard.textLength', () => {
+describe('chat-guard.textLength', () => {
   it('递归估算字符串/数组/嵌套对象规模', () => {
     expect(textLength('abcd')).toBe(4)
     expect(textLength(['ab', 'cd'])).toBe(4)
@@ -167,7 +167,7 @@ describe('mimo-guard.textLength', () => {
   })
 })
 
-describe('mimo-guard 音视频多模态预算（2026-11-03 支持 video_url / input_audio）', () => {
+describe('chat-guard 音视频多模态预算（2026-11-03 支持 video_url / input_audio）', () => {
   const base = {
     model: 'mimo-v2.6-flash',
     stream: true,
@@ -275,7 +275,7 @@ describe('mimo-guard 音视频多模态预算（2026-11-03 支持 video_url / in
   })
 })
 
-describe('mimo-guard thinking 透传（2026-11-29）', () => {
+describe('chat-guard thinking 透传（2026-11-29）', () => {
   it('只放行 {type:enabled|disabled}，原样写进上游请求体；不传则不带', () => {
     const r = validateChatBody({ messages: okMessages, thinking: { type: 'disabled' } }, opts)
     expect(r.ok).toBe(true)

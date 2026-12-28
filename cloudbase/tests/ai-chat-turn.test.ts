@@ -1,5 +1,5 @@
 /**
- * mimo-chat 按一次提问计次：真实函数代码 + 真实迁移 + 假上游，跑两个互不共享内存的函数实例。
+ * ai-chat 按一次提问计次：真实函数代码 + 真实迁移 + 假上游，跑两个互不共享内存的函数实例。
  *
  * 旧缺陷（2026-12-25 线上实测）：「已扣过」只记在实例内存，并发请求分到不同实例时重复扣次。
  */
@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { enrichPrompt } from '../../src/contracts/aiHelperPrompts/index'
 import { makeUser, openDb, run, su } from './harness'
 
-const FN_DIR = resolve(process.env.LV_MIMO_FN_DIR || 'cloudbase/functions/mimo-chat')
+const FN_DIR = resolve(process.env.LV_CHAT_FN_DIR || 'cloudbase/functions/ai-chat')
 const require = createRequire(import.meta.url)
 let db: PGlite
 let upstream: Server
@@ -109,8 +109,8 @@ beforeAll(async () => {
   })
   await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r))
   Object.assign(process.env, {
-    CLOUDBASE_ENV_ID: 'test-env', CLOUDBASE_APIKEY: 'test', MIMO_API_KEY: 'test', BILLING_MODE: 'enforce',
-    MIMO_BASE_URL: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+    CLOUDBASE_ENV_ID: 'test-env', CLOUDBASE_APIKEY: 'test', LLM_API_KEY: 'test', BILLING_MODE: 'enforce',
+    LLM_BASE_URL: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
   })
   M._load = function (this: unknown, r: string, ...rest: unknown[]) {
     if (r === '@cloudbase/node-sdk') return { init: () => ({ rdb: () => rdb }) }
@@ -127,7 +127,7 @@ afterAll(async () => {
 })
 beforeEach(() => { hits = 0; failWhen = () => false; frames = null })
 
-describe('mimo-chat 跨实例按一次提问计次', () => {
+describe('ai-chat 跨实例按一次提问计次', () => {
   it('免费用户：同一次提问的 6 个请求分到两个实例，只扣 1 次', async () => {
     await makeUser(db, 'm1')
     expect(await sixRequests('m1', 'turn-m1-0001')).toEqual([200, 200, 200, 200, 200, 200])

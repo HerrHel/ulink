@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   buildUlinkSystemPrompt,
-  parseMiMoReply,
-  getMiMoConfig,
-  askMiMoStream,
+  parseLlmReply,
+  getLlmConfig,
+  askLlmStream,
   sanitizeForPrompt,
-  DEFAULT_MIMO_MODEL,
-  DEFAULT_MIMO_BASE_URL,
-} from '../../lib/ai/mimoClient.js'
+  DEFAULT_LLM_MODEL,
+  DEFAULT_LLM_BASE_URL,
+} from '../../lib/ai/llmClient.js'
 import type { Category, CustomAttribute } from '../../types.js'
 
 // 登录令牌经 authDriver.getApiToken（生产 = CloudBase 会话）。Supabase 退役 P3 前这里 mock 的是
@@ -17,7 +17,7 @@ vi.mock('../../lib/authDriver.js', async (importOriginal) => ({
   getApiToken: async () => 'sb-test-token',
 }))
 
-describe('mimoClient', () => {
+describe('llmClient', () => {
   const dummyCats: Category[] = [
     { id: 'cat-1', name: '设计灵感', icon: '', color: '', order: 0 },
     { id: 'cat-2', name: '开发工具', icon: '', color: '', order: 1 },
@@ -86,7 +86,7 @@ describe('mimoClient', () => {
     })
   })
 
-  describe('parseMiMoReply', () => {
+  describe('parseLlmReply', () => {
     it('正确解析 ulink-card 并提取卡片，剥离正文中的代码块', () => {
       const reply = '为你推荐两款优秀的开源工具：' + String.fromCharCode(10) + String.fromCharCode(10) +
         '1. Excalidraw 手绘白板' + String.fromCharCode(10) +
@@ -103,7 +103,7 @@ describe('mimoClient', () => {
         ']' + String.fromCharCode(10) +
         '```'
 
-      const { cleanText, candidates } = parseMiMoReply(reply, dummyCats, dummyAttrs)
+      const { cleanText, candidates } = parseLlmReply(reply, dummyCats, dummyAttrs)
 
       expect(cleanText).not.toContain('```ulink-card')
       expect(cleanText).toContain('Excalidraw 手绘白板')
@@ -116,7 +116,7 @@ describe('mimoClient', () => {
 
     it('当回复无 ulink-card 时优雅保留全部正文，候选为空', () => {
       const reply = '这是对与链功能的使用说明，无需推荐卡片。'
-      const { cleanText, candidates } = parseMiMoReply(reply, dummyCats, dummyAttrs)
+      const { cleanText, candidates } = parseLlmReply(reply, dummyCats, dummyAttrs)
 
       expect(cleanText).toBe(reply)
       expect(candidates).toHaveLength(0)
@@ -127,7 +127,7 @@ describe('mimoClient', () => {
         '```ulink-card' + String.fromCharCode(10) +
         '[{ broken json' + String.fromCharCode(10) +
         '```'
-      const { cleanText, candidates } = parseMiMoReply(reply, dummyCats, dummyAttrs)
+      const { cleanText, candidates } = parseLlmReply(reply, dummyCats, dummyAttrs)
 
       expect(cleanText).toBe('推荐：')
       expect(candidates).toHaveLength(0)
@@ -135,7 +135,7 @@ describe('mimoClient', () => {
 
     it('正确解析末尾 suggestions 注释块并提取建议回复，正文中彻底剔除注释', () => {
       const reply = '体检完成，请选择下一步：\n<!-- suggestions: ["先给未打标的书签补标签", "看看回收站那2项是什么", "导出一份 JSON 备份"] -->'
-      const { cleanText, suggestedReplies } = parseMiMoReply(reply, dummyCats, dummyAttrs)
+      const { cleanText, suggestedReplies } = parseLlmReply(reply, dummyCats, dummyAttrs)
 
       expect(cleanText).toBe('体检完成，请选择下一步：')
       expect(cleanText).not.toContain('suggestions:')
@@ -147,11 +147,11 @@ describe('mimoClient', () => {
     })
   })
 
-  describe('getMiMoConfig', () => {
+  describe('getLlmConfig', () => {
     it('AI 为会员专属服务，统一经官方服务端转发，配置为内置默认值', () => {
-      const conf = getMiMoConfig()
-      expect(conf.model).toBe(DEFAULT_MIMO_MODEL)
-      expect(conf.baseUrl).toBe(DEFAULT_MIMO_BASE_URL)
+      const conf = getLlmConfig()
+      expect(conf.model).toBe(DEFAULT_LLM_MODEL)
+      expect(conf.baseUrl).toBe(DEFAULT_LLM_BASE_URL)
       expect(conf.enabled).toBe(true)
     })
   })
@@ -183,7 +183,7 @@ describe('mimoClient', () => {
         },
       })
 
-    it('所有 AI 请求严格经由 Edge Function mimo-chat 转发，携带用户会话凭证且不外传第三方 API Key', async () => {
+    it('所有 AI 请求严格经由 Edge Function ai-chat 转发，携带用户会话凭证且不外传第三方 API Key', async () => {
       const calls: Array<{ url: string; init: RequestInit }> = []
       const origFetch = globalThis.fetch
       globalThis.fetch = async (url: any, init: any) => {
@@ -191,10 +191,10 @@ describe('mimoClient', () => {
         return new Response(mkStream(), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
       try {
-        await askMiMoStream('hi', { categories: dummyCats, customAttributes: dummyAttrs })
+        await askLlmStream('hi', { categories: dummyCats, customAttributes: dummyAttrs })
         expect(calls.length).toBe(1)
-        // 双形态：只断言函数名尾段（Supabase /functions/v1/mimo-chat vs CloudBase /mimo-chat）
-        expect(calls[0].url).toMatch(/\/mimo-chat$/)
+        // 双形态：只断言函数名尾段（Supabase /functions/v1/ai-chat vs CloudBase /ai-chat）
+        expect(calls[0].url).toMatch(/\/ai-chat$/)
         const headers = calls[0].init.headers as Record<string, string>
         expect(headers.Authorization).toBe('Bearer sb-test-token')
         expect(JSON.stringify(calls[0].init)).not.toContain('sk-')
@@ -204,7 +204,7 @@ describe('mimoClient', () => {
     })
   })
 
-  describe('askMiMoStream', () => {
+  describe('askLlmStream', () => {
     it('正确解析 SSE 流并分别触发 onReasoningDelta 与 onContentDelta', async () => {
 
       const sseChunks = [
@@ -235,7 +235,7 @@ describe('mimoClient', () => {
         const reasoningDeltas: string[] = []
         const contentDeltas: string[] = []
 
-        const res = await askMiMoStream(
+        const res = await askLlmStream(
           '测试问题',
           {
             categories: dummyCats,
@@ -286,7 +286,7 @@ describe('mimoClient', () => {
 
       try {
         const toolCallsReceived: any[] = []
-        const res = await askMiMoStream(
+        const res = await askLlmStream(
           '体检一下我的书签',
           {
             categories: dummyCats,
@@ -328,7 +328,7 @@ describe('mimoClient', () => {
 
       try {
         await expect(
-          askMiMoStream('测试问题', { categories: dummyCats, customAttributes: dummyAttrs })
+          askLlmStream('测试问题', { categories: dummyCats, customAttributes: dummyAttrs })
         ).rejects.toMatchObject({
           isStreamError: true,
           partialContent: '部分回答',
@@ -356,7 +356,7 @@ describe('mimoClient', () => {
 
       try {
         await expect(
-          askMiMoStream('测试问题', { categories: dummyCats, customAttributes: dummyAttrs })
+          askLlmStream('测试问题', { categories: dummyCats, customAttributes: dummyAttrs })
         ).rejects.toMatchObject({
           isStreamError: true,
           partialContent: '前半段',
@@ -386,7 +386,7 @@ describe('mimoClient', () => {
       const stalls: number[] = []
       vi.useFakeTimers()
       try {
-        const pending = askMiMoStream(
+        const pending = askLlmStream(
           '测试问题',
           { categories: dummyCats, customAttributes: dummyAttrs },
           { onStall: (idleMs) => stalls.push(idleMs) }

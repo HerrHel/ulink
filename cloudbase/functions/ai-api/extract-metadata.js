@@ -724,18 +724,18 @@ async function onRequest(context) {
     } catch {
     }
     if (!title && res && res.ok) {
-      const jinaTargets = [targetUrl.href];
+      const readerTargets = [targetUrl.href];
       if (!targetUrl.hostname.startsWith("www.") && targetUrl.hostname.split(".").length === 2) {
-        jinaTargets.push(`https://www.${targetUrl.hostname}${targetUrl.pathname}${targetUrl.search}`);
+        readerTargets.push(`https://www.${targetUrl.hostname}${targetUrl.pathname}${targetUrl.search}`);
       }
-      for (const jt of jinaTargets) {
+      for (const jt of readerTargets) {
         try {
-          const jinaRes = await fetch(`https://r.jina.ai/${jt}`, {
+          const readerRes = await fetch(`https://r.jina.ai/${jt}`, {
             headers: { Accept: "text/plain" },
             signal: upstreamSignal(6e3)
           });
-          if (jinaRes.ok) {
-            const text = await jinaRes.text();
+          if (readerRes.ok) {
+            const text = await readerRes.text();
             const tm = text.match(/^Title:\s*(.+)$/im);
             const dm = text.match(/^Description:\s*(.+)$/im);
             if (tm && tm[1].trim()) title = decodeHtmlEntities(tm[1].trim());
@@ -752,22 +752,22 @@ async function onRequest(context) {
     }
     let llmSuggestedAttrs = [];
     let llmSuggestedCatId = void 0;
-    const mimoKey = context.env?.MIMO_API_KEY;
-    if (!mimoKey) {
-      console.warn("[extract-metadata] MIMO_API_KEY \u672A\u7ED1\u5B9A\uFF0C\u8DF3\u8FC7 LLM \u63D0\u70BC\uFF08\u964D\u7EA7\u672C\u5730\u5206\u7C7B\uFF09");
+    const llmKey = context.env?.LLM_API_KEY;
+    if (!llmKey) {
+      console.warn("[extract-metadata] LLM_API_KEY \u672A\u7ED1\u5B9A\uFF0C\u8DF3\u8FC7 LLM \u63D0\u70BC\uFF08\u964D\u7EA7\u672C\u5730\u5206\u7C7B\uFF09");
     }
     const aiAllowed = context.env?.AI_ALLOWED !== false;
     let aiStatus = "skipped";
-    if (mimoKey && aiAllowed) {
+    if (llmKey && aiAllowed) {
       aiStatus = "failed";
       try {
         const { attrClause, catClause, catIds, attrIds } = buildIntakeChoiceClauses(availableCategories, availableAttributes);
         const llmPrompt = buildIntakePrompt({ url: cleanUrl, title, description, attrClause, catClause, styleSamples, habits });
-        const mimoRes = await fetch("https://api.xiaomimimo.com/v1/chat/completions", {
+        const llmRes = await fetch("https://api.xiaomimimo.com/v1/chat/completions", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${mimoKey}`
+            Authorization: `Bearer ${llmKey}`
           },
           body: JSON.stringify({
             model: "mimo-v2.6-flash",
@@ -780,8 +780,8 @@ async function onRequest(context) {
           }),
           signal: upstreamSignal(1e4)
         });
-        if (mimoRes.ok) {
-          const mData = await mimoRes.json();
+        if (llmRes.ok) {
+          const mData = await llmRes.json();
           const mRaw = mData.choices?.[0]?.message?.content?.trim() || "";
           const mJson = mRaw.replace(/^\`\`\`json\s*/i, "").replace(/^\`\`\`\s*/i, "").replace(/\`\`\`$/i, "").trim();
           const parsed = JSON.parse(mJson);

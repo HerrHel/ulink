@@ -1,14 +1,14 @@
 /**
  * aiChatSubmit/types.ts — 一次 AI 提交在各分支间共享的类型（自 useAiChatSubmit.ts 拆出）
  */
-import type { askMiMoStream } from '../../../lib/ai/mimoClient.js'
+import type { askLlmStream } from '../../../lib/ai/llmClient.js'
 import type { ChatTurn } from '../../../lib/ai/chatSessions.js'
 import type { ResolvedCardContext } from '../../../lib/ai/cardReader.js'
 import type { ToolExecStatus } from '../../../lib/ai/toolResult.js'
 import type { createAiAgentToolRunner } from '../useAiChatAgent.js'
 
-export type AskMiMoContext = Parameters<typeof askMiMoStream>[1]
-export type MiMoToolCall = NonNullable<Awaited<ReturnType<typeof askMiMoStream>>['toolCalls']>[number]
+export type AskLlmContext = Parameters<typeof askLlmStream>[1]
+export type LlmToolCall = NonNullable<Awaited<ReturnType<typeof askLlmStream>>['toolCalls']>[number]
 export type AgentToolRunner = ReturnType<typeof createAiAgentToolRunner>
 
 /** 单次工具执行结果（首轮与续轮同形） */

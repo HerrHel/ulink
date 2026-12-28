@@ -47,7 +47,7 @@ export function createQuickBranches({ ds, ui, t, app, persistIfCurrent }: QuickB
   /** 视频链接：服务端解析视频内的书签候选 + 文字源总结 */
   async function runVideoBranch(run: SubmitRun): Promise<BranchOutcome> {
     const { raw, assistantTurn, controller } = run
-    // 服务端解析被挡下后会降级 fetchPageContentViaJina 把 URL 发给第三方，外发前二次把关
+    // 服务端解析被挡下后会降级 fetchPageContent 把 URL 发给第三方，外发前二次把关
     if (isAiEnabled() === false) {
       toast(t('settings.aiDisabledTip'), false)
       return 'stop'

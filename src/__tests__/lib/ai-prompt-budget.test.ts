@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { fitPromptSections } from '../../lib/ai/promptBudget.js'
-import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN, wrapUntrustedData } from '../../lib/ai/mimoPrompt.js'
-import { selectHistorySlice, type MiMoChatMessage } from '../../lib/ai/mimoStream.js'
+import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN, wrapUntrustedData } from '../../lib/ai/llmPrompt.js'
+import { selectHistorySlice, type LlmChatMessage } from '../../lib/ai/llmStream.js'
 import { buildReplayHistory } from '../../lib/ai/chatHistoryReplay.js'
 import type { ChatTurn } from '../../lib/ai/chatSessions.js'
 
@@ -36,17 +36,17 @@ describe('fitPromptSections — 附加材料压进单条消息预算', () => {
 })
 
 describe('续轮与回放不丢用户问题', () => {
-  const call = (id: string): MiMoChatMessage => ({ role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name: 'x', arguments: '{}' } }] })
-  const tool = (id: string): MiMoChatMessage => ({ role: 'tool', tool_call_id: id, content: 'r' })
+  const call = (id: string): LlmChatMessage => ({ role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name: 'x', arguments: '{}' } }] })
+  const tool = (id: string): LlmChatMessage => ({ role: 'tool', tool_call_id: id, content: 'r' })
 
   it('工具链走到第二轮、或一次返回多个工具结果时，仍带着本轮提问', () => {
-    const q: MiMoChatMessage = { role: 'user', content: '本轮问题' }
+    const q: LlmChatMessage = { role: 'user', content: '本轮问题' }
     expect(selectHistorySlice([q, call('1'), tool('1'), call('2'), tool('2')])[0]).toEqual(q)
     expect(selectHistorySlice([{ role: 'user', content: '旧' }, { role: 'assistant', content: '旧答' }, q, call('1'), tool('1'), tool('2'), tool('3'), tool('4')])[0]).toEqual(q)
   })
 
   it('大图不占文字预算，也不会让本轮问题被裁掉', () => {
-    const q: MiMoChatMessage = { role: 'user', content: [{ type: 'text', text: '看图' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'a'.repeat(200000) } }] }
+    const q: LlmChatMessage = { role: 'user', content: [{ type: 'text', text: '看图' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'a'.repeat(200000) } }] }
     const slice = selectHistorySlice([q, call('1'), tool('1')])
     expect(slice).toHaveLength(3)
     expect(slice[0]).toEqual(q)

@@ -5,10 +5,10 @@
  * 2. 分流：站内指令 → 视频提取 / MiMo 网站介绍与自然语言对话；
  * 3. 终端式输入历史记录与收尾（思考气泡置停、会话持久化）。
  * 分支实现拆在 ./aiChatSubmit/（2026-12-01）：quickBranches（站内指令 / 视频）、
- * mimoBranch（MiMo 主链路）、agentLoop（工具执行与多步续轮）、vaultRetrieval（端侧召回）、
+ * llmBranch（MiMo 主链路）、agentLoop（工具执行与多步续轮）、vaultRetrieval（端侧召回）、
  * turnOutcome（失败收尾与结果摘要）。共享状态由 useAiChat Facade 显式注入。
  */
-import { wrapUntrustedData } from '../../lib/ai/mimoPrompt.js'
+import { wrapUntrustedData } from '../../lib/ai/llmPrompt.js'
 import { fitPromptSections } from '../../lib/ai/promptBudget.js'
 import { containsVideoPlatformUrl, isVideoPlatformUrl, isVideoShortLink } from '../../lib/ai/videoPlatforms.js'
 import { normalizeWorkspaceTopic, extractWorkspaceTopic } from '../../lib/ai/siteActions.js'
@@ -36,7 +36,7 @@ import { useAppStore } from '../../stores/app.js'
 import { reactive } from 'vue'
 import { formatFoundCount as formatFoundCountRaw, markTurnFailed as markTurnFailedRaw } from './aiChatSubmit/turnOutcome.js'
 import { createQuickBranches } from './aiChatSubmit/quickBranches.js'
-import { createMimoBranch } from './aiChatSubmit/mimoBranch.js'
+import { createLlmBranch } from './aiChatSubmit/llmBranch.js'
 import type { SubmitRun, UnifiedMediaPayload } from './aiChatSubmit/types.js'
 
 /** 本层依赖的共享状态与回调（由 useAiChat Facade 注入；分组与所有权见 aiChatContract.ts） */
@@ -89,7 +89,7 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
     ds, ui, t, app,
     persistIfCurrent: (id) => { if (chatTurns.value.some((x) => x.id === id)) persistCurrentSession() },
   })
-  const { runMimoBranch } = createMimoBranch({
+  const { runLlmBranch } = createLlmBranch({
     ds, ui, t, tN, isZh, chatTurns, sessions, currentSessionId, persistCurrentSession, onTurnsChanged,
   })
 
@@ -123,7 +123,7 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
     // （此前清空在守卫之前，生成中带附件按 Enter 会把附件丢掉）
     if (!raw || aiLoading.value) return
 
-    // 服务端 mimo-guard 对单条消息硬限 4000 字符；这里预留余量，超限直接提示并保留输入，
+    // 服务端 chat-guard 对单条消息硬限 4000 字符；这里预留余量，超限直接提示并保留输入，
     // 避免把长文/大附件发出去后只收到 413 与笼统的「搜索失败」。
     const MAX_USER_MESSAGE_CHARS = 3800
     if (raw.length > MAX_USER_MESSAGE_CHARS) {
@@ -337,7 +337,7 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
       const websiteUrl = singleUrl && !isVideo ? singleUrl : undefined
       loadingTextKey.value = isVideo ? 'ai.extracting' : websiteUrl ? 'ai.analyzing' : 'ai.thinking'
 
-      const outcome = isVideo ? await runVideoBranch(run) : await runMimoBranch(run, websiteUrl)
+      const outcome = isVideo ? await runVideoBranch(run) : await runLlmBranch(run, websiteUrl)
       // 'stop'：已中止 / 已自行收尾，跳过下方卡片与预判挂载（finally 照常执行）
       if (outcome === 'stop') return
 

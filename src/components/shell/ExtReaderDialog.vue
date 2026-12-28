@@ -26,7 +26,7 @@ import { useAuthStore } from '../../stores/auth.js'
 import { useI18n } from '../../i18n/index.js'
 import { credentialOrigin, safeHttpUrl } from '../../lib/extPanel.js'
 import { notesSnippet } from '../../lib/siteRecall.js'
-import { fetchPageContentViaJina, type JinaReadResult } from '../../lib/ai/jinaReader.js'
+import { fetchPageContent, type PageReadResult } from '../../lib/ai/pageReader.js'
 
 const { t } = useI18n()
 const extPanel = useExtPanelStore()
@@ -34,7 +34,7 @@ const data = useDataStore()
 const ui = useUIStore()
 const auth = useAuthStore()
 const dialog = ref<HTMLDialogElement | null>(null)
-const article = ref<JinaReadResult>()
+const article = ref<PageReadResult>()
 const loading = ref(false)
 const error = ref('')
 const bookmark = computed(() => extPanel.readerBookmarkId ? data.bookmarkMap[extPanel.readerBookmarkId] : null)
@@ -64,7 +64,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const result = await fetchPageContentViaJina(url.value, { signal: request.signal, maxChars: 24000 })
+    const result = await fetchPageContent(url.value, { signal: request.signal, maxChars: 24000 })
     if (request.signal.aborted) return
     article.value = result
     if (!result.success) error.value = result.error || t('extPanel.readerFailed')

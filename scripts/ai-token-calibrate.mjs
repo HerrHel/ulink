@@ -4,7 +4,7 @@
  * 步骤：
  *   1. AI_AUDIT_DUMP=<文件> npx vitest run src/__tests__/ai-eval/tokenAudit.test.ts  （导出真实组装的请求体）
  *   2. node scripts/ai-token-calibrate.mjs <文件>
- * 密钥：读环境变量 MIMO_API_KEY，缺省读 .env.local（不打印、不落盘）。
+ * 密钥：读环境变量 LLM_API_KEY，缺省读 .env.local（不打印、不落盘）。
  * 每段只发 1 条极短 user 消息 + max_tokens=1，读 usage.prompt_tokens 后做差分。
  */
 import fs from 'node:fs'
@@ -12,13 +12,13 @@ import fs from 'node:fs'
 const file = process.argv[2]
 if (!file) { console.error('用法：node scripts/ai-token-calibrate.mjs <dump.json>'); process.exit(2) }
 const dump = JSON.parse(fs.readFileSync(file, 'utf8'))
-let key = process.env.MIMO_API_KEY || ''
+let key = process.env.LLM_API_KEY || process.env.MIMO_API_KEY || ''
 if (!key && fs.existsSync('.env.local')) {
-  const m = fs.readFileSync('.env.local', 'utf8').match(/^MIMO_API_KEY=(.*)$/m)
+  const m = fs.readFileSync('.env.local', 'utf8').match(/^(?:LLM|MIMO)_API_KEY=(.*)$/m)
   key = m ? m[1].trim().replace(/^"|"$/g, '') : ''
 }
-if (!key) { console.error('缺少 MIMO_API_KEY'); process.exit(2) }
-const BASE = (process.env.MIMO_BASE_URL || 'https://api.xiaomimimo.com/v1').replace(/\/+$/, '')
+if (!key) { console.error('缺少 LLM_API_KEY'); process.exit(2) }
+const BASE = (process.env.LLM_BASE_URL || 'https://api.xiaomimimo.com/v1').replace(/\/+$/, '')
 
 async function promptTokens(body) {
   const r = await fetch(BASE + '/chat/completions', {

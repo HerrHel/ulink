@@ -103,7 +103,7 @@ export const shareAppEn = {
     fillFailed: 'Could not fill the password. Focus the empty password field and try again from its context menu.',
     readerTitle: 'Reader view',
     readerSummary: 'Summary',
-    readerFetch: 'Fetch article via Jina',
+    readerFetch: 'Fetch article text',
     readerLoading: 'Fetching article…',
     readerOpenOriginal: 'Open in a new tab',
     readerFailed: 'Could not fetch the article. Open it in a new tab.',
