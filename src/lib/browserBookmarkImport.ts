@@ -24,16 +24,19 @@ export interface BrowserImportSummary {
   existing: number
   /** 新书签涉及的第一层文件夹名（去重，保持出现顺序） */
   folders: string[]
+  /** 新书签涉及的子文件夹名（不分大小写去重，保持出现顺序） */
+  subfolders: string[]
 }
 
 export function summarizeBrowserBookmarks(
-  items: ReadonlyArray<Pick<ExtBrowserBookmark, 'url' | 'folder'>>,
+  items: ReadonlyArray<Pick<ExtBrowserBookmark, 'url' | 'folder'> & { subfolders?: readonly string[] }>,
   existingKeys: ReadonlySet<string>,
   urlKey: (url: string) => string,
 ): BrowserImportSummary {
   const seen = new Set<string>()
   const folders: string[] = []
   const folderSeen = new Set<string>()
+  const subs = new Map<string, string>()
   let fresh = 0
   let existing = 0
   for (const it of items) {
@@ -44,8 +47,9 @@ export function summarizeBrowserBookmarks(
     fresh++
     const f = it.folder.trim()
     if (f && !folderSeen.has(f)) { folderSeen.add(f); folders.push(f) }
+    for (const s of it.subfolders || []) if (!subs.has(s.toLowerCase())) subs.set(s.toLowerCase(), s)
   }
-  return { total: items.length, fresh, existing, folders }
+  return { total: items.length, fresh, existing, folders, subfolders: [...subs.values()] }
 }
 
 type ExistingCategory = Pick<Category, 'id' | 'name' | 'deletedAt'>

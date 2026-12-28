@@ -30,7 +30,7 @@ export const IMPORT_TAG_PREFIX = 'tag_'
 const importTagNames = new Map<string, string>()
 
 /** 标签名 → 属性 id，顺带记下原名供 importedTagName 取回 */
-function tagAttrId(tag: string): string {
+export function tagAttrId(tag: string): string {
   const id = IMPORT_TAG_PREFIX + tag.replace(/\s+/g, '_').toLowerCase()
   importTagNames.set(id, tag.replace(/\s+/g, ' ').trim())
   return id
@@ -249,29 +249,38 @@ const FOLDER_NAME_MAX = 100
 
 /**
  * 遍历位置。文件夹归属规则与扩展的 flattenBookmarkTree 一致：
- * 只认用户的第一层文件夹，更深的都并入它；直接放在根文件夹里的书签 name 为空。
+ * 用户的第一层文件夹决定归属，更深的逐层记进 subs；直接放在根文件夹里的书签 name 为空。
  */
 interface FolderCtx {
   /** top = 文件最外层；root = 浏览器根文件夹内；inside = 已进入用户文件夹 */
   at: 'top' | 'root' | 'inside'
   name: string
+  /** 第一层以下逐层的子文件夹名，由外到内 */
+  subs: string[]
 }
 
 function enterFolder(ctx: FolderCtx, h3: Element): FolderCtx {
-  if (ctx.at === 'inside') return ctx
   const name = (h3.textContent || '').trim()
+  if (ctx.at === 'inside') {
+    const sub = name.slice(0, FOLDER_NAME_MAX).trim()
+    // 与所属文件夹或上层同名的不重复记
+    const same = [ctx.name, ...ctx.subs].some(x => x.toLowerCase() === sub.toLowerCase())
+    return !sub || same ? ctx : { ...ctx, subs: [...ctx.subs, sub] }
+  }
   const isRoot = ctx.at === 'top' && (
     h3.getAttribute('personal_toolbar_folder') === 'true'
     || h3.getAttribute('unfiled_bookmarks_folder') === 'true'
     || ROOT_FOLDER_NAMES.has(name.toLowerCase())
   )
-  return isRoot ? { at: 'root', name: '' } : { at: 'inside', name: name.slice(0, FOLDER_NAME_MAX).trim() }
+  return isRoot ? { at: 'root', name: '', subs: [] } : { at: 'inside', name: name.slice(0, FOLDER_NAME_MAX).trim(), subs: [] }
 }
 
 export interface ParsedBookmarkHTML {
   bookmarks: Bookmark[]
   /** 与 bookmarks 一一对应：所在的第一层文件夹名，不在用户文件夹里的为空串 */
   folders: string[]
+  /** 与 bookmarks 一一对应：第一层以下逐层的子文件夹名 */
+  subfolders: string[][]
 }
 
 export function parseBookmarkHTML(html: string): Bookmark[] {
@@ -284,6 +293,7 @@ export function parseBookmarkHTMLWithFolders(html: string): ParsedBookmarkHTML {
   const doc = parser.parseFromString(html, 'text/html')
   const bookmarks: Bookmark[] = []
   const folders: string[] = []
+  const subfolders: string[][] = []
   // 最近一条解析出的书签：Netscape 格式的 <DD> 描述是 <DT><A> 的兄弟节点，
   // 靠它把导出时写入的 notes 原样收回（此前 <DD> 被完全忽略，自导出再导入丢笔记）。
   let lastBookmark: Bookmark | null = null
@@ -349,6 +359,7 @@ export function parseBookmarkHTMLWithFolders(html: string): ParsedBookmarkHTML {
           }
           bookmarks.push(bm)
           folders.push(ctx.name)
+          subfolders.push(ctx.subs)
           lastBookmark = bm
         }
       } else if (tag === 'DD') {
@@ -370,8 +381,8 @@ export function parseBookmarkHTMLWithFolders(html: string): ParsedBookmarkHTML {
     return next
   }
 
-  walk(doc.body.childNodes, { at: 'top', name: '' })
-  return { bookmarks, folders }
+  walk(doc.body.childNodes, { at: 'top', name: '', subs: [] })
+  return { bookmarks, folders, subfolders }
 }
 
 // ── LinkVault 原生 JSON 验证 ──

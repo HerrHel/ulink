@@ -14,7 +14,11 @@
           <legend>{{ t('importGuide.preview.folders') }}</legend>
           <label><input v-model="mode" type="radio" value="folders" /> {{ t('importGuide.preview.byFolder') }}</label>
           <label><input v-model="mode" type="radio" value="flat" /> {{ t('importGuide.preview.flat') }}</label>
-          <p class="ip-sub">{{ req.folders.slice(0, 6).join(t('msg.listSeparator')) }}{{ req.folders.length > 6 ? '…' : '' }}</p>
+          <p class="ip-sub">{{ listNames(req.folders) }}</p>
+          <template v-if="req.subfolders && mode === 'folders'">
+            <label class="ip-check"><input v-model="subTags" type="checkbox" data-testid="lv-import-subtags" /> {{ t('importGuide.preview.subTags', { n: req.subfolders.length }) }}</label>
+            <p class="ip-sub">{{ subTags ? listNames(req.subfolders) : t('importGuide.preview.subMerged') }}</p>
+          </template>
         </fieldset>
 
         <p class="ip-line ip-add">
@@ -74,18 +78,23 @@ import { t } from '../../i18n/index.js'
 const LIMIT = 50
 const req = computed(() => previewRequest.value)
 const secret = computed(() => secretRequest.value)
-const mode = ref<FolderMode>('folders')
+const mode = ref<'folders' | 'flat'>('folders')
+const subTags = ref(true)
+const folderMode = computed<FolderMode>(() =>
+  mode.value === 'folders' && req.value?.subfolders && !subTags.value ? 'merged' : mode.value)
+const listNames = (names: string[]) => names.slice(0, 6).join(t('msg.listSeparator')) + (names.length > 6 ? '…' : '')
 const picked = ref(new Set<string>())
 // 不用 computed：清单要停在用户看到的样子，确认时由导入流程核对有没有变
 const view = shallowRef<ImportPreview | null>(null)
-const refresh = () => { view.value = req.value ? req.value.describe(mode.value) : null }
+const refresh = () => { view.value = req.value ? req.value.describe(folderMode.value) : null }
 watch(req, () => {
   mode.value = 'folders'
+  subTags.value = true
   picked.value = new Set()
   refresh()
   if (req.value) void nextTick(() => document.querySelector<HTMLElement>('[data-testid="lv-import-cancel"], [data-testid="lv-import-ok"]')?.focus())
 }, { immediate: true })
-watch(mode, refresh)
+watch(folderMode, refresh)
 
 const heading = computed(() => t('importGuide.preview.title', { name: req.value?.title ?? '' }))
 
@@ -142,12 +151,12 @@ function toggleAll() {
   picked.value = new Set(picked.value.size === all.length ? [] : all)
 }
 
-function retry() { req.value?.resolve({ folderMode: mode.value, restore: [], signature: '', retry: true }) }
+function retry() { req.value?.resolve({ folderMode: folderMode.value, restore: [], signature: '', retry: true }) }
 function cancel() { secret.value?.resolve('cancel'); req.value?.resolve(null) }
 function confirm() {
   const v = view.value!
   req.value?.resolve({
-    folderMode: mode.value,
+    folderMode: folderMode.value,
     restore: v.restorable.filter(r => picked.value.has(`${r.table}:${r.id}`)).map(r => ({ table: r.table, id: r.id })),
     signature: v.signature,
   })
@@ -170,7 +179,8 @@ const { onMaskMouseDown, onMaskClick } = useMaskClose(cancel)
 .ip-warn { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
 .ip-sub { color: var(--text-secondary); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .ip-folders { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; }
-.ip-folders label { display: inline-flex; gap: 6px; margin-right: 16px; }
+.ip-folders label:not(.ip-check) { display: inline-flex; gap: 6px; margin-right: 16px; }
+.ip-folders .ip-sub { margin: 4px 0; }
 .ip-check { display: flex; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
 .ip-section, .ip-restore { margin: 8px 0; }
 .ip-section summary { cursor: pointer; }

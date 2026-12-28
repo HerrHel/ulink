@@ -39,8 +39,9 @@ import { prepareSecrets, type SecretResult } from './importSecrets.js'
 import { pullChanges } from './syncPull.js'
 import { captureBeforeImport, rollbackImport, recordImport, undoLastImport, patchItem } from './importUndo.js'
 import { seedVariants } from './importSeed.js'
+import { trackFunnel } from '../../lib/funnel.js'
 import { createFolderCategories } from '../../lib/browserBookmarkImport.js'
-import { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseBookmarkHTMLWithFolders, parseCSV, resolveCsvColumns, validateImportData, importedTagName, CSV_CATEGORY_PREFIX, IMPORT_TAG_PREFIX, escapeCsvFormula, joinCsvTags, decodeImportBytes } from '../../lib/importParse.js'
+import { detectFormat, tagAttrId, parseRaindropJSON, parseBookmarkHTML, parseBookmarkHTMLWithFolders, parseCSV, resolveCsvColumns, validateImportData, importedTagName, CSV_CATEGORY_PREFIX, IMPORT_TAG_PREFIX, escapeCsvFormula, joinCsvTags, decodeImportBytes } from '../../lib/importParse.js'
 export { detectFormat, parseRaindropJSON, parseBookmarkHTML, parseCSV, resolveCsvColumns, validateImportData }
 import type { ParsedBookmarkHTML } from '../../lib/importParse.js'
 export type { CsvColumns } from '../../lib/importParse.js'
@@ -414,16 +415,24 @@ function _startRaindrop(data: unknown, title: string): void {
 }
 
 /** 书签 HTML：新书签里有带文件夹的，预览里让用户选要不要按文件夹分类 */
-function _startHtml({ bookmarks, folders }: ParsedBookmarkHTML, title: string): void {
-  const sum = summarizeAgainstStore(bookmarks.map((b, i) => ({ url: b.url, folder: folders[i] })))
-  _start({ title, source: t('settings.exportHtml'), folders: sum.folders.length ? sum.folders : undefined, build: mode => {
+function _startHtml({ bookmarks, folders, subfolders }: ParsedBookmarkHTML, title: string): void {
+  const sum = summarizeAgainstStore(bookmarks.map((b, i) => ({ url: b.url, folder: folders[i], subfolders: subfolders[i] })))
+  const nested = sum.subfolders.length > 0
+  _start({ title, source: t('settings.exportHtml'), folders: sum.folders.length ? sum.folders : undefined, subfolders: nested ? sum.subfolders : undefined, onImported: mode => {
+    trackFunnel('import_file')
+    if (nested) trackFunnel('import_nested')
+    if (nested && mode === 'folders') trackFunnel('import_nested_tags')
+  }, build: mode => {
     const rows = cloneDeep(bookmarks)
     let categories: AppData['categories'] = []
-    if (mode === 'folders' && sum.folders.length) {
+    if (mode !== 'flat' && sum.folders.length) {
       const resolver = createFolderCategories(useDataStore().categories)
       // 只为有新书签的文件夹建分类，里面全是已有书签的文件夹会留下空分类
       const wanted = new Set(sum.folders)
       rows.forEach((b, i) => { if (wanted.has(folders[i])) b.categoryId = resolver.categoryFor(folders[i]) })
+      if (mode === 'folders') {
+        rows.forEach((b, i) => { for (const s of subfolders[i]) b.attributes[tagAttrId(s)] = true })
+      }
       categories = resolver.categories
     }
     return { categories, bookmarks: rows, customAttributes: _materializeImportTags(rows), siblingGroups: [] }
@@ -453,7 +462,10 @@ export interface ImportRequest {
   source: string
   damaged?: number
   folders?: string[]
+  subfolders?: string[]
   note?: string
+  /** 写入成功后调用 */
+  onImported?: (mode: FolderMode) => void
   /** 可重复调用：每次返回一份新的待导入数据 */
   build: (mode: FolderMode) => Partial<AppData>
 }
@@ -539,7 +551,7 @@ export async function previewAndImport(req: ImportRequest): Promise<void> {
     // 查询或预览期间换了空间或账号：放弃，避免导进别处
     if (moved()) return
     answer = await askImportPreview({
-      title: req.title, folders: req.folders, note: req.note, secretLines, changed, offline: !online, purgeUnchecked: ask && online && !cloud, describe,
+      title: req.title, folders: req.folders, subfolders: req.subfolders, note: req.note, secretLines, changed, offline: !online, purgeUnchecked: ask && online && !cloud, describe,
     })
     if (!answer || moved()) return
     if (answer.retry) {
@@ -563,6 +575,7 @@ export async function previewAndImport(req: ImportRequest): Promise<void> {
   // 存不下时（原因已由保存流程提示）整批退回
   if (await done.saved === false) { rollbackImport(before); return }
   const record = await recordImport(req.source, done.plan, answer.restore, before)
+  if (record) req.onImported?.(answer.folderMode)
   if (record) toastWithAction(message, t('importGuide.undo.action'), () => { void undoLastImport() }, 10000)
   else toast(message)
 }
@@ -619,7 +632,10 @@ export function _materializeImportTags(bookmarks: AppData['bookmarks']): AppData
   }
   const created: AppData['customAttributes'] = []
   for (const b of bookmarks) {
-    if (!b.attributes || existingUrls.has(normalizeSyncUrl(b.url))) continue
+    const urlKey = normalizeSyncUrl(b.url)
+    if (!b.attributes || existingUrls.has(urlKey)) continue
+    // 文件里重复的网址只导入第一条，后面的也不建标签；带账号的不算重复
+    if (urlKey && !b.username && !b.password) existingUrls.add(urlKey)
     const next: Record<string, boolean> = {}
     for (const [key, on] of Object.entries(b.attributes)) {
       if (!key.startsWith(IMPORT_TAG_PREFIX)) { next[key] = on; continue }

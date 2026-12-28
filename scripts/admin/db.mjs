@@ -115,7 +115,8 @@ export async function openDemo() {
       ('demo-order-5','100005','plus_yearly',10800,'alipay','paid','k5', now(), jsonb_build_object('unfulfilled', jsonb_build_object('reason','already_permanent','channel_order_id','DEMO-T5','paid_cents',10800,'at',now())));
     INSERT INTO private.funnel_daily SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date - d, e, n FROM generate_series(0, 20) d,
       (VALUES ('visit', 40), ('first_save', 9), ('login_prompt', 6), ('auth_open', 4), ('purchase_open', 2),
-      ('organize_plan', 5), ('organize_apply', 3), ('enrich_plan', 4), ('enrich_apply', 3), ('enrich_undo', 1)) v(e, n);
+      ('organize_plan', 5), ('organize_apply', 3), ('enrich_plan', 4), ('enrich_apply', 3), ('enrich_undo', 1),
+      ('import_file', 3), ('import_nested', 2), ('import_nested_tags', 1)) v(e, n);
     INSERT INTO usage_ledger (user_id, metric, amount, period, kind) VALUES ('100001','ai.tokens.monthly',52340,'demo','settle');
     INSERT INTO usage_ledger (user_id, metric, amount, period, kind) SELECT '100001','ai.chars',3000,'demo' || i,'reserve' FROM generate_series(1, 5) i;
     CREATE TABLE IF NOT EXISTS auth.token (user_id text, user_agent text, created_at timestamptz DEFAULT now());

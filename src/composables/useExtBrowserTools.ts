@@ -62,7 +62,7 @@ export async function handleBrowserBookmarks(msg: Extract<ExtInboundMessage, { t
     source: t('extPanel.bmImportSource'),
     folders: sum.folders.length ? sum.folders : undefined,
     note: msg.total > msg.items.length ? t('extPanel.bmImportTruncated', { n: msg.items.length }) : undefined,
-    build: mode => browserBookmarksToImportData(msg.items, { byFolder: mode === 'folders', existingCategories: ds.categories }),
+    build: mode => browserBookmarksToImportData(msg.items, { byFolder: mode !== 'flat', existingCategories: ds.categories }),
   })
 }
 

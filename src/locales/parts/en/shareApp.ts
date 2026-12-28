@@ -239,6 +239,8 @@ export const shareAppEn = {
       folders: 'These bookmarks are in folders',
       byFolder: 'Sort by folder',
       flat: 'All uncategorized',
+      subTags: 'Turn subfolders into tags ({n})',
+      subMerged: 'Bookmarks in subfolders go into the parent category',
       offline: 'Cloud unreachable: newer copies there may be overwritten by older ones',
       retry: 'Retry',
       anyway: 'Import anyway',

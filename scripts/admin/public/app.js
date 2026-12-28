@@ -193,6 +193,9 @@ const FUNNEL = [['visit', '访客来访'], ['first_save', '存下第一个书签
 /** AI 结果有没有被采纳（口径见迁移 20261225000005_funnel_ai_adoption.sql） */
 const ADOPTION = [['organize', '整理未分类'], ['enrich', '补齐备注和标签']]
 
+/** 导入书签文件时带不带子文件夹（口径见迁移 20261229000010_funnel_import_folders.sql） */
+const IMPORTS = [['import_file', '导入书签文件'], ['import_nested', '其中带子文件夹'], ['import_nested_tags', '子文件夹转成标签']]
+
 const stat = (name, value, extra, onclick) => h(onclick ? 'button' : 'div', { class: 'stat', ...(onclick && { type: 'button', onclick }) },
   h('span', {}, name), h('b', {}, value), muted(extra))
 const card = (title, ...c) => h('section', { class: 'card' }, h('h3', {}, title), ...c)
@@ -235,7 +238,10 @@ const pages = {
           f?.d7?.organize_plan != null && card('AI 结果采纳',
             table([['近 7 天 / 近 30 天', (r) => r[1]], ...[['plan', '出了方案'], ['apply', '应用'], ['undo', '撤销']]
               .map(([k, label]) => [label, (r) => `${num(f.d7[`${r[0]}_${k}`])} / ${num(f.d30[`${r[0]}_${k}`])}`, 'num'])], ADOPTION),
-            h('p', { class: 'muted small' }, '每台设备每个动作每天计一次；应用远少于方案，说明结果不合用')))))
+            h('p', { class: 'muted small' }, '每台设备每个动作每天计一次；应用远少于方案，说明结果不合用')),
+          f?.d7?.import_file != null && card('导入书签文件',
+            table([['动作', (r) => r[1]], ['近 7 天', (r) => num(f.d7[r[0]]), 'num'], ['近 30 天', (r) => num(f.d30[r[0]]), 'num']], IMPORTS),
+            h('p', { class: 'muted small' }, '每台设备每个动作每天计一次；带子文件夹的占多数时，再考虑做子分类')))))
   } },
 
   users: { name: '用户', tools: () => [searchBox(), chips('筛选', [['all', '全部'], ['pro', '会员'], ['banned', '封禁中']])], view: async () => {

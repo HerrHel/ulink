@@ -8,7 +8,7 @@ import { summarizeBrowserBookmarks, type BrowserImportSummary } from '../../lib/
 import { normalizeSyncUrl } from './syncDedup.js'
 
 /** 对照现有书签统计：多少条是新的、涉及哪些文件夹 */
-export function summarizeAgainstStore(items: ReadonlyArray<{ url: string; folder: string }>): BrowserImportSummary {
+export function summarizeAgainstStore(items: ReadonlyArray<{ url: string; folder: string; subfolders?: readonly string[] }>): BrowserImportSummary {
   const existingKeys = new Set<string>()
   for (const b of useDataStore().bookmarks) {
     if (!b.deletedAt && b.url) existingKeys.add(normalizeSyncUrl(b.url) || b.url)
