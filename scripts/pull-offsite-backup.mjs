@@ -24,7 +24,7 @@ const KEEP_DAYS = 30
 // 本机最新一份超过这么多天就弹窗
 const STALE_DAYS = 3
 // 云端接口一次返回不了整份备份（9MB 实测报错），按字符分段取
-const CHUNK = Number(process.env.ULINK_BACKUP_CHUNK) || 500000
+const CHUNK = Number(process.env.ULINK_BACKUP_CHUNK) || 1000000
 const MAGIC = Buffer.from('ULBK1')
 const SELF = fileURLToPath(import.meta.url)
 const DIR = resolve(process.env.ULINK_BACKUP_DIR || join(homedir(), 'ulink-backups'))
@@ -135,13 +135,13 @@ function query(sql) {
   const NODE_OPTIONS = `${process.env.NODE_OPTIONS || ''} --dns-result-order=ipv4first`.trim()
   for (let n = 1; ; n++) {
     try {
-      const out = execFileSync(exe, argv, { encoding: 'utf8', stdio: 'pipe', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS, MSYS_NO_PATHCONV: '1' } })
+      const out = execFileSync(exe, argv, { encoding: 'utf8', stdio: 'pipe', timeout: 75000, windowsHide: true, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS, MSYS_NO_PATHCONV: '1' } })
       const rows = JSON.parse(out.slice(out.indexOf('{')))?.data?.Rows
       if (!rows) fail('查询返回格式异常')
       const row = rows[0]
       return row ? (typeof row === 'string' ? JSON.parse(row) : row)[0] : null
     } catch {
-      if (n >= 5) fail('查询重试失败，请核对 CLI 登录状态与网络')
+      if (n >= (args.includes('--node-preflight') ? 2 : 5)) fail('查询重试失败，请核对 CLI 登录状态与网络')
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000 * n)
     }
   }
