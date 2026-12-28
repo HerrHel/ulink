@@ -255,7 +255,7 @@ async function main(argv) {
   const opt = (n) => { const i = argv.indexOf(n); return i < 0 ? undefined : argv[i + 1] }
   const base = await resolveBase(opt('--base'))
   const { consumers, stale } = sharedConsumers()
-  const probe = buildSync({ entryPoints: ['functions/api/check-link.ts'], bundle: true, write: false, metafile: true, format: 'esm', logLevel: 'silent' })
+  const probe = buildSync({ entryPoints: ['functions/api/check-link.ts', 'functions/api/read-page.ts'], outdir: 'probe-out', bundle: true, write: false, metafile: true, format: 'esm', logLevel: 'silent' })
   const manifest = buildManifest({
     changes: changesSince(base), consumers, stale, base,
     probeInputs: new Set(Object.keys(probe.metafile.inputs)),
