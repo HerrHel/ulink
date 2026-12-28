@@ -33,6 +33,7 @@ const {
 } = require('./video-adapters.js')
 const { isOriginAllowed, buildCorsHeaders, SsrfRejectError } = require('./ssrf-guard.js')
 const { verifyCbToken } = require('./cb-auth.js')
+const { readViaJina, JINA_DEFAULT_TIMEOUT_MS } = require('./jina-fallback.js')
 // 客户端 IP 弱信号（真源 cloudbase/_shared/weak-ip.ts，派生件勿手改；可伪造，只作产品限额与日志）
 const { weakClientIp } = require('./weak-ip.js')
 // 全局日预算（真源 cloudbase/_shared/daily-budget.ts，派生件勿手改）
@@ -68,6 +69,7 @@ const FREE_DAILY_FALLBACK = parseInt(process.env.EXTRACT_VIDEO_FREE_DAILY || '1'
 const ANON_DAILY_LIMIT = parseInt(process.env.EXTRACT_VIDEO_ANON_DAILY_LIMIT || '1', 10)
 // 充值/权益过期时回落免费额度，而不是沿用过期 PRO 额度
 const QUOTA_ENFORCE = (process.env.EXTRACT_VIDEO_QUOTA_ENFORCE || 'true') !== 'false'
+const JINA_TIMEOUT_MS = parseInt(process.env.EXTRACT_VIDEO_JINA_TIMEOUT_MS || '', 10) || JINA_DEFAULT_TIMEOUT_MS
 const GENERIC_MAX_CHARS = 30000
 const MAX_SHORT_LINK_HOPS = 5
 const IP_HASH_SALT = process.env.IP_HASH_SALT || 'ulink-extract-video'
@@ -588,37 +590,26 @@ const server = http.createServer(async (req, res) => {
 
     // 保持已发布客户端识别的回退原因。
     const fallbackReason = adapterAttempted ? 'adapter_empty' : 'worker_unavailable'
-    try {
-      const up = await fetch('https://r.jina.ai/' + resolved.href, {
-        headers: { Accept: 'text/markdown, text/plain, */*', 'X-No-Cache': 'true' },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
-      })
-      if (up.ok) {
-        const text = await up.text()
-        if (text && text.trim()) {
-          const titleMatch = text.match(/^Title:\s*(.+)$/im) || text.match(/^#\s+(.+)$/m)
-          const descMatch = text.match(/^Description:\s*(.+)$/im)
-          sendJson(res, 200, {
-            source: 'generic',
-            provider: 'jina',
-            url: resolved.href,
-            title: titleMatch ? titleMatch[1].trim() : '',
-            description: descMatch ? descMatch[1].trim() : '',
-            subtitles: '',
-            comments: [],
-            markdown: text.slice(0, GENERIC_MAX_CHARS),
-            degraded: true,
-            fallback_reason: fallbackReason,
-          }, cors)
-          return
-        }
-      }
+    const page = await readViaJina(resolved.href, { signal, timeoutMs: JINA_TIMEOUT_MS })
+    if (!page.ok) {
       await refundSyncOnce(getDb())
-      sendJson(res, 502, { error: '页面读取失败 (HTTP ' + up.status + ')' }, cors)
-    } catch (e) {
-      await refundSyncOnce(getDb())
-      if (!res.headersSent) sendJson(res, 502, { error: '页面读取超时或网络异常' }, cors)
+      if (!res.headersSent) sendJson(res, 502, { error: page.error }, cors)
+      return
     }
+    const titleMatch = page.text.match(/^Title:\s*(.+)$/im) || page.text.match(/^#\s+(.+)$/m)
+    const descMatch = page.text.match(/^Description:\s*(.+)$/im)
+    sendJson(res, 200, {
+      source: 'generic',
+      provider: 'jina',
+      url: resolved.href,
+      title: titleMatch ? titleMatch[1].trim() : '',
+      description: descMatch ? descMatch[1].trim() : '',
+      subtitles: '',
+      comments: [],
+      markdown: page.text.slice(0, GENERIC_MAX_CHARS),
+      degraded: true,
+      fallback_reason: fallbackReason,
+    }, cors)
   } catch (error) {
     // 入口 / 短链逐跳的 DNS/私网拒绝：对外统一 400，不落到「Internal server error」
     if (error instanceof SsrfRejectError) {

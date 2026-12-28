@@ -157,6 +157,8 @@ export async function extractBookmarksFromVideo(
   }
 
   const pageBody = [...contentParts.map(p => p.text), fallbackBody].filter(Boolean).join('\n')
+  // 标题、简介、正文一样都没读到 = 解析失败：如实说，不拿链接自身冒充结果
+  const readFailed = !!targetUrl && !pageTitle && !pageDesc && !pageBody.trim()
   const isDeadPage = isDeadOr404Content(pageTitle, pageDesc, pageBody)
 
   // 2. 宿主域族归一（穿透短链与主站多级子域，避免把站内导航或频道当成外部工具）
@@ -259,6 +261,8 @@ export async function extractBookmarksFromVideo(
     summary = summary ? `${degradedNotice}\n\n${summary}` : degradedNotice
   }
 
+  if (readFailed) summary = t('ai.videoReadFailed')
+
   // 4. 语义中枢仲裁（脑手合一）：
   // 仅「页面已失效」才清除候选；模型措辞「未发现工具」不能推翻页面原文已提取到的硬链接，
   // 否则「未发现」这种软总结会把真实候选清空并退化成保存视频页自身。
@@ -268,7 +272,7 @@ export async function extractBookmarksFromVideo(
   }
 
   // 5. 兜底回退：仅当页面健康有效且用户单发一条主页、却无任何子链接时，才将目标页自身作为书签提取
-  if (rawBookmarks.length === 0 && targetUrl && !isDeadPage && !isNoToolsSummary) {
+  if (rawBookmarks.length === 0 && targetUrl && !readFailed && !isDeadPage && !isNoToolsSummary) {
     const dm = domain(targetUrl)
     const prefill = getSmartPrefill(targetUrl, [], categories, attributes)
     rawBookmarks.push({
@@ -296,5 +300,6 @@ export async function extractBookmarksFromVideo(
     bookmarks: rawBookmarks.map(b => enrichContext(b, categories, attributes)),
     summary,
     question: questionText || undefined,
+    failed: readFailed || undefined,
   }
 }

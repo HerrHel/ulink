@@ -56,6 +56,11 @@ export function createQuickBranches({ ds, ui, t, app, persistIfCurrent }: QuickB
     if (controller.signal.aborted) return 'stop'
     assistantTurn.loading = false
     assistantTurn.candidates = res.bookmarks
+    // 解析失败且用户文字里也没带别的链接：只说失败，不挂任何卡片和预判按钮
+    if (res.failed && res.bookmarks.length === 0) {
+      assistantTurn.content = res.summary || t('ai.videoReadFailed')
+      return 'stop'
+    }
     if (res.bookmarks.length === 0 && res.summary) {
       const titlePrefix =
         res.videoTitle &&
@@ -69,7 +74,9 @@ export function createQuickBranches({ ds, ui, t, app, persistIfCurrent }: QuickB
     } else {
       assistantTurn.content = formatFoundCount(t, res.bookmarks.length, res.videoTitle, res.bookmarks)
       // 文字源总结（简介/字幕/评论区提炼）：带用户问题时为「回答提问」模式，标签随之切换，无则缺省
-      if (res.summary) {
+      if (res.failed) {
+        assistantTurn.content += `\n\n${res.summary}`
+      } else if (res.summary) {
         const summaryLabel = res.question ? t('ai.videoAnswerLabel') : t('ai.videoSummaryLabel')
         assistantTurn.content += `\n\n**${summaryLabel}**\n${res.summary}`
       }

@@ -55,6 +55,8 @@ export interface AiVideoExtractResult {
   summary?: string
   /** 用户随链接提出的具体问题（剥掉 URL 与标题块后），有值时 summary 为「回答提问」模式 */
   question?: string
+  /** 链接内容一样都没读到：summary 是失败说明，不得当作解析结果展示 */
+  failed?: boolean
 }
 
 /** AI 对话空态快捷提示项（useAiChat.dynamicQuickHints 元素；ChatStream 渲染） */

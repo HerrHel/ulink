@@ -222,30 +222,24 @@ export async function extractAndCompressAudioFromVideo(
   onProgress?: (text: string) => void,
 ): Promise<{ file: File; durationSec: number } | null> {
   onProgress?.('正在提取视频音轨…')
+  let pcm: Float32Array
+  let durationSec: number
   try {
     const audioBuffer = await decodeAudioBufferFromBlob(videoFile)
     if (!audioBuffer || audioBuffer.duration <= 0) return null
-
-    // 快速检查是否有声音（前 5 秒最大振幅非零）
-    const pcm = await resampleToMono16k(audioBuffer)
-    let hasSignal = false
-    const checkLen = Math.min(pcm.length, TARGET_SAMPLE_RATE * 5)
-    for (let i = 0; i < checkLen; i++) {
-      if (Math.abs(pcm[i]) > 0.001) {
-        hasSignal = true
-        break
-      }
-    }
-    if (!hasSignal) return null
-
-    onProgress?.('正在压缩视频音轨…')
-    const mp3Buffer = await encodePcmToMp3(pcm, TARGET_SAMPLE_RATE, TARGET_KBPS)
-    const baseName = videoFile.name.replace(/\.[^.]+$/, '')
-    const audioFile = new File([mp3Buffer], `${baseName}_audio.mp3`, { type: 'audio/mpeg' })
-
-    return { file: audioFile, durationSec: audioBuffer.duration }
+    durationSec = audioBuffer.duration
+    pcm = await resampleToMono16k(audioBuffer)
   } catch {
     // 视频无声或容器无法解码音轨时，返回 null 走无声兜底
     return null
   }
+
+  // 整段都没有信号才算无声（片头静音几秒很常见，不能只看开头）
+  if (!pcm.some((v) => Math.abs(v) > 0.001)) return null
+
+  // 有声音但压缩失败要抛出去，不能当成无声视频
+  onProgress?.('正在压缩视频音轨…')
+  const mp3Buffer = await encodePcmToMp3(pcm, TARGET_SAMPLE_RATE, TARGET_KBPS)
+  const baseName = videoFile.name.replace(/\.[^.]+$/, '')
+  return { file: new File([mp3Buffer], `${baseName}_audio.mp3`, { type: 'audio/mpeg' }), durationSec }
 }
