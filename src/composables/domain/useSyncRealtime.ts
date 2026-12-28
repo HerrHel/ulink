@@ -38,11 +38,18 @@ export function subscribeRealtime(onPullChanges?: () => Promise<boolean>) {
   syncStore.setRealtimeStatus('connected')
   if (!effectivePull) return
 
+  let pending = false
   const startTimer = () => {
     if (_pollTimer) clearInterval(_pollTimer)
-    _pollTimer = setInterval(() => {
-      withLock('linkvault-sync', effectivePull).catch(() => {})
+    const timer = setInterval(() => {
+      if (pending || globalThis.navigator?.onLine === false) return
+      pending = true
+      void withLock('linkvault-sync', async () => {
+        if (_pollTimer !== timer || userId !== _getUserId() || globalThis.navigator?.onLine === false) return false
+        return effectivePull()
+      }).catch(() => {}).finally(() => { pending = false })
     }, POLL_INTERVAL_MS)
+    _pollTimer = timer
   }
   const stopTimer = () => {
     if (_pollTimer) {
@@ -65,7 +72,8 @@ export function subscribeRealtime(onPullChanges?: () => Promise<boolean>) {
   }
 }
 
-export function unsubscribeRealtime() {
+export function unsubscribeRealtime(forgetCallback = false) {
+  if (forgetCallback) _lastPullChangesCallback = null
   if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null }
   if (_visibilityHandler && typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', _visibilityHandler)

@@ -203,17 +203,54 @@ describe('push：断网不消耗重试', () => {
   })
 
   it('② 整轮断网提前止损：首块全失败后不再发剩余请求', async () => {
-    queueUpserts(1000) // 200 个批次任务
+    queueUpserts(1000)
     const { port, calls } = flakyPort(0)
     setSyncRemotePort(port)
     await pushFromQueue()
-    // 首块 PUSH_CONCURRENCY 个批次：每个批量失败后降级逐条（UPSERT_BATCH_SIZE 次）
-    expect(calls()).toBeLessThanOrEqual(PUSH_CONCURRENCY * (1 + UPSERT_BATCH_SIZE))
+    expect(calls()).toBe(PUSH_CONCURRENCY + 2) // 整窗失败仅再探测两行
     expect(_ops.length).toBe(1000)
   })
 
+  it('批量被拒时逐行补写仍遵守全局并发上限', async () => {
+    queueUpserts(PUSH_CONCURRENCY * UPSERT_BATCH_SIZE)
+    const inner = createMemorySyncPort()
+    let active = 0, peak = 0
+    setSyncRemotePort({
+      ...inner,
+      async upsert(table, row) {
+        if (Array.isArray(row)) throw new Error('payload too large')
+        peak = Math.max(peak, ++active)
+        try { return await inner.upsert(table, row) } finally { active-- }
+      },
+    })
+    await pushFromQueue()
+    expect(peak).toBeGreaterThan(0)
+    expect(peak).toBeLessThanOrEqual(PUSH_CONCURRENCY)
+    expect(_ops).toHaveLength(0)
+  })
+
+  it.each(['429 Too Many Requests', '503 Service Unavailable'])('%s 立即停止后续窗口，未确认的修改保留到恢复', async message => {
+    queueUpserts(1000)
+    const inner = createMemorySyncPort()
+    let calls = 0
+    setSyncRemotePort({
+      ...inner,
+      async upsert(table, rows) {
+        if (++calls === 1) return { data: null, error: { message } }
+        return inner.upsert(table, rows)
+      },
+    })
+    expect(await pushFromQueue()).toBe(false)
+    expect(calls).toBe(PUSH_CONCURRENCY)
+    expect(_ops).toHaveLength(1000 - (PUSH_CONCURRENCY - 1) * UPSERT_BATCH_SIZE)
+    expect(_ops.every(o => o.retries === 0)).toBe(true)
+    setSyncRemotePort(inner)
+    expect(await pushFromQueue()).toBe(true)
+    expect(_ops).toHaveLength(0)
+  })
+
   it('③ 推到一半断网：成功的出队；断网当块（与成功同块）的失败计 1 次；其后整块断网即止损、不计重试', async () => {
-    queueUpserts(1000) // 200 个批次任务
+    queueUpserts(1000)
     const { port, calls } = flakyPort(4)
     setSyncRemotePort(port)
     await pushFromQueue()

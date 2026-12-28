@@ -84,6 +84,21 @@ describe('subscribeRealtime — CloudBase 60s 轮询', () => {
     expect(pull).not.toHaveBeenCalled()
   })
 
+  it('慢请求跨过多轮时只保留一个轮询，完成后可再拉取', async () => {
+    vi.useFakeTimers()
+    await withAuth()
+    const { subscribeRealtime } = await import('../../composables/domain/useSyncRealtime.js')
+    let finish!: (ok: boolean) => void
+    const pull = vi.fn().mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve }))
+      .mockResolvedValue(true)
+    subscribeRealtime(pull)
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(pull).toHaveBeenCalledTimes(1)
+    finish(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(pull).toHaveBeenCalledTimes(2)
+  })
+
   it('重复 subscribe → 不重复建定时器（防轮询叠加）', async () => {
     vi.useFakeTimers()
     await withAuth()

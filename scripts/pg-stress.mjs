@@ -78,7 +78,8 @@ async function replay(pool) {
   try {
     await c.query(readFileSync(STUB, 'utf8'))
     const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql')).sort()
-    for (const f of files) {
+    const replayFiles = loadTest ? files.filter(f => f !== cursorFile) : files
+    for (const f of replayFiles) {
       try {
         await c.query(readFileSync(resolve(MIGRATIONS, f), 'utf8'))
       } catch (e) {
@@ -86,7 +87,7 @@ async function replay(pool) {
       }
     }
     const [{ version }] = (await c.query('SHOW server_version')).rows.map((r) => ({ version: r.server_version }))
-    return { migrations: files.length, version }
+    return { migrations: replayFiles.length, version }
   } finally {
     c.release()
   }
@@ -423,15 +424,21 @@ async function s10LockWait(pool) {
 
 // ── 主流程 ─────────────────────────────────────────────────────────────
 
+const cursorFile = '20261229000011_sync_cursor_indexes.sql'
+const loadTest = process.argv.includes('--sync-load')
 const capacity = process.argv.includes('--capacity')
-if (capacity && process.env.ULINK_PG_URL) throw Error('容量测试只能使用内置隔离库')
+if ((loadTest || capacity) && process.env.ULINK_PG_URL) throw Error('容量测试只能使用内置隔离库')
 const db = await startDatabase()
 const pool = new pg.Pool({ connectionString: db.url, max: POOL_SIZE })
 try {
   const t0 = performance.now()
   const info = await replay(pool)
   console.log(`[pg-stress] PostgreSQL ${info.version}，${info.migrations} 个迁移回放完成（${Math.round(performance.now() - t0)}ms），连接池 ${POOL_SIZE}，规模 ×${SCALE}\n`)
-  for (const s of capacity ? [capacityTest] : [s1ReserveDoubleSpend, s2SettleIdempotent, s3MixedLedger, s4DailyQuota, s5Trial, s6RateLimitDeadlock,
+  const runLoad = async pool => {
+    const { runSyncLoad } = await import('./sync-load.mjs')
+    await runSyncLoad({ pool, asRole, record, pct, ddl: readFileSync(resolve(MIGRATIONS, cursorFile),'utf8') })
+  }
+  for (const s of loadTest ? [runLoad] : capacity ? [capacityTest] : [s1ReserveDoubleSpend, s2SettleIdempotent, s3MixedLedger, s4DailyQuota, s5Trial, s6RateLimitDeadlock,
     s7Payment, s8PublicGid, s9MidnightFlip, s10LockWait, s11TurnCharge]) {
     try {
       await s(pool)
@@ -441,8 +448,9 @@ try {
   }
   const out = resolve(ROOT, 'node_modules/.cache/ulink-pg')
   mkdirSync(out, { recursive: true })
-  writeFileSync(join(out, capacity ? (process.argv.includes('--http') ? 'capacity-http.json' : 'capacity.json') : 'stress-report.json'), JSON.stringify({ at: new Date().toISOString(), ...info, scale: SCALE, results }, null, 2))
-  console.log(`\n[pg-stress] ${results.length - failed}/${results.length} 项通过；报告 ${out}/${capacity ? (process.argv.includes('--http') ? 'capacity-http' : 'capacity') : 'stress-report'}.json`)
+  const report = loadTest ? 'sync-load' : capacity ? (process.argv.includes('--http') ? 'capacity-http' : 'capacity') : 'stress-report'
+  writeFileSync(join(out, report + '.json'), JSON.stringify({ at: new Date().toISOString(), ...info, scale: SCALE, results }, null, 2))
+  console.log(`\n[pg-stress] ${results.length - failed}/${results.length} 项通过；报告 ${out}/${report}.json`)
 } finally {
   await pool.end().catch(() => {})
   await db.stop()
