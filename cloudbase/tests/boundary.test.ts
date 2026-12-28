@@ -149,7 +149,7 @@ describe('settle_quota：冲正永远记到预扣行的账期', () => {
     const r = await svc(`reserve_quota('s1', 'ai.tokens.monthly', 2048, NULL, 's1-r')`)
     expect(r.period).toBe('2026-11')
     await setClock('2026-11-30T16:00:01Z') // 北京 12-01 00:00:01
-    // 调用方（旧版 mimo-chat）按结算时刻算出 '2026-12' 传进来，也必须记回 2026-11
+    // 调用方（旧版 ai-chat）按结算时刻算出 '2026-12' 传进来，也必须记回 2026-11
     await svc(`settle_quota('s1-r', 300, '2026-12')`)
     const rows = await su<{ period: string; s: string }>(db, `
       SELECT period, sum(amount)::text AS s FROM usage_ledger WHERE user_id = 's1' GROUP BY period ORDER BY period`)

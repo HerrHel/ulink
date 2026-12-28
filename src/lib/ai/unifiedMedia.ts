@@ -28,7 +28,7 @@ export interface MediaIntent {
 }
 
 /** 发往 MiMo 的多模态内容块（与 OpenAI content parts 同构） */
-export type MiMoMediaPart =
+export type LlmMediaPart =
   | { type: 'video_url'; video_url: { url: string } }
   /** 音频只传存储 URL：base64 由云函数物化（入站请求体上限约 512KB，传不得） */
   | { type: 'input_audio'; input_audio: { url: string; format: string } }
@@ -37,7 +37,7 @@ export interface UnifiedMediaResult {
   /** 直接发给模型的多模态图片（data URL） */
   images: string[]
   /** 直接发给模型的音视频多模态块 */
-  mediaParts: MiMoMediaPart[]
+  mediaParts: LlmMediaPart[]
   /** 注入 prompt 的解析文本（失败说明等） */
   extraPrompt: string
 }
@@ -78,7 +78,7 @@ export async function prepareUnifiedMedia(
     .map((f) => f.dataUrl as string)
     .slice(0, 4)
 
-  const mediaParts: MiMoMediaPart[] = []
+  const mediaParts: LlmMediaPart[] = []
   const notes: string[] = []
   const failures = mediaFiles
     .filter((f) => f.type === 'image' && !f.dataUrl)
@@ -189,7 +189,7 @@ const VIDEO_ACCEPTED = /mp4|quicktime|webm|video\//i
  *
  * 依据（均为实测，不是估算）：
  *   · MiMo 侧能处理 8.53MB mp3（11.9M 字符 base64，44 秒出结果）
- *   · 云函数侧下载上限 10MB（MIMO_CHAT_MAX_AUDIO_BYTES），base64 后在 128MB 内存内
+ *   · 云函数侧下载上限 10MB（AI_CHAT_MAX_AUDIO_BYTES），base64 后在 128MB 内存内
  *   · 128kbps mp3 约 1MB/分钟，故 ≈10 分钟；纯语音用 32kbps 可达 40 分钟
  *
  * 超过则请用户截短——不做服务端切片（切片需要 ffmpeg 容器，成本与收益不划算）。

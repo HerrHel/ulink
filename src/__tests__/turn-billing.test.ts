@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 /**
- * mimo-chat 按一次提问计次（cloudbase/_shared/turn-billing.ts，零依赖纯逻辑直测）。
+ * ai-chat 按一次提问计次（cloudbase/_shared/turn-billing.ts，零依赖纯逻辑直测）。
  */
 import { sanitizeTurnId, classifyTurnRequest, MAX_FOLLOWUPS_PER_TURN, MAX_HELPERS_PER_TURN } from '../../cloudbase/_shared/turn-billing.js'
 import { enrichPrompt, inboxPrompt, queryExpandPrompt } from '../contracts/aiHelperPrompts/index.js'

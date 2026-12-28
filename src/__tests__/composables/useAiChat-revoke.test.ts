@@ -32,9 +32,9 @@ vi.mock('../../stores/app.js', () => ({
   saveAppData: vi.fn(),
 }))
 
-vi.mock('../../lib/ai/mimoClient.js', () => ({
-  askMiMoStream: vi.fn(),
-  getMiMoConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
+vi.mock('../../lib/ai/llmClient.js', () => ({
+  askLlmStream: vi.fn(),
+  getLlmConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
   sanitizeToolResult: (s: string) => s,
 }))
 

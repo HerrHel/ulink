@@ -9,7 +9,7 @@
  * 隐私：仅存 localStorage，发送前经 sanitizeForPrompt 消毒截断；用户可随时在会话菜单中查看/删除/清空。
  * 上限：30 条，满时淘汰最旧 implicit（explicit 优先保留）。
  */
-import { sanitizeForPrompt } from './mimoPrompt.js'
+import { sanitizeForPrompt } from './llmPrompt.js'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../storageSafe.js'
 import { markProfileDirty, scheduleAiSync } from './aiSyncBus.js'
 

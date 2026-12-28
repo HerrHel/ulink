@@ -4,7 +4,7 @@
  * 原先是「拼成一整段再从尾部一刀切」：长附件会把后面的媒体说明整段挤掉，
  * 还会切掉隔离结束标记，让后面的用户问题落进「不可信数据」里。
  */
-import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN } from './mimoPrompt.js'
+import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN } from './llmPrompt.js'
 
 /** 截断后至少要剩这么多正文，否则整段换成截断说明 */
 const MIN_BODY = 40

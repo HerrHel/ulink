@@ -93,18 +93,18 @@ export function metadataExtractorPlugin(): Plugin {
           const body = JSON.parse(rawBody || '{}');
           const { type, query, targetUrl, targetTitle } = body;
 
-          let mimoKey = process.env.MIMO_API_KEY || '';
-          if (!mimoKey) {
+          let llmKey = process.env.LLM_API_KEY || process.env.MIMO_API_KEY || '';
+          if (!llmKey) {
             try {
               const rawEnv = readFileSync(resolve(process.cwd(), '.env.local'), 'utf8');
-              const m = rawEnv.match(/MIMO_API_KEY=([^\r\n]+)/);
-              if (m) mimoKey = m[1].trim();
+              const m = rawEnv.match(/(?:LLM|MIMO)_API_KEY=([^\r\n]+)/);
+              if (m) llmKey = m[1].trim();
             } catch {}
           }
 
-          if (!mimoKey) {
+          if (!llmKey) {
             res.writeHead(503, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-            return res.end(JSON.stringify({ success: false, error: 'mimo_key_not_configured' }));
+            return res.end(JSON.stringify({ success: false, error: 'llm_key_not_configured' }));
           }
 
           let prompt = '';
@@ -120,11 +120,11 @@ export function metadataExtractorPlugin(): Plugin {
             prompt = `你是一个资深互联网工具与高价值软件挖掘专家。\n用户正在寻找满足特定需求的真实优质网站或在线工具。\n用户需求/意图："${q}"\n\n请推荐 3-5 个真实存在、当前知名且正常运行的顶级公网网站。\n要求：\n1. 网站网址必须真实有效（如官方首页地址），严禁捏造或胡乱拼接不存在的网址。\n2. 针对用户具体意图，精准给出具有代表性的实用工具。\n3. 严禁包含任何 Emoji 表情符号。\n4. 输出合法的 JSON 数组，格式如下：\n[\n  {\n    "title": "工具名称",\n    "url": "https://...",\n    "notes": "20-50字核心功能与特色说明",\n    "tag": "开源免费/轻量易用/专业首选/国内直连 等简短标签",\n    "highlight": "一句话推荐理由"\n  }\n]\n直接输出 JSON，不要任何 Markdown 标记或多余文字。`;
           }
 
-          const mimoRes = await fetch('https://api.xiaomimimo.com/v1/chat/completions', {
+          const llmRes = await fetch('https://api.xiaomimimo.com/v1/chat/completions', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              Authorization: `Bearer ${mimoKey}`,
+              Authorization: `Bearer ${llmKey}`,
             },
             body: JSON.stringify({
               model: 'mimo-v2.6-flash',
@@ -135,12 +135,12 @@ export function metadataExtractorPlugin(): Plugin {
             signal: AbortSignal.timeout(15000),
           });
 
-          if (!mimoRes.ok) {
+          if (!llmRes.ok) {
             res.writeHead(502, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
             return res.end(JSON.stringify({ success: false, error: 'upstream_failed' }));
           }
 
-          const mData = await mimoRes.json() as any;
+          const mData = await llmRes.json() as any;
           const mRaw = mData.choices?.[0]?.message?.content?.trim() || '';
           const mJson = mRaw.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
           const items = JSON.parse(mJson);
@@ -276,22 +276,22 @@ export function metadataExtractorPlugin(): Plugin {
         } catch {}
 
         if (!title && upstream && upstream.ok) {
-          const jinaTargets = [clean];
+          const readerTargets = [clean];
           try {
             const parsed = new URL(clean);
             if (!parsed.hostname.startsWith('www.') && parsed.hostname.split('.').length === 2) {
-              jinaTargets.push(`https://www.${parsed.hostname}${parsed.pathname}${parsed.search}`);
+              readerTargets.push(`https://www.${parsed.hostname}${parsed.pathname}${parsed.search}`);
             }
           } catch {}
 
-          for (const jt of jinaTargets) {
+          for (const jt of readerTargets) {
             try {
-              const jinaRes = await fetch(`https://r.jina.ai/${jt}`, {
+              const readerRes = await fetch(`https://r.jina.ai/${jt}`, {
                 headers: { Accept: 'text/plain' },
                 signal: AbortSignal.timeout(6000),
               });
-              if (jinaRes.ok) {
-                const text = await jinaRes.text();
+              if (readerRes.ok) {
+                const text = await readerRes.text();
                 const tm = text.match(/^Title:\s*(.+)$/im);
                 const dm = text.match(/^Description:\s*(.+)$/im);
                 if (tm && tm[1].trim()) title = decodeHtml(tm[1].trim());
@@ -316,16 +316,16 @@ export function metadataExtractorPlugin(): Plugin {
         
         // 3. 终极真智能提炼：调用大模型（LLM），将抓取到的原始网页标题与描述深度提炼为
         // 真正的「网站名称」与精炼「备注」（去除SEO关键词堆砌、口号与域名后缀，概括核心业务用途）
-        let mimoKey = process.env.MIMO_API_KEY || '';
-        if (!mimoKey) {
+        let llmKey = process.env.LLM_API_KEY || process.env.MIMO_API_KEY || '';
+        if (!llmKey) {
           try {
             const rawEnv = readFileSync(resolve(process.cwd(), '.env.local'), 'utf8');
-            const m = rawEnv.match(/MIMO_API_KEY=([^\r\n]+)/);
-            if (m) mimoKey = m[1].trim();
+            const m = rawEnv.match(/(?:LLM|MIMO)_API_KEY=([^\r\n]+)/);
+            if (m) llmKey = m[1].trim();
           } catch {}
         }
 
-        if (mimoKey) {
+        if (llmKey) {
           try {
             const attrClause = availableAttributes.length > 0
               ? `\n可选属性标签（严格从以下标签中挑选0-3个最匹配的ID数组，没有则填[]）：\n${JSON.stringify(availableAttributes.map(a => ({ id: a.id, name: a.name })))}`
@@ -350,11 +350,11 @@ ${attrClause}${catClause}
 直接输出合法的JSON，不要任何Markdown或多余文本：
 {"title": "站点名称", "description": "一句话精炼简介", "suggestedCategoryId": "分类ID或null", "suggestedAttrIds": []}`;
 
-            const mimoRes = await fetch('https://api.xiaomimimo.com/v1/chat/completions', {
+            const llmRes = await fetch('https://api.xiaomimimo.com/v1/chat/completions', {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
-                Authorization: `Bearer ${mimoKey}`,
+                Authorization: `Bearer ${llmKey}`,
               },
               body: JSON.stringify({
                 model: 'mimo-v2.6-flash',
@@ -365,8 +365,8 @@ ${attrClause}${catClause}
               signal: AbortSignal.timeout(10000),
             });
 
-            if (mimoRes.ok) {
-              const mData = await mimoRes.json();
+            if (llmRes.ok) {
+              const mData = await llmRes.json();
               const mRaw = mData.choices?.[0]?.message?.content?.trim() || '';
               const mJson = mRaw.replace(/^\`\`\`json\s*/i, '').replace(/^\`\`\`\s*/i, '').replace(/\`\`\`$/i, '').trim();
               const parsed = JSON.parse(mJson);

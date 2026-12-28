@@ -14,7 +14,7 @@ import { createBoundedCache } from '../boundedCache.js'
 import { safeGetItem, safeSetItem, safeJsonParse } from '../storageSafe.js'
 import { redactSensitivePatterns } from './secretFilter.js'
 import { queryExpandPrompt } from '../../contracts/aiHelperPrompts/queryExpand.js'
-import { askMiMoRaw, type MiMoChatMessage } from './mimoClient.js'
+import { askLlmRaw, type LlmChatMessage } from './llmClient.js'
 import { inPrivateSpace, isPrivateAiBlocked, onLeavePrivateSpace } from '../privateSpace.js'
 import { getDataOwner, isWriteAllowed } from '../dataOwner.js'
 
@@ -180,13 +180,13 @@ export async function expandQueryTerms(
 
     let reply = ''
     try {
-      const messages: MiMoChatMessage[] = [
+      const messages: LlmChatMessage[] = [
         { role: 'system', content: queryExpandPrompt(opts?.isZh !== false) },
         // 隐私红线：仅携带用户 query，绝不携带分类/标签/书签数据
         { role: 'user', content: query.trim().slice(0, 500) },
       ]
       // 关掉思考（纯结构化小任务，实测 3.5s → 2.4s）；turnId 让服务端把这次改写算进同一次提问
-      reply = await askMiMoRaw(messages, {
+      reply = await askLlmRaw(messages, {
         signal: controller.signal,
         temperature: 0.3,
         thinking: false,

@@ -37,11 +37,23 @@ async function resolvePublic(hostname, resolver = dns) {
   return v4[0] || v6[0]
 }
 
+/** DNS 查询本身不认 signal，这里让它跟着整体超时一起结束 */
+function withSignal(promise, signal) {
+  if (!signal) return promise
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    if (signal.aborted) return abort()
+    signal.addEventListener('abort', abort, { once: true })
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
+}
+
 /** 单次请求（不跟随跳转）。2xx 的文本内容读进内存，超过上限就截断 */
 function requestOnce(url, address, signal) {
   const mod = url.protocol === 'https:' ? https : http
   const family = net.isIP(address)
   return new Promise((resolve, reject) => {
+    let partial = null
     const req = mod.request(url, {
       signal,
       agent: false,
@@ -71,6 +83,8 @@ function requestOnce(url, address, signal) {
       const stream = unzip ? res.pipe(unzip) : res
       const chunks = []
       let size = 0
+      // 大页面传到一半超时 / 断开：已收到的部分照样用（标题、描述都在开头）
+      const fail = (e) => (size ? done(Buffer.concat(chunks)) : reject(e))
       stream.on('data', (chunk) => {
         chunks.push(chunk)
         size += chunk.length
@@ -81,10 +95,11 @@ function requestOnce(url, address, signal) {
         }
       })
       stream.on('end', () => done(Buffer.concat(chunks)))
-      stream.on('error', reject)
-      res.on('error', reject)
+      stream.on('error', fail)
+      res.on('error', fail)
+      partial = fail
     })
-    req.on('error', reject)
+    req.on('error', (e) => (partial ? partial(e) : reject(e)))
     req.end()
   })
 }
@@ -93,8 +108,7 @@ function requestOnce(url, address, signal) {
 async function fetchPage(rawUrl, { signal, resolver, request = requestOnce } = {}) {
   let url = validateUrlShape(rawUrl)
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const address = await resolvePublic(url.hostname, resolver)
-    signal?.throwIfAborted()
+    const address = await withSignal(resolvePublic(url.hostname, resolver), signal)
     const res = await request(url, address, signal)
     if (res.status >= 300 && res.status < 400 && res.location) {
       try {
@@ -110,4 +124,4 @@ async function fetchPage(rawUrl, { signal, resolver, request = requestOnce } = {
   throw new PageError('页面跳转次数过多')
 }
 
-module.exports = { fetchPage, resolvePublic, PageError, MAX_BYTES }
+module.exports = { fetchPage, requestOnce, resolvePublic, PageError, MAX_BYTES }

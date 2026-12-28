@@ -2,7 +2,7 @@ import { isCompleteUrlCandidate } from '../../utils.js'
 import { fetchPageContent } from './pageReader.js'
 import { CURATED_SITES } from './knowledge/curatedSites.js'
 import { DOMAIN_SIMILAR_MAP } from './knowledge/similarSites.js'
-import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN, wrapUntrustedData } from './mimoPrompt.js'
+import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN, wrapUntrustedData } from './llmPrompt.js'
 
 /** 仅接受独立网址，保留 URL 路径、参数和端口。 */
 export function getSingleWebsiteUrl(input: string): URL | null {

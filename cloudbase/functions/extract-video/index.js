@@ -33,7 +33,7 @@ const {
 } = require('./video-adapters.js')
 const { isOriginAllowed, buildCorsHeaders, SsrfRejectError } = require('./ssrf-guard.js')
 const { verifyCbToken } = require('./cb-auth.js')
-const { readViaJina, JINA_DEFAULT_TIMEOUT_MS } = require('./jina-fallback.js')
+const { readPageText, READER_DEFAULT_TIMEOUT_MS } = require('./reader-fallback.js')
 // 客户端 IP 弱信号（真源 cloudbase/_shared/weak-ip.ts，派生件勿手改；可伪造，只作产品限额与日志）
 const { weakClientIp } = require('./weak-ip.js')
 // 全局日预算（真源 cloudbase/_shared/daily-budget.ts，派生件勿手改）
@@ -69,7 +69,7 @@ const FREE_DAILY_FALLBACK = parseInt(process.env.EXTRACT_VIDEO_FREE_DAILY || '1'
 const ANON_DAILY_LIMIT = parseInt(process.env.EXTRACT_VIDEO_ANON_DAILY_LIMIT || '1', 10)
 // 充值/权益过期时回落免费额度，而不是沿用过期 PRO 额度
 const QUOTA_ENFORCE = (process.env.EXTRACT_VIDEO_QUOTA_ENFORCE || 'true') !== 'false'
-const JINA_TIMEOUT_MS = parseInt(process.env.EXTRACT_VIDEO_JINA_TIMEOUT_MS || '', 10) || JINA_DEFAULT_TIMEOUT_MS
+const READER_TIMEOUT_MS = parseInt(process.env.EXTRACT_VIDEO_READER_TIMEOUT_MS || '', 10) || READER_DEFAULT_TIMEOUT_MS
 const GENERIC_MAX_CHARS = 30000
 const MAX_SHORT_LINK_HOPS = 5
 const IP_HASH_SALT = process.env.IP_HASH_SALT || 'ulink-extract-video'
@@ -590,7 +590,7 @@ const server = http.createServer(async (req, res) => {
 
     // 保持已发布客户端识别的回退原因。
     const fallbackReason = adapterAttempted ? 'adapter_empty' : 'worker_unavailable'
-    const page = await readViaJina(resolved.href, { signal, timeoutMs: JINA_TIMEOUT_MS })
+    const page = await readPageText(resolved.href, { signal, timeoutMs: READER_TIMEOUT_MS })
     if (!page.ok) {
       await refundSyncOnce(getDb())
       if (!res.headersSent) sendJson(res, 502, { error: page.error }, cors)
@@ -600,7 +600,7 @@ const server = http.createServer(async (req, res) => {
     const descMatch = page.text.match(/^Description:\s*(.+)$/im)
     sendJson(res, 200, {
       source: 'generic',
-      provider: 'jina',
+      provider: 'reader',
       url: resolved.href,
       title: titleMatch ? titleMatch[1].trim() : '',
       description: descMatch ? descMatch[1].trim() : '',

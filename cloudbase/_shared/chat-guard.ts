@@ -1,12 +1,12 @@
 /**
- * mimo-guard.ts — mimo-chat 转发层的纯逻辑守卫（零 Deno 依赖，可被 vitest 直测）
+ * chat-guard.ts — ai-chat 转发层的纯逻辑守卫（零 Deno 依赖，可被 vitest 直测）
  *
  * 真源唯一：index.ts 只做编排（鉴权/限流/转发），所有校验、白名单、预算、
  * CORS 判定逻辑收敛于此（对齐 check-link/ssrf-guard.ts 的「纯逻辑单测」模式）。
- * 修改校验逻辑只改一处，测试覆盖 src/__tests__/mimo-guard.test.ts。
+ * 修改校验逻辑只改一处，测试覆盖 src/__tests__/chat-guard.test.ts。
  */
 
-export interface MimoGuardOptions {
+export interface LlmGuardOptions {
   /** 服务端权威模型（secrets 配置） */
   defaultModel: string
   /** 允许的模型白名单（不含 defaultModel 时自动并入）；空数组 = 仅允许 defaultModel */
@@ -137,7 +137,7 @@ export function mediaStats(value: unknown): {
  */
 export function validateChatBody(
   body: unknown,
-  opts: MimoGuardOptions,
+  opts: LlmGuardOptions,
 ): GuardResult<Record<string, unknown>> {
   const maxMessages = opts.maxMessages ?? MAX_MESSAGES_DEFAULT
   const maxMessageChars = opts.maxMessageChars ?? MAX_MESSAGE_CHARS_DEFAULT

@@ -176,9 +176,9 @@ var onRequestPost = async (context) => {
     if (type !== "similar" && type !== "intent") {
       return jsonResponse({ success: false, error: "invalid_type" }, 400);
     }
-    const mimoKey = context.env.MIMO_API_KEY || "";
-    if (!mimoKey) {
-      return jsonResponse({ success: false, error: "mimo_key_not_configured" }, 503);
+    const llmKey = context.env.LLM_API_KEY || "";
+    if (!llmKey) {
+      return jsonResponse({ success: false, error: "llm_key_not_configured" }, 503);
     }
     let prompt = "";
     if (type === "similar") {
@@ -230,11 +230,11 @@ var onRequestPost = async (context) => {
 ]
 \u76F4\u63A5\u8F93\u51FA JSON\uFF0C\u4E0D\u8981\u4EFB\u4F55 Markdown \u6807\u8BB0\u6216\u591A\u4F59\u6587\u5B57\u3002`;
     }
-    const mimoRes = await fetch("https://api.xiaomimimo.com/v1/chat/completions", {
+    const llmRes = await fetch("https://api.xiaomimimo.com/v1/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${mimoKey}`
+        Authorization: `Bearer ${llmKey}`
       },
       body: JSON.stringify({
         model: "mimo-v2.6-flash",
@@ -244,10 +244,10 @@ var onRequestPost = async (context) => {
       }),
       signal: AbortSignal.timeout(15e3)
     });
-    if (!mimoRes.ok) {
+    if (!llmRes.ok) {
       return jsonResponse({ success: false, error: "upstream_failed" }, 502);
     }
-    const mData = await mimoRes.json();
+    const mData = await llmRes.json();
     const mRaw = mData.choices?.[0]?.message?.content?.trim() || "";
     const mJson = mRaw.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/```$/i, "").trim();
     const items = JSON.parse(mJson);

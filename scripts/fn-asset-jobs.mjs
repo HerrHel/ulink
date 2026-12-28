@@ -49,29 +49,29 @@ export const JOBS = [
     from: 'cloudbase/_shared/video-adapters.ts',
     to: 'cloudbase/functions/extract-video/video-adapters.js',
   },
-  // extract-video 日配额需要识别调用者 uid（与 mimo-chat/share-admin 同一鉴权真源）
+  // extract-video 日配额需要识别调用者 uid（与 ai-chat/share-admin 同一鉴权真源）
   {
     from: 'cloudbase/_shared/cb-auth.ts',
     to: 'cloudbase/functions/extract-video/cb-auth.js',
   },
   {
-    from: 'cloudbase/_shared/mimo-guard.ts',
-    to: 'cloudbase/functions/mimo-chat/mimo-guard.js',
+    from: 'cloudbase/_shared/chat-guard.ts',
+    to: 'cloudbase/functions/ai-chat/chat-guard.js',
   },
   // 按一次提问计次（同一 X-Ulink-Turn-Id 的改写 / 主对话 / 续轮只扣一次）
   {
     from: 'cloudbase/_shared/turn-billing.ts',
-    to: 'cloudbase/functions/mimo-chat/turn-billing.js',
+    to: 'cloudbase/functions/ai-chat/turn-billing.js',
   },
   // 输出计量：真实 token 数 + 用户断开时要不要退次数
   {
     from: 'cloudbase/_shared/chat-meter.ts',
-    to: 'cloudbase/functions/mimo-chat/chat-meter.js',
+    to: 'cloudbase/functions/ai-chat/chat-meter.js',
   },
   // CloudBase 令牌校验（云函数侧换 uid）——真源一份，派生到每个需要鉴权的函数
   {
     from: 'cloudbase/_shared/cb-auth.ts',
-    to: 'cloudbase/functions/mimo-chat/cb-auth.js',
+    to: 'cloudbase/functions/ai-chat/cb-auth.js',
   },
   // check-link：海外复核的探针签名（真源 functions/_lib/probe-sign.ts，与 CF Pages 探针共用）
   {
@@ -197,7 +197,7 @@ export const JOBS = [
   },
   {
     from: 'cloudbase/_shared/daily-budget.ts',
-    to: 'cloudbase/functions/mimo-chat/daily-budget.js',
+    to: 'cloudbase/functions/ai-chat/daily-budget.js',
   },
   {
     from: 'cloudbase/_shared/daily-budget.ts',

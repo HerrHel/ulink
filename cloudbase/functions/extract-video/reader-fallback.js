@@ -4,10 +4,10 @@
  * 单独的超时：匿名通道读视频页实测常需 7～20 秒，沿用适配器的 12 秒会把能读到的也掐掉。
  * 失败必须打日志：线上只回给用户一句话，没有这行就分不清是超时、连不上还是被对方拒绝。
  */
-const JINA_DEFAULT_TIMEOUT_MS = 30000
+const READER_DEFAULT_TIMEOUT_MS = 30000
 
 /** 返回 { ok:true, text } 或 { ok:false, error }（error 是给用户看的话） */
-async function readViaJina(url, { signal, timeoutMs = JINA_DEFAULT_TIMEOUT_MS, fetchImpl = fetch, log = console.error } = {}) {
+async function readPageText(url, { signal, timeoutMs = READER_DEFAULT_TIMEOUT_MS, fetchImpl = fetch, log = console.error } = {}) {
   const startedAt = Date.now()
   const fail = (error, detail) => {
     log('[extract-video] jina fallback failed:', JSON.stringify({ url, ms: Date.now() - startedAt, ...detail }))
@@ -33,4 +33,4 @@ async function readViaJina(url, { signal, timeoutMs = JINA_DEFAULT_TIMEOUT_MS, f
   }
 }
 
-module.exports = { readViaJina, JINA_DEFAULT_TIMEOUT_MS }
+module.exports = { readPageText, READER_DEFAULT_TIMEOUT_MS }

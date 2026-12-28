@@ -76,10 +76,10 @@ function cardBlock(): string {
   return `${FENCE}ulink-card\n${JSON.stringify(cards)}\n${FENCE}`
 }
 
-/** 拦截 mimo-chat Edge Function，返回给定 SSE 流 */
-async function mockMimoSse(page: Page, handler: (reqCount: number, requestBody: string) => string) {
+/** 拦截 ai-chat Edge Function，返回给定 SSE 流 */
+async function mockLlmSse(page: Page, handler: (reqCount: number, requestBody: string) => string) {
   let count = 0
-  await page.route((u) => /\/(functions\/v1\/)?mimo-chat$/.test(u.pathname), async (route: Route) => {
+  await page.route((u) => /\/(functions\/v1\/)?ai-chat$/.test(u.pathname), async (route: Route) => {
     const payload = route.request().postDataJSON() as { stream?: boolean }
     if (payload.stream === false) {
       await route.fulfill({
@@ -125,7 +125,7 @@ test.describe('AI 对话全链路（mock SSE）', () => {
     // dev 套件首条用例承接 Vite 依赖首次预构建，留足 90s 预算避免冷启抢时
     test.setTimeout(90000)
     const cb = await installCloudBaseSession(page)
-    await mockMimoSse(page, () =>
+    await mockLlmSse(page, () =>
       sse([
         deltaContent('推荐两个画图工具：'),
         deltaContent(`\n${cardBlock()}\n`),
@@ -162,7 +162,7 @@ test.describe('AI 对话全链路（mock SSE）', () => {
   test('行动卡片（create_workspace）点击 → 建组落库 + 续轮结论', async ({ page }) => {
     test.setTimeout(60000)
     const cb = await installCloudBaseSession(page)
-    await mockMimoSse(page, (n) => {
+    await mockLlmSse(page, (n) => {
       if (n === 1) {
         // 第 1 轮：正文带候选卡 + create_workspace 工具调用
         return sse([
@@ -235,10 +235,10 @@ test.describe('AI 提问分流路由（mock）', () => {
       })
     })
 
-    // mimo-chat mock：总结链路走 askMiMo（同 SSE 端点），记录请求体断言问题透传
-    const mimoBodies: string[] = []
-    await page.route((u) => /\/(functions\/v1\/)?mimo-chat$/.test(u.pathname), async (route: Route) => {
-      mimoBodies.push(route.request().postData() || '')
+    // ai-chat mock：总结链路走 askLlm（同 SSE 端点），记录请求体断言问题透传
+    const llmBodies: string[] = []
+    await page.route((u) => /\/(functions\/v1\/)?ai-chat$/.test(u.pathname), async (route: Route) => {
+      llmBodies.push(route.request().postData() || '')
       await route.fulfill({
         status: 200,
         contentType: 'text/event-stream',
@@ -266,10 +266,10 @@ test.describe('AI 提问分流路由（mock）', () => {
 
     // 防假绿：总结提示词真实携带用户问题（答非所问回归锁）与抓取到的文字源内容
     await expect
-      .poll(() => mimoBodies.length, { timeout: 15000 })
+      .poll(() => llmBodies.length, { timeout: 15000 })
       .toBeGreaterThanOrEqual(1)
-    expect(mimoBodies[0]).toContain('用户提问：帮我总结这个视频里推荐了哪些网站')
-    expect(mimoBodies[0]).toContain('Excalidraw')
+    expect(llmBodies[0]).toContain('用户提问：帮我总结这个视频里推荐了哪些网站')
+    expect(llmBodies[0]).toContain('Excalidraw')
 
     // 候选卡：简介 2 个 + 字幕 1 个 + 评论区 1 个（站内自链与资源噪声已过滤）
     const cards = page.locator('.ai-inline-card')
@@ -289,7 +289,7 @@ test.describe('AI 提问分流路由（mock）', () => {
     test.setTimeout(60000)
     const cb = await installCloudBaseSession(page)
     const pageCalls: unknown[] = []
-    const mimoBodies: string[] = []
+    const llmBodies: string[] = []
     await page.route((u) => /\/read-page$/.test(u.pathname), async (route) => {
       pageCalls.push(route.request().postDataJSON())
       await route.fulfill({
@@ -297,8 +297,8 @@ test.describe('AI 提问分流路由（mock）', () => {
         json: { text: 'Title: Figma\nMarkdown Content:\n在线界面设计、交互原型和团队协作。' },
       })
     })
-    await mockMimoSse(page, (_count, body) => {
-      mimoBodies.push(body)
+    await mockLlmSse(page, (_count, body) => {
+      llmBodies.push(body)
       return sse([
         deltaContent('Figma 是在线界面设计与原型工具，适合设计团队。具体收费和使用限制未能从此页确认。\n\n也可以看看：\n'),
         deltaContent(cardBlock()),
@@ -314,9 +314,9 @@ test.describe('AI 提问分流路由（mock）', () => {
     await expect(page.locator('.chat-flow-text').first()).toContainText('Figma 是在线界面设计与原型工具', { timeout: 15000 })
     await expect(page.locator('.chat-flow-text').last()).toContainText('主要做草图和流程图')
     expect(pageCalls).toEqual([{ url: 'https://www.figma.com/design/mock', maxChars: 1900 }])
-    expect(mimoBodies).toHaveLength(1)
-    expect(mimoBodies[0]).toContain('在线界面设计、交互原型和团队协作')
-    expect(mimoBodies[0]).toContain('核心功能、特色、适用人群、收费情况和使用限制')
+    expect(llmBodies).toHaveLength(1)
+    expect(llmBodies[0]).toContain('在线界面设计、交互原型和团队协作')
+    expect(llmBodies[0]).toContain('核心功能、特色、适用人群、收费情况和使用限制')
 
     const cards = page.locator('.ai-inline-card')
     await expect(cards).toHaveCount(2)
@@ -328,9 +328,9 @@ test.describe('AI 提问分流路由（mock）', () => {
 
   test('明确寻找替代品进入带卡片的对比回答', async ({ page }) => {
     const cb = await installCloudBaseSession(page)
-    const mimoBodies: string[] = []
-    await mockMimoSse(page, (_count, body) => {
-      mimoBodies.push(body)
+    const llmBodies: string[] = []
+    await mockLlmSse(page, (_count, body) => {
+      llmBodies.push(body)
       return sse([
         deltaContent('两款替代工具各有取舍。\n\n'),
         deltaContent(cardBlock()),
@@ -343,8 +343,8 @@ test.describe('AI 提问分流路由（mock）', () => {
     await page.locator('.chat-send-btn').click()
     await expect(page.locator('.ai-inline-card')).toHaveCount(2, { timeout: 15000 })
     await expect(page.locator('.chat-flow-text').first()).toContainText('替代工具各有取舍')
-    expect(mimoBodies[0]).toContain('找类似 Figma 的网站')
-    expect(mimoBodies[0]).toContain('先推荐，再按需求对比')
+    expect(llmBodies[0]).toContain('找类似 Figma 的网站')
+    expect(llmBodies[0]).toContain('先推荐，再按需求对比')
   })
 })
 
@@ -369,7 +369,7 @@ test.describe('流式生成时手动上翻不抢控制权（真实浏览器滚�
       }
       window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-        if (/\/(functions\/v1\/)?mimo-chat$/.test(new URL(url, location.origin).pathname)) {
+        if (/\/(functions\/v1\/)?ai-chat$/.test(new URL(url, location.origin).pathname)) {
           let isStream = false
           try {
             const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { stream?: boolean }
@@ -518,7 +518,7 @@ test.describe('批量补齐备注和标签（mock）', () => {
     const cb = await installCloudBaseSession(page)
     const bodies: string[] = []
     const turnIds = new Set<string>()
-    await page.route((u) => /\/(functions\/v1\/)?mimo-chat$/.test(u.pathname), async (route: Route) => {
+    await page.route((u) => /\/(functions\/v1\/)?ai-chat$/.test(u.pathname), async (route: Route) => {
       const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
       const body = route.request().postDataJSON() as { messages: Array<{ content: string }> }

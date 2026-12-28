@@ -5,9 +5,9 @@ import type { Category } from '../../types.js'
 
 const askMock = vi.hoisted(() => vi.fn())
 const enabledMock = vi.hoisted(() => vi.fn(() => true))
-vi.mock('../../lib/ai/mimoClient.js', () => ({
-  askMiMoRaw: askMock,
-  getMiMoConfig: () => ({ enabled: enabledMock() }),
+vi.mock('../../lib/ai/llmClient.js', () => ({
+  askLlmRaw: askMock,
+  getLlmConfig: () => ({ enabled: enabledMock() }),
 }))
 
 const cats = [
@@ -116,7 +116,7 @@ describe('draftDiff — 笔记组归类项应用与撤销', () => {
   })
 })
 
-describe('buildLlmClassifyMessages 单条消息预算（mimo-guard 4000 字）', () => {
+describe('buildLlmClassifyMessages 单条消息预算（chat-guard 4000 字）', () => {
   it('80 条长标题按字符预算截断，送审消息始终低于 4000 字', async () => {
     const { buildLlmClassifyMessages, LLM_CLASSIFY_ITEMS_CHAR_BUDGET } = await import('../../lib/ai/inboxLlmClassify.js')
     const items = Array.from({ length: 80 }, (_, i) => ({

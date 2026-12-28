@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { arrangeTurnSegments, parseTurnContentSegments } from '../../lib/ai/chatStreamParser.js'
-import { replyDisplayContent } from '../../lib/ai/mimoReply.js'
+import { replyDisplayContent } from '../../lib/ai/llmReply.js'
 import type { AiCandidateBookmark } from '../../types/ai.js'
 
 const FENCE = '```'

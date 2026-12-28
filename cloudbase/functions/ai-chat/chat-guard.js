@@ -1,4 +1,4 @@
-// 本文件由 scripts/build-fn-assets.mjs 从 cloudbase/_shared/mimo-guard.ts 生成，请勿手改
+// 本文件由 scripts/build-fn-assets.mjs 从 cloudbase/_shared/chat-guard.ts 生成，请勿手改
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -18,9 +18,9 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// cloudbase/_shared/mimo-guard.ts
-var mimo_guard_exports = {};
-__export(mimo_guard_exports, {
+// cloudbase/_shared/chat-guard.ts
+var chat_guard_exports = {};
+__export(chat_guard_exports, {
   MAX_MESSAGES_DEFAULT: () => MAX_MESSAGES_DEFAULT,
   MAX_MESSAGE_CHARS_DEFAULT: () => MAX_MESSAGE_CHARS_DEFAULT,
   MAX_TOOLS_CHARS_DEFAULT: () => MAX_TOOLS_CHARS_DEFAULT,
@@ -32,7 +32,7 @@ __export(mimo_guard_exports, {
   textLength: () => textLength,
   validateChatBody: () => validateChatBody
 });
-module.exports = __toCommonJS(mimo_guard_exports);
+module.exports = __toCommonJS(chat_guard_exports);
 var MAX_MESSAGES_DEFAULT = 40;
 var MAX_MESSAGE_CHARS_DEFAULT = 4e3;
 var MAX_TOTAL_CHARS_DEFAULT = 12e4;

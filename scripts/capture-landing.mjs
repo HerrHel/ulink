@@ -10,7 +10,7 @@
  * 产物：public/landing/<名称>.webp（中文）与 <名称>-en.webp（英文）。原始 PNG 只落系统临时目录，
  *       再由 ImageMagick（magick，可用环境变量 MAGICK 指定路径）转 webp，public/ 下不放 MB 级原图。
  *
- * 注意：「用」那张的 AI 回答是演示脚本（拦截 mimo-chat 返回固定 SSE，与 e2e/ai-chat.spec.ts
+ * 注意：「用」那张的 AI 回答是演示脚本（拦截 ai-chat 返回固定 SSE，与 e2e/ai-chat.spec.ts
  * 同法），界面为真实渲染；宣传页图注必须如实写明这一点。
  */
 import { chromium } from '@playwright/test'
@@ -153,7 +153,7 @@ async function captureLocale(browser, locale) {
     const { ctx, page } = await newPage(browser, { width: 1440, height: 1600, locale })
     const FENCE = '```'
     const sse = (parts) => parts.map((t) => 'data: ' + JSON.stringify({ choices: [{ delta: { content: t } }] }) + '\n\n').join('') + 'data: [DONE]\n\n'
-    await page.route((u) => /\/(functions\/v1\/)?mimo-chat$/.test(u.pathname), (route) => route.fulfill({
+    await page.route((u) => /\/(functions\/v1\/)?ai-chat$/.test(u.pathname), (route) => route.fulfill({
       status: 200,
       contentType: 'text/event-stream',
       headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' },

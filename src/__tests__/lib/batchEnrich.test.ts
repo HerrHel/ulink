@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({ ask: vi.fn(), enabled: true }))
-vi.mock('../../lib/ai/mimoClient.js', async (orig) => ({
-  ...(await orig<typeof import('../../lib/ai/mimoClient.js')>()),
-  askMiMoRaw: h.ask,
-  getMiMoConfig: () => ({ enabled: h.enabled, model: 'x' }),
+vi.mock('../../lib/ai/llmClient.js', async (orig) => ({
+  ...(await orig<typeof import('../../lib/ai/llmClient.js')>()),
+  askLlmRaw: h.ask,
+  getLlmConfig: () => ({ enabled: h.enabled, model: 'x' }),
 }))
 vi.mock('../../composables/domain/useEntitlement.js', async (orig) => ({
   ...(await orig<typeof import('../../composables/domain/useEntitlement.js')>()),

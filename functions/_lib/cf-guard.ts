@@ -185,7 +185,7 @@ export async function guardCfRequest(
   }
 
   // ⚠️ 鉴权必须先于「无 Origin 放行」，且对 requireAuth 端点无论有无 Origin 都强制校验。
-  // 否则 curl 只要不发 Origin 头，就能同时绕过白名单、鉴权与 CORS，直接盗刷 MIMO_API_KEY。
+  // 否则 curl 只要不发 Origin 头，就能同时绕过白名单、鉴权与 CORS，直接盗刷 LLM_API_KEY。
   // 生产前端经 cfHeaders.buildCfHeaders() 一定带 Bearer；dev 走 vite 中间件，不经过本函数。
   if (opts.requireAuth === true) {
     const authHeader = request.headers.get('Authorization') || ''

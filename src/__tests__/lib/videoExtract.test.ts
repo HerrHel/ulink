@@ -7,13 +7,13 @@ vi.mock('../../lib/authDriver.js', async (importOriginal) => {
   return { ...mod, getApiToken: async () => _token.value }
 })
 
-// askMiMo 桩（避免真实 LLM 请求），其余（含 sanitizeForPrompt 消毒截断）保留真实现
-const mockAskMiMo = vi.fn()
-vi.mock('../../lib/ai/mimoClient.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../lib/ai/mimoClient.js')>()
+// askLlm 桩（避免真实 LLM 请求），其余（含 sanitizeForPrompt 消毒截断）保留真实现
+const mockAskLlm = vi.fn()
+vi.mock('../../lib/ai/llmClient.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/ai/llmClient.js')>()
   return {
     ...actual,
-    askMiMo: (...args: unknown[]) => mockAskMiMo(...args),
+    askLlm: (...args: unknown[]) => mockAskLlm(...args),
   }
 })
 
@@ -199,7 +199,7 @@ describe('videoExtract — 服务端提取客户端与文字源总结', () => {
   // ── generateVideoSummary ──
 
   it('总结输入注入提示词前消毒截断（防页面内容全量外送），并返回 cleanText', async () => {
-    mockAskMiMo.mockResolvedValue({
+    mockAskLlm.mockResolvedValue({
       reply: '', reasoning: '', cleanText: '本期推荐 5 款设计工具。', candidates: [], rawText: '', model: 'm',
     })
 
@@ -207,9 +207,9 @@ describe('videoExtract — 服务端提取客户端与文字源总结', () => {
     const res = await generateVideoSummary(longText)
 
     expect(res).toBe('本期推荐 5 款设计工具。')
-    expect(mockAskMiMo).toHaveBeenCalledTimes(1)
-    const prompt = mockAskMiMo.mock.calls[0][0] as string
-    // 组装后的完整提示词必须低于转发层单条消息上限（mimo-guard MAX_MESSAGE_CHARS_DEFAULT = 4000），
+    expect(mockAskLlm).toHaveBeenCalledTimes(1)
+    const prompt = mockAskLlm.mock.calls[0][0] as string
+    // 组装后的完整提示词必须低于转发层单条消息上限（chat-guard MAX_MESSAGE_CHARS_DEFAULT = 4000），
     // 否则超长视频总结会被 guard 413 整条拒绝、静默失效（防回归：旧上限 6000 会使本断言失败）
     expect(prompt.length).toBeLessThan(4000)
     expect(prompt).not.toContain('x'.repeat(4000))
@@ -217,17 +217,17 @@ describe('videoExtract — 服务端提取客户端与文字源总结', () => {
 
   it('内容过短不发起请求；LLM 失败返回 null 不抛错', async () => {
     expect(await generateVideoSummary('短')).toBeNull()
-    expect(mockAskMiMo).not.toHaveBeenCalled()
+    expect(mockAskLlm).not.toHaveBeenCalled()
 
     // 内容需越过 40 字最小阈值，确保真正走到 LLM 调用再失败（否则本用例是假绿）
     const longEnough = '这里是一段足够长的视频简介公开文本，包含简介与评论的摘要内容，用于触发总结生成流程。'
-    mockAskMiMo.mockRejectedValue(new Error('AI 服务未配置'))
+    mockAskLlm.mockRejectedValue(new Error('AI 服务未配置'))
     expect(await generateVideoSummary(longEnough)).toBeNull()
-    expect(mockAskMiMo).toHaveBeenCalledTimes(1)
+    expect(mockAskLlm).toHaveBeenCalledTimes(1)
   })
 
   it('question 模式：用户问题进提示词做「回答提问」，问题同样截断防注入面扩大', async () => {
-    mockAskMiMo.mockResolvedValue({
+    mockAskLlm.mockResolvedValue({
       reply: '', reasoning: '', cleanText: '视频里出现的网站有 js.design 等。', candidates: [], rawText: '', model: 'm',
     })
 
@@ -235,17 +235,17 @@ describe('videoExtract — 服务端提取客户端与文字源总结', () => {
     const res = await generateVideoSummary(content, { question: '总结视频内出现的网站' })
 
     expect(res).toBe('视频里出现的网站有 js.design 等。')
-    const prompt = mockAskMiMo.mock.calls[0][0] as string
+    const prompt = mockAskLlm.mock.calls[0][0] as string
     expect(prompt).toContain('用户提问：总结视频内出现的网站')
     expect(prompt).toContain('回答用户提问')
 
     // 超长问题截断：不整体进提示词
-    mockAskMiMo.mockClear()
-    mockAskMiMo.mockResolvedValue({
+    mockAskLlm.mockClear()
+    mockAskLlm.mockResolvedValue({
       reply: '', reasoning: '', cleanText: 'ok', candidates: [], rawText: '', model: 'm',
     })
     await generateVideoSummary(content, { question: '问'.repeat(1000) })
-    const prompt2 = mockAskMiMo.mock.calls[0][0] as string
+    const prompt2 = mockAskLlm.mock.calls[0][0] as string
     expect(prompt2).not.toContain('问'.repeat(300))
   })
 })

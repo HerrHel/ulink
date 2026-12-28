@@ -45,9 +45,9 @@ vi.mock('../../lib/ai/cloudAiClient.js', () => ({
   extractBookmarksFromVideo: vi.fn(async () => ({ bookmarks: [], videoTitle: '' })),
 }))
 
-vi.mock('../../lib/ai/mimoClient.js', () => ({
-  askMiMoStream: vi.fn(),
-  getMiMoConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
+vi.mock('../../lib/ai/llmClient.js', () => ({
+  askLlmStream: vi.fn(),
+  getLlmConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
   sanitizeToolResult: (s: string) => s,
 }))
 
@@ -60,9 +60,9 @@ vi.mock('../../lib/ai/siteCommander.js', () => ({
 }))
 
 import { useAiChat } from '../../composables/domain/useAiChat.js'
-import { askMiMoStream } from '../../lib/ai/mimoClient.js'
+import { askLlmStream } from '../../lib/ai/llmClient.js'
 
-const streamMock = vi.mocked(askMiMoStream)
+const streamMock = vi.mocked(askLlmStream)
 
 describe('useAiChat — 流式写入响应性（子组件拆分渲染回归锁）', () => {
   beforeEach(() => {

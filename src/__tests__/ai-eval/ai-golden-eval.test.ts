@@ -8,23 +8,23 @@
  * 运行：`npm run test:ai-eval`（走 vitest.ai-eval.config.ts，自动注入 AI_EVAL_REQUIRE=1）。
  * 默认 `npm run test` 下真模型部分整体跳过（不产生网络调用与费用）。
  *
- * 两种通道（请求体都由生产函数 buildMiMoChatRequestBody / buildLlmClassifyMessages /
+ * 两种通道（请求体都由生产函数 buildLlmChatRequestBody / buildLlmClassifyMessages /
  * buildIntakePrompt 组装，与线上逐字一致）：
- *   - AI_EVAL_TOKEN：CloudBase access token → 打线上 `${VITE_CLOUDBASE_FN_BASE}/mimo-chat`
- *     （含真实 mimo-guard、计费；智能预填用例无此通道，会如实 FAIL）
- *   - 否则直连 MiMo（密钥取 AI_EVAL_MIMO_KEY / MIMO_API_KEY / .env.local 的 MIMO_API_KEY）：
- *     发送前在本地跑同一份 mimo-guard（validateChatBody），线上会 413 的请求在这里同样判 FAIL。
+ *   - AI_EVAL_TOKEN：CloudBase access token → 打线上 `${VITE_CLOUDBASE_FN_BASE}/ai-chat`
+ *     （含真实 chat-guard、计费；智能预填用例无此通道，会如实 FAIL）
+ *   - 否则直连 MiMo（密钥取 AI_EVAL_LLM_KEY / LLM_API_KEY / .env.local 的 LLM_API_KEY）：
+ *     发送前在本地跑同一份 chat-guard（validateChatBody），线上会 413 的请求在这里同样判 FAIL。
  * 缺凭据时如实 FAIL 并给出指引，绝不静默跳过（防假绿）。
  *
  * 报告：AI_EVAL_REPORT=<路径.json> 时写出逐条结果、分组得分、token 与延迟汇总。
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { getMiMoConfig, buildMiMoChatRequestBody, DEFAULT_MIMO_MODEL } from '../../lib/ai/mimoStream.js'
+import { getLlmConfig, buildLlmChatRequestBody, DEFAULT_LLM_MODEL } from '../../lib/ai/llmStream.js'
 import { ULINK_AGENT_TOOLS } from '../../lib/ai/tools.js'
 import { buildLlmClassifyMessages, parseLlmClassifyReply } from '../../lib/ai/inboxLlmClassify.js'
 import { buildIntakePrompt, buildIntakeChoiceClauses, resolveIntakeChoices } from '../../../functions/api/extract-metadata.js'
-import { validateChatBody } from '../../../cloudbase/_shared/mimo-guard.js'
+import { validateChatBody } from '../../../cloudbase/_shared/chat-guard.js'
 import {
   GOLDEN_CASES, checkGoldenExpectation, hasAnyExpectation, scoreClassification,
   type GoldenCase, type GoldenReply, type GoldenSuite,
@@ -39,18 +39,18 @@ export function evalFnUrl(): string {
     (import.meta.env.VITE_CLOUDBASE_FN_BASE as string | undefined) ||
     process.env.AI_EVAL_FN_BASE ||
     'https://ulink.ren'
-  return `${String(base).replace(/\/+$/, '')}/mimo-chat`
+  return `${String(base).replace(/\/+$/, '')}/ai-chat`
 }
 
 /** 单条用例最大尝试次数：首跑失败再复跑一次区分采样波动与真实回归（两次全败才判 FAIL） */
 const MAX_ATTEMPTS = 2
-const MIMO_BASE = (process.env.MIMO_BASE_URL || 'https://api.xiaomimimo.com/v1').replace(/\/+$/, '')
+const LLM_BASE = (process.env.LLM_BASE_URL || 'https://api.xiaomimimo.com/v1').replace(/\/+$/, '')
 
 function readDirectKey(): string {
-  const env = process.env.AI_EVAL_MIMO_KEY || process.env.MIMO_API_KEY
+  const env = process.env.AI_EVAL_LLM_KEY || process.env.LLM_API_KEY
   if (env) return env.trim()
   if (existsSync('.env.local')) {
-    const m = readFileSync('.env.local', 'utf8').match(/^MIMO_API_KEY=(.*)$/m)
+    const m = readFileSync('.env.local', 'utf8').match(/^LLM_API_KEY=(.*)$/m)
     if (m) return m[1].trim().replace(/^"|"$/g, '')
   }
   return ''
@@ -61,21 +61,21 @@ interface CallResult { message: { content?: string; tool_calls?: any[] }; usage:
 
 interface Transport { mode: 'cloud' | 'direct'; token: string; key: string }
 
-/** 发一次非流式请求；cloud 走线上 mimo-chat，direct 先过本地 mimo-guard 再直连 */
+/** 发一次非流式请求；cloud 走线上 ai-chat，direct 先过本地 chat-guard 再直连 */
 async function send(body: Record<string, any>, t: Transport, opts?: { skipGuard?: boolean }): Promise<CallResult> {
   if (t.mode === 'direct' && !opts?.skipGuard) {
-    const guard = validateChatBody(body, { defaultModel: DEFAULT_MIMO_MODEL, allowedModels: [] })
-    if (!guard.ok) throw new GuardRejected(`生产 mimo-guard 会拒收（${guard.status}：${guard.error}）`)
+    const guard = validateChatBody(body, { defaultModel: DEFAULT_LLM_MODEL, allowedModels: [] })
+    if (!guard.ok) throw new GuardRejected(`生产 chat-guard 会拒收（${guard.status}：${guard.error}）`)
   }
   const t0 = Date.now()
-  const res = await fetch(t.mode === 'cloud' ? evalFnUrl() : `${MIMO_BASE}/chat/completions`, {
+  const res = await fetch(t.mode === 'cloud' ? evalFnUrl() : `${LLM_BASE}/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t.mode === 'cloud' ? t.token : t.key}` },
     body: JSON.stringify({ ...body, stream: false }),
   })
   if (!res.ok) {
     const errText = await res.text().catch(() => '')
-    if (res.status === 413) throw new GuardRejected(`线上 mimo-guard 拒收（413）：${errText.slice(0, 120)}`)
+    if (res.status === 413) throw new GuardRejected(`线上 chat-guard 拒收（413）：${errText.slice(0, 120)}`)
     throw new Error(`请求失败 (${res.status}): ${errText.slice(0, 300)}`)
   }
   const json = await res.json()
@@ -97,13 +97,13 @@ class GuardRejected extends Error {}
 
 /** 对话用例：与生产同一组装函数 */
 function buildChatBody(c: GoldenCase): Record<string, any> {
-  const model = getMiMoConfig().model
+  const model = getLlmConfig().model
   if (c.library) {
     const lib = buildAuditLibrary()
     const lastUser = [...(c.history || [])].reverse().find((m) => m.role === 'user')
     const ragQuery = c.query || (typeof lastUser?.content === 'string' ? lastUser.content : '')
     const ctx = buildChatContext(lib, ragQuery, c.isZh !== false)
-    return buildMiMoChatRequestBody(c.query, {
+    return buildLlmChatRequestBody(c.query, {
       categories: lib.categories,
       customAttributes: lib.attributes,
       isZh: c.isZh !== false,
@@ -112,7 +112,7 @@ function buildChatBody(c: GoldenCase): Record<string, any> {
       profilePrompt: c.profilePrompt ?? ctx.profilePrompt,
     }, model)
   }
-  return buildMiMoChatRequestBody(c.query, {
+  return buildLlmChatRequestBody(c.query, {
     categories: c.categories || [],
     customAttributes: c.customAttributes || [],
     isZh: c.isZh !== false,
@@ -155,7 +155,7 @@ async function runInboxCase(c: GoldenCase, t: Transport): Promise<CaseOutcome> {
   const lib = buildAuditLibrary()
   const items = (c.items || []).map((it, i) => ({ id: `eval_${i}`, title: it.title, url: it.url }))
   const { messages, sendable, byName } = buildLlmClassifyMessages(items, lib.categories, c.isZh !== false)
-  const body = { model: getMiMoConfig().model, messages, temperature: 0.1 }
+  const body = { model: getLlmConfig().model, messages, temperature: 0.1 }
   const { message, usage } = await send(body, t)
   const idToName = new Map(lib.categories.map((x) => [x.id, x.name]))
   const got = new Map<string, string>()
@@ -171,7 +171,7 @@ async function runInboxCase(c: GoldenCase, t: Transport): Promise<CaseOutcome> {
 }
 
 async function runIntakeCase(c: GoldenCase, t: Transport): Promise<CaseOutcome> {
-  if (t.mode !== 'direct') return { failures: ['智能预填用例需直连密钥（AI_EVAL_MIMO_KEY / MIMO_API_KEY）'], usage: ZERO, requests: 0 }
+  if (t.mode !== 'direct') return { failures: ['智能预填用例需直连密钥（AI_EVAL_LLM_KEY / LLM_API_KEY）'], usage: ZERO, requests: 0 }
   const lib = buildAuditLibrary()
   // 与 extract-metadata 同一份选项清单与解析（生产真源）
   const { attrClause, catClause, catIds, attrIds } = buildIntakeChoiceClauses(lib.categories, lib.attributes)
@@ -181,7 +181,7 @@ async function runIntakeCase(c: GoldenCase, t: Transport): Promise<CaseOutcome> 
   let usage = ZERO
   for (const it of c.items || []) {
     const prompt = buildIntakePrompt({ url: it.url || '', title: it.title, attrClause, catClause })
-    // 与 extract-metadata 线上调用同参数（直连上游，不经 mimo-guard）
+    // 与 extract-metadata 线上调用同参数（直连上游，不经 chat-guard）
     const r = await send({ model: 'mimo-v2.6-flash', messages: [{ role: 'user', content: prompt }], temperature: 0.4, max_tokens: 300, thinking: { type: 'disabled' } }, t, { skipGuard: true })
     usage = sumUsage(usage, r.usage)
     let parsed: any = null
@@ -210,13 +210,13 @@ async function runCase(c: GoldenCase, t: Transport): Promise<CaseOutcome> {
  * 而默认套件全绿却无人发现的假绿。真模型调用由下方 describe.skipIf 门控，绝不在 CI 跑。
  */
 describe('真模型评测通道与生产一致（零网络）', () => {
-  it('打 CloudBase 同域 mimo-chat，不再指向 Supabase /functions/v1/', () => {
+  it('打 CloudBase 同域 ai-chat，不再指向 Supabase /functions/v1/', () => {
     const url = evalFnUrl()
-    expect(url).toMatch(/\/mimo-chat$/)
+    expect(url).toMatch(/\/ai-chat$/)
     expect(url).not.toMatch(/\/functions\/v1\//)
   })
 
-  it('对话用例请求体由生产 buildMiMoChatRequestBody 组装（含 tools 与 system）', () => {
+  it('对话用例请求体由生产 buildLlmChatRequestBody 组装（含 tools 与 system）', () => {
     const body = buildChatBody(GOLDEN_CASES[0])
     expect(body.messages[0].role).toBe('system')
     expect(body.tools).toBe(ULINK_AGENT_TOOLS)
@@ -301,8 +301,8 @@ describe.skipIf(!ENABLED)('AI 真模型 golden 回归评测（手动门控）', 
     const key = readDirectKey()
     if (!token && !key) {
       throw new Error(
-        '缺少凭据：设置 AI_EVAL_TOKEN（CloudBase access token，打线上 mimo-chat），' +
-          '或 AI_EVAL_MIMO_KEY / MIMO_API_KEY（直连 MiMo，本地复跑 mimo-guard）。评测不会静默跳过。',
+        '缺少凭据：设置 AI_EVAL_TOKEN（CloudBase access token，打线上 ai-chat），' +
+          '或 AI_EVAL_LLM_KEY / LLM_API_KEY（直连 MiMo，本地复跑 chat-guard）。评测不会静默跳过。',
       )
     }
     transport = token ? { mode: 'cloud', token, key } : { mode: 'direct', token: '', key }
@@ -324,7 +324,7 @@ describe.skipIf(!ENABLED)('AI 真模型 golden 回归评测（手动门控）', 
     writeFileSync(out, JSON.stringify({
       at: new Date().toISOString(),
       transport: transport.mode,
-      model: getMiMoConfig().model,
+      model: getLlmConfig().model,
       score: { cases: report.length, passAt1: report.filter((r) => r.passAt1).length, pass: report.filter((r) => r.pass).length },
       bySuite,
       usage: { ...total, requests: report.reduce((n, r) => n + r.requests, 0) },

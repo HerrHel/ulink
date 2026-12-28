@@ -32,8 +32,8 @@ vi.mock('../../stores/app.js', () => ({
   useAppStore: () => ({ save: vi.fn() }),
 }))
 
-vi.mock('../../lib/ai/mimoClient.js', () => ({
-  askMiMoStream: vi.fn(async () => ({
+vi.mock('../../lib/ai/llmClient.js', () => ({
+  askLlmStream: vi.fn(async () => ({
     reply: '完成',
     reasoning: '',
     cleanText: '完成',
@@ -41,7 +41,7 @@ vi.mock('../../lib/ai/mimoClient.js', () => ({
     rawText: '完成',
     model: 'test-model',
   })),
-  getMiMoConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
+  getLlmConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
   sanitizeToolResult: (s: string) => s,
 }))
 
@@ -62,11 +62,11 @@ vi.mock('../../lib/ai/siteActions.js', () => ({
 }))
 
 import { useAiChat } from '../../composables/domain/useAiChat.js'
-import { askMiMoStream } from '../../lib/ai/mimoClient.js'
+import { askLlmStream } from '../../lib/ai/llmClient.js'
 import { dispatchSiteCommand } from '../../lib/ai/siteCommander.js'
 import { confirmDestructiveTool, resetDestructiveConfirmations } from '../../composables/domain/useAiChatAgent.js'
 
-const streamMock = vi.mocked(askMiMoStream)
+const streamMock = vi.mocked(askLlmStream)
 const cmdMock = vi.mocked(dispatchSiteCommand)
 
 describe('useAiChat — merge_duplicates confirm 参数落地执行分发', () => {

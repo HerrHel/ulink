@@ -12,7 +12,7 @@
 import type { Category } from '../../types.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { inboxPrompt } from '../../contracts/aiHelperPrompts/inbox.js'
-import { askMiMoRaw, getMiMoConfig, type MiMoChatMessage } from './mimoClient.js'
+import { askLlmRaw, getLlmConfig, type LlmChatMessage } from './llmClient.js'
 import { isPrivateUrl } from './urlGuard.js'
 import { MAX_NEW_CATEGORIES, MIN_NEW_CATEGORY_ITEMS, isNewCategoryId, newCategoryNameOf, sanitizeNewCategoryName, toNewCategoryId } from './inboxNewCategory.js'
 
@@ -110,9 +110,9 @@ export function buildLlmClassifyMessages(
   zh = true,
   /** 前面批次已建议的新分类名：一并给出，让后面的批次沿用同一个名字 */
   proposedNames: string[] = [],
-): { messages: MiMoChatMessage[]; sendable: Array<{ id: string; text: string }>; byName: Map<string, string> } {
+): { messages: LlmChatMessage[]; sendable: Array<{ id: string; text: string }>; byName: Map<string, string> } {
   const sendable: Array<{ id: string; text: string }> = []
-  // 字符预算：mimo-guard 单条消息 4000 字硬上限，80 条长标题（80 字 + 域名）可达 8000+ 字，
+  // 字符预算：chat-guard 单条消息 4000 字硬上限，80 条长标题（80 字 + 域名）可达 8000+ 字，
   // 整轮 413 后一条也归不了。按预算截断，没送到的留给下一次整理（sentCount 如实报数）。
   let used = 0
   for (const it of items) {
@@ -211,7 +211,7 @@ export async function classifyWithLlm(
   const assignments = new Map<string, string>()
   // 没有任何现有分类也照样送审：此时只能靠「建议新分类」把书签归拢
   if (!items.length) return { assignments, sentCount: 0 }
-  if (!getMiMoConfig().enabled) return { assignments, sentCount: 0, error: 'disabled' }
+  if (!getLlmConfig().enabled) return { assignments, sentCount: 0, error: 'disabled' }
 
   const zh = opts?.isZh !== false
   const batches: LlmClassifyItem[][] = []
@@ -242,7 +242,7 @@ export async function classifyWithLlm(
     const timer = setTimeout(onAbort, TIMEOUT_MS)
     try {
       // 只输出 JSON 的归类任务不需要思考：关掉省一半输出与首包时间
-      const reply = await askMiMoRaw(built.messages, { signal: controller.signal, temperature: 0.1, thinking: false, turnId })
+      const reply = await askLlmRaw(built.messages, { signal: controller.signal, temperature: 0.1, thinking: false, turnId })
       replies.push({ reply, sendable: built.sendable })
       done += batch.length
       if (batches.length > 1) opts?.onProgress?.(done, planned)

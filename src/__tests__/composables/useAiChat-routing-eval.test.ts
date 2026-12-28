@@ -59,8 +59,8 @@ vi.mock('../../lib/ai/pageReader.js', () => ({
   fetchPageContent: vi.fn(),
 }))
 
-vi.mock('../../lib/ai/mimoClient.js', () => ({
-  askMiMoStream: vi.fn(async () => ({
+vi.mock('../../lib/ai/llmClient.js', () => ({
+  askLlmStream: vi.fn(async () => ({
     reply: '好的',
     reasoning: '',
     cleanText: '好的',
@@ -69,7 +69,7 @@ vi.mock('../../lib/ai/mimoClient.js', () => ({
     model: 'test-model',
     toolCalls: undefined,
   })),
-  getMiMoConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
+  getLlmConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
   sanitizeToolResult: (s: string) => s,
   sanitizeForPrompt: (s: string, maxLen = 200) => String(s ?? '').slice(0, maxLen),
 }))
@@ -87,8 +87,8 @@ vi.mock('../../lib/ai/siteCommander.js', () => ({
 import { useAiChat } from '../../composables/domain/useAiChat.js'
 import { setLocale } from '../../i18n/index.js'
 import { fetchPageContent } from '../../lib/ai/pageReader.js'
-import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN } from '../../lib/ai/mimoPrompt.js'
-import { askMiMoStream } from '../../lib/ai/mimoClient.js'
+import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN } from '../../lib/ai/llmPrompt.js'
+import { askLlmStream } from '../../lib/ai/llmClient.js'
 import { dispatchSiteCommand } from '../../lib/ai/siteCommander.js'
 import {
   searchWebsitesByIntent,
@@ -97,7 +97,7 @@ import {
 } from '../../lib/ai/cloudAiClient.js'
 
 const readerMock = vi.mocked(fetchPageContent)
-const streamMock = vi.mocked(askMiMoStream)
+const streamMock = vi.mocked(askLlmStream)
 const cmdMock = vi.mocked(dispatchSiteCommand)
 const _searchMock = vi.mocked(searchWebsitesByIntent)
 const similarMock = vi.mocked(findSimilarWebsites)

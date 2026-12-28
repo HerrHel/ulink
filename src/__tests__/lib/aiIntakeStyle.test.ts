@@ -64,16 +64,16 @@ describe('服务端提示词：一句话、像人写的', () => {
 
 describe('服务端闸门：AI_ALLOWED 决定是否调用大模型', () => {
   const PAGE = '<html><head><title>Iconfont 图标库</title><meta name="description" content="阿里巴巴矢量图标库，提供海量图标"></head><body></body></html>'
-  let mimoCalls: Array<{ prompt: string }> = []
+  let llmCalls: Array<{ prompt: string }> = []
   const originalFetch = globalThis.fetch
 
   beforeEach(() => {
-    mimoCalls = []
+    llmCalls = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input)
       if (url.includes('xiaomimimo.com')) {
         const body = JSON.parse(String(init?.body || '{}'))
-        mimoCalls.push({ prompt: body.messages?.[0]?.content || '' })
+        llmCalls.push({ prompt: body.messages?.[0]?.content || '' })
         return new Response(JSON.stringify({
           choices: [{ message: { content: '{"title":"Iconfont","description":"免费可商用的图标库。","suggestedCategoryId":null,"suggestedAttrIds":[]}' } }],
         }), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -97,19 +97,19 @@ describe('服务端闸门：AI_ALLOWED 决定是否调用大模型', () => {
   })
 
   it('未放行（试用用完 / 未登录）：不调用大模型，仍返回网页原标题，ai=skipped', async () => {
-    const res = await call({ MIMO_API_KEY: 'k', AI_ALLOWED: false })
+    const res = await call({ LLM_API_KEY: 'k', AI_ALLOWED: false })
     const data = await res.json() as Record<string, unknown>
-    expect(mimoCalls).toHaveLength(0)
+    expect(llmCalls).toHaveLength(0)
     expect(data.success).toBe(true)
     expect(data.title).toContain('Iconfont')
     expect(data.ai).toBe('skipped')
   })
 
   it('放行：调用大模型，提示词带上用户风格样本，备注经句末清洗，ai=used', async () => {
-    const res = await call({ MIMO_API_KEY: 'k', AI_ALLOWED: true })
+    const res = await call({ LLM_API_KEY: 'k', AI_ALLOWED: true })
     const data = await res.json() as Record<string, unknown>
-    expect(mimoCalls).toHaveLength(1)
-    expect(mimoCalls[0].prompt).toContain('- 看番用')
+    expect(llmCalls).toHaveLength(1)
+    expect(llmCalls[0].prompt).toContain('- 看番用')
     expect(data.description).toBe('免费可商用的图标库')
     expect(data.ai).toBe('used')
   })

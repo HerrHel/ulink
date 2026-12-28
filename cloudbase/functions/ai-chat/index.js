@@ -1,8 +1,8 @@
 /**
- * mimo-chat — 小米 MiMo 大模型的服务端安全转发（CloudBase HTTP 云函数，密钥永不出后端）
+ * ai-chat — 小米 MiMo 大模型的服务端安全转发（CloudBase HTTP 云函数，密钥永不出后端）
  *
- * 从 supabase/functions/mimo-chat/index.ts 迁移而来。业务逻辑**原样搬**：
- * SSE 流式透传、请求体校验/token 预算/model 白名单（mimo-guard.ts 真源派生）、
+ * 从 supabase/functions/ai-chat/index.ts 迁移而来。业务逻辑**原样搬**：
+ * SSE 流式透传、请求体校验/token 预算/model 白名单（chat-guard.ts 真源派生）、
  * CORS fail-closed、上游超时 + 客户端断连取消（断连后不空耗配额）、
  * 上游错误体不透传（S11，可能含 key 片段）。
  *
@@ -22,17 +22,17 @@
 const http = require('http')
 const crypto = require('crypto')
 const { Readable, Transform } = require('stream')
-const { validateChatBody, isOriginAllowed, buildCorsHeaders } = require('./mimo-guard.js')
+const { validateChatBody, isOriginAllowed, buildCorsHeaders } = require('./chat-guard.js')
 const { verifyCbToken } = require('./cb-auth.js')
 const { sanitizeTurnId, classifyTurnRequest } = require('./turn-billing.js')
 const { createChatMeter, settledTokens, shouldReleaseCharge } = require('./chat-meter.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
-const MIMO_API_KEY = process.env.MIMO_API_KEY || ''
-const MIMO_BASE_URL = (process.env.MIMO_BASE_URL || 'https://api.xiaomimimo.com/v1').replace(/\/+$/, '')
-const MIMO_MODEL = process.env.MIMO_MODEL || 'mimo-v2.6-flash'
-const ALLOWED_MODELS = (process.env.MIMO_ALLOWED_MODELS || '').split(',').map((s) => s.trim()).filter(Boolean)
+const LLM_API_KEY = process.env.LLM_API_KEY || ''
+const LLM_BASE_URL = (process.env.LLM_BASE_URL || 'https://api.xiaomimimo.com/v1').replace(/\/+$/, '')
+const LLM_MODEL = process.env.LLM_MODEL || 'mimo-v2.6-flash'
+const ALLOWED_MODELS = (process.env.LLM_ALLOWED_MODELS || '').split(',').map((s) => s.trim()).filter(Boolean)
 /** 环境变量优先；未注入时回落到主站/默认域/本地 dev，避免「空配置 = 任意 Origin」 */
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://ulink.ren',
@@ -48,18 +48,18 @@ const ENV_ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
   .map((s) => s.trim())
   .filter(Boolean)
 const ALLOWED_ORIGINS = ENV_ALLOWED_ORIGINS.length ? ENV_ALLOWED_ORIGINS : DEFAULT_ALLOWED_ORIGINS
-const RATE_LIMIT_PER_MIN = parseInt(process.env.MIMO_CHAT_RATE_LIMIT_PER_MIN || '30', 10)
+const RATE_LIMIT_PER_MIN = parseInt(process.env.AI_CHAT_RATE_LIMIT_PER_MIN || '30', 10)
 /** 匿名全局限流：与 IP 无关，兜底 XFF 可伪造（AGENTS.md 2026-10-30 实测），默认 120/min */
 // 全局日预算（真源 cloudbase/_shared/daily-budget.ts，派生件勿手改）
 const { readDailyBudget, consumeDailyBudget, BUDGET_EXHAUSTED_BODY } = require('./daily-budget.js')
 /** 全局日预算（AI 请求次数）：触顶当天 503，0 = 关闭 */
-const DAILY_BUDGET = readDailyBudget(process.env.MIMO_CHAT_DAILY_BUDGET, 5000)
+const DAILY_BUDGET = readDailyBudget(process.env.AI_CHAT_DAILY_BUDGET, 5000)
 /**
  * 上游超时（ms）。AbortSignal 会覆盖整个流式 body：一旦超时，正在输出的回答会被掐断。
  * 默认 115s 留 5s 余量给函数 120s 上限（scripts/deploy-cloudbase-fn.mjs 的 FN_PROFILE），
  * 保证能在被 SCF 杀掉前补发 SSE 错误帧、把「中断」如实告知客户端。
  */
-const UPSTREAM_TIMEOUT_MS = parseInt(process.env.MIMO_CHAT_TIMEOUT_MS || '115000', 10)
+const UPSTREAM_TIMEOUT_MS = parseInt(process.env.AI_CHAT_TIMEOUT_MS || '115000', 10)
 /**
  * 音频物化：前端只传存储 URL，函数侧下载转 base64。
  * 起因（2026-11-03 实测）：CloudBase HTTP 访问服务入站 body 上限约 512KB~1MB
@@ -67,8 +67,8 @@ const UPSTREAM_TIMEOUT_MS = parseInt(process.env.MIMO_CHAT_TIMEOUT_MS || '115000
  * （远程 URL 报「`data` is not set」），且 MiMo 侧能处理 8.53MB / 11.9M 字符。
  * 若由前端传 base64，3.5MB 以上的音频会被网关直接拒收 → 该上限形同虚设。
  */
-const MAX_AUDIO_FETCH_BYTES = parseInt(process.env.MIMO_CHAT_MAX_AUDIO_BYTES || '10485760', 10)
-const AUDIO_FETCH_TIMEOUT_MS = parseInt(process.env.MIMO_CHAT_AUDIO_FETCH_TIMEOUT_MS || '25000', 10)
+const MAX_AUDIO_FETCH_BYTES = parseInt(process.env.AI_CHAT_MAX_AUDIO_BYTES || '10485760', 10)
+const AUDIO_FETCH_TIMEOUT_MS = parseInt(process.env.AI_CHAT_AUDIO_FETCH_TIMEOUT_MS || '25000', 10)
 /** 允许代拉的存储域名（防 SSRF：客户端给的 URL 不得指向任意/内网主机） */
 const AUDIO_URL_HOSTS = ['tcloudbasegateway.com', 'tcb.qcloud.la', 'myqcloud.com', 'tencentcloudbase.com']
 /**
@@ -99,7 +99,7 @@ async function recordUsage(db, uid, metric, amount, ref, period) {
       p_period: period,
     })
   } catch (e) {
-    console.warn('[mimo-chat] record_usage failed:', (e && e.message) || e)
+    console.warn('[ai-chat] record_usage failed:', (e && e.message) || e)
   }
 }
 
@@ -119,7 +119,7 @@ async function settleQuota(db, ref, actual, period) {
 
 /**
  * 计费口径的递归字符近似：统计整个上游 payload（含 tools schema、媒体块内联 base64/URL）。
- * 与 mimo-guard.textLength 不同——后者对媒体块返回 0 用于「校验预算」；
+ * 与 chat-guard.textLength 不同——后者对媒体块返回 0 用于「校验预算」；
  * 这里 base64 字符必须计入，否则会低估实际发给上游的载荷（虚低 token 预扣）。
  */
 function approximateTextLength(value) {
@@ -397,7 +397,7 @@ const server = http.createServer(async (req, res) => {
       const line = JSON.stringify({
         ts: new Date().toISOString(),
         level,
-        service: 'mimo-chat',
+        service: 'ai-chat',
         trace_id: traceId,
         uid,
         event,
@@ -582,8 +582,8 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    if (!MIMO_API_KEY) {
-      sendJson(res, 503, { error: 'AI 服务未配置（服务端缺少 MIMO_API_KEY）' }, cors)
+    if (!LLM_API_KEY) {
+      sendJson(res, 503, { error: 'AI 服务未配置（服务端缺少 LLM_API_KEY）' }, cors)
       return
     }
 
@@ -612,7 +612,7 @@ const server = http.createServer(async (req, res) => {
     // 限流 fail-closed：转发计费通道宁可暂时不可用，也不无限放行。
     // 匿名请求已在入口 401（2026-12-01），这里只有登录用户，按 uid 限流（跨设备统一口径）
     const rl = await db.rpc('consume_rate_limit', {
-      p_key: 'mimo-chat:uid:' + uid,
+      p_key: 'ai-chat:uid:' + uid,
       p_limit: RATE_LIMIT_PER_MIN,
       p_window_secs: 60,
     })
@@ -629,7 +629,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 全局日预算：与身份无关的最后一道闸，防模型成本被刷爆
-    const budget = await consumeDailyBudget(db, 'mimo-chat', DAILY_BUDGET)
+    const budget = await consumeDailyBudget(db, 'ai-chat', DAILY_BUDGET)
     if (await bailIfDisconnected()) return
     if (budget !== 'ok') {
       logEvent(budget === 'exhausted' ? 'warn' : 'error', 'daily_budget', { status: 503, errorKind: budget === 'exhausted' ? 'budget_exhausted' : 'rate_limit_rpc_failed' })
@@ -648,7 +648,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (await bailIfDisconnected()) return
     const guard = validateChatBody(body, {
-      defaultModel: MIMO_MODEL,
+      defaultModel: LLM_MODEL,
       allowedModels: ALLOWED_MODELS,
     })
     if (!guard.ok) {
@@ -809,11 +809,11 @@ const server = http.createServer(async (req, res) => {
     if (await bailIfDisconnected()) return
 
     upstreamStarted = true
-    const upstream = await fetch(MIMO_BASE_URL + '/chat/completions', {
+    const upstream = await fetch(LLM_BASE_URL + '/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + MIMO_API_KEY,
+        Authorization: 'Bearer ' + LLM_API_KEY,
       },
       body: JSON.stringify(guard.value),
       signal: AbortSignal.any([upstreamAbort.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
@@ -884,5 +884,5 @@ const server = http.createServer(async (req, res) => {
 
 const PORT = Number(process.env.PORT) || 9000
 server.listen(PORT, () => {
-  console.log('[mimo-chat] listening on :' + PORT)
+  console.log('[ai-chat] listening on :' + PORT)
 })

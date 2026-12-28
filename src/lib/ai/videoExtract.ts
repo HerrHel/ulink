@@ -14,7 +14,7 @@ import { withAbusePass } from '../abuseGate.js'
 import { edgeFnUrl } from '../cloudbase.js'
 import { getApiToken } from '../authDriver.js'
 import { toast } from '../toast.js'
-import { askMiMo, sanitizeForPrompt } from './mimoClient.js'
+import { askLlm, sanitizeForPrompt } from './llmClient.js'
 import { isAiEnabled } from './aiEnabled.js'
 import { getLocale, t } from '../../i18n/index.js'
 import type { Category, CustomAttribute } from '../../types.js'
@@ -32,7 +32,7 @@ export interface VideoChapter {
 }
 
 /** 服务端实际使用的解析通道（用于用户可见的来源披露与排障） */
-export type VideoExtractProvider = 'bilibili-native' | 'youtube-api' | 'worker' | 'jina'
+export type VideoExtractProvider = 'bilibili-native' | 'youtube-api' | 'worker' | 'reader' | 'jina'
 
 /** extract-video 云函数 返回的统一内容结构 */
 export interface VideoExtractServerResult {
@@ -89,7 +89,7 @@ export function videoSourceLabel(source: string | undefined | null): string {
 }
 
 /** 已知的解析通道枚举（服务端字段可能缺失或拼写异常，非法值一律丢弃） */
-const KNOWN_PROVIDERS: readonly VideoExtractProvider[] = ['bilibili-native', 'youtube-api', 'worker', 'jina']
+const KNOWN_PROVIDERS: readonly VideoExtractProvider[] = ['bilibili-native', 'youtube-api', 'worker', 'reader', 'jina']
 
 function parseProvider(raw: unknown): VideoExtractProvider | undefined {
   return typeof raw === 'string' && (KNOWN_PROVIDERS as readonly string[]).includes(raw)
@@ -218,7 +218,7 @@ export async function fetchVideoExtractServer(
 }
 
 /** 注入提示词的内容截断上限：总结只需要概要，不做全量内容外送。
- *  上限须与转发层单条消息上限对齐（mimo-guard MAX_MESSAGE_CHARS_DEFAULT = 4000）：
+ *  上限须与转发层单条消息上限对齐（chat-guard MAX_MESSAGE_CHARS_DEFAULT = 4000）：
  *  模板文案（~120）+ 问题（≤200）+ 内容（≤3500）合计不超限，否则超长视频的总结
  *  会被 guard 413 整条拒绝、静默失效。 */
 const SUMMARY_MAX_INPUT_CHARS = 3500
@@ -267,7 +267,7 @@ export async function extractVideoInsightsWithAI(
         : `Below is public text from a video or post. Summarize the websites/tools mentioned and key points, under 90 words:${cardFmtEn}\n\n${safeText}`)
 
   try {
-    const res = await askMiMo(prompt, {
+    const res = await askLlm(prompt, {
       categories,
       customAttributes: attributes,
       isZh,

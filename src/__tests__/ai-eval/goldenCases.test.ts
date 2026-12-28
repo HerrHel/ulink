@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { GOLDEN_CASES, checkGoldenExpectation, hasAnyExpectation, isUngatedWrite, scoreClassification } from './goldenCases.js'
-import { FENCE } from '../../lib/ai/mimoPrompt.js'
+import { FENCE } from '../../lib/ai/llmPrompt.js'
 
 describe('golden 关键要素比对器', () => {
   it('allOf：全部命中通过，缺一项即失败', () => {
