@@ -22,14 +22,14 @@ export interface VideoExtractPayload {
   description: string
   subtitles: string
   comments: string[]
-  /** 仅 generic 路径填充：Jina 抓取的完整 Markdown 正文 */
+  /** 仅 generic 路径填充：网页兜底读到的正文 */
   markdown?: string
   /** 是否走了通用降级路径（平台 API 不可用/风控时如实标注） */
   degraded: boolean
 }
 
 // ── URL 校验（轻量版）──
-// 本函数从不直接 fetch 用户 URL（只直连固定 API 主机 + r.jina.ai），
+// 本函数从不直接 fetch 用户 URL（只直连固定 API 主机，网页读取兜底走 page-fetch（逐跳校验）），
 // 故不做 check-link 级 DNS 校验；但拒绝内网字面地址，防滥用第三方抓取服务探测内网。
 
 const PRIVATE_LITERAL_HOSTS = new Set([

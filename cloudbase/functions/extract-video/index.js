@@ -3,7 +3,7 @@
  *
  * 从 supabase/functions/extract-video/index.ts 迁移而来。业务逻辑**原样搬**：
  * 短链逐跳解析（每跳 SSRF 校验）、B站适配器（view/热评/CC 字幕/AI 语音小结）、
- * YouTube Data API（无 key 则降级）、r.jina.ai 通用降级（degraded 如实标注）、
+ * YouTube Data API（无 key 则降级）、直接抓网页的通用降级（degraded 如实标注）、
  * CORS fail-closed、客户端断连取消。平台解析真源 video-adapters.ts（build-fn-assets 派生）。
  *
  * 迁移差异（与 read-page/check-link 同口径）：
