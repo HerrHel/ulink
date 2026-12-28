@@ -148,6 +148,10 @@ describe('注销 purge_user_data', () => {
     while ((await svc(`purge_backup_step('in-backup', 0)`)).more) expect(++steps).toBeLessThan(50)
     expect(steps).toBe(total + 1)
     expect(await holding()).toBe(0)
+    expect(await su(db, `SELECT day FROM db_backup WHERE row_counts IS DISTINCT FROM payload->'row_counts'
+      OR bytes <> length(payload::text) OR EXISTS (
+        SELECT FROM jsonb_each(payload->'tables') a(k,v)
+        WHERE (row_counts->>k)::int IS DISTINCT FROM jsonb_array_length(v))`)).toEqual([])
     expect(await su(db, `SELECT 1 FROM private.backup_purge_queue WHERE user_id = 'in-backup'`)).toEqual([])
 
     // 别人的行一条不少、顺序不变
