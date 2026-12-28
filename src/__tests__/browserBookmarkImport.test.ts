@@ -13,7 +13,7 @@ describe('summarizeBrowserBookmarks', () => {
   it('已有的不算新；浏览器里重复的网址只算一次；只统计新书签涉及的文件夹', () => {
     const items = [bm('https://a.com/', '工作'), bm('https://a.com', '工作'), bm('https://b.com', '学习'), bm('https://c.com', '旧')]
     const s = summarizeBrowserBookmarks(items, new Set(['https://c.com']), key)
-    expect(s).toEqual({ total: 4, fresh: 2, existing: 1, folders: ['工作', '学习'] })
+    expect(s).toEqual({ total: 4, fresh: 2, existing: 1, folders: ['工作', '学习'], subfolders: [] })
   })
 })
 

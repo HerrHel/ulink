@@ -289,6 +289,16 @@ function adoptionBox(f) {
     small('每台设备每个动作每天计一次；应用远少于方案，说明结果不合用'))
 }
 
+/** 导入书签文件时带不带子文件夹（口径见迁移 20261229000010_funnel_import_folders.sql） */
+const IMPORTS = [['import_file', '导入书签文件'], ['import_nested', '其中带子文件夹'], ['import_nested_tags', '子文件夹转成标签']]
+function importBox(f) {
+  if (f?.d7?.import_file == null) return h('div', { class: 'box' }, small('暂时读不到'))
+  return h('div', { class: 'box' },
+    h('div', { class: 'grid3 muted small' }, h('span', {}, '动作'), h('span', {}, '7 天'), h('span', {}, '30 天')),
+    IMPORTS.map(([k, name]) => h('div', { class: 'grid3' }, h('span', {}, name), h('span', {}, num(f.d7[k])), h('span', {}, num(f.d30[k])))),
+    small('每台设备每个动作每天计一次；带子文件夹的占多数时，再考虑做子分类'))
+}
+
 /** 按注册周看有多少人存下了自己的书签（不算初始示例；口径见迁移 20261225000004_admin_funnel_cohorts.sql） */
 function cohortBox(f) {
   if (!f?.cohorts?.length) return h('div', { class: 'box' }, small(f?.cohorts ? '最近 6 周没有新注册' : '暂时读不到'))
@@ -332,6 +342,7 @@ const PAGES = {
     h('h2', {}, '转化统计'), funnelBox(d.funnel),
     h('h2', {}, '注册后存下自己的书签'), cohortBox(d.funnel),
     h('h2', {}, 'AI 结果采纳'), adoptionBox(d.funnel),
+    h('h2', {}, '导入书签文件'), importBox(d.funnel),
     h('button', { type: 'button', class: 'more plain', onclick: openPasskeys }, '指纹 / 面容设置'))
   } },
   users: { name: '用户', empty: '没有符合条件的用户', card: (u) => h('button', { class: 'box', type: 'button', onclick: () => openUser(u.uid) },

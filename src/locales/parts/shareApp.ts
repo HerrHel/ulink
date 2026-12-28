@@ -208,6 +208,8 @@ export const shareAppZh = {
       folders: '这些书签带有文件夹',
       byFolder: '按文件夹分类',
       flat: '都放进未分类',
+      subTags: '子文件夹转成标签（{n} 个）',
+      subMerged: '子文件夹里的书签会并入上一层分类',
       offline: '没连上云端，云端已有的同一条可能被旧内容覆盖',
       retry: '重试',
       anyway: '仍然导入',

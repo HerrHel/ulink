@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
   toast: vi.fn(),
+  track: vi.fn(),
   choice: vi.fn(async (..._args: unknown[]): Promise<string | null> => 'folders'),
 }))
 vi.mock('../../lib/toast.js', () => ({ toast: h.toast, toastWithUndo: vi.fn(), showConfirm: vi.fn() }))
@@ -15,6 +16,7 @@ vi.mock('../../stores/importPreview.js', () => ({
     return folderMode && { folderMode, restore: [], signature: req.describe(folderMode).signature }
   },
 }))
+vi.mock('../../lib/funnel.js', () => ({ trackFunnel: h.track }))
 vi.mock('../../lib/search.js', () => ({ clearSearchCache: vi.fn() }))
 vi.mock('../../stores/app.js', () => ({ saveAppData: vi.fn(), debouncedSaveAppData: vi.fn() }))
 
@@ -78,6 +80,17 @@ describe('parseBookmarkHTMLWithFolders 文件夹归属', () => {
   })
 })
 
+describe('parseBookmarkHTMLWithFolders 子文件夹', () => {
+  it('逐层由外到内；与所属文件夹或上层同名的不重复；离开子文件夹后复位', () => {
+    const { bookmarks, subfolders } = parseBookmarkHTMLWithFolders(file(
+      dir('书签栏', a('bar') + dir('Dev', a('d') + dir('前端', a('f') + dir('dev', a('same') + dir('组件库', a('ui')))) + a('d2')), ' PERSONAL_TOOLBAR_FOLDER="true"'),
+    ))
+    expect(Object.fromEntries(bookmarks.map((b, i) => [b.title, subfolders[i]]))).toEqual({
+      bar: [], d: [], f: ['前端'], same: ['前端'], ui: ['前端', '组件库'], d2: [],
+    })
+  })
+})
+
 describe('importData 导入带文件夹的 HTML', () => {
   let ds: ReturnType<typeof useDataStore>
   const run = async (html: string) => {
@@ -90,9 +103,11 @@ describe('importData 导入带文件夹的 HTML', () => {
 
   beforeEach(() => {
     h.toast.mockClear()
+    h.track.mockClear()
+    ds = useDataStore()
+    ds.customAttributes = []
     h.choice.mockReset()
     h.choice.mockResolvedValue('folders')
-    ds = useDataStore()
     ds.bookmarks = []
     ds.categories = [
       { id: CAT_UNCATEGORIZED, name: '未分类', icon: 'star', color: '', order: 0 },
@@ -113,6 +128,41 @@ describe('importData 导入带文件夹的 HTML', () => {
     expect(['s', 'en', 's2'].map(catNameOf)).toEqual(['学习', '学习', '学习'])
     expect(byTitle('bar').categoryId).toBe(CAT_UNCATEGORIZED)
     expect(ds.bookmarks.every((b) => b.notes === '')).toBe(true)
+  })
+
+  const tagsOf = (title: string) => Object.keys(byTitle(title).attributes).filter((id) => byTitle(title).attributes[id]).map((id) => ds.attributeMap[id]?.name)
+  const events = () => h.track.mock.calls.flat()
+
+  it('子文件夹转成标签：每层一个，同名标签合用', async () => {
+    ds.customAttributes = [{ id: 'attr-en', name: '英语', type: 'boolean' }] as typeof ds.customAttributes
+    ds._syncMaps()
+    await run(file(dir('学习', a('s') + dir('英语', a('en') + dir('Grammar Book', a('g'))))))
+    expect((h.choice.mock.calls[0] as unknown as [{ subfolders: string[] }])[0].subfolders).toEqual(['英语', 'Grammar Book'])
+    expect(tagsOf('s')).toEqual([])
+    expect(tagsOf('en')).toEqual(['英语'])
+    expect(tagsOf('g')).toEqual(['英语', 'Grammar Book'])
+    expect(byTitle('en').attributes['attr-en']).toBe(true)
+    expect(ds.customAttributes.map((x) => x.name)).toEqual(['英语', 'Grammar Book'])
+    expect(catNameOf('g')).toBe('学习')
+    expect(events()).toEqual(['import_file', 'import_nested', 'import_nested_tags'])
+  })
+
+  it('不转标签：子文件夹并入上一层分类，不建标签', async () => {
+    h.choice.mockResolvedValue('merged')
+    await run(html)
+    expect(catNameOf('en')).toBe('学习')
+    expect(ds.customAttributes).toEqual([])
+    expect(events()).toEqual(['import_file', 'import_nested'])
+  })
+
+  it('子文件夹里都是已有或文件内重复的网址：不留空标签', async () => {
+    await run(file(dir('学习', a('old'))))
+    h.track.mockClear()
+    h.toast.mockClear()
+    await run(file(dir('学习', dir('旧', a('old')) + a('x') + dir('重复', a('x')))))
+    expect((h.choice.mock.calls[1] as unknown as [{ subfolders?: string[] }])[0].subfolders).toBeUndefined()
+    expect(ds.customAttributes).toEqual([])
+    expect(events()).toEqual(['import_file'])
   })
 
   it('文件夹叫「全部」：落到未分类，不挂到虚拟分类 all 上', async () => {
@@ -139,6 +189,7 @@ describe('importData 导入带文件夹的 HTML', () => {
     expect(ds.bookmarks).toHaveLength(5)
     expect(ds.bookmarks.every((b) => b.categoryId === CAT_UNCATEGORIZED)).toBe(true)
     expect(live()).toHaveLength(2)
+    expect(ds.customAttributes).toEqual([])
   })
 
   it('取消：什么都不导入', async () => {
@@ -148,6 +199,7 @@ describe('importData 导入带文件夹的 HTML', () => {
     await new Promise((r) => setTimeout(r, 0))
     expect(ds.bookmarks).toHaveLength(0)
     expect(h.toast).not.toHaveBeenCalled()
+    expect(h.track).not.toHaveBeenCalled()
   })
 
   it('没有用户文件夹（只有书签栏）：预览里没有分类选项', async () => {
