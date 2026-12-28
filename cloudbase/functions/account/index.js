@@ -250,6 +250,18 @@ const createServer = ({ verify = liveVerify, gateway = liveGateway, app: getAppF
       if (r.error) console.error('[account] deleteFile failed:', r.error)
     }
 
+    // ⑤ 每日备份里的旧记录（best effort）：分批清，没清完的由每日 maintenance 接着清
+    try {
+      const until = Math.min(Date.now() + 8000, started + 25000)
+      while (Date.now() < until) {
+        const r = await db.rpc('purge_backup_step', { p_uid: uid })
+        if (r.error) throw r.error
+        if (!r.data || !r.data.more) break
+      }
+    } catch (e) {
+      console.error('[account] purge_backup_step failed:', e)
+    }
+
     sendJson(
       res,
       200,

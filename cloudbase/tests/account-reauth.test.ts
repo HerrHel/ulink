@@ -82,6 +82,17 @@ describe('注销再验证', () => {
     expect(rpc).toHaveBeenCalledWith('purge_user_data', { p_uid: 'u1' })
   })
 
+  it('备份分批清理：清到没有为止；清理失败不影响注销结果', async () => {
+    const steps = () => rpc.mock.calls.filter(([n]) => n === 'purge_backup_step').length
+    const real = rpc.getMockImplementation()!
+    rpc.mockImplementation(async (n, a) => (n === 'purge_backup_step' ? { data: { more: steps() < 3 }, error: null } : real(n, a)))
+    expect((await call({ action: 'purge', ...proof })).status).toBe(200)
+    expect(steps()).toBe(3)
+    rpc.mockImplementation(async (n, a) => (n === 'purge_backup_step' ? { data: null, error: 'down' } : real(n, a)))
+    expect(await call({ action: 'purge', ...proof })).toMatchObject({ status: 200, body: { ok: true, dataDeleted: true } })
+    rpc.mockImplementation(real)
+  })
+
   it('发验证码：要登录、限次数、失败如实报告', async () => {
     const ask = { action: 'purge_code', email: 'a@b.test' }
     expect(await call(ask)).toEqual({ status: 200, body: { ok: true, verificationId: 'vid' } })

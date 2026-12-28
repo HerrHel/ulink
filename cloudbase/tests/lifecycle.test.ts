@@ -62,6 +62,8 @@ describe('注销 purge_user_data', () => {
     await seedEverything(UID)
     await seedEverything('keep-me')
     await svc(`purge_user_data($1)`, [UID])
+    // 备份分批清理完，队列里的账号标识也随之删除
+    expect(await svc(`purge_backup_step($1, 60000)`, [UID])).toEqual({ more: false })
   })
 
   it('订单保留但去标识化，且清掉支付载荷', async () => {
@@ -129,13 +131,35 @@ describe('注销 purge_user_data', () => {
     }
   })
 
-  it('备份快照里该用户的行同步抹掉', async () => {
+  it('备份快照里该用户的行分批抹掉：每批至少一份，记住进度，清完出队', async () => {
     await seedEverything('in-backup')
     await svc(`fn_create_db_backup(30)`)
+    await su(db, `INSERT INTO db_backup (day, bytes, row_counts, payload)
+      SELECT day - n, bytes, row_counts, payload FROM (SELECT * FROM db_backup ORDER BY day DESC LIMIT 1) b, generate_series(1, 2) n
+      ON CONFLICT (day) DO UPDATE SET payload = EXCLUDED.payload`)
+    const total = (await su(db, `SELECT 1 FROM db_backup`)).length
+    const holding = async () => (await su(db, `SELECT 1 FROM db_backup WHERE payload::text LIKE '%"in-backup"%'`)).length
+    const before = await su<{ p: Record<string, unknown[]> }>(db, `SELECT payload->'tables' AS p FROM db_backup ORDER BY day DESC LIMIT 1`)
+    expect(await holding()).toBeGreaterThanOrEqual(3)
+
     await svc(`purge_user_data('in-backup')`)
-    const [b] = await su<{ p: string }>(db, `SELECT payload::text AS p FROM db_backup ORDER BY day DESC LIMIT 1`)
-    expect(b.p).not.toContain('"in-backup"')
-    expect(b.p).toContain('"keep-me"')
+    expect((await holding())).toBeGreaterThanOrEqual(3) // 注销本身不碰备份
+    let steps = 1
+    while ((await svc(`purge_backup_step('in-backup', 0)`)).more) expect(++steps).toBeLessThan(50)
+    expect(steps).toBe(total + 1)
+    expect(await holding()).toBe(0)
+    expect(await su(db, `SELECT 1 FROM private.backup_purge_queue WHERE user_id = 'in-backup'`)).toEqual([])
+
+    // 别人的行一条不少、顺序不变
+    const after = await su<{ p: Record<string, unknown[]> }>(db, `SELECT payload->'tables' AS p FROM db_backup ORDER BY day DESC LIMIT 1`)
+    const mine = (r: unknown) => ['user_id', 'uid', 'cb_sub'].some((k) => (r as Record<string, unknown>)[k] === 'in-backup')
+    for (const [t, rows] of Object.entries(before[0].p)) expect(after[0].p[t], t).toEqual(rows.filter((r) => !mine(r)))
+  })
+
+  it('每日任务不指定账号时按排队先后清；普通用户不能调用', async () => {
+    while ((await svc(`purge_backup_step()`)).more);
+    expect(await su(db, `SELECT 1 FROM private.backup_purge_queue`)).toEqual([])
+    expect((await run(db, 'authenticated', 'keep-me', `SELECT purge_backup_step('x')`)).error).toBeTruthy()
   })
 })
 
@@ -165,6 +189,7 @@ describe('注销后的账号', () => {
   it('下单、兑换、AI 都不放行，兑换码不消耗，用量记录不会重新长出来', async () => {
     await seedEverything('closed-2')
     await svc(`purge_user_data('closed-2')`)
+    await svc(`purge_backup_step('closed-2', 60000)`)
     await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key)
                   VALUES ('rc-closed', 'unassigned', 'plus_monthly', 0, 'redeem', 'pending', 'CLOSED-01')`)
     const order = await run(db, 'service_role', null, `SELECT create_payment_order('closed-2', 'plus_monthly', 'wechat', 30)`)
