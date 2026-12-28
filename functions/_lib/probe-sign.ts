@@ -70,3 +70,15 @@ export async function verifyProbeSignature(
   const expected = await signProbe(secret, ts, url)
   return safeEqualHex(expected, sig) ? null : 'bad_signature'
 }
+
+/** 中转读取的签名内容：加前缀，与死链探测的签名互不通用 */
+export function readSignPayload(url: string): string {
+  return `read:${url}`
+}
+
+/** 生成带签名的中转读取地址 */
+export async function buildSignedReadUrl(endpoint: string, secret: string, url: string, now = Date.now()): Promise<string> {
+  const sig = await signProbe(secret, now, readSignPayload(url))
+  const q = new URLSearchParams({ url, ts: String(now), sig })
+  return `${endpoint}?${q.toString()}`
+}

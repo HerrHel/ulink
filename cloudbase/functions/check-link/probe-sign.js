@@ -24,7 +24,9 @@ __export(probe_sign_exports, {
   PROBE_SECRET_MIN_LEN: () => PROBE_SECRET_MIN_LEN,
   PROBE_SIG_MAX_SKEW_MS: () => PROBE_SIG_MAX_SKEW_MS,
   buildSignedProbeUrl: () => buildSignedProbeUrl,
+  buildSignedReadUrl: () => buildSignedReadUrl,
   isProbeSecretUsable: () => isProbeSecretUsable,
+  readSignPayload: () => readSignPayload,
   signProbe: () => signProbe,
   verifyProbeSignature: () => verifyProbeSignature
 });
@@ -68,12 +70,22 @@ async function verifyProbeSignature(secret, url, tsRaw, sig, now = Date.now()) {
   const expected = await signProbe(secret, ts, url);
   return safeEqualHex(expected, sig) ? null : "bad_signature";
 }
+function readSignPayload(url) {
+  return `read:${url}`;
+}
+async function buildSignedReadUrl(endpoint, secret, url, now = Date.now()) {
+  const sig = await signProbe(secret, now, readSignPayload(url));
+  const q = new URLSearchParams({ url, ts: String(now), sig });
+  return `${endpoint}?${q.toString()}`;
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   PROBE_SECRET_MIN_LEN,
   PROBE_SIG_MAX_SKEW_MS,
   buildSignedProbeUrl,
+  buildSignedReadUrl,
   isProbeSecretUsable,
+  readSignPayload,
   signProbe,
   verifyProbeSignature
 });

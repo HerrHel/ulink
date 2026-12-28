@@ -70,6 +70,8 @@ const ANON_DAILY_LIMIT = parseInt(process.env.EXTRACT_VIDEO_ANON_DAILY_LIMIT || 
 // 充值/权益过期时回落免费额度，而不是沿用过期 PRO 额度
 const QUOTA_ENFORCE = (process.env.EXTRACT_VIDEO_QUOTA_ENFORCE || 'true') !== 'false'
 const JINA_TIMEOUT_MS = parseInt(process.env.EXTRACT_VIDEO_JINA_TIMEOUT_MS || '', 10) || JINA_DEFAULT_TIMEOUT_MS
+// 海外中转（functions/_lib/probe-read.ts，部署在 ulink-probe）；缺任一项则直连
+const RELAY = { url: process.env.OVERSEAS_READ_URL || '', secret: process.env.PROBE_SHARED_SECRET || '' }
 const GENERIC_MAX_CHARS = 30000
 const MAX_SHORT_LINK_HOPS = 5
 const IP_HASH_SALT = process.env.IP_HASH_SALT || 'ulink-extract-video'
@@ -590,7 +592,7 @@ const server = http.createServer(async (req, res) => {
 
     // 保持已发布客户端识别的回退原因。
     const fallbackReason = adapterAttempted ? 'adapter_empty' : 'worker_unavailable'
-    const page = await readViaJina(resolved.href, { signal, timeoutMs: JINA_TIMEOUT_MS })
+    const page = await readViaJina(resolved.href, { signal, timeoutMs: JINA_TIMEOUT_MS, relay: RELAY })
     if (!page.ok) {
       await refundSyncOnce(getDb())
       if (!res.headersSent) sendJson(res, 502, { error: page.error }, cors)

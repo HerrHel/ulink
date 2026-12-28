@@ -44,7 +44,7 @@ export const AI_PROVIDERS: readonly AiProviderInfo[] = [
     product: '网页正文读取服务',
     website: 'https://jina.ai',
     contact: 'herr@ulink.ren（与链接口人，可转达服务商）',
-    filing: '境外公开网页读取服务；当网页标题/描述抓取失败或平台接口降级时，将待读取网页公开 URL 提交该服务以读取正文',
+    filing: '境外公开网页读取服务；当网页标题/描述抓取失败或平台接口降级时，将待读取网页公开 URL 提交该服务以读取正文（解析视频链接时经与链部署在 Cloudflare 境外节点的中转转发）',
   },
   {
     id: 'favicon-xinac',
@@ -57,7 +57,7 @@ export const AI_PROVIDERS: readonly AiProviderInfo[] = [
 ]
 
 /** 清单最后更新时间——展示在设置页，便于用户判断信息是否新鲜 */
-export const AI_PROVIDERS_UPDATED_AT = '2026-11-10'
+export const AI_PROVIDERS_UPDATED_AT = '2026-12-27'
 
 /**
  * 隐私政策与用户协议中引用的《隐私政策》地址（产品内可直接访问）
