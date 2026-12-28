@@ -138,8 +138,6 @@ export default [
       'scripts/**/*.ts',
       'functions/_lib/probe-core.ts',
       'functions/api/check-link.ts',
-      'functions/_lib/probe-read.ts',
-      'functions/api/read-page.ts',
       'playwright.config.ts',
       'vitest*.config.ts',
       'eslint.config.js',

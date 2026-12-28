@@ -26,16 +26,6 @@ Origin: https://evil.example                    → 403 {"error":"origin_forbidd
 OPTIONS（Origin: https://ulink.ren）            → 204 + ACAO 回显 + Allow-Methods
 ```
 
-## 第二个端点：`/api/read-page`（视频链接读取中转）
-
-上海机房连不上 `r.jina.ai`，`extract-video` 经本端点代取网页正文。同一个 `PROBE_SHARED_SECRET`，
-签名内容带 `read:` 前缀，与死链探测的签名互不通用。只会请求 `r.jina.ai`，返回 `{ ok, text }`。
-真源 `functions/_lib/probe-read.ts`；云函数环境变量 `OVERSEAS_READ_URL` 由部署脚本从 `OVERSEAS_PROBE_URL` 推出。
-**先部署本项目，再部署 `extract-video`。**
-
-r.jina.ai 对 Cloudflare 出口的匿名请求回 401，需要配 Jina API key（配完要重新部署一次才生效）：
-`npx wrangler pages secret put JINA_API_KEY --project-name ulink-probe`
-
 ## 为什么不是 `ulink.pages.dev`，也不是 Worker
 
 - **`ulink.pages.dev` 已不属于本项目**：`*.pages.dev` 是**全局命名空间**（同账号内

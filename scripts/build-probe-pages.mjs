@@ -21,7 +21,15 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const NAMES = ['check-link', 'read-page']
+const entry = resolve(root, 'functions/api/check-link.ts')
+const outfile = resolve(root, 'probe-pages/functions/api/check-link.js')
+
+if (!existsSync(entry)) {
+  console.error(`✖ 找不到真源 ${entry}`)
+  process.exit(1)
+}
+
+mkdirSync(dirname(outfile), { recursive: true })
 
 /**
  * TS 项目里源码用 `.js` 后缀 import `.ts` 文件（Node ESM 约定）。
@@ -40,31 +48,22 @@ const jsToTs = {
   },
 }
 
-for (const name of NAMES) {
-  const entry = resolve(root, `functions/api/${name}.ts`)
-  const outfile = resolve(root, `probe-pages/functions/api/${name}.js`)
-  if (!existsSync(entry)) {
-    console.error(`✖ 找不到真源 ${entry}`)
-    process.exit(1)
-  }
-  mkdirSync(dirname(outfile), { recursive: true })
+// 必须用异步 build()：esbuild 的同步 API 不支持 plugin（js-to-ts 重定向需要它）
+await build({
+  entryPoints: [entry],
+  bundle: true,
+  platform: 'neutral',
+  format: 'esm',
+  target: 'es2022',
+  outfile,
+  logLevel: 'silent',
+  plugins: [jsToTs],
+})
 
-  // 必须用异步 build()：esbuild 的同步 API 不支持 plugin（js-to-ts 重定向需要它）
-  await build({
-    entryPoints: [entry],
-    bundle: true,
-    platform: 'neutral',
-    format: 'esm',
-    target: 'es2022',
-    outfile,
-    logLevel: 'silent',
-    plugins: [jsToTs],
-  })
+const HEADER =
+  '// 本文件由 scripts/build-probe-pages.mjs 从 functions/api/check-link.ts 生成，请勿手改\n'
+const body = readFileSync(outfile, 'utf8')
+if (!body.startsWith('// 本文件由')) writeFileSync(outfile, HEADER + body, 'utf8')
 
-  const header = `// 本文件由 scripts/build-probe-pages.mjs 从 functions/api/${name}.ts 生成，请勿手改\n`
-  const body = readFileSync(outfile, 'utf8')
-  if (!body.startsWith('// 本文件由')) writeFileSync(outfile, header + body, 'utf8')
-  console.log(`✔ probe-pages/functions/api/${name}.js`)
-}
-
+console.log(`✔ ${outfile.replace(root + '\\', '').replace(root + '/', '')}`)
 console.log('  部署：cd probe-pages && npx wrangler pages deploy dist --project-name ulink-probe')

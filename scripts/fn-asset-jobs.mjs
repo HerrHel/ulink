@@ -82,11 +82,6 @@ export const JOBS = [
     from: 'functions/_lib/probe-sign.ts',
     to: 'cloudbase/functions/check-link/probe-sign.js',
   },
-  // extract-video：海外中转读取的签名（同一真源）
-  {
-    from: 'functions/_lib/probe-sign.ts',
-    to: 'cloudbase/functions/extract-video/probe-sign.js',
-  },
   // check-link：可选鉴权（带 token 才按用户执行 linkcheck.daily，匿名仍走 IP 限流）
   {
     from: 'cloudbase/_shared/cb-auth.ts',

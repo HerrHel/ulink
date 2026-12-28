@@ -437,14 +437,6 @@ const FN_EXTRA_ENV = {
     if (origins) out.ALLOWED_ORIGINS = origins
     const jinaTimeout = readEnvLocal('EXTRACT_VIDEO_JINA_TIMEOUT_MS')
     if (jinaTimeout) out.EXTRACT_VIDEO_JINA_TIMEOUT_MS = jinaTimeout
-    // 海外中转读取：与死链探针同一个 Pages 项目、同一个密钥；地址未单独配置时由探针地址推出
-    const readUrl = readEnvLocal('OVERSEAS_READ_URL') ||
-      (readEnvLocal('OVERSEAS_PROBE_URL') || '').replace(/\/api\/check-link$/, '/api/read-page')
-    const probeSecret = readEnvLocal('PROBE_SHARED_SECRET')
-    if (readUrl.endsWith('/api/read-page') && probeSecret) {
-      out.OVERSEAS_READ_URL = readUrl
-      out.PROBE_SHARED_SECRET = probeSecret
-    }
     const yt = readEnvLocal('YOUTUBE_API_KEY')
     if (yt) out.YOUTUBE_API_KEY = yt
     // 视频日配额：默认免费 1/日、匿名 1/日/IP；本地可覆盖或临时关闭（EXTRACT_VIDEO_QUOTA_ENFORCE=false）
