@@ -30,6 +30,7 @@ const req = http.request(process.env.DRILL_URL, { method: 'POST' }, (res) => {
 req.end(sql)
 `
 
+let dropHeartbeat = false
 beforeAll(async () => {
   db = await openDb()
   home = mkdtempSync(join(tmpdir(), 'ulink-drill-'))
@@ -42,11 +43,16 @@ beforeAll(async () => {
     req.on('data', (c) => { sql += c })
     req.on('end', async () => {
       try {
+        const primary = sql.startsWith('INSERT INTO private.backup_node_health') && sql.includes("'primary'")
+        if (primary && dropHeartbeat) {
+          res.end(JSON.stringify({ data: { Rows: null, AffectedRows: 0 } }))
+          return
+        }
         const out = await db.exec(sql, { rowMode: 'array' })
         const rows = (out.at(-1)?.rows ?? []) as unknown[][]
         // 与 tcb --json 一致：每行是 JSON 数组字符串，json 列以文本返回
         const Rows = rows.map((r) => JSON.stringify(r.map((v) => (v && typeof v === 'object' ? JSON.stringify(v) : v))))
-        res.end(JSON.stringify({ data: { Rows } }))
+        res.end(JSON.stringify({ data: primary ? { Rows: null, AffectedRows: rows.length } : { Rows } }))
       } catch (e) {
         res.statusCode = 500
         res.end(`ERROR: ${(e as Error).message}`)
@@ -146,6 +152,10 @@ describe('本机备份', () => {
     const state = async () => Object.values((await su(db, statusSql))[0])[0]
     expect(await state()).toBe('NODE_STALE')
     expect((await pull('', '--checkpoint', '--node','primary','--pin','wrong')).code).toBe(1)
+    dropHeartbeat = true
+    try {
+      expect((await pull('', '--checkpoint', ...node)).out).toContain('心跳未确认')
+    } finally { dropHeartbeat = false }
     expect((await pull('', '--checkpoint', ...node)).code).toBe(0)
     expect(await state()).toBe('NODE_STALE')
     expect((await pull('', '--drill-latest','--with-delta', ...node)).code).toBe(0)

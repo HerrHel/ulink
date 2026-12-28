@@ -38,7 +38,7 @@ export function heartbeat(query, node, day, drill = false) {
   const sql = `INSERT INTO private.backup_node_health(node,${fields})
     SELECT '${node}',${values} WHERE '${day}'::date=(SELECT max(day) FROM public.db_backup)
     ON CONFLICT (node) DO UPDATE SET ${update} RETURNING 'ok'`
-  if (query(sql) !== 'ok') throw Error('备份节点心跳未确认')
+  if (query(sql, { heartbeat: true }) !== 'ok') throw Error('备份节点心跳未确认')
 }
 
 // 按首次成功登记的节点逐台检查，主机断电也能发现。

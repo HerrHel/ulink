@@ -124,8 +124,8 @@ async function decrypt(file, out) {
   console.log(`已解密到 ${out}（含全部用户数据，用完删掉）`)
 }
 
-/** 只读查询，返回第一行第一列；断线重试 */
-function query(sql) {
+/** 业务数据只读。仅节点心跳允许用单行写入回执代替结果集。 */
+function query(sql, { heartbeat = false } = {}) {
   const directJs = [
     resolve(homedir(), '.workbuddy/binaries/node/cli-connector-packages/node_modules/@cloudbase/cli/bin/tcb'),
     resolve(homedir(), 'AppData/Roaming/npm/node_modules/@cloudbase/cli/bin/tcb'),
@@ -136,7 +136,8 @@ function query(sql) {
   for (let n = 1; ; n++) {
     try {
       const out = execFileSync(exe, argv, { encoding: 'utf8', stdio: 'pipe', timeout: 75000, windowsHide: true, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS, MSYS_NO_PATHCONV: '1' } })
-      const rows = JSON.parse(out.slice(out.indexOf('{')))?.data?.Rows
+      const { Rows: rows, AffectedRows } = JSON.parse(out.slice(out.indexOf('{'))).data
+      if (heartbeat && !rows?.length) return AffectedRows === 1 ? 'ok' : null
       if (!rows) fail('查询返回格式异常')
       const row = rows[0]
       return row ? (typeof row === 'string' ? JSON.parse(row) : row)[0] : null
