@@ -11,7 +11,7 @@
  */
 
 import { cfCorsHeaders, guardCfRequest, cfPreflightResponse } from '../_lib/cf-guard.js'
-// SSRF 纯逻辑真源（与 check-link / jina-proxy 同一份）：字面量 + IPv4/IPv6 私有段判断
+// SSRF 纯逻辑真源（与 check-link / read-page 同一份）：字面量 + IPv4/IPv6 私有段判断
 import {
   isPrivateHost as isPrivateIpOrHost,
   parseIPv4Hostname,

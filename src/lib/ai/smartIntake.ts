@@ -11,7 +11,7 @@
 import type { Category, CustomAttribute } from '../../types.js'
 import { aiApiUrl } from '../../config/urls.js'
 import { isPrivateUrl } from './urlGuard.js'
-import { fetchPageContentViaJina } from './jinaReader.js'
+import { fetchPageContent } from './pageReader.js'
 import { suggestCategory, suggestAttributes } from '../ai-classify.js'
 import { CATEGORY_SYNONYMS } from './knowledge/categorySynonyms.js'
 import { buildCfHeaders } from './cfHeaders.js'
@@ -143,7 +143,7 @@ export async function fetchUrlMetadataAsync(
   // 2. 降级：经云函数转发至 Jina Reader
   if (!rawTitle && !rawDesc) {
     try {
-      const jinaRes = await fetchPageContentViaJina(url, { timeoutMs: 5000, maxChars: 2000, silentNotice: true })
+      const jinaRes = await fetchPageContent(url, { timeoutMs: 5000, maxChars: 2000, silentNotice: true })
       if (jinaRes && jinaRes.success) {
         rawTitle = jinaRes.title || ''
         rawDesc = jinaRes.description || ''

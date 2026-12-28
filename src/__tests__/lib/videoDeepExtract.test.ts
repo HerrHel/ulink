@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { extractDeepLinksFromText, extractBookmarksFromVideo } from '../../lib/ai/cloudAiClient.js'
-import { fetchPageContentViaJina } from '../../lib/ai/jinaReader.js'
+import { fetchPageContent } from '../../lib/ai/pageReader.js'
 import { fetchVideoExtractServer, generateVideoSummary } from '../../lib/ai/videoExtract.js'
 import type { Category, CustomAttribute } from '../../types.js'
 
-vi.mock('../../lib/ai/jinaReader.js', () => ({
-  fetchPageContentViaJina: vi.fn(),
+vi.mock('../../lib/ai/pageReader.js', () => ({
+  fetchPageContent: vi.fn(),
 }))
 
 vi.mock('../../lib/ai/videoExtract.js', () => ({
@@ -13,7 +13,7 @@ vi.mock('../../lib/ai/videoExtract.js', () => ({
   generateVideoSummary: vi.fn(async () => null),
 }))
 
-const mockFetch = vi.mocked(fetchPageContentViaJina)
+const mockFetch = vi.mocked(fetchPageContent)
 const mockServerExtract = vi.mocked(fetchVideoExtractServer)
 const mockSummary = vi.mocked(generateVideoSummary)
 

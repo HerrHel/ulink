@@ -60,7 +60,7 @@ const RATE_LIMIT = 5
 const RATE_WINDOW_MS = 60 * 60 * 1000
 // 与 IP 无关的全局小时上限：X-Forwarded-For / X-Real-IP 可伪造，按 ip_hash 的 5 次/小时
 // 换一次请求头就是新桶；每条反馈都会发一封邮件，全局桶保证邮件总量有上限（与 check-link /
-// jina-proxy / ai-api 同口径）。正常反馈量远低于此值。
+// read-page / ai-api 同口径）。正常反馈量远低于此值。
 const gfVal = parseInt(process.env.FEEDBACK_GLOBAL_PER_HOUR || '60', 10)
 const RATE_GLOBAL_PER_HOUR = Number.isFinite(gfVal) && gfVal > 0 ? gfVal : 60
 const SMTP_TIMEOUT_MS = 20_000

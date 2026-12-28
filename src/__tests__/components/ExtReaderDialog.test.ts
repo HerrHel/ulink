@@ -8,8 +8,8 @@ const jinaMock = vi.hoisted(() => ({
   fetch: vi.fn(),
 }))
 
-vi.mock('../../lib/ai/jinaReader.js', () => ({
-  fetchPageContentViaJina: (...args: unknown[]) => jinaMock.fetch(...args),
+vi.mock('../../lib/ai/pageReader.js', () => ({
+  fetchPageContent: (...args: unknown[]) => jinaMock.fetch(...args),
 }))
 
 import ExtReaderDialog from '../../components/shell/ExtReaderDialog.vue'
@@ -77,7 +77,7 @@ describe('ExtReaderDialog 侧栏阅读视图', () => {
     w.unmount()
   })
 
-  it('点击获取正文调用 fetchPageContentViaJina，成功后展示简介与正文并隐藏按钮', async () => {
+  it('点击获取正文调用 fetchPageContent，成功后展示简介与正文并隐藏按钮', async () => {
     jinaMock.fetch.mockResolvedValueOnce({
       success: true,
       url: 'https://example.com/post',

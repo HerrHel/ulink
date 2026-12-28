@@ -31,15 +31,15 @@ export const JOBS = [
     from: 'cloudbase/_shared/ssrf-guard.ts',
     to: 'cloudbase/functions/check-link/ssrf-guard.js',
   },
-  // jina-proxy 复用 ssrf-guard 的 CORS + video-adapters 的 URL/DNS 校验（真源同上）
+  // read-page 复用 ssrf-guard 的 CORS 与 URL/内网校验（真源同上）
   {
     from: 'cloudbase/_shared/ssrf-guard.ts',
-    to: 'cloudbase/functions/jina-proxy/ssrf-guard.js',
+    to: 'cloudbase/functions/read-page/ssrf-guard.js',
   },
-  // jina-proxy 必须鉴权（转发第三方抓取服务，匿名开放会沦为免费代理）
+  // read-page 必须鉴权（代用户抓网页，匿名开放会沦为免费代理）
   {
     from: 'cloudbase/_shared/cb-auth.ts',
-    to: 'cloudbase/functions/jina-proxy/cb-auth.js',
+    to: 'cloudbase/functions/read-page/cb-auth.js',
   },
   {
     from: 'cloudbase/_shared/ssrf-guard.ts',
@@ -48,10 +48,6 @@ export const JOBS = [
   {
     from: 'cloudbase/_shared/video-adapters.ts',
     to: 'cloudbase/functions/extract-video/video-adapters.js',
-  },
-  {
-    from: 'cloudbase/_shared/video-adapters.ts',
-    to: 'cloudbase/functions/jina-proxy/video-adapters.js',
   },
   // extract-video 日配额需要识别调用者 uid（与 mimo-chat/share-admin 同一鉴权真源）
   {
@@ -205,7 +201,7 @@ export const JOBS = [
   },
   {
     from: 'cloudbase/_shared/daily-budget.ts',
-    to: 'cloudbase/functions/jina-proxy/daily-budget.js',
+    to: 'cloudbase/functions/read-page/daily-budget.js',
   },
   {
     from: 'cloudbase/_shared/weak-ip.ts',

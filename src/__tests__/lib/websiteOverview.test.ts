@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const jinaMock = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/ai/jinaReader.js', () => ({
-  fetchPageContentViaJina: jinaMock,
+vi.mock('../../lib/ai/pageReader.js', () => ({
+  fetchPageContent: jinaMock,
 }))
 
 import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN } from '../../lib/ai/mimoPrompt.js'

@@ -1,13 +1,9 @@
 /**
- * jinaReader.ts — 真实网页与视频内容读取服务（基于开源 Jina Reader API 协议）
+ * pageReader.ts — 网页正文读取（视频链接读取失败时的兜底也走这里）
  *
- * 核心机制：
- * 1. 经 jina-proxy Edge Function 服务端转发到 https://r.jina.ai/<target_url>，
- *    前端零直连第三方（2026-10-20 决策：取消前端直连例外，改为服务端转发）；
- *    隐私披露：目标 URL 仍会经服务端发送给第三方 r.jina.ai，每次触发以 toast 向用户披露；
- * 2. 将目标 URL 转换为干净易解析的 Markdown 文本与元数据；
- * 3. 包含超时限制与 AbortSignal，绝不做假数据伪造；
- * 4. 无法抓取（未登录/未配置/内网/需登录的平台）时诚实返回错误与清晰指引。
+ * 1. 只请求自家 read-page 云函数，由它直接抓取目标网页，前端零直连外站；
+ * 2. 目标 URL 会发送到与链服务器，每次触发以 toast 告知；
+ * 3. 有超时与 AbortSignal，读不到就如实返回错误，绝不伪造内容。
  */
 
 import { t } from '../../i18n/index.js'
@@ -16,7 +12,7 @@ import { getApiToken } from '../authDriver.js'
 import { edgeFnUrl } from '../cloudbase.js'
 import { isPrivateUrl, sanitizeUrlForExternalService } from './urlGuard.js'
 
-export interface JinaReadResult {
+export interface PageReadResult {
   success: boolean
   url: string
   title?: string
@@ -25,16 +21,16 @@ export interface JinaReadResult {
   error?: string
 }
 
-export async function fetchPageContentViaJina(
+export async function fetchPageContent(
   targetUrl: string,
   options: { signal?: AbortSignal; timeoutMs?: number; maxChars?: number; silentNotice?: boolean } = {}
-): Promise<JinaReadResult> {
+): Promise<PageReadResult> {
   const cleanUrl = targetUrl.trim()
   if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
     return {
       success: false,
       url: cleanUrl,
-      error: t('ai.jinaInvalidUrl'),
+      error: t('ai.pageInvalidUrl'),
     }
   }
 
@@ -42,7 +38,7 @@ export async function fetchPageContentViaJina(
     return {
       success: false,
       url: cleanUrl,
-      error: t('ai.jinaPrivateHostBlocked'),
+      error: t('ai.pagePrivateHostBlocked'),
     }
   }
 
@@ -58,16 +54,16 @@ export async function fetchPageContentViaJina(
     return {
       success: false,
       url: cleanUrl,
-      error: t('ai.jinaUnavailable'),
+      error: t('ai.pageUnavailable'),
     }
   }
   const authHeaders: Record<string, string> = { Authorization: `Bearer ${token}` }
-  const endpoint = edgeFnUrl('jina-proxy')
+  const endpoint = edgeFnUrl('read-page')
   if (!endpoint) {
     return {
       success: false,
       url: cleanUrl,
-      error: t('ai.jinaUnavailable'),
+      error: t('ai.pageUnavailable'),
     }
   }
 
@@ -79,13 +75,13 @@ export async function fetchPageContentViaJina(
   options.signal?.addEventListener('abort', abort, { once: true })
 
   try {
-    if (options.signal?.aborted) return { success: false, url: cleanUrl, error: t('ai.jinaTimeout') }
+    if (options.signal?.aborted) return { success: false, url: cleanUrl, error: t('ai.pageTimeout') }
     const safeUrl = sanitizeUrlForExternalService(cleanUrl)
     // 用户可见隐私披露：本次请求会把目标 URL 经服务端发送给第三方 r.jina.ai（每次触发均提示，不做静默外送）
     if (!options.silentNotice) {
-      toast(t('ai.jinaThirdPartyNotice'))
+      toast(t('ai.pageThirdPartyNotice'))
     }
-    // 前端只调自家 jina-proxy 云函数（服务端转发 r.jina.ai），零直连第三方
+    // 前端只调自家 read-page 云函数（服务端转发 r.jina.ai），零直连第三方
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -101,7 +97,7 @@ export async function fetchPageContentViaJina(
       return {
         success: false,
         url: cleanUrl,
-        error: t('ai.jinaReadFailed', { status: res.status, statusText: res.statusText }),
+        error: t('ai.pageReadFailed', { status: res.status, statusText: res.statusText }),
       }
     }
 
@@ -111,7 +107,7 @@ export async function fetchPageContentViaJina(
       return {
         success: false,
         url: cleanUrl,
-        error: t('ai.jinaEmpty'),
+        error: t('ai.pageEmpty'),
       }
     }
 
@@ -152,13 +148,13 @@ export async function fetchPageContentViaJina(
       return {
         success: false,
         url: cleanUrl,
-        error: t('ai.jinaTimeout'),
+        error: t('ai.pageTimeout'),
       }
     }
     return {
       success: false,
       url: cleanUrl,
-      error: t('ai.jinaNetError', { msg: (err instanceof Error && err.message) || 'Unknown error' }),
+      error: t('ai.pageNetError', { msg: (err instanceof Error && err.message) || 'Unknown error' }),
     }
   } finally {
     clearTimeout(timeoutId)

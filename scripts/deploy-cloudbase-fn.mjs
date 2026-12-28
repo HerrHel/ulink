@@ -312,7 +312,7 @@ const FN_DAILY_BUDGET_KEYS = {
   'extract-video': 'EXTRACT_VIDEO_DAILY_BUDGET',
   'ai-api': 'AIAPI_DAILY_BUDGET',
   'mimo-chat': 'MIMO_CHAT_DAILY_BUDGET',
-  'jina-proxy': 'JINA_PROXY_DAILY_BUDGET',
+  'read-page': 'READ_PAGE_DAILY_BUDGET',
 }
 
 const FN_EXTRA_ENV = {
@@ -380,16 +380,16 @@ const FN_EXTRA_ENV = {
     if (origins) out.ALLOWED_ORIGINS = origins
     return out
   },
-  'jina-proxy': () => {
+  'read-page': () => {
     const out = {
-      IP_HASH_SALT: readEnvLocal('JINA_PROXY_IP_HASH_SALT') || 'ulink-jina-proxy',
+      IP_HASH_SALT: readEnvLocal('READ_PAGE_IP_HASH_SALT') || 'ulink-read-page',
     }
     const origins = readEnvLocal('ALLOWED_ORIGINS')
     if (origins) out.ALLOWED_ORIGINS = origins
-    const rl = readEnvLocal('JINA_PROXY_RATE_LIMIT_PER_MIN')
-    if (rl) out.JINA_PROXY_RATE_LIMIT_PER_MIN = rl
-    const to = readEnvLocal('JINA_PROXY_TIMEOUT_MS')
-    if (to) out.JINA_PROXY_TIMEOUT_MS = to
+    const rl = readEnvLocal('READ_PAGE_RATE_LIMIT_PER_MIN')
+    if (rl) out.READ_PAGE_RATE_LIMIT_PER_MIN = rl
+    const to = readEnvLocal('READ_PAGE_TIMEOUT_MS')
+    if (to) out.READ_PAGE_TIMEOUT_MS = to
     return out
   },
   // 2026-11-09：AI 候选 / 元数据提取从 CF Pages 迁入（复用同一份 handler），
@@ -435,8 +435,8 @@ const FN_EXTRA_ENV = {
     }
     const origins = readEnvLocal('ALLOWED_ORIGINS')
     if (origins) out.ALLOWED_ORIGINS = origins
-    const jinaTimeout = readEnvLocal('EXTRACT_VIDEO_JINA_TIMEOUT_MS')
-    if (jinaTimeout) out.EXTRACT_VIDEO_JINA_TIMEOUT_MS = jinaTimeout
+    const pageTimeout = readEnvLocal('EXTRACT_VIDEO_JINA_TIMEOUT_MS')
+    if (pageTimeout) out.EXTRACT_VIDEO_JINA_TIMEOUT_MS = pageTimeout
     const yt = readEnvLocal('YOUTUBE_API_KEY')
     if (yt) out.YOUTUBE_API_KEY = yt
     // 视频日配额：默认免费 1/日、匿名 1/日/IP；本地可覆盖或临时关闭（EXTRACT_VIDEO_QUOTA_ENFORCE=false）
@@ -546,7 +546,7 @@ const FN_PROFILE = {
   'mimo-chat': { timeout: 120, memorySize: 128 },
   'check-link': { timeout: 40, memorySize: 128 },
   'extract-video': { timeout: 60, memorySize: 256 },
-  'jina-proxy': { timeout: 40, memorySize: 128 },
+  'read-page': { timeout: 40, memorySize: 128 },
   'share-ssr': { timeout: 20, memorySize: 128 },
   'share-admin': { timeout: 20, memorySize: 128 },
   'account': { timeout: 30, memorySize: 128 },

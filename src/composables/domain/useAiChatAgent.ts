@@ -18,7 +18,7 @@ import { createDedupDraftDiff } from '../../lib/ai/draftDiff.js'
 import { findDuplicateCandidates } from '../../lib/ai/localClustering.js'
 import { preparePasswordCompare } from '../../lib/ai/mergeBookmarks.js'
 import { buildDagPlanActionCard, buildDraftDiffActionCard } from '../../lib/ai/siteHitl.js'
-import { fetchPageContentViaJina } from '../../lib/ai/jinaReader.js'
+import { fetchPageContent } from '../../lib/ai/pageReader.js'
 import {
   fetchVideoExtractServer,
   isVideoPlatformUrl,
@@ -375,7 +375,7 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
         })
         // 普通网页抓取兜底（视频平台解析失败时才走，仍如实回报失败原因）
         const readPlainPage = async (): Promise<string> => {
-          const pageData = await fetchPageContentViaJina(targetUrl, { signal: controller.signal, timeoutMs: 9000, maxChars: 25000 })
+          const pageData = await fetchPageContent(targetUrl, { signal: controller.signal, timeoutMs: 9000, maxChars: 25000 })
           if (!pageData.success || !pageData.markdown) {
             return HARDCODED_NOT_EXECUTED_TEXTS.readFailed(pageData.error || '未能成功获取该网页正文内容')
           }

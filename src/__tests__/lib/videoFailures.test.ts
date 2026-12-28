@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 import { extractBookmarksFromVideo } from '../../lib/ai/videoHarvest.js'
 import * as serverModule from '../../lib/ai/videoExtract.js'
-import * as jinaModule from '../../lib/ai/jinaReader.js'
+import * as jinaModule from '../../lib/ai/pageReader.js'
 import * as audioModule from '../../lib/ai/audioCompress.js'
 import * as uploadModule from '../../lib/ai/deepMediaUpload.js'
 import { decomposeVideoForAi } from '../../lib/ai/videoDecompose.js'
@@ -31,7 +31,7 @@ afterEach(() => vi.restoreAllMocks())
 describe('链接解析失败', () => {
   it('服务端与网页读取都失败时说解析失败，不拿链接自身或首页当结果', async () => {
     vi.spyOn(serverModule, 'fetchVideoExtractServer').mockResolvedValue(null)
-    vi.spyOn(jinaModule, 'fetchPageContentViaJina').mockResolvedValue({ success: false, url: '', error: 'x' })
+    vi.spyOn(jinaModule, 'fetchPageContent').mockResolvedValue({ success: false, url: '', error: 'x' })
 
     const res = await extractBookmarksFromVideo('https://www.bilibili.com/video/BV1xQ4y1g73K/')
 
@@ -42,7 +42,7 @@ describe('链接解析失败', () => {
 
   it('用户文字里自带的其他链接照常列出，同时说明视频没读到', async () => {
     vi.spyOn(serverModule, 'fetchVideoExtractServer').mockResolvedValue(null)
-    vi.spyOn(jinaModule, 'fetchPageContentViaJina').mockResolvedValue({ success: false, url: '', error: 'x' })
+    vi.spyOn(jinaModule, 'fetchPageContent').mockResolvedValue({ success: false, url: '', error: 'x' })
 
     const res = await extractBookmarksFromVideo('https://b23.tv/abc 还有 https://excalidraw.com')
 
@@ -115,7 +115,7 @@ describe('发给模型的图片', () => {
 describe('解析失败的回复', () => {
   it('只说失败：无卡片、无预判按钮，直接收尾', async () => {
     vi.spyOn(serverModule, 'fetchVideoExtractServer').mockResolvedValue(null)
-    vi.spyOn(jinaModule, 'fetchPageContentViaJina').mockResolvedValue({ success: false, url: '', error: 'x' })
+    vi.spyOn(jinaModule, 'fetchPageContent').mockResolvedValue({ success: false, url: '', error: 'x' })
     const branches = createQuickBranches({
       ds: { categories: [], customAttributes: [] },
       ui: {},

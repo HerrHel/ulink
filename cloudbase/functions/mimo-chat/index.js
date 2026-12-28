@@ -6,7 +6,7 @@
  * CORS fail-closed、上游超时 + 客户端断连取消（断连后不空耗配额）、
  * 上游错误体不透传（S11，可能含 key 片段）。
  *
- * 迁移差异（与 jina-proxy/check-link 同口径）：
+ * 迁移差异（与 read-page/check-link 同口径）：
  * 1) 鉴权：Supabase getUser → IP 哈希限流（consume_rate_limit fail-closed），
  *    频次收紧到 30/min/IP（原 30/min/user）。转发计费通道宁可暂时不可用也不无限放行。
  * 2) SSE 透传：Deno Response(body) → Node Readable.fromWeb(upstream.body).pipe(res)。

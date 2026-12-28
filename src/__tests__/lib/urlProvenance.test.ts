@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const fetchPage = vi.hoisted(() => vi.fn(async () => ({ success: true, title: 'T', markdown: '正文' })))
-vi.mock('../../lib/ai/jinaReader.js', async (o) => ({ ...(await o<Record<string, unknown>>()), fetchPageContentViaJina: fetchPage }))
+vi.mock('../../lib/ai/pageReader.js', async (o) => ({ ...(await o<Record<string, unknown>>()), fetchPageContent: fetchPage }))
 
 import { isKnownUrl } from '../../lib/ai/urlProvenance.js'
 import { createAiAgentToolRunner, executeConfirmedDestructiveTool, resetDestructiveConfirmations } from '../../composables/domain/useAiChatAgent.js'

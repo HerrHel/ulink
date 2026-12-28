@@ -6,7 +6,7 @@
  * YouTube Data API（无 key 则降级）、r.jina.ai 通用降级（degraded 如实标注）、
  * CORS fail-closed、客户端断连取消。平台解析真源 video-adapters.ts（build-fn-assets 派生）。
  *
- * 迁移差异（与 jina-proxy/check-link 同口径）：
+ * 迁移差异（与 read-page/check-link 同口径）：
  * 1) 鉴权：Supabase getUser → IP 哈希限流（consume_rate_limit fail-closed），20/min/IP。
  * 2) DNS：Deno.resolveDns → dns.promises（DnsResolver 契约不变）。
  * 3) 断连：req.signal → res 'close' 事件。
@@ -331,7 +331,7 @@ const server = http.createServer(async (req, res) => {
   }
   // CORS fail-closed（2026-12-08 入口层审计）：本函数开放匿名通道，原先只在预检时看 Origin——
   // 任意站点用 text/plain 简单请求跳过预检即可借访客浏览器消耗匿名全局桶 / 匿名日额度并触发外呼
-  //（check-link / jina-proxy 早已在此拦截，本函数漏了）。
+  //（check-link / read-page 早已在此拦截，本函数漏了）。
   if (origin && !isOriginAllowed(origin, ALLOWED_ORIGINS)) {
     sendJson(res, 403, { error: 'Origin not allowed' }, cors)
     return

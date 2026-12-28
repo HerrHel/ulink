@@ -290,7 +290,7 @@ test.describe('AI 提问分流路由（mock）', () => {
     const cb = await installCloudBaseSession(page)
     const pageCalls: unknown[] = []
     const mimoBodies: string[] = []
-    await page.route((u) => /\/jina-proxy$/.test(u.pathname), async (route) => {
+    await page.route((u) => /\/read-page$/.test(u.pathname), async (route) => {
       pageCalls.push(route.request().postDataJSON())
       await route.fulfill({
         headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' },

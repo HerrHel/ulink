@@ -55,8 +55,8 @@ vi.mock('../../lib/ai/cloudAiClient.js', () => ({
   extractBookmarksFromVideo: vi.fn(async () => ({ bookmarks: [], videoTitle: '' })),
 }))
 
-vi.mock('../../lib/ai/jinaReader.js', () => ({
-  fetchPageContentViaJina: vi.fn(),
+vi.mock('../../lib/ai/pageReader.js', () => ({
+  fetchPageContent: vi.fn(),
 }))
 
 vi.mock('../../lib/ai/mimoClient.js', () => ({
@@ -86,7 +86,7 @@ vi.mock('../../lib/ai/siteCommander.js', () => ({
 
 import { useAiChat } from '../../composables/domain/useAiChat.js'
 import { setLocale } from '../../i18n/index.js'
-import { fetchPageContentViaJina } from '../../lib/ai/jinaReader.js'
+import { fetchPageContent } from '../../lib/ai/pageReader.js'
 import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN } from '../../lib/ai/mimoPrompt.js'
 import { askMiMoStream } from '../../lib/ai/mimoClient.js'
 import { dispatchSiteCommand } from '../../lib/ai/siteCommander.js'
@@ -96,7 +96,7 @@ import {
   extractBookmarksFromVideo,
 } from '../../lib/ai/cloudAiClient.js'
 
-const readerMock = vi.mocked(fetchPageContentViaJina)
+const readerMock = vi.mocked(fetchPageContent)
 const streamMock = vi.mocked(askMiMoStream)
 const cmdMock = vi.mocked(dispatchSiteCommand)
 const _searchMock = vi.mocked(searchWebsitesByIntent)
