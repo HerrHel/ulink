@@ -223,18 +223,18 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
     const fileSection = attachedFiles.length > 0
       ? wrapUntrustedData('attachment_text', formatAttachedFilesForPrompt(attachedFiles, isZh.value), 20000)
       : ''
-    const mediaSection = unifiedMedia.extraPrompt
     const questionLabel = t('ai.userQuestionLabel')
-    const sectionList = [cardSection, fileSection, mediaSection].filter(Boolean)
-    let promptWithCards = raw
-    if (sectionList.length) {
+    const buildPrompt = (mediaSection: string): string => {
+      const sectionList = [cardSection, fileSection, mediaSection].filter(Boolean)
+      if (!sectionList.length) return raw
       // 把「用户问题 + 结构化前缀」控制在服务端单条消息上限内：
       // 附件正文（单文件最多 15000 字）很容易越界，超出部分截断并显式告知，而不是整个请求被 413 拒绝。
       // 末尾的 1 是材料与问题之间的换行，漏算会让截断后的消息恰好超限 1 字被拒发
       const budget = MAX_USER_MESSAGE_CHARS - questionLabel.length - raw.length - 1
       const sections = fitPromptSections(sectionList, budget, t('ai.attachmentTruncated'))
-      promptWithCards = `${sections}\n${questionLabel}${raw}`
+      return `${sections}\n${questionLabel}${raw}`
     }
+    const promptWithCards = buildPrompt(unifiedMedia.extraPrompt)
     if (promptWithCards.length > MAX_USER_MESSAGE_CHARS) {
       toast(t('ai.promptTooLong', { max: MAX_USER_MESSAGE_CHARS }), false)
       if (abortSlot.current === controller) {
@@ -324,6 +324,16 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
       controller,
       failTurn,
       onStreamStall,
+    }
+    if (unifiedMedia.directVideo) {
+      run.degradeVideo = async () => {
+        loadingTextKey.value = 'ai.deepProcessing'
+        const media = await prepareUnifiedMedia(attachedFiles, raw, String(useAuthStore().user?.id || ''), {
+          forceDecompose: true,
+        })
+        loadingTextKey.value = 'ai.thinking'
+        return { unifiedMedia: media, promptWithCards: buildPrompt(media.extraPrompt) }
+      }
     }
 
     try {

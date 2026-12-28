@@ -123,6 +123,24 @@ describe('上传处理失败不发给 AI', () => {
   })
 })
 
+describe('短视频上传', () => {
+  it('默认整段直传；降级时拆成音轨和画面', async () => {
+    vi.spyOn(audioModule, 'extractAndCompressAudioFromVideo').mockResolvedValue({
+      file: new File(['a'], 'a.mp3', { type: 'audio/mpeg' }),
+      durationSec: 12,
+    })
+    upload()
+    const attached = await processFileForAi(new File(['v'], 'short.mp4', { type: 'video/mp4' }))
+    const files = [{ ...attached, durationSec: 12 }]
+    const direct = await prepareUnifiedMedia(files, '有哪些网站', 'u1')
+    expect(direct.mediaParts.map((p) => p.type)).toEqual(['video_url'])
+    expect(direct.directVideo).toBe(true)
+    const fallback = await prepareUnifiedMedia(files, '有哪些网站', 'u1', { forceDecompose: true })
+    expect(fallback.mediaParts.map((p) => p.type)).toEqual(['input_audio'])
+    expect(fallback.directVideo).toBe(false)
+  })
+})
+
 describe('发给模型的图片', () => {
   it('内联图片最多 4 张，关键帧 https 地址保留，合计最多 24 张', () => {
     const inline = Array.from({ length: 6 }, (_, i) => `data:image/jpeg;base64,${i}`)

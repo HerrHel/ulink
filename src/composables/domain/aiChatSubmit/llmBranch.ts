@@ -18,6 +18,12 @@ import { retrieveVaultKnowledge } from './vaultRetrieval.js'
 import { createAgentLoop, executeToolCall } from './agentLoop.js'
 import type { BranchOutcome, SubmitRun, ToolResultRecord } from './types.js'
 
+/** 模型接口拒收了请求本身（ai-chat 回 502，错误里带上游状态码 400） */
+function isUpstreamBadRequest(err: unknown): boolean {
+  const e = err as { status?: number; code?: string } | null
+  return e?.status === 502 && /\(400\)/.test(e.code || '')
+}
+
 export interface LlmBranchDeps extends AiChatEnv {
   isZh: ComputedRef<boolean>
   chatTurns: Ref<ChatTurn[]>
@@ -33,7 +39,8 @@ export function createLlmBranch(deps: LlmBranchDeps) {
 
   /** 自然语言：MiMo 流式首轮或网站介绍，必要时进入 Agent 续轮 */
   async function runLlmBranch(run: SubmitRun, websiteUrl?: URL): Promise<BranchOutcome> {
-    const { raw, promptWithCards, turnId, resolvedCards, unifiedMedia, assistantTurn, controller, failTurn, onStreamStall } = run
+    const { raw, turnId, resolvedCards, assistantTurn, controller, failTurn, onStreamStall } = run
+    let { promptWithCards, unifiedMedia } = run
     const userTurn = chatTurns.value.find((turn) => turn.id === turnId + '-user')
     let publicWebsiteUrl: string | undefined
     if (websiteUrl) {
@@ -106,7 +113,8 @@ export function createLlmBranch(deps: LlmBranchDeps) {
 
         // 发送前透明摘要：如实记录本次实际发给 AI 的数据构成（条数/字段/截断情况），
         // 挂在用户气泡下可展开查看（隐私透明）。历史裁剪与系统提示词口径均与请求一致。
-        if (userTurn) {
+        const recordSendSummary = () => {
+          if (!userTurn) return
           userTurn.sendSummary = buildSendSummary({
             categories: ds.categories,
             customAttributes: ds.customAttributes,
@@ -123,9 +131,10 @@ export function createLlmBranch(deps: LlmBranchDeps) {
               JSON.stringify(unifiedMedia.images || []).length + JSON.stringify(unifiedMedia.mediaParts || []).length,
           })
         }
+        recordSendSummary()
 
         // 已预读网页的介绍轮只生成说明与卡片，其余首轮由模型选择工具。
-        const llmRes = await askLlmStream(
+        const askFirstRound = () => askLlmStream(
           query,
           {
             categories: ds.categories,
@@ -166,6 +175,21 @@ export function createLlmBranch(deps: LlmBranchDeps) {
             onStall: onStreamStall,
           },
         )
+        let llmRes: Awaited<ReturnType<typeof askLlmStream>>
+        try {
+          llmRes = await askFirstRound()
+        } catch (firstErr) {
+          if (!run.degradeVideo || controller.signal.aborted || !isUpstreamBadRequest(firstErr)) throw firstErr
+          // 整段视频被上游拒收：拆成音轨和画面重发一次（同一 turnId，失败那次不计次数）
+          const next = await run.degradeVideo()
+          if (controller.signal.aborted) return 'stop'
+          ;({ unifiedMedia, promptWithCards } = next)
+          Object.assign(run, next)
+          query = promptWithCards
+          if (userTurn) userTurn.promptContent = promptWithCards
+          recordSendSummary()
+          llmRes = await askFirstRound()
+        }
 
         if (controller.signal.aborted) return 'stop'
         // MiMo 响应已成功落地：此后（工具链/持久化）异常不得再落入本地兜底改写结果，

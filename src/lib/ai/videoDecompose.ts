@@ -212,7 +212,9 @@ export async function extractKeyframesFromVideo(
     return []
   }
 
-  const actualFrameCount = Math.min(frameCount, Math.max(4, Math.floor(durationSec / 5)))
+  // 约每 5 秒一帧；短视频每 2 秒一帧、最多 8 帧，免得一闪而过的网址被漏掉
+  const shortFloor = Math.min(8, Math.ceil(durationSec / 2))
+  const actualFrameCount = Math.min(frameCount, Math.max(4, shortFloor, Math.floor(durationSec / 5)))
   const frames: DecomposedFrame[] = []
   const url = URL.createObjectURL(videoFile)
   const video = document.createElement('video')
@@ -300,7 +302,7 @@ export async function extractKeyframesFromVideo(
 }
 
 /**
- * 核心调度：对中长视频执行完整的「边抽边传 + 流水线重叠」音画拆解
+ * 核心调度：对视频执行完整的「边抽边传 + 流水线重叠」音画拆解
  */
 export async function decomposeVideoForAi(
   videoFile: File,
