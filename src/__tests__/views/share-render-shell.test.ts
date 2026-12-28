@@ -147,8 +147,8 @@ describe('S6/S7 SSR 外壳骨架', () => {
     // Logo SVG 采用 CSS 变量与统一 class 驱动，无硬编码死锁内联 style
     expect(zh).toContain('class="brand-logo-blue s-b"')
     expect(zh).toContain('class="brand-logo-green s-g"')
-    expect(zh).toContain('stroke="var(--brand-logo-blue')
-    expect(zh).toContain('stroke="var(--brand-logo-green')
+    expect(zh).toContain('fill="var(--brand-logo-blue')
+    expect(zh).toContain('fill="var(--brand-logo-green')
     expect(zh).not.toContain('<style>.s-b{stroke:#122E8A}')
     // 质感排版：加载顶级字体与 display 字体栈
     expect(zh).toContain('/fonts/fonts.css')
