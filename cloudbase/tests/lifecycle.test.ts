@@ -34,7 +34,7 @@ async function seedEverything(uid: string) {
   await ok(db, 'authenticated', uid, `INSERT INTO user_security (user_id, master_canary) VALUES ($1, '{}')`, [uid])
   await rpc(db, 'authenticated', uid, `upsert_public_category_share('c')`)
   await rpc(db, 'authenticated', uid, `set_my_timezone('Europe/Paris', true)`)
-  await rpc(db, 'authenticated', uid, `audit_log_event('test.event', NULL, NULL, NULL)`)
+  await rpc(db, 'authenticated', uid, `audit_log_event('login', NULL, NULL, NULL)`)
   await su(db, `INSERT INTO error_logs (user_id, message) VALUES ($1, 'e')`, [uid])
   await su(db, `INSERT INTO entitlements (user_id, plan_id, expires_at) VALUES ($1, 'plus_monthly', now() + interval '30 days')`, [uid])
   await svc(`record_usage($1, 'ai.chars', 10, 'r', '2099-01')`, [uid])

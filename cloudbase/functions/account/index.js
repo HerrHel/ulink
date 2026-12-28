@@ -13,7 +13,14 @@
  * publishable 级 APIKEY，没有管理密钥，无法调用账号删除接口。因此返回结果里
  * 明确区分「数据已删」与「账号待人工删除」，前端据此提示用户。
  *
- * 接口：POST / { "action": "purge" }
+ * 注销前必须再验证一次是本人（2026-12-27）：只凭登录令牌就能清空数据的话，拿到没锁屏的设备或
+ * 令牌的人一次请求即可删光。验证码发到账号邮箱，换回的 uid 必须等于令牌的 uid，因此邮箱由前端
+ * 传入也冒充不了别人。
+ *
+ * 接口：POST / { "action": "purge_code", "email" }
+ *   200 { ok, verificationId }   429 rate_limited   503 code_send_failed
+ * 接口：POST / { "action": "purge", "email", "verificationId", "code" }
+ *   403 reauth_required（没带验证码）/ code_invalid（不对、过期或不属于本账号）
  *   200 { ok, dataDeleted, imagesDeleted, imagesPending, imagesComplete, accountPendingDeletion }
  *   401 未登录 / 令牌无效
  *   503 上游故障（fail-closed，不谎报成功）
@@ -28,7 +35,8 @@
 
 const http = require('http')
 const { verifyCbToken } = require('./cb-auth.js')
-const { parseAllowedOrigins, createCorsPolicy, sendJson, readJsonBody: readJsonBodyLimited } = require('./http-kit.js')
+const { createGatewayAuth } = require('./gateway-auth.js')
+const { parseAllowedOrigins, createCorsPolicy, sendJson, readJsonBody: readJsonBodyLimited, consumeRateLimit } = require('./http-kit.js')
 // 匿名 PoW 通行证（真源 cloudbase/_shared/abuse-guard.ts / tier-gate.ts，派生件勿手改）
 const { readPassSecrets, isPassScope, pickDifficulty, issuePassChallenge, redeemPass } = require('./abuse-guard.js')
 const { rpcConsume } = require('./tier-gate.js')
@@ -92,7 +100,54 @@ async function handlePass(body, res, cors) {
   sendJson(res, 200, { ok: true, pass: r.pass, exp: r.exp, q: r.q }, cors)
 }
 
-const server = http.createServer(async (req, res) => {
+const str = (v, max) => (typeof v === 'string' && v.trim().length <= max ? v.trim() : '')
+
+/**
+ * 核对注销验证码；通过返回 true，否则已写好响应并返回 false。限流 / 上游出错一律不放行。
+ */
+async function confirmOwner(body, uid, db, gateway, res, cors) {
+  const email = str(body.email, 254)
+  const id = str(body.verificationId, 2000)
+  const code = str(body.code, 12)
+  if (!email || !id || !code) {
+    sendJson(res, 403, { error: 'reauth_required' }, cors)
+    return false
+  }
+  if (!(await allow(db, `acct-close:verify:${uid}`, 10, 900, res, cors))) return false
+  let owner
+  try {
+    owner = await gateway.verifyCode(email, id, code)
+  } catch (e) {
+    console.error('[account] verify code failed:', e && e.message)
+    sendJson(res, 503, { error: 'temporarily_unavailable' }, cors)
+    return false
+  }
+  if (owner !== uid) {
+    sendJson(res, 403, { error: 'code_invalid' }, cors)
+    return false
+  }
+  return true
+}
+
+async function allow(db, key, limit, windowSecs, res, cors) {
+  const verdict = await consumeRateLimit(db, key, limit, windowSecs, (e) => console.error('[account] rate limit failed:', e))
+  if (verdict === 'ok') return true
+  if (verdict === 'limited') sendJson(res, 429, { error: 'rate_limited' }, cors)
+  else sendJson(res, 503, { error: 'temporarily_unavailable' }, cors)
+  return false
+}
+
+const liveVerify = (header) => verifyCbToken(header, { envId: ENV_ID })
+const liveGateway = createGatewayAuth({
+  envId: ENV_ID,
+  verifyToken: async (bearer) => {
+    const r = await liveVerify(bearer)
+    return r.ok ? r.uid : null
+  },
+})
+
+/** 依赖可注入，便于测试 */
+const createServer = ({ verify = liveVerify, gateway = liveGateway, app: getAppFn = getApp } = {}) => http.createServer(async (req, res) => {
   const origin = req.headers.origin || ''
   const cors = corsHeaders(origin)
 
@@ -126,13 +181,13 @@ const server = http.createServer(async (req, res) => {
       await handlePass(body, res, cors)
       return
     }
-    if (body.action !== 'purge') {
+    if (body.action !== 'purge' && body.action !== 'purge_code') {
       sendJson(res, 400, { error: 'unknown_action' }, cors)
       return
     }
 
     // ① 鉴权：离线验签拿 uid（fail-closed）
-    const auth = await verifyCbToken(req.headers.authorization, { envId: ENV_ID })
+    const auth = await verify(req.headers.authorization)
     if (!auth.ok) {
       sendJson(res, 401, { error: 'unauthorized' }, cors)
       return
@@ -140,8 +195,27 @@ const server = http.createServer(async (req, res) => {
     const uid = auth.uid
     const started = Date.now()
 
-    const app = getApp()
+    const app = getAppFn()
     const db = app.rdb()
+
+    if (body.action === 'purge_code') {
+      const email = str(body.email, 254)
+      if (!/^[^\s@]+@[^\s@]+$/.test(email)) {
+        sendJson(res, 400, { error: 'email_invalid' }, cors)
+        return
+      }
+      if (!(await allow(db, `acct-close:send:${uid}`, 5, 3600, res, cors))) return
+      try {
+        sendJson(res, 200, { ok: true, verificationId: await gateway.sendCode(email) }, cors)
+      } catch (e) {
+        console.error('[account] send code failed:', e && e.message)
+        sendJson(res, 503, { error: 'code_send_failed' }, cors)
+      }
+      return
+    }
+
+    // 再验证一次是本人，通过之前不碰任何数据
+    if (!(await confirmOwner(body, uid, db, gateway, res, cors))) return
 
     // ② 先取图片路径（purge 会删掉 groups，路径就找不回来了）
     let imagePaths = []
@@ -197,7 +271,11 @@ const server = http.createServer(async (req, res) => {
   }
 })
 
-const PORT = Number(process.env.PORT) || 9000
-server.listen(PORT, () => {
-  console.log('[account] listening on :' + PORT)
-})
+module.exports = { createServer }
+
+if (require.main === module) {
+  const PORT = Number(process.env.PORT) || 9000
+  createServer().listen(PORT, () => {
+    console.log('[account] listening on :' + PORT)
+  })
+}

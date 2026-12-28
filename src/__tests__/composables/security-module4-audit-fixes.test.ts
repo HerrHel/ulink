@@ -333,7 +333,7 @@ describe('模块 4 审计修复专项回归套件 — 安全认证、E2E 与权�
     })) as any
 
     try {
-      const res = await withTokenDriver(() => purgeAccount())
+      const res = await withTokenDriver(() => purgeAccount({ email: 'a@t.test', verificationId: 'v', code: '123456' }))
       expect(res.ok).toBe(true)
 
       expect(e2eStore.isUnlocked).toBe(false)
@@ -869,7 +869,7 @@ describe('模块 4 审计修复专项回归套件 — 安全认证、E2E 与权�
     })) as any
 
     try {
-      const res = await withTokenDriver(() => purgeAccount())
+      const res = await withTokenDriver(() => purgeAccount({ email: 'a@t.test', verificationId: 'v', code: '123456' }))
       expect(res.ok).toBe(true)
       // 撤销堆栈必须被清空
       expect(undoStore.canUndo('g1')).toBe(false)

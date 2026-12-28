@@ -2631,6 +2631,9 @@ function safeStyleValue(v) {
   }
   return out.join("; ");
 }
+function escAttrValue(s) {
+  return s.replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
 function sanitizeNotesHtml(html, bmMap) {
   let out = (html || "").replace(/<!--[\s\S]*?-->/g, "");
   for (const t of NOTES_BLOCKLIST) {
@@ -2673,9 +2676,9 @@ function sanitizeNotesHtml(html, bmMap) {
         if (!st) continue;
         attrs.push(`style="${st}"`);
       } else if (name === "href") {
-        attrs.push(`href="${unq.replace(/"/g, "&quot;")}"`, 'target="_blank"', 'rel="noopener noreferrer nofollow"');
+        attrs.push(`href="${escAttrValue(unq)}"`, 'target="_blank"', 'rel="noopener noreferrer nofollow"');
       } else {
-        attrs.push(`${name}="${unq.replace(/"/g, "&quot;")}"`);
+        attrs.push(`${name}="${escAttrValue(unq)}"`);
       }
     }
     if (tag === "span") {

@@ -111,6 +111,11 @@ export const JOBS = [
     from: 'cloudbase/_shared/cb-auth.ts',
     to: 'cloudbase/functions/account/cb-auth.js',
   },
+  // 注销前用邮箱验证码再确认一次是本人
+  {
+    from: 'cloudbase/_shared/gateway-auth.ts',
+    to: 'cloudbase/functions/account/gateway-auth.js',
+  },
   // redeem（兑换码核销）同样需要验签
   {
     from: 'cloudbase/_shared/cb-auth.ts',

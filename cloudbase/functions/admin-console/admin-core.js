@@ -42,6 +42,39 @@ __export(admin_core_exports, {
 module.exports = __toCommonJS(admin_core_exports);
 var import_node_crypto2 = require("node:crypto");
 
+// cloudbase/_shared/gateway-auth.ts
+function createGatewayAuth(d) {
+  const base = `https://${d.envId}.api.tcloudbasegateway.com/auth/v1`;
+  const post = async (path, body) => {
+    const res = await (d.fetch ?? fetch)(`${base}/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: d.envId, ...body }),
+      signal: AbortSignal.timeout(8e3)
+    });
+    const json = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, json };
+  };
+  return {
+    async sendCode(email) {
+      const r = await post("verification", { email, usage: "email", target: "USER" });
+      const id = r.json.verification_id;
+      if (!r.ok || typeof id !== "string" || !id) throw new Error(`send code: ${r.status} ${String(r.json.error || "")}`);
+      return id;
+    },
+    async verifyCode(email, verificationId, code) {
+      const v = await post("verification/verify", { verification_id: verificationId, verification_code: code });
+      if (v.status >= 500) throw new Error(`verify code: ${v.status}`);
+      const token = v.json.verification_token;
+      if (!v.ok || typeof token !== "string") return null;
+      const s = await post("signin", { username: email, verification_token: token });
+      const access = s.json.access_token;
+      if (!s.ok || typeof access !== "string") throw new Error(`signin: ${s.status} ${String(s.json.error || "")}`);
+      return d.verifyToken(`Bearer ${access}`);
+    }
+  };
+}
+
 // cloudbase/_shared/cb-auth.ts
 var import_node_crypto = require("node:crypto");
 function extractBearer(headerValue) {
@@ -675,37 +708,6 @@ function createAdminHandler(c, ports, opts = {}) {
     } catch (e) {
       console.error("[admin-console]", String(action), e instanceof Error ? e.message : "error");
       return fail(503, "\u670D\u52A1\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5");
-    }
-  };
-}
-function createGatewayAuth(d) {
-  const base = `https://${d.envId}.api.tcloudbasegateway.com/auth/v1`;
-  const post = async (path, body) => {
-    const res = await (d.fetch ?? fetch)(`${base}/${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_id: d.envId, ...body }),
-      signal: AbortSignal.timeout(8e3)
-    });
-    const json = await res.json().catch(() => ({}));
-    return { ok: res.ok, status: res.status, json };
-  };
-  return {
-    async sendCode(email) {
-      const r = await post("verification", { email, usage: "email", target: "USER" });
-      const id = r.json.verification_id;
-      if (!r.ok || typeof id !== "string" || !id) throw new Error(`send code: ${r.status} ${String(r.json.error || "")}`);
-      return id;
-    },
-    async verifyCode(email, verificationId, code) {
-      const v = await post("verification/verify", { verification_id: verificationId, verification_code: code });
-      if (v.status >= 500) throw new Error(`verify code: ${v.status}`);
-      const token = v.json.verification_token;
-      if (!v.ok || typeof token !== "string") return null;
-      const s = await post("signin", { username: email, verification_token: token });
-      const access = s.json.access_token;
-      if (!s.ok || typeof access !== "string") throw new Error(`signin: ${s.status} ${String(s.json.error || "")}`);
-      return d.verifyToken(`Bearer ${access}`);
     }
   };
 }

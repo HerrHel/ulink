@@ -190,6 +190,7 @@ const card = computed(() => props.turn.actionCard as ChatActionCard)
 }
 
 .action-card-desc {
+  overflow-wrap: anywhere;
   font-size:var(--fs-2xs);
   color: var(--text-secondary);
   line-height: 1.5;

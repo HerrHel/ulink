@@ -1,0 +1,98 @@
+/**
+ * 注销再验证（account 云函数）：没有本人邮箱验证码，任何请求都碰不到数据。
+ */
+import type { AddressInfo } from 'node:net'
+import type { Server } from 'node:http'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const ORIGIN = 'https://ulink.test'
+type J = Record<string, unknown>
+let server: Server
+let base = ''
+let limited = ''
+const rpc = vi.fn(async (name: string, args: J): Promise<{ data: unknown; error: unknown }> => {
+  if (name === 'consume_rate_limit') return { data: !limited || !String(args.p_key).startsWith(limited), error: null }
+  return { data: name === 'purge_user_data' ? { ok: true } : [], error: null }
+})
+const gateway = {
+  sendCode: vi.fn(async () => 'vid'),
+  verifyCode: vi.fn(async (_e: string, _i: string, c: string) => (c === '111111' ? 'u1' : c === '222222' ? 'other' : null)),
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks()
+  limited = ''
+  vi.stubEnv('CLOUDBASE_ENV_ID', 'env')
+  vi.stubEnv('CLOUDBASE_APIKEY', 'k')
+  vi.stubEnv('ALLOWED_ORIGINS', ORIGIN)
+  vi.resetModules()
+  // @ts-expect-error 云函数为 CJS，无类型声明
+  const { createServer } = await import('../functions/account/index.js')
+  server = createServer({
+    verify: async (h: string) => (h === 'Bearer good' ? { ok: true, uid: 'u1' } : { ok: false }),
+    gateway,
+    app: () => ({ rdb: () => ({ rpc }) }),
+  })
+  await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r) })
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+})
+afterEach(async () => {
+  await new Promise((r) => { server.close(r) })
+  vi.unstubAllEnvs()
+})
+
+async function call(body: J, token = 'good') {
+  const r = await fetch(base, {
+    method: 'POST', body: JSON.stringify(body),
+    headers: { Origin: ORIGIN, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+  })
+  return { status: r.status, body: await r.json() as J }
+}
+const purged = () => rpc.mock.calls.some(([n]) => n === 'purge_user_data' || n === 'list_user_image_paths')
+const proof = { email: 'a@b.test', verificationId: 'vid', code: '111111' }
+
+describe('注销再验证', () => {
+  it.each([{}, { ...proof, code: '' }, { ...proof, verificationId: undefined }, { ...proof, code: 123456 }])('只有登录令牌、缺验证码：拒绝 %#', async (p) => {
+    expect(await call({ action: 'purge', ...p })).toEqual({ status: 403, body: { error: 'reauth_required' } })
+    expect(purged()).toBe(false)
+  })
+
+  it('验证码不对，或是别的账号的验证码：拒绝', async () => {
+    for (const code of ['999999', '222222']) {
+      expect(await call({ action: 'purge', ...proof, code })).toEqual({ status: 403, body: { error: 'code_invalid' } })
+    }
+    expect(purged()).toBe(false)
+  })
+
+  it('验证服务故障、限流：都不放行', async () => {
+    gateway.verifyCode.mockRejectedValueOnce(new Error('verify code: 500'))
+    expect((await call({ action: 'purge', ...proof })).status).toBe(503)
+    limited = 'acct-close:verify:u1'
+    gateway.verifyCode.mockClear()
+    expect((await call({ action: 'purge', ...proof })).status).toBe(429)
+    expect(gateway.verifyCode).not.toHaveBeenCalled()
+    rpc.mockResolvedValueOnce({ data: null, error: 'down' })
+    expect((await call({ action: 'purge', ...proof })).status).toBe(503)
+    expect(purged()).toBe(false)
+  })
+
+  it('本人验证码正确：清除令牌对应账号的数据', async () => {
+    const r = await call({ action: 'purge', ...proof })
+    expect(r).toMatchObject({ status: 200, body: { ok: true, dataDeleted: true } })
+    expect(rpc).toHaveBeenCalledWith('purge_user_data', { p_uid: 'u1' })
+  })
+
+  it('发验证码：要登录、限次数、失败如实报告', async () => {
+    const ask = { action: 'purge_code', email: 'a@b.test' }
+    expect(await call(ask)).toEqual({ status: 200, body: { ok: true, verificationId: 'vid' } })
+    expect((await call(ask, 'bad')).status).toBe(401)
+    expect((await call({ ...ask, email: 'x' })).status).toBe(400)
+    gateway.sendCode.mockRejectedValueOnce(new Error('send code: 429'))
+    expect((await call(ask)).status).toBe(503)
+    gateway.sendCode.mockClear()
+    limited = 'acct-close:send:u1'
+    expect((await call(ask)).status).toBe(429)
+    expect(gateway.sendCode).not.toHaveBeenCalled()
+    expect(purged()).toBe(false)
+  })
+})

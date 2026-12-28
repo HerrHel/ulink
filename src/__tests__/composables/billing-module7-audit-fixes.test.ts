@@ -198,7 +198,7 @@ describe('模块 7：计费、会员权益、交易链路与云函数微服务�
       return Promise.resolve(new Response(JSON.stringify({ ok: true, dataDeleted: true, accountPendingDeletion: true }), { status: 200 }))
     })
 
-    const res = await purgeAccount()
+    const res = await purgeAccount({ email: 'a@t.test', verificationId: 'v', code: '123456' })
     expect(capturedSignal).toBeInstanceOf(AbortSignal)
     expect(res.ok).toBe(true)
     expect(res.dataDeleted).toBe(true)
@@ -209,7 +209,7 @@ describe('模块 7：计费、会员权益、交易链路与云函数微服务�
       err.name = 'AbortError'
       return Promise.reject(err)
     })
-    const resTimeout = await purgeAccount()
+    const resTimeout = await purgeAccount({ email: 'a@t.test', verificationId: 'v', code: '123456' })
     expect(resTimeout.ok).toBe(false)
     expect(resTimeout.error).toBe('network')
   })
