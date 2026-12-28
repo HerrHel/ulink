@@ -450,7 +450,7 @@ export async function askLlmStream(
     } catch {
       /* 非 JSON 保持原文 */
     }
-    const err = new Error(friendly || `MiMo API request failed (${response.status}): ${errText || response.statusText}`) as Error & {
+    const err = new Error(friendly || t('ai.serviceFailed', { status: response.status })) as Error & {
       status?: number
       code?: string
     }
@@ -752,7 +752,7 @@ export async function askLlmRaw(
     } catch {
       /* 非 JSON 保持原文 */
     }
-    const err = new Error(friendly || `MiMo API request failed (${response.status}): ${errText || response.statusText}`) as Error & {
+    const err = new Error(friendly || t('ai.serviceFailed', { status: response.status })) as Error & {
       status?: number
       code?: string
     }
