@@ -13,8 +13,9 @@
  *   2) 在线视频下载（yt-dlp）有版权风险（《著作权法》53 条(六)）且容器按运行时长计费。
  * 现在只处理**用户自己上传的文件**，不涉及第三方内容获取。
  *
- * 处理失败会写入明确的错误段落，不伪造结果；上传的临时对象处理完即删除。
+ * 任何一个附件处理失败就整体抛错：提问不发给 AI（不扣次），附件留在输入框里供用户处理后重发。
  */
+import { t } from '../../i18n/index.js'
 import type { AttachedMediaFile } from './attachmentHelper.js'
 import { getRawAttachedFile, MAX_DIRECT_VIDEO_DURATION_SEC } from './attachmentHelper.js'
 import { uploadDeepMediaFile } from './deepMediaUpload.js'
@@ -57,7 +58,7 @@ export function detectMediaIntent(text: string): MediaIntent {
  * 处理聊天附件中的媒体文件：
  * - 图片始终返回缩略图；只有用户要 OCR 时才上传原图做 OCR；
  * - 音频/视频必须登录后上传并解析，返回文本注入 prompt；
- * - 失败以 `【文件名：错误】` 写入 extraPrompt，模型会如实告知用户。
+ * - 失败抛出带文件名和原因的错误，由调用方提示用户。
  */
 export async function prepareUnifiedMedia(
   files: AttachedMediaFile[],
@@ -78,7 +79,10 @@ export async function prepareUnifiedMedia(
     .slice(0, 4)
 
   const mediaParts: MiMoMediaPart[] = []
-  const errors: string[] = []
+  const notes: string[] = []
+  const failures = mediaFiles
+    .filter((f) => f.type === 'image' && !f.dataUrl)
+    .map((f) => `【${f.name}】图片读取失败，请换成 jpg / png`)
   let videoUsed = false
 
   for (const file of mediaFiles) {
@@ -127,7 +131,7 @@ export async function prepareUnifiedMedia(
         }
 
         if (decomposed.timeIndexPrompt) {
-          errors.push(decomposed.timeIndexPrompt)
+          notes.push(decomposed.timeIndexPrompt)
         }
 
         videoUsed = true
@@ -162,14 +166,18 @@ export async function prepareUnifiedMedia(
         input_audio: { url: uploaded.url, format: audioFormatOf(targetFile) },
       })
     } catch (e) {
-      errors.push(`【${file.name}】媒体处理失败：${(e as Error)?.message || '未知错误'}`)
+      failures.push(`【${file.name}】媒体处理失败：${(e as Error)?.message || '未知错误'}`)
     }
+  }
+
+  if (failures.length > 0) {
+    throw new Error(t('ai.mediaNotSent', { reason: failures.join('；') }))
   }
 
   return {
     images,
     mediaParts,
-    extraPrompt: errors.length > 0 ? `【用户上传的媒体处理说明】\n${errors.join('\n')}` : '',
+    extraPrompt: notes.length > 0 ? `【用户上传的媒体处理说明】\n${notes.join('\n')}` : '',
   }
 }
 

@@ -201,15 +201,17 @@ export function createImageThumbnail(file: File, maxDim = 640, quality = 0.72): 
     reader.onload = (e) => {
       const src = e.target?.result as string
       if (!src) return resolve('')
+      // 缩略图生成不了时，小图原样发；大图不能截断（截断的 data URL 是坏图），按读取失败处理
+      const fallback = src.length <= 100_000 ? src : ''
 
       if (typeof Image === 'undefined' || typeof document === 'undefined') {
-        return resolve(src.slice(0, 100000))
+        return resolve(fallback)
       }
 
       const testCanvas = document.createElement('canvas')
       const ctx2d = testCanvas.getContext ? testCanvas.getContext('2d') : null
       if (!ctx2d) {
-        return resolve(src.slice(0, 100000))
+        return resolve(fallback)
       }
 
       let settled = false
@@ -220,7 +222,7 @@ export function createImageThumbnail(file: File, maxDim = 640, quality = 0.72): 
         }
       }
 
-      const timer = setTimeout(() => done(src.slice(0, 100000)), 500)
+      const timer = setTimeout(() => done(fallback), 3000)
 
       const img = new Image()
       img.onload = () => {
@@ -245,15 +247,15 @@ export function createImageThumbnail(file: File, maxDim = 640, quality = 0.72): 
             ctx.drawImage(img, 0, 0, w, h)
             done(canvas.toDataURL('image/jpeg', quality))
           } else {
-            done(src.slice(0, 100000))
+            done(fallback)
           }
         } catch {
-          done(src.slice(0, 100000))
+          done(fallback)
         }
       }
       img.onerror = () => {
         clearTimeout(timer)
-        done(src.slice(0, 100000))
+        done(fallback)
       }
       img.src = src
     }

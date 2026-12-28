@@ -197,6 +197,8 @@ export const aiEn = {
     videoSourceX: 'X (Twitter)',
     videoSourceGeneric: 'Generic web page',
     videoDegradedNotice: 'Degraded to r.jina.ai page text (platform API unavailable or rate-limited; subtitles/comments may be missing, so content may be incomplete)',
+    videoReadFailed: 'Could not read this link (the platform blocked access or the request timed out), so no websites are listed. You can send me the video file instead, or paste the text from its description or comments.',
+    mediaNotSent: '{reason}. Nothing was sent to the AI and no uses were deducted. Fix the attachment and send again.',
     // Experimental: deep video extraction (ASR transcript + on-screen URL OCR)
     deepStageDownload: 'Downloading media',
     deepStageAsr: 'Transcribing speech',

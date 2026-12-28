@@ -435,6 +435,8 @@ const FN_EXTRA_ENV = {
     }
     const origins = readEnvLocal('ALLOWED_ORIGINS')
     if (origins) out.ALLOWED_ORIGINS = origins
+    const jinaTimeout = readEnvLocal('EXTRACT_VIDEO_JINA_TIMEOUT_MS')
+    if (jinaTimeout) out.EXTRACT_VIDEO_JINA_TIMEOUT_MS = jinaTimeout
     const yt = readEnvLocal('YOUTUBE_API_KEY')
     if (yt) out.YOUTUBE_API_KEY = yt
     // 视频日配额：默认免费 1/日、匿名 1/日/IP；本地可覆盖或临时关闭（EXTRACT_VIDEO_QUOTA_ENFORCE=false）

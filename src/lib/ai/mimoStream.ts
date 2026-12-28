@@ -14,6 +14,7 @@ import { getApiToken } from '../authDriver.js'
 import { buildUlinkSystemPrompt, fitSystemPromptBudget, wrapUntrustedData, type DynamicContextSlice } from './mimoPrompt.js'
 import { parseMiMoReply } from './mimoReply.js'
 import { isAiEnabled } from './aiEnabled.js'
+import { pickImageUrls } from './imageParts.js'
 
 export const DEFAULT_MIMO_BASE_URL = 'https://api.xiaomimimo.com/v1'
 export const DEFAULT_MIMO_MODEL = 'mimo-v2.6-flash'
@@ -334,9 +335,7 @@ export function buildMiMoChatRequestBody(
 
   // userQuery 为空表示 Agent 循环续轮（历史已含 tool 结果，无需新用户消息）
   if (userQuery) {
-    const imageUrls = (context.images || [])
-      .filter((url) => typeof url === 'string' && /^data:image\//i.test(url))
-      .slice(0, 4)
+    const imageUrls = pickImageUrls(context.images)
     const mediaParts = Array.isArray(context.mediaParts) ? context.mediaParts : []
     if (imageUrls.length > 0 || mediaParts.length > 0) {
       // 多模态请求：文本 + 图片 + 音视频内容块

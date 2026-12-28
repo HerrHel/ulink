@@ -4,6 +4,7 @@
 import type { Ref, ComputedRef } from 'vue'
 import { askMiMoStream, sanitizeToolResult, type MiMoChatMessage } from '../../../lib/ai/mimoClient.js'
 import { replyDisplayContent } from '../../../lib/ai/mimoReply.js'
+import { pickImageUrls } from '../../../lib/ai/imageParts.js'
 import { updateSession, type AiChatSession, type ChatTurn } from '../../../lib/ai/chatSessions.js'
 import { inferToolExecStatus, formatToolResultForModel, allResultsHitlGated } from '../../../lib/ai/toolResult.js'
 import type { AiChatEnv, AiChatUiHooks } from '../aiChatContract.js'
@@ -55,9 +56,7 @@ export async function executeToolCall(
  * 续轮若只补回纯文本，模型从第 2 次 LLM 调用起就看不到图片/音视频。这里按首轮同口径重构。
  */
 export function buildMultimodalUserContent(run: SubmitRun): MiMoChatMessage['content'] {
-  const roundImageUrls = (run.unifiedMedia.images || [])
-    .filter((url) => typeof url === 'string' && /^data:image\//i.test(url))
-    .slice(0, 4)
+  const roundImageUrls = pickImageUrls(run.unifiedMedia.images)
   const roundMediaParts = Array.isArray(run.unifiedMedia.mediaParts) ? run.unifiedMedia.mediaParts : []
   const imageParts: Array<Record<string, unknown>> = roundImageUrls.map((url) => ({
     type: 'image_url',
