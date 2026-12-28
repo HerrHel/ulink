@@ -1,7 +1,7 @@
 /**
  * videoHarvest.ts — 视频/分享内容收割层（自 cloudAiClient.ts 拆出）
  * 职责：提取 B站/抖音/小红书/网页等分享内容里的工具站点——优先服务端 extract-video
- * Edge Function 结构化文字源（简介/字幕/评论区），失败降级本地 Jina 直连；
+ * Edge Function 结构化文字源（简介/字幕/评论区），失败降级网页读取 直连；
  * 采用四大工业级准入守门：
  * 1. 网络层宿主域族归一（穿透平台短链与多级子域名）；
  * 2. 页面负载区隔离（剔除顶栏/底栏通用政策与导航噪音）；
@@ -110,7 +110,7 @@ export async function extractBookmarksFromVideo(
   const contentParts: Array<{ text: string; source: DeepLinkSource }> = []
   let fallbackBody = ''
   let canonicalUrl = targetUrl
-  // 服务端降级披露：degraded=true 表示平台结构化解析失败、内容来自 r.jina.ai 网页正文，
+  // 服务端降级披露：degraded=true 表示平台结构化解析失败、内容来自网页正文，
   // 必须在 summary/groupNotes 里如实告知用户（不得让用户以为拿到了平台字幕/评论）。
   let degradedNotice = ''
 
@@ -122,7 +122,7 @@ export async function extractBookmarksFromVideo(
       server = null
     }
 
-    // 今日视频解析额度用完：直接告诉用户，且**不得**降级 Jina 继续抓取（那等于绕过配额）
+    // 今日视频解析额度用完：直接告诉用户，且**不得**降级网页读取继续抓取（那等于绕过配额）
     if (server?.quotaExceeded) {
       const msg = t('ai.videoQuotaExceeded', server.quotaLimit != null ? { limit: server.quotaLimit } : {})
       return {
@@ -146,7 +146,7 @@ export async function extractBookmarksFromVideo(
       if (server.comments.length) contentParts.push({ text: server.comments.join('\n'), source: '评论区' })
       if (server.markdown) contentParts.push({ text: server.markdown, source: '正文' })
     } else {
-      const pageData = await fetchPageContent(targetUrl, { timeoutMs: 8000, maxChars: 30000 })
+      const pageData = await fetchPageContent(targetUrl, { timeoutMs: 20000, maxChars: 30000 })
       if (pageData.success) {
         if (pageData.url) canonicalUrl = pageData.url
         if (pageData.title) pageTitle = pageData.title
@@ -255,7 +255,7 @@ export async function extractBookmarksFromVideo(
     }
   }
 
-  // 服务端降级披露：内容本就来自 r.jina.ai 网页正文时，速览必须带上真实来源说明，
+  // 服务端降级披露：内容本就来自网页正文时，速览必须带上真实来源说明，
   // 不能让用户误以为拿到了平台字幕/评论；模型总结为空时也照样披露。
   if (degradedNotice) {
     summary = summary ? `${degradedNotice}\n\n${summary}` : degradedNotice

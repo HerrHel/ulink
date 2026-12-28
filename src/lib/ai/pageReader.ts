@@ -77,11 +77,11 @@ export async function fetchPageContent(
   try {
     if (options.signal?.aborted) return { success: false, url: cleanUrl, error: t('ai.pageTimeout') }
     const safeUrl = sanitizeUrlForExternalService(cleanUrl)
-    // 用户可见隐私披露：本次请求会把目标 URL 经服务端发送给第三方 r.jina.ai（每次触发均提示，不做静默外送）
+    // 用户可见隐私披露：本次请求会把目标 URL 发送到与链服务器（每次触发均提示，不做静默外送）
     if (!options.silentNotice) {
       toast(t('ai.pageThirdPartyNotice'))
     }
-    // 前端只调自家 read-page 云函数（服务端转发 r.jina.ai），零直连第三方
+    // 前端只调自家 read-page 云函数（服务端直接访问目标网站），浏览器零直连第三方
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
