@@ -191,7 +191,7 @@ export async function maybeCompressAudio(
 
     const baseName = file.name.replace(/\.[^.]+$/, '')
     const compressedName = `${baseName}_32k.mp3`
-    const compressedFile = new File([mp3ArrayBuffer], compressedName, { type: 'audio/mp3' })
+    const compressedFile = new File([mp3ArrayBuffer], compressedName, { type: 'audio/mpeg' })
 
     // 若压缩后比原文件小且有效，采用压缩版本
     if (compressedFile.size < file.size && compressedFile.size > 0) {
@@ -241,7 +241,7 @@ export async function extractAndCompressAudioFromVideo(
     onProgress?.('正在压缩视频音轨…')
     const mp3Buffer = await encodePcmToMp3(pcm, TARGET_SAMPLE_RATE, TARGET_KBPS)
     const baseName = videoFile.name.replace(/\.[^.]+$/, '')
-    const audioFile = new File([mp3Buffer], `${baseName}_audio.mp3`, { type: 'audio/mp3' })
+    const audioFile = new File([mp3Buffer], `${baseName}_audio.mp3`, { type: 'audio/mpeg' })
 
     return { file: audioFile, durationSec: audioBuffer.duration }
   } catch {
