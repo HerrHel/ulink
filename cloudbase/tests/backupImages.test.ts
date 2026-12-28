@@ -52,6 +52,7 @@ describe('组图片延迟清理', () => {
     expect(paths).toContain(`${U}/g1/a.png`)
     expect(paths.every((p) => p.startsWith(`${U}/`))).toBe(true)
     await su(db, 'SELECT purge_user_data($1)', [U])
+    await su(db, 'SELECT purge_backup_step($1, 60000)', [U])
     expect(await owners()).toEqual([OTHER])
     expect(await su(db, 'SELECT 1 FROM private.group_image_queue WHERE user_id = $1', [U])).toEqual([])
   })

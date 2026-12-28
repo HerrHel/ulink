@@ -133,6 +133,6 @@ describe('恢复演练（扩展）', () => {
     const missing = rows.filter((x) => !dumped.has(x.t) && !extraKeys.has(x.t)).map((x) => x.s + '.' + x.t).sort()
     console.log('[未备份的表]', missing.join(', '))
     expect(missing).toContain('public.db_backup')
-    expect(missing.filter((t) => t.startsWith('private.'))).toEqual(['private.ai_turn_charges', 'private.billing_alerts_sent', 'private.billing_job', 'private.deep_quota_refunds', 'private.order_checks', 'private.rate_limit_counters'])
+    expect(missing.filter((t) => t.startsWith('private.'))).toEqual(['private.ai_turn_charges', 'private.backup_purge_queue', 'private.billing_alerts_sent', 'private.billing_job', 'private.deep_quota_refunds', 'private.order_checks', 'private.rate_limit_counters'])
   })
 })

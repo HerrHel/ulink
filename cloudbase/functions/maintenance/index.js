@@ -199,6 +199,20 @@ async function runCleanup() {
     }
   }
 
+  // 注销账号在每日备份里的旧记录：注销时没清完的接着清，最多 15 秒，剩下的下次再来
+  try {
+    const until = Date.now() + 15000
+    while (Date.now() < until) {
+      const r = await db.rpc('purge_backup_step', {})
+      if (r.error) throw new Error(String(r.error.message || r.error))
+      if (!r.data || !r.data.more) break
+    }
+  } catch (e) {
+    const msg = `backup purge failed: ${(e && e.message) || e}`
+    console.error('[maintenance]', msg)
+    errors.push(msg)
+  }
+
   // 任一任务失败：写一条带 [ALERT] 前缀的明确告警日志，并抛异常让定时触发器把本次执行记录为失败
   // （旧版备份失败只 console.error 后 main_handler 仍正常 return，触发器视为成功）
   if (errors.length) {
