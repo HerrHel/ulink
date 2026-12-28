@@ -36,6 +36,7 @@ import type { useDataStore } from '../../stores/data.js'
 import type { useUIStore } from '../../stores/ui.js'
 import { useAppStore } from '../../stores/app.js'
 import type { ChatTurn } from '../../lib/ai/chatSessions.js'
+import { openTabVideo } from '../../lib/ai/openTabVideo.js'
 
 /**
  * 模型产出的工具参数 → 执行器参数类型（信任边界上唯一的一处断言）。
@@ -395,9 +396,12 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
               const degradedHint = video?.degraded ? `\n\n${t('ai.videoDegradedNotice')}` : ''
               // 轻量解析完成后引导用户改用「上传媒体解析」做深度处理（不再依赖平台反爬/扩展）
               const uploadGuide = videoText ? `\n\n${t('ai.deepUploadGuide')}` : ''
+              const openTab = videoText ? null : openTabVideo(targetUrl)
               resultText = videoText
                 ? `视频内容解析（来源：${videoSourceLabel(video!.source)}）\n\n${videoText.slice(0, 3200)}${degradedHint}${uploadGuide}`
-                : await readPlainPage()
+                : openTab
+                  ? `${t('ai.videoFromOpenTab', { title: openTab.title })}\n\n标题：${openTab.title}\n简介：${openTab.description}`
+                  : await readPlainPage()
             }
           } else {
             resultText = await readPlainPage()

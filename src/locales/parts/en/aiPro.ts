@@ -198,6 +198,8 @@ export const aiEn = {
     videoSourceGeneric: 'Generic web page',
     videoDegradedNotice: 'Degraded to plain page text (platform API unavailable or rate-limited; subtitles/comments may be missing, so content may be incomplete)',
     videoReadFailed: 'Could not read this link (the platform blocked access or the request timed out), so no websites are listed. You can send me the video file instead, or paste the text from its description or comments.',
+    videoFromOpenTab: 'This comes from the video page you have open, "{title}": title and page description only, no subtitles or comments. If that is not the video, reload the page and send the link again.',
+    videoReadFailedPanelHint: '\n\nIf the video page is open: press Ctrl+Shift+S (Command+Shift+S on Mac) on it so the extension can read it, close the save dialog, then send the link again.',
     mediaNotSent: '{reason}. Nothing was sent to the AI and no uses were deducted. Fix the attachment and send again.',
     // Experimental: deep video extraction (ASR transcript + on-screen URL OCR)
     deepStageDownload: 'Downloading media',

@@ -15,6 +15,7 @@ import { domain } from '../../utils.js'
 import { t } from '../../i18n/index.js'
 import { getSmartPrefill } from './smartPrefill.js'
 import { fetchPageContent } from './pageReader.js'
+import { inExtPanel, openTabVideo } from './openTabVideo.js'
 import { fetchVideoExtractServer, generateVideoSummary } from './videoExtract.js'
 import {
   extractDeepLinksFromText,
@@ -115,6 +116,7 @@ export async function extractBookmarksFromVideo(
   let degradedNotice = ''
 
   if (targetUrl) {
+    let openTab: ReturnType<typeof openTabVideo> = null
     let server: Awaited<ReturnType<typeof fetchVideoExtractServer>> = null
     try {
       server = await fetchVideoExtractServer(targetUrl)
@@ -145,6 +147,13 @@ export async function extractBookmarksFromVideo(
       if (server.subtitles.trim()) contentParts.push({ text: server.subtitles, source: '字幕' })
       if (server.comments.length) contentParts.push({ text: server.comments.join('\n'), source: '评论区' })
       if (server.markdown) contentParts.push({ text: server.markdown, source: '正文' })
+    } else if ((openTab = openTabVideo(targetUrl))) {
+      // 扩展侧边栏里正开着这个视频：直接用页面上的标题与简介，不再让服务器去读
+      canonicalUrl = openTab.url
+      pageTitle = openTab.title
+      pageDesc = openTab.description
+      degradedNotice = t('ai.videoFromOpenTab', { title: openTab.title })
+      if (openTab.description.trim()) contentParts.push({ text: openTab.description, source: '简介' })
     } else {
       const pageData = await fetchPageContent(targetUrl, { timeoutMs: 20000, maxChars: 30000 })
       if (pageData.success) {
@@ -261,7 +270,10 @@ export async function extractBookmarksFromVideo(
     summary = summary ? `${degradedNotice}\n\n${summary}` : degradedNotice
   }
 
-  if (readFailed) summary = t('ai.videoReadFailed')
+  if (readFailed) {
+    summary = t('ai.videoReadFailed')
+    if (inExtPanel()) summary += t('ai.videoReadFailedPanelHint')
+  }
 
   // 4. 语义中枢仲裁（脑手合一）：
   // 仅「页面已失效」才清除候选；模型措辞「未发现工具」不能推翻页面原文已提取到的硬链接，

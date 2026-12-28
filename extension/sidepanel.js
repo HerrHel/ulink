@@ -376,7 +376,8 @@ if (chrome.tabs && chrome.tabs.onUpdated) {
       fillRequest = null
       fillSequence++
     }
-    if (tab && tab.active && (changeInfo.status === 'complete' || changeInfo.url)) schedulePush()
+    // 单页应用换视频时网址先变、标题和简介后到：标题变了也要重读
+    if (tab && tab.active && (changeInfo.status === 'complete' || changeInfo.url || changeInfo.title)) schedulePush()
   })
 }
 
