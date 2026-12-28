@@ -2,6 +2,7 @@
  * 视频解析失败路径：读不到要如实说、处理失败不发给 AI（不扣次）、关键帧要真的发出去。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { extractBookmarksFromVideo } from '../../lib/ai/videoHarvest.js'
 import * as serverModule from '../../lib/ai/videoExtract.js'
@@ -17,6 +18,7 @@ import type { SubmitRun } from '../../composables/domain/aiChatSubmit/types.js'
 import type { ChatTurn } from '../../lib/ai/chatSessions.js'
 
 const { readPageText } = createRequire(import.meta.url)('../../../cloudbase/functions/extract-video/reader-fallback.js')
+const { PageError } = createRequire(import.meta.url)('../../../cloudbase/functions/extract-video/page-fetch.js')
 
 const upload = () =>
   vi.spyOn(uploadModule, 'uploadDeepMediaFile').mockImplementation(async (file) => ({
@@ -56,19 +58,39 @@ describe('云函数网页读取兜底', () => {
   it('超时 / 网络异常时返回原因并打日志', async () => {
     const log = vi.fn()
     const res = await readPageText('https://a.example/v', {
-      fetchImpl: async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }) },
+      fetchImpl: async () => { throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }) },
       log,
     })
     expect(res).toEqual({ ok: false, error: '页面读取超时或网络异常' })
     expect(log.mock.calls[0][1]).toContain('ECONNRESET')
   })
 
-  it('非 2xx 与空正文都算失败', async () => {
+  it('目标站拒绝与空正文都算失败', async () => {
     const log = vi.fn()
-    const status = await readPageText('https://a.example/v', { fetchImpl: async () => new Response('', { status: 429 }), log })
-    const empty = await readPageText('https://a.example/v', { fetchImpl: async () => new Response('  '), log })
+    const status = await readPageText('https://a.example/v', {
+      fetchImpl: async () => { throw new PageError('页面读取失败 (HTTP 429)', 429) },
+      log,
+    })
+    const empty = await readPageText('https://a.example/v', {
+      fetchImpl: async (url: string) => ({ url, type: 'text/html', body: Buffer.from('  ') }),
+      log,
+    })
     expect(status.error).toContain('429')
     expect(empty.ok).toBe(false)
+  })
+
+  it('直接抓到视频网页时给出标题和描述', async () => {
+    const html = '<html><head><title>五个网站</title><meta name="description" content="视频简介"></head><body>正文</body></html>'
+    const res = await readPageText('https://a.example/v', {
+      fetchImpl: async (url: string) => ({ url, type: 'text/html; charset=utf-8', body: Buffer.from(html) }),
+    })
+    expect(res.text).toMatch(/^Title: 五个网站$/m)
+    expect(res.text).toMatch(/^Description: 视频简介$/m)
+  })
+
+  it.each(['page-fetch.js', 'page-text.js'])('%s 与 read-page 保持一致', (name) => {
+    const read = (fn: string) => readFileSync(`cloudbase/functions/${fn}/${name}`, 'utf8')
+    expect(read('extract-video')).toBe(read('read-page'))
   })
 })
 

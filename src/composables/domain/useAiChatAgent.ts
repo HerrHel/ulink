@@ -384,14 +384,14 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
         try {
           if (isVideo) {
             // 视频/图文平台：优先走 extract-video（服务端平台适配器 + yt-dlp 微服务），
-            // 避免抖音这类强风控站点在 r.jina.ai 上直接 502
+            // 避免抖音这类强风控站点在网页读取上直接 502
             const video = await fetchVideoExtractServer(targetUrl, { signal: controller.signal })
             if (video?.quotaExceeded) {
               // 今日额度用完：不再降级抓取（否则等于绕过配额），如实告知用户
               resultText = t('ai.videoQuotaExceeded', video.quotaLimit != null ? { limit: video.quotaLimit } : {})
             } else {
               const videoText = video ? buildVideoContentText(video) : ''
-              // 来源展示中文标签（不回显内部枚举）；degraded 必须披露「已降级为 r.jina.ai 网页正文」
+              // 来源展示中文标签（不回显内部枚举）；degraded 必须披露「已降级为网页正文」
               const degradedHint = video?.degraded ? `\n\n${t('ai.videoDegradedNotice')}` : ''
               // 轻量解析完成后引导用户改用「上传媒体解析」做深度处理（不再依赖平台反爬/扩展）
               const uploadGuide = videoText ? `\n\n${t('ai.deepUploadGuide')}` : ''
