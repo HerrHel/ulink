@@ -211,6 +211,25 @@ describe('push：断网不消耗重试', () => {
     expect(_ops.length).toBe(1000)
   })
 
+  it('20 条批量写部分命中，已逐字段确认的 19 条不会再写', async () => {
+    queueUpserts(20)
+    const inner = createMemorySyncPort()
+    const singles: unknown[] = []
+    setSyncRemotePort({
+      ...inner,
+      async upsert(table, rows) {
+        if (Array.isArray(rows)) {
+          return { data: null, error: null, count: 19, confirmedIds: rows.slice(1).map(r => String(r.id)) }
+        }
+        singles.push(rows.id)
+        return inner.upsert(table, rows)
+      },
+    })
+    expect(await pushFromQueue()).toBe(true)
+    expect(singles).toEqual(['b0'])
+    expect(_ops).toHaveLength(0)
+  })
+
   it('批量被拒时逐行补写仍遵守全局并发上限', async () => {
     queueUpserts(PUSH_CONCURRENCY * UPSERT_BATCH_SIZE)
     const inner = createMemorySyncPort()

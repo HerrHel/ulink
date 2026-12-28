@@ -18,6 +18,8 @@ export type SyncPortResult<T = unknown> = {
    *  带 {count:'exact'} 时为实际命中行数；0 = 无匹配行（远端该 id 不存在/已删/RLS 拒绝）。
    *  syncPush 据此区分「成功更新 N 行」与「无匹配 update 静默成功」，后者会丢本地变更。 */
   count?: number | null
+  /** 批次部分命中时，逐字段核对通过的记录无需再写一次。 */
+  confirmedIds?: string[]
 }
 
 export interface SyncRemotePort {

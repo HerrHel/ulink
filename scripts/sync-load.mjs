@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 // Only reached via pg-stress's fresh embedded instance. No user-supplied URLs or SQL.
 export async function runSyncLoad({ pool, asRole, record, pct, ddl }) {
   const seconds = Number(process.env.LV_LOAD_SECONDS ?? 900)
-  if (!Number.isInteger(seconds) || seconds < 0 || seconds > 86400 || !globalThis.gc) throw Error('Invalid duration or missing --expose-gc')
+  if (!Number.isInteger(seconds) || seconds < 0 || seconds > 172800 || !globalThis.gc) throw Error('Invalid duration or missing --expose-gc')
   const sql = 'SELECT * FROM bookmarks WHERE user_id=$1 AND updated_at>$2 ORDER BY updated_at,id LIMIT 1000'
   const run = async (uid, statement, params) => {
     const r = await asRole(pool, 'authenticated', statement, params, uid)
@@ -63,17 +63,30 @@ export async function runSyncLoad({ pool, asRole, record, pct, ddl }) {
   await batch(20,'larger')
   if(!seconds) return
   // Each client owns a disjoint set of 400 identities. A full cycle rotates the write subset.
+  const endurance = seconds > 3600
   const width = 24
   const counts = new Uint32Array(10000)
   const samples = []
   const hist = new Uint32Array(2001) // bounded latency histogram, last bucket includes slower requests
   const lag=monitorEventLoopDelay({resolution:20})
   lag.enable()
-  const start=performance.now(), end=start+seconds*1000
+  const start = performance.now()
+  let activeMs = 0, last = start, gaps = 0, lastOps = 0
+  const stats = () => ({ read: 0, write: 0, slowRead: 0, slowWrite: 0, maxMs: 0 })
+  let window = stats()
+  const tick = () => {
+    const now = performance.now()
+    if (now - last <= 5000 && ops > lastOps) activeMs += now - last
+    else gaps++
+    last = now
+    lastOps = ops
+  }
   let ops=0, writes=0, stop=false
   const worker=async lane=>{
     let i=0
-    while (!stop && performance.now()<end) {
+    while (!stop && activeMs < seconds * 1000) {
+      // Sustain ~1k/s on a desktop, then run without pacing for 10s every 5min.
+      if (endurance && activeMs % 300000 >= 10000) await delay(22)
       const n = lane + (i % 400) * width + 1
       const uid = 'u-' + n, id = 'sample-' + n
       const write = (Math.floor(i / 400) + i + lane) % 10 === 0
@@ -84,34 +97,40 @@ export async function runSyncLoad({ pool, asRole, record, pct, ddl }) {
       write?[uid,id]:[uid])
       if(write){counts[n]++;writes++}
       if(r.rows.length!==1 || r.rows[0].user_id!==uid || r.rows[0].id!==id || r.rows[0].use_count!==counts[n]) throw Error('read/write mismatch')
-      hist[Math.min(2000,Math.ceil(performance.now()-t))]++
+      const ms = Math.ceil(performance.now() - t)
+      window[write ? 'write' : 'read']++
+      if (ms >= 100) window[write ? 'slowWrite' : 'slowRead']++
+      window.maxMs = Math.max(window.maxMs, ms)
+      hist[Math.min(2000, ms)]++
       ops++;i++
     }
   }
   const sample=()=>{
     globalThis.gc()
     const m=process.memoryUsage()
-    const point={s:Math.round((performance.now()-start)/1000),ops,writes,
+    const point={activeMs,gaps,...window,s:Math.round((performance.now()-start)/1000),ops,writes,
       heapMiB:Math.round(m.heapUsed/1048576*10)/10,rssMiB:Math.round(m.rss/1048576),
       externalMiB:Math.round(m.external/1048576),connections:pool.totalCount,waiting:pool.waitingCount,
       loopP99ms:Math.round(lag.percentile(99)/1e6)}
+    window = stats()
     samples.push(point)
     console.log(JSON.stringify(point))
     lag.reset()
   }
-  const timer=setInterval(sample,30000)
+  const clock = setInterval(tick, 1000)
+  const timer = setInterval(sample, endurance ? 60000 : 30000)
   try { await Promise.all(Array.from({length:width},(_,i)=>worker(i))) }
-  finally { stop=true;clearInterval(timer);lag.disable() }
+  finally { stop=true;clearInterval(clock);clearInterval(timer);lag.disable() }
   const elapsed=performance.now()-start
-  const result=await pool.query("SELECT sum(use_count)::int AS n FROM bookmarks WHERE user_id LIKE 'u-%'")
+  const result=await pool.query("SELECT sum(use_count)::bigint AS n FROM bookmarks WHERE user_id LIKE 'u-%'")
   await delay(100)
   sample()
   const quantile=p=>{let acc=0;return hist.findIndex(n=>(acc+=n)>=ops*p)}
   const warm=samples.filter(p=>p.s>=90)
   const drift=warm.length>=6 ? pct(warm.slice(-3).map(p=>p.heapMiB),50)-pct(warm.slice(0,3).map(p=>p.heapMiB),50) : null
-  record('soak',ops>0 && writes>0 && result.rows[0].n===writes && pool.waitingCount===0 &&
+  record('soak',ops>0 && writes>0 && Number(result.rows[0].n)===writes && activeMs >= seconds * 1000 && pool.waitingCount===0 &&
     pool.idleCount===pool.totalCount && (drift==null || drift<16),{
-    ops,writes,tps:Math.round(ops*1000/elapsed),p95:quantile(.95),p99:quantile(.99),over2s:hist[2000],
+    activeMs,gaps,ops,writes,tps:Math.round(ops*1000/elapsed),p95:quantile(.95),p99:quantile(.99),over2s:hist[2000],
     retainedHeapDeltaMiB: drift, idle: pool.idleCount, waiting: pool.waitingCount, samples,
   })
 }

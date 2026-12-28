@@ -175,6 +175,17 @@ describe('createCloudBaseSyncPort — upsert', () => {
     expect(result.error?.message).toBe('Failed to fetch')
   })
 
+  it('部分命中须完全一致，旧值和其他账号的数据不能确认', async () => {
+    const rows = ['a', 'b', 'c', 'd'].map(id => ({ id, user_id: 'u', title: 'new' }))
+    const { client } = makeFakeDb(call => {
+      if (call.op === 'upsert') return { data: null, error: null }
+      if (call.selectOpts?.head) return { data: null, error: null, count: 3 }
+      return { data: [rows[0], { ...rows[1], title: 'old' }, { ...rows[2], user_id: 'other' }], error: null }
+    })
+    const result = await createCloudBaseSyncPort(client).upsert('bookmarks', rows)
+    expect(result.confirmedIds).toEqual(['a'])
+  })
+
   it('批量 upsert 回查按 in(ids) 命中 N 行 → count=N', async () => {
     const { client, calls } = makeFakeDb((call) => {
       if (call.op === 'upsert') return { data: null, error: null }

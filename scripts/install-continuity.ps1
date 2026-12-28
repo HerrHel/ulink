@@ -28,7 +28,7 @@ $entry = Join-Path $dest 'scripts\pull-offsite-backup.mjs'
 foreach ($sub in 'scripts','cloudbase\tests','node_modules\@electric-sql') {
   New-Item -ItemType Directory -Force -Path (Join-Path $dest $sub) | Out-Null
 }
-foreach ($name in 'pull-offsite-backup','checkpoint','backup-node','offsite-drill','backup-tables','continuity') {
+foreach ($name in 'pull-offsite-backup','sync-observer','checkpoint','backup-node','offsite-drill','backup-tables','continuity') {
   Copy-Item -LiteralPath "$root\scripts\$name.mjs" -Destination "$dest\scripts"
 }
 Copy-Item -LiteralPath "$root\cloudbase\tests\cloudbase-stub.sql" -Destination "$dest\cloudbase\tests"

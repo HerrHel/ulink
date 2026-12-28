@@ -125,7 +125,7 @@ async function decrypt(file, out) {
 }
 
 /** 业务数据只读。仅节点心跳允许用单行写入回执代替结果集。 */
-function query(sql, { heartbeat = false } = {}) {
+function query(sql, { heartbeat = false, observe = false, timing } = {}) {
   const directJs = [
     resolve(homedir(), '.workbuddy/binaries/node/cli-connector-packages/node_modules/@cloudbase/cli/bin/tcb'),
     resolve(homedir(), 'AppData/Roaming/npm/node_modules/@cloudbase/cli/bin/tcb'),
@@ -135,14 +135,15 @@ function query(sql, { heartbeat = false } = {}) {
   const NODE_OPTIONS = `${process.env.NODE_OPTIONS || ''} --dns-result-order=ipv4first`.trim()
   for (let n = 1; ; n++) {
     try {
-      const out = execFileSync(exe, argv, { encoding: 'utf8', stdio: 'pipe', timeout: 75000, windowsHide: true, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS, MSYS_NO_PATHCONV: '1' } })
-      const { Rows: rows, AffectedRows } = JSON.parse(out.slice(out.indexOf('{'))).data
+      const out = execFileSync(exe, argv, { encoding: 'utf8', stdio: 'pipe', timeout: observe ? 30000 : 75000, windowsHide: true, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS, MSYS_NO_PATHCONV: '1' } })
+      const { Rows: rows, AffectedRows, ExecutionTimeMs } = JSON.parse(out.slice(out.indexOf('{'))).data
+      if (timing) timing.ms = Number(ExecutionTimeMs)
       if (heartbeat && !rows?.length) return AffectedRows === 1 ? 'ok' : null
       if (!rows) fail('查询返回格式异常')
       const row = rows[0]
       return row ? (typeof row === 'string' ? JSON.parse(row) : row)[0] : null
     } catch {
-      if (n >= (args.includes('--node-preflight') ? 2 : 5)) fail('查询重试失败，请核对 CLI 登录状态与网络')
+      if (observe || n >= (args.includes('--node-preflight') ? 2 : 5)) fail('查询重试失败，请核对 CLI 登录状态与网络')
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000 * n)
     }
   }
@@ -256,7 +257,8 @@ try {
     const sql = checkpointSql(day)
     if (!Number.isFinite(Date.parse(day)) || Date.now() - Date.parse(day) > 48 * 3600000) fail('日备份过旧')
     const { validBase, checkFiles, publish, digestFile, heartbeat } = await import('./backup-node.mjs')
-    const delta = query(sql)
+    const timing = {}
+    const delta = query(sql, { timing })
     const parsed = JSON.parse(delta)
     if (parsed?.day !== day || !parsed.base || Object.keys(parsed.parts).length !== 9) fail('差量清单不完整')
     // 注销或同日重建会改写云端日快照。重新下载并绑定摘要，拒绝把不同基线的文件配对。
@@ -280,6 +282,13 @@ try {
       if (name.slice(6, 16) < new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10)) unlinkSync(join(DIR, name))
     }
     log('差量已保存 ' + day + ' ' + parsed.time)
+    // 备份已落盘且心跳已确认。监测异常单独记录，不干扰恢复链路。
+    if (node === 'primary') {
+      try {
+        const { observeSync } = await import('./sync-observer.mjs')
+        observeSync(DIR, query, timing.ms, log)
+      } catch { log('同步性能采样失败，请检查本机统计文件与只读权限') }
+    }
   } else if (args.includes('--drill-file') || args.includes('--drill-latest')) {
     const { drill } = await import('./offsite-drill.mjs')
     if (args.includes('--drill-file')) {

@@ -33,7 +33,10 @@ function record(name, pass, facts) {
   if (!pass) failed++
   const mark = pass ? '✔' : '✖'
   console.log(`${mark} ${name}`)
-  for (const [k, v] of Object.entries(facts)) console.log(`    ${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`)
+  for (const [k, v] of Object.entries(facts)) {
+    if (k === 'samples' && Array.isArray(v)) continue
+    console.log(`    ${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`)
+  }
 }
 
 function pct(arr, p) {
@@ -448,7 +451,7 @@ try {
   }
   const out = resolve(ROOT, 'node_modules/.cache/ulink-pg')
   mkdirSync(out, { recursive: true })
-  const report = loadTest ? 'sync-load' : capacity ? (process.argv.includes('--http') ? 'capacity-http' : 'capacity') : 'stress-report'
+  const report = loadTest ? (Number(process.env.LV_LOAD_SECONDS) > 3600 ? 'sync-endurance' : 'sync-load') : capacity ? (process.argv.includes('--http') ? 'capacity-http' : 'capacity') : 'stress-report'
   writeFileSync(join(out, report + '.json'), JSON.stringify({ at: new Date().toISOString(), ...info, scale: SCALE, results }, null, 2))
   console.log(`\n[pg-stress] ${results.length - failed}/${results.length} 项通过；报告 ${out}/${report}.json`)
 } finally {

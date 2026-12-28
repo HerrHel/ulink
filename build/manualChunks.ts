@@ -123,6 +123,6 @@ export function manualChunks(id: string): string | undefined {
   // 书签与笔记操作：首屏卡片和后加载的浮层、弹窗都要用；不归组会按引用关系拆成多个零碎首屏分包
   if (/\/src\/(?:stores\/actionSheet|composables\/(?:domain\/(?:useBookmark|useGroup|syncShare)|ui\/(?:useUI|useIconPreview)|interaction\/navState)|lib\/(?:samePage|bookmarkDedup|editor|ai\/styleSamples))\.ts$/.test(norm)) return 'bookmark-core'
   // 同步编排与推拉链都在首屏静态依赖里：合成一个包，既不并进 app 主分包，也不拆出多个首屏请求
-  if (/\/src\/composables\/domain\/(?:sync(?:Push|Pull|Dedup|Circuit|LocalMerge|MergeCore|PortCore|RemotePort(?:\.cloudbase)?)|useCloudSync|useSync(?:Realtime|Mapping|History|Conflict)|masterCanary)\.ts$/.test(norm)) return 'sync-core'
+  if (/\/src\/composables\/domain\/(?:sync(?:Traffic|Push|Pull|Dedup|Circuit|LocalMerge|MergeCore|PortCore|RemotePort(?:\.cloudbase)?)|useCloudSync|useSync(?:Realtime|Mapping|History|Conflict)|masterCanary)\.ts$/.test(norm)) return 'sync-core'
   return undefined
 }

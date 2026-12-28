@@ -24,6 +24,7 @@ import { _markPendingSync, _clearPendingSync, rememberDeadDelete, forgetDeadDele
 // 死信修改记录放在 syncPending（首屏共享包）：合并与冲突模块要用，直接引本文件会把整条推送链拉进首屏
 export { rememberDeadUpsert, forgetDeadUpsert, isDeadUpsert, clearAllDeadUpserts, __resetDeadUpserts, type DeadUpsertEntry } from './syncPending.js'
 import { recordSyncFailure, recordSyncSuccess, classifySyncError } from './syncCircuit.js'
+import { isBusy } from './syncTraffic.js'
 import { canPushCipher, flushPendingCanary } from './masterCanary.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { isSyncAllowedFor } from '../../lib/dataOwner.js'
@@ -137,8 +138,7 @@ export function _isNetworkOutage(results: Array<{ op: SyncOp; result: SyncPortRe
 
 // 仅识别明确的临时过载，413 等载荷错误仍需拆批定位。
 function overloaded({ error }: SyncPortResult): boolean {
-  return !!error && /\b(?:429|503)\b|too many requests|rate[_ -]?limit(?:ed| exceeded)?\b|service unavailable|限流|请求过于频繁/i
-    .test(`${error.code || ''} ${error.message}`)
+  return isBusy(error)
 }
 
 export function _mergeOps(ops: SyncOp[]): SyncOp[] {
@@ -574,8 +574,13 @@ export async function pushFromQueue(): Promise<boolean> {
             return batch.map(b => ({ op: b.op, result: batchRes }))
           }
           const retryRows = async (probe = false) => {
+            const confirmed = new Set(batchRes.error ? [] : batchRes.confirmedIds)
             const results: RowResult[] = []
             for (const b of batch) {
+              if (confirmed.has(b.op.itemId)) {
+                results.push({ op: b.op, result: { data: null, error: null, count: 1 } })
+                continue
+              }
               if (paused || !stillCurrent()) break
               const result = await port.upsert(b.op.table, b.row)
                 .catch(e => ({ data: null, error: { message: String(e?.message || e) } }))

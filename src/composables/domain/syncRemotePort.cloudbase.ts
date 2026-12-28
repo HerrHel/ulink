@@ -23,6 +23,7 @@ import {
   type SyncRemotePort,
   type SyncTable,
 } from './syncPortCore.js'
+import { createSyncTraffic } from './syncTraffic.js'
 import { getCbDb, type RdbClient } from '../../lib/cloudbase.js'
 
 /** 同步表主键：027_per_user_id_composite_pk 起为复合主键 */
@@ -42,14 +43,15 @@ async function resolveUpdateCount(
   table: SyncTable,
   id: string,
   userId: string,
+  run: ReturnType<typeof createSyncTraffic>['run'],
   nativeCount: number | null | undefined,
 ): Promise<Pick<SyncPortResult, 'count' | 'error'>> {
   if (typeof nativeCount === 'number') return { count: nativeCount, error: null }
-  const c = await db
+  const c = await run('confirm', () => db
     .from(table)
     .select('*', { count: 'exact', head: true })
     .eq('id', id)
-    .eq('user_id', userId)
+    .eq('user_id', userId))
   if (c.error) return { error: toPortError(c.error) }
   return { count: typeof c.count === 'number' ? c.count : null, error: null }
 }
@@ -60,9 +62,10 @@ function writtenAfter<Q extends { gt(column: string, value: unknown): Q }>(q: Q,
 }
 
 export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePort {
+  const { run } = createSyncTraffic()
   return {
     async upsert(table, row) {
-      const r = await db.from(table).upsert(row, { onConflict: ON_CONFLICT })
+      const r = await run('write', () => db.from(table).upsert(row, { onConflict: ON_CONFLICT }))
       const error = toPortError(r.error)
       if (error) return { data: r.data, error }
       // #27: CloudBase rdb js-sdk 的 .upsert() 本身不返回受影响行、也不给 count
@@ -77,49 +80,64 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
       const ids = rows.map((x) => x.id).filter((id) => id != null)
       let count: number | null = null
       if (userId != null && ids.length > 0) {
-        const c = await db
+        const c = await run('confirm', () => db
           .from(table)
           .select('*', { count: 'exact', head: true })
           .eq('user_id', userId)
-          .in('id', ids)
+          .in('id', ids))
         if (c.error) return { data: null, error: toPortError(c.error) }
         count = typeof c.count === 'number' ? c.count : null
+        if (rows.length > 1 && count != null && count > 0 && count < rows.length) {
+          // 仅部分命中时核对完整内容。只查 id 会把云端旧版本误当作已写入。
+          const check = await run('confirm', () => db.from(table).select('*').eq('user_id', userId).in('id', ids))
+          if (check.error) return { data: null, error: toPortError(check.error) }
+          const confirmedIds: string[] = []
+          if (Array.isArray(check.data)) {
+            for (const remote of check.data) {
+              const sent = rows.find(row => row.id === remote?.id)
+              if (!sent || remote.user_id !== userId || typeof sent.id !== 'string') continue
+              if (Object.keys(sent).every(k => Object.prototype.hasOwnProperty.call(remote, k) &&
+                JSON.stringify(sent[k]) === JSON.stringify(remote[k]))) confirmedIds.push(sent.id)
+            }
+          }
+          return { data: r.data, error: null, count, confirmedIds }
+        }
       }
       return { data: r.data, error: null, count }
     },
 
     async update(table, id, userId, patch) {
-      const r = await db
+      const r = await run('write', () => db
         .from(table)
         .update(patch, { count: 'exact' })
         .eq('id', id)
-        .eq('user_id', userId)
+        .eq('user_id', userId))
       const error = toPortError(r.error)
       if (error) return { data: null, error }
-      const confirmation = await resolveUpdateCount(db, table, id, userId, r.count)
+      const confirmation = await resolveUpdateCount(db, table, id, userId, run, r.count)
       return { data: r.data, ...confirmation }
     },
 
     async delete(table, id, userId) {
-      const r = await db.from(table).delete().eq('id', id).eq('user_id', userId)
+      const r = await run('write', () => db.from(table).delete().eq('id', id).eq('user_id', userId))
       return { data: r.data, error: toPortError(r.error) }
     },
 
     async selectSince(table, userId, since) {
       return fetchAllPages<unknown>((from, to) =>
-        runPageQuery<unknown>(
+        run('pull', () => runPageQuery<unknown>(
           writtenAfter(db.from(table).select('*').eq('user_id', userId), since) as unknown as PageableQuery,
           ['updated_at', 'id'],
           from,
           to,
           toPortError, userId,
-        ),
+        )),
       )
     },
 
     async selectSoftDeleted(table, userId, since) {
       return fetchAllPages<{ id: string; updated_at_num?: number }>((from, to) =>
-        runPageQuery<{ id: string; updated_at_num?: number }>(
+        run('pull', () => runPageQuery<{ id: string; updated_at_num?: number }>(
           writtenAfter(
             db.from(table).select('id, updated_at_num').eq('user_id', userId).not('deleted_at', 'is', null),
             since,
@@ -128,7 +146,7 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
           from,
           to,
           toPortError, userId,
-        ),
+        )),
       )
     },
 
@@ -136,13 +154,13 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
     inlineSoftDeletes: true,
     async selectAllIds(table, userId, versions = false) {
       return fetchAllPages<{ id: string }>((from, to) =>
-        runPageQuery<{ id: string }>(
+        run('inventory', () => runPageQuery<{ id: string }>(
           db.from(table).select(versions ? 'id, updated_at' : 'id').eq('user_id', userId) as unknown as PageableQuery,
           ['id'],
           from,
           to,
           toPortError, userId,
-        ),
+        )),
       )
     },
 
@@ -153,7 +171,7 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
 
     async selectGraveyardIds(userId) {
       return fetchAllPages<{ table_name: string; item_id: string }>((from, to) =>
-        runPageQuery<{ table_name: string; item_id: string }>(
+        run('pull', () => runPageQuery<{ table_name: string; item_id: string }>(
           db
             .from('deleted_item_graveyard')
             .select('table_name, item_id')
@@ -162,7 +180,7 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
           from,
           to,
           toPortError, userId,
-        ),
+        )),
       )
     },
   }
