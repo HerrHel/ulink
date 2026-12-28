@@ -51,3 +51,18 @@ describe('不在分享范围内的书签卡片', () => {
     expect(out).toBe('前')
   })
 })
+
+describe('属性值里藏标签', () => {
+  it.each(['data-x', 'title', 'alt', 'data-bm-id'])('%s 里的假标题不会撑破属性、变成真标签', (attr) => {
+    const evil = `<h1 a><meta http-equiv=refresh content=0;url=https://evil.test><img src=x>文字</h1>`
+    const area = dom(render(`<h2>真标题</h2><p ${attr}="${evil}">正文</p><p ${attr}='${evil}'>尾</p>`)).querySelector('.focus-notes')!
+    expect(area.querySelectorAll('meta, img, h1')).toHaveLength(0)
+    expect(area.querySelector('h2')!.id).toBe('toc-0')
+    expect(area.textContent).toBe('真标题正文尾')
+  })
+
+  it('链接参数里的 & 和实体保持原样', () => {
+    const a = dom(render('<p><a href="https://x.test/?a=1&amp;b=2&c=%3C">链</a></p>')).querySelector('.focus-notes a')!
+    expect(a.getAttribute('href')).toBe('https://x.test/?a=1&b=2&c=%3C')
+  })
+})

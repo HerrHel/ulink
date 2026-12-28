@@ -2,7 +2,8 @@
  * 账号注销（自助清除）
  *
  * 流程：
- *   1) account 云函数验签 → 删对象存储图片 → 删 PG 内全部数据
+ *   0) requestPurgeCode 发验证码到账号邮箱，用户输入后才能继续（服务端强制，见 account 云函数）
+ *   1) account 云函数验签 + 核对验证码 → 删对象存储图片 → 删 PG 内全部数据
  *   2) 本机数据（IndexedDB + localStorage）清空
  *   3) 登出并刷新页面
  *
@@ -21,7 +22,14 @@ import { dropStash, getDataOwner, GUEST_OWNER, readStash, requestReload } from '
 import { showConfirm, toast } from '../../lib/toast.js'
 import { t } from '../../i18n/index.js'
 
-export type AccountDeletionError = 'unauthorized' | 'network' | 'not_configured' | 'failed'
+export type AccountDeletionError = 'unauthorized' | 'network' | 'not_configured' | 'failed' | 'code_invalid' | 'rate_limited'
+
+/** 注销验证码：证明此刻操作的是账号本人 */
+export interface PurgeProof {
+  email: string
+  verificationId: string
+  code: string
+}
 
 export interface AccountDeletionResult {
   ok: boolean
@@ -122,7 +130,28 @@ export async function checkClosedAccount(uid: string, force = false): Promise<bo
   }
 }
 
-export async function purgeAccount(): Promise<AccountDeletionResult> {
+/** 往账号邮箱发注销验证码 */
+export async function requestPurgeCode(email: string): Promise<{ verificationId?: string; error?: AccountDeletionError }> {
+  const endpoint = edgeFnUrl('account')
+  if (!endpoint) return { error: 'not_configured' }
+  const token = await getApiToken()
+  if (!token) return { error: 'unauthorized' }
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action: 'purge_code', email }),
+      signal: AbortSignal.timeout(20000),
+    })
+    const body = (await res.json().catch(() => ({}))) as { verificationId?: string }
+    if (res.ok && body.verificationId) return { verificationId: body.verificationId }
+    return { error: res.status === 401 ? 'unauthorized' : res.status === 429 ? 'rate_limited' : 'failed' }
+  } catch {
+    return { error: 'network' }
+  }
+}
+
+export async function purgeAccount(proof: PurgeProof): Promise<AccountDeletionResult> {
   const endpoint = edgeFnUrl('account')
   if (!endpoint) return { ok: false, error: 'not_configured' }
 
@@ -130,13 +159,13 @@ export async function purgeAccount(): Promise<AccountDeletionResult> {
   if (!token) return { ok: false, error: 'unauthorized' }
   _purging = true
   try {
-    return await _purge(endpoint, token)
+    return await _purge(endpoint, token, proof)
   } finally {
     _purging = false
   }
 }
 
-async function _purge(endpoint: string, token: string): Promise<AccountDeletionResult> {
+async function _purge(endpoint: string, token: string, proof: PurgeProof): Promise<AccountDeletionResult> {
   // 清本机时登录态可能已失效，先记下是谁
   const uid = useAuthStore().user?.id ?? getDataOwner()
   let result: AccountDeletionResult
@@ -146,7 +175,7 @@ async function _purge(endpoint: string, token: string): Promise<AccountDeletionR
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ action: 'purge' }),
+      body: JSON.stringify({ action: 'purge', ...proof }),
       signal: abortCtrl.signal,
     })
     const body = (await res.json().catch(() => ({}))) as {
@@ -164,6 +193,8 @@ async function _purge(endpoint: string, token: string): Promise<AccountDeletionR
       }
     } else if (res.status === 401) {
       result = { ok: false, error: 'unauthorized' }
+    } else if (res.status === 403 || res.status === 429) {
+      result = { ok: false, error: res.status === 403 ? 'code_invalid' : 'rate_limited' }
     } else {
       result = { ok: false, error: 'failed' }
     }

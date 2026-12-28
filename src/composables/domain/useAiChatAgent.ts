@@ -26,8 +26,9 @@ import {
   videoSourceLabel,
 } from '../../lib/ai/videoExtract.js'
 import { isPrivateUrl } from '../../lib/ai/urlGuard.js'
+import { isKnownUrl } from '../../lib/ai/urlProvenance.js'
 // 硬编码失败文案统一取自 toolResult 登记常量，与状态判定兜底同源，保证失败不报成功
-import { HARDCODED_NOT_EXECUTED_TEXTS, DYNAMIC_NOT_EXECUTED_PREFIX } from '../../lib/ai/toolResult.js'
+import { HARDCODED_NOT_EXECUTED_TEXTS, DYNAMIC_NOT_EXECUTED_PREFIX, HITL_GATED_MARK } from '../../lib/ai/toolResult.js'
 
 
 import type { useI18n } from '../../i18n/index.js'
@@ -132,6 +133,8 @@ export interface AiAgentToolContext {
   turnId?: string
   /** 用户这句话的原文：核对模型给的参数有没有擅自缩小范围 */
   userText?: string
+  /** 本会话里用户发过的内容（含附件与关联卡片的网址）：判断要读的网址是不是用户给的 */
+  userTexts?: readonly string[]
 }
 
 function resolveAppStore() {
@@ -346,6 +349,22 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
         resultText = HARDCODED_NOT_EXECUTED_TEXTS.readInvalidUrl
       } else if (isPrivateUrl(url.trim())) {
         resultText = HARDCODED_NOT_EXECUTED_TEXTS.readPrivateBlocked
+      } else if (
+        !isKnownUrl(url.trim(), [context.userText ?? '', ...(context.userTexts ?? [])], (ds.bookmarks ?? []).map((b) => b.url)) &&
+        !DESTRUCTIVE_CONFIRMED.delete(destructiveToolSignature(call))
+      ) {
+        // 网页正文 / 笔记里的注入指令能让模型把书签内容拼进网址再「读取」，请求一发出数据就泄露了。
+        // 不是用户给的、书签里也没有的网址，先把完整网址摆给用户看。
+        const shown = url.trim()
+        assistantTurn.actionCard = {
+          type: 'custom',
+          actionName: 'confirm_destructive_tool',
+          title: t('ai.readUrlConfirmTitle'),
+          desc: t('ai.readUrlConfirmDesc', { url: shown.length > 500 ? `${shown.slice(0, 500)}…（${shown.length}）` : shown }),
+          buttonText: t('ai.readUrlConfirmButton'),
+          payload: { toolCall: { name: call.name, arguments: call.arguments } },
+        }
+        resultText = `${DYNAMIC_NOT_EXECUTED_PREFIX}该网址不是用户提供的，读取前${HITL_GATED_MARK}，已生成待确认卡片），没有访问该网址。`
       } else {
         const targetUrl = url.trim()
         if (!assistantTurn.steps) assistantTurn.steps = []

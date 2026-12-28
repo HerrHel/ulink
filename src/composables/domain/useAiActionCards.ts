@@ -11,7 +11,7 @@
  */
 import { toast } from '../../lib/toast.js'
 import { executeConfirmedDestructiveTool } from './useAiChatAgent.js'
-import { DYNAMIC_NOT_EXECUTED_PREFIX } from '../../lib/ai/toolResult.js'
+import { DYNAMIC_NOT_EXECUTED_PREFIX, NOT_EXECUTED_TEXT_PREFIXES } from '../../lib/ai/toolResult.js'
 import {
   dispatchSiteCommand,
   mergeDuplicateBookmarks,
@@ -450,10 +450,10 @@ export function useAiActionCards(context: AiActionCardsContext) {
             timestamp: Date.now(),
           }
           const msg = await executeConfirmedDestructiveTool(toolCall, { ds, ui, t, tN }, turn)
-          const failed = msg.startsWith(DYNAMIC_NOT_EXECUTED_PREFIX)
+          const failed = NOT_EXECUTED_TEXT_PREFIXES.some((p) => msg.startsWith(p))
           if (failed) {
             // 执行失败：卡片保持可点，用户可再试；错误如实回显（不吞）
-            toast(msg.slice(DYNAMIC_NOT_EXECUTED_PREFIX.length) || t('ai.actionFailed'), false)
+            toast((msg.startsWith(DYNAMIC_NOT_EXECUTED_PREFIX) ? msg.slice(DYNAMIC_NOT_EXECUTED_PREFIX.length) : msg) || t('ai.actionFailed'), false)
           } else {
             card.completed = true
             turnsAtStart.push({

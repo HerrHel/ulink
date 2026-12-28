@@ -130,7 +130,7 @@ describe('账号注销', () => {
           ),
       ),
     )
-    const r = await purgeAccount()
+    const r = await purgeAccount({ email: 'a@t.test', verificationId: 'v', code: '123456' })
     expect(r.ok).toBe(true)
     expect(r.dataDeleted).toBe(true)
     expect(r.accountPendingDeletion).toBe(true)
@@ -138,7 +138,7 @@ describe('账号注销', () => {
 
   it('服务端 5xx 时不谎报成功', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 503 })))
-    const r = await purgeAccount()
+    const r = await purgeAccount({ email: 'a@t.test', verificationId: 'v', code: '123456' })
     expect(r.ok).toBe(false)
     expect(r.error).toBe('failed')
   })
@@ -147,7 +147,7 @@ describe('账号注销', () => {
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw new Error('offline')
     }))
-    const r = await purgeAccount()
+    const r = await purgeAccount({ email: 'a@t.test', verificationId: 'v', code: '123456' })
     expect(r.ok).toBe(false)
     expect(r.error).toBe('network')
   })

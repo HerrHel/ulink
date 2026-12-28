@@ -408,6 +408,15 @@ function safeStyleValue(v: string): string {
 }
 
 /**
+ * 笔记属性值转义。原文里的 & 已是实体写法，不再二次转义；< > 必须转义：后续按标签正则改写
+ * （标题补锚点 id）时，属性值里的裸 <h1 …> 会被当成真标签，补进去的引号会把属性撑破，
+ * 后面的内容就成了页面上的真元素。
+ */
+function escAttrValue(s: string): string {
+  return s.replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+}
+
+/**
  * 白名单清洗组 notes（TipTap HTML）→ 安全富文本。
  * - 剥危险标签/事件/协议；<a> 强制 target=_blank + rel=noopener noreferrer nofollow
  * - style 仅保留 color 声明（编辑过的文字颜色分享页保留，其余 style 剥除）
@@ -464,9 +473,9 @@ function sanitizeNotesHtml(html: string, bmMap?: NotesBmMap): string {
           if (!st) continue
           attrs.push(`style="${st}"`)
         } else if (name === "href") {
-          attrs.push(`href="${unq.replace(/"/g, "&quot;")}"`, 'target="_blank"', 'rel="noopener noreferrer nofollow"')
+          attrs.push(`href="${escAttrValue(unq)}"`, 'target="_blank"', 'rel="noopener noreferrer nofollow"')
         } else {
-          attrs.push(`${name}="${unq.replace(/"/g, "&quot;")}"`)
+          attrs.push(`${name}="${escAttrValue(unq)}"`)
         }
       }
       // 内联书签：转可点击 <a>（data-bm-id → 组书签 URL）；内部嵌套 span 深度计数

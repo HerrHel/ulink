@@ -191,7 +191,11 @@ export function createMimoBranch(deps: MimoBranchDeps) {
         }
 
         // Agent 工具执行器：首轮与续轮共用同一分发（单一分发点，防多轮复刻同类分支）
-        const runner = createAiAgentToolRunner({ ds, ui, t, tN, turnId: requestTraceId, userText: raw })
+        const runner = createAiAgentToolRunner({
+          ds, ui, t, tN, turnId: requestTraceId, userText: raw,
+          userTexts: chatTurns.value.filter((c) => c.role === 'user')
+            .flatMap((c) => [c.content, c.promptContent ?? '', ...(c.attachedCards ?? []).map((a) => a.url ?? '')]),
+        })
 
         // 若大模型自主触发了标准 Tool Calling，即刻调度并挂载行动卡片
         if (!websiteUrl && mimoRes.toolCalls?.length) {

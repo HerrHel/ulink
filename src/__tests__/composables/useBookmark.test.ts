@@ -2018,7 +2018,7 @@ describe('openBookmark 打开书签弹新窗口编排', () => {
     expect(bm.useCount).toBe(6)
     expect(debouncedSaveAppData).toHaveBeenCalledTimes(1)
     expect(window.open).toHaveBeenCalledTimes(1)
-    expect(window.open).toHaveBeenCalledWith('https://github.com/x/y', '_blank')
+    expect(window.open).toHaveBeenCalledWith('https://github.com/x/y', '_blank', 'noopener')
     // 正路径不弹 toast
   })
 
@@ -2048,7 +2048,7 @@ describe('openBookmark 打开书签弹新窗口编排', () => {
     // fixUrl mock 默认：非 http 开头 → 补 'https://' → 'https://example.com'
     openBookmark(bm)
 
-    expect(window.open).toHaveBeenCalledWith('https://example.com', '_blank')
+    expect(window.open).toHaveBeenCalledWith('https://example.com', '_blank', 'noopener')
     // 直锁 open 用的是 fixUrl 后的 safeUrl，「安全过滤后才弹窗」核心契约
     const { fixUrl } = await import('../../utils.js')
     expect(fixUrl).toHaveBeenCalledWith('example.com')
@@ -2095,7 +2095,7 @@ describe('openBookmark 打开书签弹新窗口编排', () => {
     mockUI.curSpace = 'vault'
     openBookmark(bm)
     expect(ext.readerBookmarkId).toBeNull()
-    expect(window.open).toHaveBeenCalledWith('https://reader.example/post', '_blank')
+    expect(window.open).toHaveBeenCalledWith('https://reader.example/post', '_blank', 'noopener')
 
     ext.active = false
     mockUI.curSpace = 'main'
@@ -2152,7 +2152,7 @@ describe('visit 卡片点击分流到 openBookmark', () => {
     expect(mockData.bumpBookmarkUseCount).toHaveBeenCalledTimes(1)
     expect(mockData.bumpBookmarkUseCount).toHaveBeenCalledWith('b1')
     expect(debouncedSaveAppData).toHaveBeenCalledTimes(1)
-    expect(window.open).toHaveBeenCalledWith('https://a.com', '_blank')
+    expect(window.open).toHaveBeenCalledWith('https://a.com', '_blank', 'noopener')
   })
 
   it('B：DOM 取 data-id 正路径（无 id 参数）→委托 openBookmark 传 bookmarkMap 命中对象', () => {
@@ -2160,7 +2160,7 @@ describe('visit 卡片点击分流到 openBookmark', () => {
     visit(makeFakeEvent(makeCardTarget('b2')), undefined)
 
     expect(mockData.bumpBookmarkUseCount).toHaveBeenCalledWith('b2')
-    expect(window.open).toHaveBeenCalledWith('https://b.com', '_blank')
+    expect(window.open).toHaveBeenCalledWith('https://b.com', '_blank', 'noopener')
   })
 
   it('C：e.target 落在 button（可交互元素）→短路不调 openBookmark（零副作用）', () => {
@@ -2215,7 +2215,7 @@ describe('visit 卡片点击分流到 openBookmark', () => {
     visit(makeFakeEvent(makeCardTarget('b1')), 'b2')
 
     expect(mockData.bumpBookmarkUseCount).toHaveBeenCalledWith('b2')
-    expect(window.open).toHaveBeenCalledWith('https://b.com', '_blank')
+    expect(window.open).toHaveBeenCalledWith('https://b.com', '_blank', 'noopener')
   })
 
   it('I：e.target 无 closest 方法（如文本节点经 ?. 链短路）→不抛且走 id 参数路径', () => {
@@ -2225,7 +2225,7 @@ describe('visit 卡片点击分流到 openBookmark', () => {
     visit(makeFakeEvent(targetWithoutClosest), 'b1')
 
     expect(mockData.bumpBookmarkUseCount).toHaveBeenCalledWith('b1')
-    expect(window.open).toHaveBeenCalledWith('https://a.com', '_blank')
+    expect(window.open).toHaveBeenCalledWith('https://a.com', '_blank', 'noopener')
   })
 })
 
