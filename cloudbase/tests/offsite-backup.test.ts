@@ -1,9 +1,11 @@
 /**
  * 本机备份脚本（docs/BACKUP.md）：原样对本机 PGlite 跑一遍，存放目录在临时目录里。
  */
+import { createHash } from 'node:crypto'
+import { statusSql } from '../../scripts/backup-node.mjs'
 import type { PGlite } from '@electric-sql/pglite'
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -70,7 +72,7 @@ function script(path: string, passphrase: string, ...args: string[]) {
   return new Promise<{ code: number | null; out: string }>((done) => {
     const p = spawn(process.execPath, [path, ...args], {
       cwd: home,
-      env: { ...process.env, USERPROFILE: home, HOME: home, TCB_BIN: join(home, 'none'), VITE_CLOUDBASE_ENV_ID: 'drill-local', ULINK_BACKUP_DIR: join(home, 'backups'), ULINK_BACKUP_PASSPHRASE: passphrase, ULINK_BACKUP_CHUNK: '200', ULINK_BACKUP_NO_POPUP: '1', DRILL_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
+      env: { ...process.env, USERPROFILE: home, HOME: home, TCB_BIN: join(home, 'none'), VITE_CLOUDBASE_ENV_ID: 'drill-local', ULINK_BACKUP_DIR: join(home, args.includes('secondary') ? 'replica' : 'backups'), ULINK_BACKUP_PASSPHRASE: passphrase, ULINK_BACKUP_CHUNK: '200', ULINK_BACKUP_NO_POPUP: '1', DRILL_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` },
     })
     let out = ''
     p.stdout.on('data', (c) => { out += c })
@@ -136,6 +138,49 @@ describe('本机备份', () => {
     expect(backups().filter(n => n.startsWith('delta-'))).toHaveLength(1)
     const verified = await pull('', '--drill-latest', '--with-delta')
     expect(verified.out).toContain('日备份和差量恢复成功')
+  }, 120000)
+
+  it('节点失联、错钥、密文损坏和同日基线变更可识别，重试后恢复', async () => {
+    const pin = createHash('sha256').update(readFileSync(join(dir(),'public.pem'))).digest('hex')
+    const node = ['--node','primary','--pin',pin]
+    const state = async () => Object.values((await su(db, statusSql))[0])[0]
+    expect(await state()).toBe('NODE_STALE')
+    expect((await pull('', '--checkpoint', '--node','primary','--pin','wrong')).code).toBe(1)
+    expect((await pull('', '--checkpoint', ...node)).code).toBe(0)
+    expect(await state()).toBe('NODE_STALE')
+    expect((await pull('', '--drill-latest','--with-delta', ...node)).code).toBe(0)
+    expect(await state()).toBe('NODE_OK')
+    const file = join(dir(), backups()[0])
+    writeFileSync(file,'broken')
+    expect((await pull('', '--node-status')).code).toBe(1)
+    expect((await pull('', '--checkpoint', ...node)).code).toBe(0)
+    expect((await pull('', '--node-status')).code).toBe(0)
+    await su(db, "UPDATE private.backup_node_health SET checkpoint_at=now()-interval '61 minutes'")
+    expect(await state()).toBe('NODE_STALE')
+    const old = readFileSync(file)
+    await su(db, "UPDATE db_backup SET payload=payload || jsonb_build_object('revision',1)")
+    expect((await pull('', '--checkpoint', ...node)).code).toBe(0)
+    expect(readFileSync(file).equals(old)).toBe(false)
+    expect((await pull(PASS,'--drill-file',file,'--delta-file',join(dir(),backups()[1]))).code).toBe(0)
+    expect(await state()).toBe('NODE_OK')
+  }, 120000)
+
+  it('独立节点仅有公钥，失联可从主节点区分，归档可在原密钥端恢复', async () => {
+    const replica = join(home,'replica')
+    mkdirSync(replica)
+    const pub = readFileSync(join(dir(),'public.pem'))
+    writeFileSync(join(replica,'public.pem'),pub)
+    const args = ['--node','secondary','--pin',createHash('sha256').update(pub).digest('hex')]
+    const state = async () => (await su(db,statusSql))[0].status
+    expect((await pull('', '--checkpoint', ...args)).code).toBe(0)
+    expect(await state()).toBe('NODE_STALE')
+    expect((await pull('', '--drill-latest','--with-delta', ...args)).code).toBe(0)
+    expect(await state()).toBe('NODE_OK')
+    expect(existsSync(join(replica,'private.pem'))).toBe(false)
+    const [full,delta] = readdirSync(replica).filter(f=>f.endsWith('.ulbk')).sort().map(f=>join(replica,f))
+    expect((await pull(PASS,'--drill-file',full,'--delta-file',delta)).code).toBe(0)
+    await su(db,"UPDATE private.backup_node_health SET drill_at=now()-interval '9 days' WHERE node='secondary'")
+    expect(await state()).toBe('NODE_STALE')
   }, 120000)
 
   it('库里数据和备份都没了：导入本机备份后整库恢复', async () => {

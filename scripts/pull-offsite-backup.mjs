@@ -126,9 +126,12 @@ async function decrypt(file, out) {
 
 /** 只读查询，返回第一行第一列；断线重试 */
 function query(sql) {
-  const directJs = resolve(homedir(), '.workbuddy/binaries/node/cli-connector-packages/node_modules/@cloudbase/cli/bin/tcb')
-  const exe = existsSync(directJs) ? process.execPath : 'bash'
-  const argv = [existsSync(directJs) ? directJs : TCB, 'db', 'execute', '--json', '--sql', sql, '-e', ENV_ID]
+  const directJs = [
+    resolve(homedir(), '.workbuddy/binaries/node/cli-connector-packages/node_modules/@cloudbase/cli/bin/tcb'),
+    resolve(homedir(), 'AppData/Roaming/npm/node_modules/@cloudbase/cli/bin/tcb'),
+  ].find(f => existsSync(f))
+  const exe = directJs ? process.execPath : 'bash'
+  const argv = [directJs || TCB, 'db', 'execute', '--json', '--sql', sql, '-e', ENV_ID]
   const NODE_OPTIONS = `${process.env.NODE_OPTIONS || ''} --dns-result-order=ipv4first`.trim()
   for (let n = 1; ; n++) {
     try {
@@ -222,7 +225,20 @@ Register-ScheduledTask -TaskName 'ulink-offsite-backup' -Action $a -Trigger $t -
 try {
   const repo = resolve(SELF, '..', '..')
   if (existsSync(join(repo, '.git')) && (DIR + sep).startsWith(repo + sep)) fail('存放目录不能放在代码仓库里')
-  if (args.includes('--init')) await init()
+  const node = value('--node')
+  if (node === 'secondary' && existsSync(PRIVATE_KEY)) fail('独立节点不得保存私钥')
+  if (args.includes('--node') && (!['primary','secondary'].includes(node) ||
+    (await import('./backup-node.mjs')).digestFile(PUBLIC_KEY) !== value('--pin'))) fail('节点或备份公钥不匹配')
+  if (args.includes('--node-preflight')) {
+    if (query("SELECT 'connected' FROM public.db_backup ORDER BY day DESC LIMIT 1") !== 'connected')
+      fail('未找到可用的日备份')
+    console.log('已连接备份源')
+  }
+  else if (args.includes('--node-status')) {
+    const { checkFiles } = await import('./backup-node.mjs')
+    console.log('节点文件通过核验', checkFiles(DIR))
+  }
+  else if (args.includes('--init')) await init()
   else if (args.includes('--schedule')) schedule()
   else if (args.includes('--health')) {
     const { healthSql } = await import('./continuity.mjs')
@@ -238,15 +254,27 @@ try {
     const day = query('SELECT day::text FROM public.db_backup ORDER BY day DESC LIMIT 1')
     const sql = checkpointSql(day)
     if (!Number.isFinite(Date.parse(day)) || Date.now() - Date.parse(day) > 48 * 3600000) fail('日备份过旧')
-    if (!existsSync(fileFor(day))) pull()
-    if (!existsSync(fileFor(day))) fail('缺少对应日备份')
+    const { validBase, checkFiles, publish, digestFile, heartbeat } = await import('./backup-node.mjs')
     const delta = query(sql)
     const parsed = JSON.parse(delta)
     if (parsed?.day !== day || !parsed.base || Object.keys(parsed.parts).length !== 9) fail('差量清单不完整')
+    // 注销或同日重建会改写云端日快照。重新下载并绑定摘要，拒绝把不同基线的文件配对。
+    const full = fileFor(day)
+    if (!validBase(DIR, day, parsed.base)) {
+      const raw = download(day)
+      if (createHash('md5').update(raw).digest('hex') !== parsed.base) fail('日备份已变化，等待下一轮')
+      const { tables, row_counts: counts } = JSON.parse(raw)
+      const { ORDER } = await import('./backup-tables.mjs')
+      if (ORDER.some(t => !Array.isArray(tables?.[t]) || tables[t].length !== counts?.[t])) fail('基线清单不完整')
+      publish(full, encrypt(raw, readFileSync(PUBLIC_KEY)))
+    }
     const path = join(DIR, 'delta-' + day + '.ulbk')
-    const tmp = path + '.' + process.pid + '.tmp'
-    writeFileSync(tmp, encrypt(delta, readFileSync(PUBLIC_KEY)), { flag: 'wx' })
-    renameSync(tmp, path)
+    publish(path, encrypt(delta, readFileSync(PUBLIC_KEY)))
+    publish(join(DIR,'checkpoint.json'), JSON.stringify({ day, time: parsed.time, base: parsed.base,
+      key: digestFile(PUBLIC_KEY), full: digestFile(full), delta: digestFile(path) }))
+    checkFiles(DIR)
+    prune()
+    if (node) heartbeat(query, node, day)
     for (const name of readdirSync(DIR).filter(f => /^delta-\d{4}-\d{2}-\d{2}\.ulbk$/.test(f))) {
       if (name.slice(6, 16) < new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10)) unlinkSync(join(DIR, name))
     }
@@ -270,6 +298,7 @@ try {
         const { checkpointSql } = await import('./checkpoint.mjs')
         const delta = query(checkpointSql(day))
         const verified = await drill(recovered, unseal(encrypt(delta, pair.publicKey), pair.privateKey).toString())
+        if (node) (await import('./backup-node.mjs')).heartbeat(query, node, day, true)
         log('日备份和差量恢复成功 ' + day + ' ' + JSON.stringify(verified))
       }
     }

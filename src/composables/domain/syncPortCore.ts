@@ -38,6 +38,8 @@ export interface SyncRemotePort {
   ): Promise<SyncPortResult<Array<{ id: string; updated_at_num?: number }>>>
   selectAllIds(table: SyncTable, userId: string, versions?: boolean): Promise<SyncPortResult<Array<{ id: string; updated_at?: string | null }>>>
   readonly versionedIds?: boolean
+  /** selectSince 同时返回软删除行和 deleted_at，可避免对同一时间窗重复查询。 */
+  readonly inlineSoftDeletes?: boolean
   /**
    * 墓园查询（032 迁移 deleted_item_graveyard）：已被任意端彻底删除（物理 DELETE）
    * 的条目 id。补推判据（_enqueueMissingToCloud）据此把「云端缺 id」中真正属于

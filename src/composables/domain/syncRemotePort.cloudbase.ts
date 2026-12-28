@@ -131,6 +131,7 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
     },
 
     versionedIds: true,
+    inlineSoftDeletes: true,
     async selectAllIds(table, userId, versions = false) {
       return fetchAllPages<{ id: string }>((from, to) =>
         runPageQuery<{ id: string }>(

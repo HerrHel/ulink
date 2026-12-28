@@ -49,12 +49,15 @@ export async function pullChanges(full = false): Promise<boolean> {
     const freshFrom = syncStore.freshSince(unlocked)
     const port = getSyncRemotePort()
 
-    // 三批查询并行发出。软删批次与（full 时的）全量 ID 对账必须在 _mergeIntoLocal
+    const inlineDeletes = port.inlineSoftDeletes || (full && port.versionedIds)
+    // 各批查询并行发出。软删批次与（full 时的）全量 ID 对账必须在 _mergeIntoLocal
     // 之前拿到：对账守卫需要「云端该类型是否曾有过数据」的判据（allIds + softDeleted
     // 双路），否则首次注册用户（云端空库）的本地整库会被对账删光。
     const [sinceResults, softDelResults, reconcileQueries] = await Promise.all([
       Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectSince(entityTypeToTable[type], userId, since))),
-      full && port.versionedIds ? Promise.resolve(SYNC_ENTITY_ORDER.map(() => ({ data: [], error: null }))) : Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectSoftDeleted(entityTypeToTable[type], userId, since))),
+      inlineDeletes
+        ? Promise.resolve(SYNC_ENTITY_ORDER.map(() => ({ data: [], error: null })))
+        : Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectSoftDeleted(entityTypeToTable[type], userId, since))),
       full
         ? Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectAllIds(entityTypeToTable[type], userId, true)))
         : Promise.resolve(null),
@@ -100,7 +103,9 @@ export async function pullChanges(full = false): Promise<boolean> {
         sinceResults[i] = rows
         reconcileQueries[i] = ids
       }
-      // 全量正文包含软删行，复用同一版本，避免独立读到已被撤销的软删。
+    }
+    if (inlineDeletes) {
+      // 变动正文包含软删行，复用同一版本，避免独立读到已被撤销的软删。
       for (const [i, result] of sinceResults.entries()) {
         const rows = (result.data ?? []) as Array<{ id: string; deleted_at?: unknown; updated_at_num?: number }>
         softDelResults[i] = { data: rows.filter(r => r.deleted_at != null), error: null }
@@ -360,7 +365,7 @@ export async function pullChanges(full = false): Promise<boolean> {
     // selectAllIds，对长期使用、只增不减的账号 payload 维持高位，常规增量 pull
     // 本只需 selectSince + selectSoftDeleted（均为 since 增量）。降频到 fullSync：
     // 物理删除兜底延迟到下次 fullSync（vis 后即触发一次），实时性可接受，常规 pull
-    // 流量显著降低。常规增量 pull 走软删 + 增量两查询已足够。
+    // 流量显著降低。CloudBase 增量的软删已包含在正文中。
     if (full && remoteAllIds && reconcileQueries) {
       const reconcileDelete = (type: EntityType, id: string) => {
         if (ds._dirtyIds.has(id) || _isPendingSync(id)) return

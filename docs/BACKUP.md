@@ -95,3 +95,13 @@ node scripts/restore-db-backup.mjs --day 2026-12-26 --apply --yes
 - `ulink-weekly-restore` 在本机时间周日 11:30 执行 `node scripts/pull-offsite-backup.mjs --drill-latest --with-delta`。下载云端最新快照、用临时密钥做加密往返、回放迁移到内存库，分别校验基线和差量恢复。核对基线摘要、九表内容摘要、24 张 public 表的行数和双向差集。不会改动远端数据。此演练无法证明长期私钥可用。验证实际加密文件时，在本机交互执行 `node scripts/pull-offsite-backup.mjs --drill-file <日备份路径> --delta-file <同日差量路径>`，按提示输入口令。
 - `node scripts/pull-offsite-backup.mjs --health` 和本机管理页展示五类引用异常计数。backup-check 每日运行，异常导致任务失败，核实后再修复。容量估计以当前同步表和索引、每日原始快照分别按账号数线性外推。共享空间、小样本和用户使用差异会影响结果，不能由此推断并发能力或账单。
 - 站点发布后执行三轮探测。只有三次 /app 均完整返回 HTTP 200 且缺失应用节点、当前版本仍是本次提交、前一个生产版本有成功的 main 推送构建和可下载的匹配产物时才自动回退网站。复用保留的旧哈希资源，复核版本与探测，CI 仍显示失败。只回退静态站点，数据库和函数按发布清单独立处理。
+
+## 独立 Windows 节点与失联检测（2026-12-28）
+
+当前仅有一台实际设备。第二节点可使用现有的另一台常开 Windows 机器，必须与主节点使用不同的存储，使用独立登录会话。只在授权环境中操作。定时任务以当前用户运行，机器需要保持在线且用户已登录，休眠或注销会使本次备份延后。
+
+1. 从已验证版本检出干净工作树，安装与项目兼容的 Node、依赖（`npm ci`）及 CloudBase CLI（WorkBuddy 版或默认 npm 全局目录），在该机完成独立登录。需可读取日备份和差量查询涉及的表、写入 private.backup_node_health 的授权。请勿复制主机凭据。在云端先应用 `20261228000010_backup_node_health.sql`。
+2. 在原机用 `(Get-FileHash -LiteralPath "$HOME/ulink-backups/public.pem").Hash` 获取指纹。仅传输 public.pem 文件，独立核实指纹。长期私钥与口令留在原保管处。
+3. 在第二台机器执行 `powershell.exe -NoProfile -File scripts/install-continuity.ps1 -NodeName secondary -PublicKey D:\handoff\public.pem -Fingerprint <已核对的SHA256>`。主节点更新执行 `powershell.exe -NoProfile -File scripts/install-continuity.ps1`。使用默认的用户备份目录。安装会检查连接，注册并启动两项任务。独立节点由差量任务在本地基线不存在、变化或文件损坏时补拉全量。无需新建密钥或再装每日任务。
+4. 在安装版本运行 `node scripts/pull-offsite-backup.mjs --node-status` 核实当天两个密文文件、公钥和差量新鲜度。检查 `Get-ScheduledTask -TaskName 'ulink-*' | Get-ScheduledTaskInfo` 及 pull.log。若基线在传输期间再次变化，该轮会停止，下轮自动重试。摘要用于发现文件意外变化，不替代解密演练。
+5. 每台机器分别上报最近成功的差量核验、恢复演练时间和基线日期，主节点必须存在，第二节点首次成功上报后才纳入监控。production-performance 每小时检查一次。差量超过 60 分钟、恢复超过 8 天、缺失记录或基线早于北京时间昨天会触发失败。告警延迟还取决于工作流调度时间。无需将备份文件传给 GitHub。恢复生产库时不要从旧快照恢复心跳表。若机器要永久下线，应由运维核实接替节点已就绪后再注销旧心跳。

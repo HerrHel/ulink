@@ -54,6 +54,20 @@ describe('每日 / 每月功能额度：扣在哪天就退回哪天', () => {
   const BEFORE = '2026-12-31T15:59:59.5Z'
   const AFTER = '2026-12-31T16:00:01Z'
 
+  it('扣减和默认退还只读取一次日期，月份不会取自另一次时钟读取', async () => {
+    await pro('single-date')
+    await setClock(BEFORE)
+    const [{ def }] = await su<{ def: string }>(db,
+      "SELECT pg_get_functiondef('public._quota_month(text)'::regprocedure) AS def")
+    try {
+      await su(db, "CREATE OR REPLACE FUNCTION public._quota_month(p_uid text) RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=public AS $test$ SELECT '2027-01'::text $test$")
+      expect(await svc("consume_daily_feature_quota('single-date','ai.requests.daily','x')"))
+        .toMatchObject({ ok:true, day:'2026-12-31', month:'2026-12' })
+      expect(await svc("refund_daily_feature_quota('single-date','ai.requests.daily')")).toBe(true)
+      expect(await counter('feature:ai.requests.monthly:single-date:2026-12')).toBe(0)
+    } finally { await su(db,def) }
+  })
+
   it('consume 返回扣减所用的 day / month', async () => {
     await pro('b1')
     await setClock(BEFORE)

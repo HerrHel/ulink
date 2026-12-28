@@ -379,7 +379,7 @@ async function s9MidnightFlip(pool) {
   const byDay = oks.reduce((m, v) => ((m[v.day] = (m[v.day] || 0) + 1), m), {})
   const counters = Object.fromEntries((await su(pool, `SELECT key, count FROM private.rate_limit_counters WHERE key LIKE 'feature:ai.requests.%:st-z1:%'`))
     .map((r) => [r.key, r.count]))
-  const consistent = Object.entries(byDay).every(([day, c]) =>
+  const consistent = oks.every(v => v.day.slice(0,7) === v.month) && Object.entries(byDay).every(([day, c]) =>
     counters[`feature:ai.requests.daily:st-z1:${day}`] === c && counters[`feature:ai.requests.monthly:st-z1:${day.slice(0, 7)}`] === c)
   // 退还发生在零点之后（时钟已翻到新一天）
   const legacyWouldMisplace = oks.filter((v) => v.day !== '2027-01-01').length
@@ -423,13 +423,15 @@ async function s10LockWait(pool) {
 
 // ── 主流程 ─────────────────────────────────────────────────────────────
 
+const capacity = process.argv.includes('--capacity')
+if (capacity && process.env.ULINK_PG_URL) throw Error('容量测试只能使用内置隔离库')
 const db = await startDatabase()
 const pool = new pg.Pool({ connectionString: db.url, max: POOL_SIZE })
 try {
   const t0 = performance.now()
   const info = await replay(pool)
   console.log(`[pg-stress] PostgreSQL ${info.version}，${info.migrations} 个迁移回放完成（${Math.round(performance.now() - t0)}ms），连接池 ${POOL_SIZE}，规模 ×${SCALE}\n`)
-  for (const s of [s1ReserveDoubleSpend, s2SettleIdempotent, s3MixedLedger, s4DailyQuota, s5Trial, s6RateLimitDeadlock,
+  for (const s of capacity ? [capacityTest] : [s1ReserveDoubleSpend, s2SettleIdempotent, s3MixedLedger, s4DailyQuota, s5Trial, s6RateLimitDeadlock,
     s7Payment, s8PublicGid, s9MidnightFlip, s10LockWait, s11TurnCharge]) {
     try {
       await s(pool)
@@ -439,11 +441,69 @@ try {
   }
   const out = resolve(ROOT, 'node_modules/.cache/ulink-pg')
   mkdirSync(out, { recursive: true })
-  writeFileSync(join(out, 'stress-report.json'), JSON.stringify({ at: new Date().toISOString(), ...info, scale: SCALE, results }, null, 2))
-  console.log(`\n[pg-stress] ${results.length - failed}/${results.length} 项不变量成立；报告 node_modules/.cache/ulink-pg/stress-report.json`)
+  writeFileSync(join(out, capacity ? (process.argv.includes('--http') ? 'capacity-http.json' : 'capacity.json') : 'stress-report.json'), JSON.stringify({ at: new Date().toISOString(), ...info, scale: SCALE, results }, null, 2))
+  console.log(`\n[pg-stress] ${results.length - failed}/${results.length} 项通过；报告 ${out}/${capacity ? (process.argv.includes('--http') ? 'capacity-http' : 'capacity') : 'stress-report'}.json`)
 } finally {
   await pool.end().catch(() => {})
   await db.stop()
 }
 // 不用 process.exit：embedded-postgres 注册了退出钩子，强制退出会跳过它（并打印告警）
 process.exitCode = failed ? 1 : 0
+
+// 所有用户先同时提交到应用层队列。限制连接池等待者，避免十万次 Array.shift() 掩盖数据库延迟。
+async function capacityTest(pool) {
+  const size = 100000
+  await pool.query(`INSERT INTO bookmarks(user_id,id,title,url)
+    SELECT 'vu-'||n, 'bookmark-'||n, 'case-'||n, 'https://example.invalid/'||n
+    FROM generate_series(1,${size}) n`)
+  await pool.query('ANALYZE bookmarks')
+  if (process.argv.includes('--http')) {
+    const { httpBurst } = await import('./capacity-http.mjs')
+    const total = size
+    const result = await httpBurst(total, POOL_SIZE, n => asRole(pool, 'authenticated', n%10
+      ? 'SELECT user_id,id,title FROM bookmarks WHERE user_id=$1 ORDER BY updated_at,id LIMIT 1000'
+      : 'UPDATE bookmarks SET title=$2 WHERE user_id=$1 AND id=$3 RETURNING user_id,id,title',
+    n%10 ? ['vu-'+n] : ['vu-'+n, 'http-'+total, 'bookmark-'+n], 'vu-'+n))
+    const { latencies, queue, service, ...facts } = result
+    const verified = Number((await pool.query('SELECT count(*) AS n FROM bookmarks WHERE title=$1',['http-' + total])).rows[0].n)
+    record('本机 HTTP/2 突发', verified === total/10 && latencies.length === total, {
+      ...facts, total, verified, tps: Math.round(total*1000/facts.elapsedMs), p50: pct(latencies,50),
+      p95: pct(latencies,95), p99: pct(latencies,99), over5s: latencies.filter(t => t>5000).length,
+      queueP95: pct(queue,95), serviceP95: pct(service,95),
+    })
+    return
+  }
+  for (const total of [1000, 10000, size]) {
+    const users = Array.from({length: total}, (_, i) => i + 1)
+    const latency = [], waits = [], service = [], errors = {}
+    let next = 0
+    const start = performance.now()
+    async function worker() {
+      while (next < total) {
+        const n = users[next++]
+        const uid = 'vu-' + n
+        waits.push(performance.now() - start)
+        const r = await asRole(pool, 'authenticated', n % 10 === 0
+          ? 'UPDATE bookmarks SET title=$2 WHERE user_id=$1 AND id=$3 RETURNING user_id,id,title'
+          : 'SELECT user_id,id,title FROM bookmarks WHERE user_id=$1 ORDER BY updated_at,id LIMIT 1000',
+        n % 10 === 0 ? [uid, 'changed-' + total, 'bookmark-' + n] : [uid], uid)
+        latency.push(performance.now() - start)
+        service.push(r.ms)
+        const row = r.rows[0]
+        if (r.code || r.rows.length !== 1 || row?.user_id !== uid || row.id !== 'bookmark-' + n ||
+          row.title !== (n % 10 === 0 ? 'changed-' + total : 'case-' + n)) {
+          const key = r.code || 'MISMATCH'
+          errors[key] = (errors[key] || 0) + 1
+        }
+      }
+    }
+    await Promise.all(Array.from({length: POOL_SIZE}, worker))
+    const duration = performance.now() - start
+    const verified = Number((await pool.query('SELECT count(*) AS n FROM bookmarks WHERE title=$1',['changed-' + total])).rows[0].n)
+    record('并发突发 ' + total, latency.length === total && !Object.keys(errors).length && verified === total/10,
+      { total, connections: POOL_SIZE, durationMs: Math.round(duration), tps: Math.round(total*1000/duration),
+        p50: pct(latency,50), p95: pct(latency,95), p99: pct(latency,99), over5s: latency.filter(t => t>5000).length,
+        queueP95: pct(waits,95), serviceP95: pct(service,95), verified, errors })
+    if (Object.keys(errors).length) break
+  }
+}

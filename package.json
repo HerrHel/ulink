@@ -14,6 +14,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:db": "vitest run --config vitest.db.config.ts",
+    "test:capacity": "node scripts/pg-stress.mjs --capacity",
     "test:pg-stress": "node scripts/pg-stress.mjs",
     "test:ai-eval": "vitest run --config vitest.ai-eval.config.ts",
     "test:ai-audit": "vitest run src/__tests__/ai-eval/tokenAudit.test.ts",
