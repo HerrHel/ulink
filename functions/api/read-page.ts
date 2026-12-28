@@ -8,7 +8,10 @@ import { handleRead } from '../_lib/probe-read.js'
 
 export async function onRequest(context: {
   request: Request
-  env?: { PROBE_SHARED_SECRET?: string }
+  env?: { PROBE_SHARED_SECRET?: string; JINA_API_KEY?: string }
 }): Promise<Response> {
-  return handleRead(context.request, { signatureSecret: context.env?.PROBE_SHARED_SECRET ?? '' })
+  return handleRead(context.request, {
+    signatureSecret: context.env?.PROBE_SHARED_SECRET ?? '',
+    jinaApiKey: context.env?.JINA_API_KEY,
+  })
 }

@@ -25,6 +25,16 @@ describe('中转端点', () => {
     expect((fetchImpl.mock.calls[0] as unknown[])[0]).toBe('https://r.jina.ai/' + VIDEO)
   })
 
+  it('配了 Jina key 才带 Authorization', async () => {
+    const fetchImpl = page('x')
+    const url = await buildSignedReadUrl(ENDPOINT, SECRET, VIDEO)
+    const auth = () => (fetchImpl.mock.calls[fetchImpl.mock.calls.length - 1] as unknown as [string, RequestInit])[1].headers as Record<string, string>
+    await read(url, fetchImpl)
+    expect(auth().Authorization).toBeUndefined()
+    await handleRead(new Request(url), { signatureSecret: SECRET, jinaApiKey: 'k', fetchImpl: fetchImpl as unknown as typeof fetch })
+    expect(auth().Authorization).toBe('Bearer k')
+  })
+
   it('无签名、密钥不对、拿死链探测的签名来用，一律 403 且不外呼', async () => {
     const fetchImpl = page('x')
     for (const url of [

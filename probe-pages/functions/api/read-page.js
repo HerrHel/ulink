@@ -184,7 +184,11 @@ async function handleRead(request, opts) {
   if (!target) return json({ error: "invalid_url" }, 400);
   try {
     const res = await (opts.fetchImpl ?? fetch)("https://r.jina.ai/" + target.href, {
-      headers: { Accept: "text/markdown, text/plain, */*", "X-No-Cache": "true" },
+      headers: {
+        Accept: "text/markdown, text/plain, */*",
+        "X-No-Cache": "true",
+        ...opts.jinaApiKey ? { Authorization: `Bearer ${opts.jinaApiKey}` } : {}
+      },
       signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
     });
     if (!res.ok) return json({ ok: false, status: res.status });
@@ -196,7 +200,10 @@ async function handleRead(request, opts) {
 
 // functions/api/read-page.ts
 async function onRequest(context) {
-  return handleRead(context.request, { signatureSecret: context.env?.PROBE_SHARED_SECRET ?? "" });
+  return handleRead(context.request, {
+    signatureSecret: context.env?.PROBE_SHARED_SECRET ?? "",
+    jinaApiKey: context.env?.JINA_API_KEY
+  });
 }
 export {
   onRequest

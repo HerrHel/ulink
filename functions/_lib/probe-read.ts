@@ -17,6 +17,8 @@ const DEFAULT_TIMEOUT_MS = 28_000
 export interface ReadOptions {
   /** 值为空 / 过短视为未配置，全部拒绝 */
   signatureSecret: string
+  /** Jina API key：它对 Cloudflare 出口的匿名请求回 401，配了才读得到 */
+  jinaApiKey?: string
   timeoutMs?: number
   fetchImpl?: typeof fetch
 }
@@ -51,7 +53,11 @@ export async function handleRead(request: Request, opts: ReadOptions): Promise<R
 
   try {
     const res = await (opts.fetchImpl ?? fetch)('https://r.jina.ai/' + target.href, {
-      headers: { Accept: 'text/markdown, text/plain, */*', 'X-No-Cache': 'true' },
+      headers: {
+        Accept: 'text/markdown, text/plain, */*',
+        'X-No-Cache': 'true',
+        ...(opts.jinaApiKey ? { Authorization: `Bearer ${opts.jinaApiKey}` } : {}),
+      },
       signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     })
     if (!res.ok) return json({ ok: false, status: res.status })

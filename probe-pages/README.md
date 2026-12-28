@@ -33,6 +33,9 @@ OPTIONS（Origin: https://ulink.ren）            → 204 + ACAO 回显 + Allow-
 真源 `functions/_lib/probe-read.ts`；云函数环境变量 `OVERSEAS_READ_URL` 由部署脚本从 `OVERSEAS_PROBE_URL` 推出。
 **先部署本项目，再部署 `extract-video`。**
 
+r.jina.ai 对 Cloudflare 出口的匿名请求回 401，需要配 Jina API key（配完要重新部署一次才生效）：
+`npx wrangler pages secret put JINA_API_KEY --project-name ulink-probe`
+
 ## 为什么不是 `ulink.pages.dev`，也不是 Worker
 
 - **`ulink.pages.dev` 已不属于本项目**：`*.pages.dev` 是**全局命名空间**（同账号内
