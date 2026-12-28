@@ -99,6 +99,50 @@ test.describe('CloudBase 加密与私密空间（仅 prod 构建）', () => {
     devices = []
   })
 
+  test('开启加密前留下的历史版本：开启后云端不再有明文账号密码', async ({ browser }) => {
+    const backend = createCloudBaseBackend()
+    const a = await newDevice(browser, backend, 'A')
+    devices.push(a)
+    await createBookmark(a.page, '旧书签', 'https://old.example.com/')
+    await syncNow(a.page)
+    await expect.poll(() => liveTitles(backend), { timeout: 15000 }).toContain('旧书签')
+    const menu = await openCtx(a.page, '旧书签')
+    await menu.locator('[data-action="edit"]').click()
+    await a.page.locator('#bmTitle').fill('改过名')
+    await a.page.getByTestId('lv-bm-save').click()
+    await syncNow(a.page)
+    const history = () => JSON.stringify([...(backend.tables.get('data_history')?.values() ?? [])])
+    await expect.poll(history, { timeout: 15000 }).toContain('旧书签')
+    // 现在的界面不开加密就填不了账号密码；老版本留下的历史是这个样子
+    const old = [...backend.tables.get('data_history')!.values()].find((r) => (r.data as { title?: string }).title === '旧书签')!
+    old.data = { ...(old.data as object), username: SECRET_USER, password: Buffer.from(SECRET_PW, 'utf8').toString('base64') }
+
+    // 太容易猜的主密码过不去，换一个才能继续
+    await openAccountSettings(a.page)
+    await a.page.getByTestId('lv-e2e-setup-btn').click()
+    await a.page.getByTestId('lv-e2e-setup-password').fill('12345678')
+    await a.page.getByTestId('lv-e2e-setup-password2').fill('12345678')
+    await expect(a.page.getByTestId('lv-master-pw-weak')).toBeVisible()
+    await expect(a.page.getByTestId('lv-e2e-setup-next')).toBeDisabled()
+    if (process.env.LV_SHOT) await a.page.screenshot({ path: `${process.env.LV_SHOT}/weak-desktop.png` })
+    if (process.env.LV_SHOT) {
+      await a.page.setViewportSize({ width: 375, height: 812 })
+      await a.page.waitForTimeout(400)
+      await a.page.screenshot({ path: `${process.env.LV_SHOT}/weak-mobile.png` })
+      await a.page.setViewportSize({ width: 1280, height: 720 })
+    }
+    await a.page.keyboard.press('Escape')
+    await expect(a.page.getByTestId('lv-e2e-setup-modal')).toBeHidden({ timeout: 5000 })
+    await closeSettings(a.page)
+
+    await setupMasterPassword(a.page)
+    await expect.poll(() => leakForms(SECRET_USER).concat(leakForms(SECRET_PW)).filter((s) => backend.dump().includes(s)), { timeout: 20000 }).toEqual([])
+    expect(history()).toContain('旧书签')
+    const sealed = old.data as { username: string; password: string }
+    expect(sealed.username).toMatch(THREE_PART)
+    expect(sealed.password).toMatch(THREE_PART)
+  })
+
   test('主密码跨设备：云端无明文；B 需主密码解锁，错误密码不改动云端', async ({ browser }) => {
     const backend = createCloudBaseBackend()
     const a = await newDevice(browser, backend, 'A')

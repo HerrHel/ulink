@@ -256,7 +256,7 @@ function handleRdb(backend: CbBackend, route: Route, table: string, url: URL, de
       }
       if (!SYNC_TABLES.has(table)) {
         // data_history 等附属表：只记录，不参与同步语义
-        store.set(`${store.size}`, { ...incoming })
+        store.set(`${store.size}`, { ...incoming, id: incoming.id ?? store.size + 1 })
         written.push(incoming)
         continue
       }
@@ -392,6 +392,23 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
           backend.tables.set('vault_sync', new Map([[epoch, { version: version + 1 }]]))
           return reply(route, 200, { version: version + 1 })
         }
+      }
+      // 旧历史补加密（20261229000001_seal_history.sql）
+      if (fn === 'my_plain_history' || fn === 'seal_my_history') {
+        const params = req.postDataJSON()
+        const plain = (v: unknown) => typeof v === 'string' && v && v.split('.').length !== 3 ? v : null
+        const mine = [...(backend.tables.get('data_history')?.values() ?? [])].filter((r) => r.user_id === callerUid && r.item_type === 'bookmark')
+        if (fn === 'my_plain_history') {
+          return reply(route, 200, mine.map((r) => {
+            const d = r.data as Row
+            return { id: Number(r.id), username: plain(d.username), password: plain(d.password) }
+          }).filter((r) => r.id > params.p_after && (r.username || r.password)).slice(0, params.p_limit))
+        }
+        for (const { id, ...fields } of params.p_items) {
+          const hit = mine.find((r) => r.id === id)
+          if (hit) hit.data = { ...(hit.data as Row), ...fields }
+        }
+        return reply(route, 200, params.p_items.length)
       }
       if (fn === 'ai_sync_pull' || fn === 'ai_sync_push' || fn === 'ai_sync_wipe') {
         const params = (req.postDataJSON() || {}) as Record<string, unknown>

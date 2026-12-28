@@ -64,7 +64,7 @@ npm run release:manifest  # 发布清单：列出要发的迁移 / 函数 / 站�
 
 **同步按字段合并（2026-12-25）**：`_trackChange(id, 字段, 改动前的行)` 首次改某字段时记下旧值指纹（`lib/fieldBase.ts`，随待同步标记落盘、随队列走），合并时只有一端改过的字段各取其新，同一字段两端都改才报冲突；排序 / 图标 / 置顶静默以本机为准，组成员三方合并。推送前先拉涉及的表核对，拉取失败就不推。**新增修改数据的入口必须先 `_trackChange` 再改值**，只标脏不记字段会整行推送，盖掉他端修改。标签也是三方合并（两端各加的都留下）；冲突挂起的修改原地留在队列、不重新入队；「保留本地」只推与云端不同的字段；核对时遇到本机没见过的分类 / 父书签先完整拉取再合并。改同步逻辑后加跑随机场景：`LV_FUZZ_FROM=1 LV_FUZZ_N=150 npx vitest run src/__tests__/composables/syncFuzz.test.ts`（全量单测默认只跑 60 个种子）。
 
-**主密码与私密空间（2026-12-26，细则见 AGENTS.md「E2E 加密」）**：改主密码时旧钥匙锁进校验数据 `keys`，旧密文仍可打开；密文上传前过 `canPushCipher()`；读这类数据用会抛错的 `idbRead`，**读失败不得当空处理**。**私密空间内容不得明文落盘或默认发给 AI**，新增落盘 / 外发先判断 `lib/privateSpace.ts`；自动锁定统一用 `lib/autoLock.ts`。
+**主密码与私密空间（2026-12-26，细则见 AGENTS.md「E2E 加密」）**：改主密码时旧钥匙锁进校验数据 `keys`，旧密文仍可打开；密文上传前过 `canPushCipher()`；读这类数据用会抛错的 `idbRead`，**读失败不得当空处理**。开启加密前的云端历史由 `domain/historySeal.ts` 解锁后补加密；弱主密码只在设置新密码时拦（`lib/passwordStrength.ts`），解锁不查。**私密空间内容不得明文落盘或默认发给 AI**，新增落盘 / 外发先判断 `lib/privateSpace.ts`；自动锁定统一用 `lib/autoLock.ts`。
 
 ### Composables（`src/composables/`）
 
@@ -116,6 +116,7 @@ npm run release:manifest  # 发布清单：列出要发的迁移 / 函数 / 站�
 ## 安全与运维
 
 - CSP / 安全头：规则定义在 `build/plugins/securityHeaders.ts`（script-src `'self'`、无 unsafe-inline；connect-src **2026-12-01 起收窄为白名单**（唯一真源 `src/config/cspSources.ts`：同源 + `*.ulink.ren` + CloudBase SDK 网关 / 认证 / 存储直传主机），死链检测已全量走服务端（check-link 带签名调海外探针），浏览器不再直连任意 URL——**新增浏览器直连第三方必须先改白名单**，漏掉的主机由页面内 `securitypolicyviolation` 遥测（`src/lib/cspTelemetry.ts`）上报到 error_logs（component=csp）；见 `docs/CSP_ANTIABUSE_DESIGN.md`）。生产形态（2026-11-12 起）：`/`、`/app`、`/legal/*` 均为静态托管直连，XCTO / XFO / HSTS / Referrer 由**网关「自定义域名 → Headers 设置」统一注入**，CSP 只在构建期注入的页面 `<meta>`（`securityMetaPlugin`）；`edge-headers` 云函数仍保留但已不在入口路径上；分享页由 `share-ssr` 下发 XCTO/XFO。`npm run check:prod` 探测 `/app`、`/legal` 与分享页 `/s/*`（校验 share-ssr 严格 CSP 特征指令 + XFO/XCTO/noindex，防网关覆盖），缺失退出码 4
+- 服务器抓用户给的网址：DNS 校验后只连校验过的 IP（`cloudbase/_shared/pinned-request.ts`），不要再 `fetch(域名)`
 - 云函数 check-link（生产 `cloudbase/functions/check-link/`）：私有 IP 黑名单防 SSRF；CORS/超时/限流由云函数环境变量控制
 - 错误追踪：errorHandler → `src/lib/errorReporter.ts` → `report-error` 云函数 → CloudBase `error_logs`（5s 节流）
 - 公开分享：匿名读取走受控的 SECURITY DEFINER RPC，组链接以分享 key 解析；分享页由 `share-ssr` 云函数渲染（渲染核拆为 `functions/_lib/share-render.ts` + `-styles.ts` + `-client.ts`）。**访问统计**（2026-11-25）：`private.share_stats_daily` 按「分享×天×事件×来源」聚合计数、不存 IP/UA（迁移 `20261125000001_share_stats.sql`）；事件 view/gate/preview 由 share-ssr 计，cta/start 经 `/s/<gid>/go`、`/s/c/<sid>/go` 白名单 302 计，fork 由 `stores/share.ts` 调 `record_share_fork`；分享者查询用 `get_my_share_stats`。**组分享链接段 ≠ 组 id**（2026-12-08，迁移 `20261208000005`～`000008`）：`/s/<key>` 经永久登记表 `group_share_keys` 解析到（账号, 组），多数 key = gid，撞号时带随机后缀；前端拼链接一律用 `syncShare.groupShareUrl()` / `resolveGroupShareKey()`，**不要再手拼 `${SHARE_BASE}/${gid}`**

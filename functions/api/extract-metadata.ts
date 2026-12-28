@@ -17,6 +17,7 @@ import {
   parseIPv4Hostname,
   parseIPv6Hostname,
 } from '../../cloudbase/_shared/ssrf-guard.js'
+import { requestPinned } from '../../cloudbase/_shared/pinned-request.js'
 
 interface Env {}
 
@@ -82,14 +83,17 @@ async function dohAnswer(host: string, type: 'A' | 'AAAA'): Promise<string[]> {
   }
 }
 
-async function isHostDnsSafe(hostname: string): Promise<boolean> {
+const isNodeRuntime = (): boolean => typeof process !== 'undefined' && !!process.versions?.node
+
+/** 全部解析结果都是公网时返回这些 IP，否则返回 null；访问时必须连这里返回的 IP，不能再解析一次 */
+async function resolvePublic(hostname: string): Promise<string[] | null> {
   const host = normalizeHost(hostname)
-  if (isPrivateHost(host)) return false
+  if (isPrivateHost(host)) return null
   // 公网 IP 字面量：isPrivateHost 已判过私有段，无需再做 DNS（resolve4 对 IP 字面量会失败）
-  if (parseIPv4Hostname(host) || parseIPv6Hostname(host)) return true
+  if (parseIPv4Hostname(host) || parseIPv6Hostname(host)) return [host]
   try {
     let all: string[] = []
-    if (typeof process === 'undefined' || !process.versions?.node) {
+    if (!isNodeRuntime()) {
       // CF 边缘：无 node:dns，用 DoH（与 CF 版 check-link 同口径）
       const [v4, v6] = await Promise.all([dohAnswer(host, 'A'), dohAnswer(host, 'AAAA')])
       all = [...v4, ...v6]
@@ -101,10 +105,9 @@ async function isHostDnsSafe(hostname: string): Promise<boolean> {
       ])
       all = [...v4, ...v6]
     }
-    if (all.length === 0) return false
-    return all.every((ip) => !isPrivateHost(ip))
+    return all.length > 0 && all.every((ip) => !isPrivateHost(ip)) ? all : null
   } catch {
-    return false
+    return null
   }
 }
 
@@ -455,7 +458,7 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
     return jsonResponse({ success: false, error: 'private_ip_forbidden' }, 400)
   }
   // 字面量 + DNS 双重校验：域名解析到内网同样拒绝
-  if (!(await isHostDnsSafe(targetUrl.hostname))) {
+  if (!(await resolvePublic(targetUrl.hostname))) {
     return jsonResponse({ success: false, error: 'private_ip_forbidden' }, 400)
   }
 
@@ -473,19 +476,19 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
         throw new Error('unsafe_redirect')
       }
       // 每跳都做 DNS 校验：302 到「解析为内网 IP 的域名」同样拦截
-      if (!(await isHostDnsSafe(current.hostname))) {
+      const addresses = await resolvePublic(current.hostname)
+      if (!addresses) {
         throw new Error('unsafe_redirect')
       }
-      const res = await fetch(current.href, {
-        method: 'GET',
-        redirect: 'manual',
-        signal,
-        headers: {
-          'User-Agent': BROWSER_UA,
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-        },
-      })
+      const headers = {
+        'User-Agent': BROWSER_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      }
+      // Node：直接连刚校验过的 IP；边缘运行时碰不到云函数内网，也没有按 IP 连接的接口
+      const res = isNodeRuntime()
+        ? await requestPinned(current, addresses, { headers, signal })
+        : await fetch(current.href, { method: 'GET', redirect: 'manual', signal, headers })
       const loc = REDIRECT_CODES.includes(res.status) ? res.headers.get('Location') : null
       if (loc && hop < MAX_REDIRECTS) {
         let next: URL
@@ -494,6 +497,7 @@ export async function onRequest(context: { request: Request; env: Env }): Promis
         } catch {
           return res
         }
+        await res.body?.cancel().catch(() => {})
         current = next
         continue
       }

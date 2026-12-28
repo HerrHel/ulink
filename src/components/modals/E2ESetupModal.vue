@@ -32,6 +32,7 @@
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>
           <div v-else-if="masterPw.length > 0 && masterPw.length < 8" class="e2e-error" style="background:transparent;padding:4px 8px;font-size:0.75rem">{{ t('e2e.pwRemaining', { n: 8 - masterPw.length }) }}</div>
+          <div v-else-if="isWeakPassword(masterPw)" class="e2e-error" data-testid="lv-master-pw-weak">{{ t('e2e.pwTooWeak') }}</div>
         </div>
 
         <div v-else-if="step === 2" class="e2e-step">
@@ -74,7 +75,7 @@
         </div>
       </div>
       <div class="modal-foot">
-        <button v-if="step === 1" class="btn btn-primary" data-testid="lv-e2e-setup-next" :disabled="masterPw.length < 8" @click="onNext">{{ t('e2e.next') }}</button>
+        <button v-if="step === 1" class="btn btn-primary" data-testid="lv-e2e-setup-next" :disabled="!isUsablePassword(masterPw)" @click="onNext">{{ t('e2e.next') }}</button>
         <button v-if="step === 2" class="btn btn-primary" data-testid="lv-e2e-setup-confirm" :disabled="!saved || loading" @click="onComplete">{{ t('e2e.confirmEnable') }}</button>
         <button v-if="step === 3" class="btn btn-primary" data-testid="lv-e2e-setup-done" @click="emit('close')">{{ t('common.done') }}</button>
         <button class="btn btn-secondary" @click="emit('close')">{{ t('common.cancel') }}</button>
@@ -89,6 +90,7 @@ import { useE2E } from '../../composables/domain/useE2E.js'
 import { generateRecoveryKeyPDF } from '../../lib/recoveryKeyPDF.js'
 import { toast } from '../../lib/toast.js'
 import { t } from '../../i18n/index.js'
+import { isUsablePassword, isWeakPassword } from '../../lib/passwordStrength.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 
 const props = defineProps<{ open: boolean }>()
@@ -139,6 +141,7 @@ watch(() => props.open, (isOpen) => {
 function onNext() {
   error.value = ''
   if (masterPw.value.length < 8) { error.value = t('e2e.masterPwTooShort'); return }
+  if (isWeakPassword(masterPw.value)) { error.value = t('e2e.pwTooWeak'); return }
   if (masterPw.value !== masterPw2.value) { error.value = t('e2e.pwMismatch'); return }
   try {
     recoveryKey.value = e2e.generateRecoveryKey()

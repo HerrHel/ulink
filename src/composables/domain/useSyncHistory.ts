@@ -11,6 +11,7 @@ import { saveAppData } from '../../stores/app.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { useAuth } from './useAuth.js'
 import { useE2ECipher } from './e2eCipher.js'
+import { _parseRemotePassword } from './useSyncMapping.js'
 import { fetchLocalHistory, getLocalHistoryVersion, type LocalHistoryVersion } from '../../stores/storage.js'
 import { readVaultHistory } from '../../stores/vaultHistory.js'
 import { inPrivateSpace } from '../../lib/privateSpace.js'
@@ -144,6 +145,9 @@ export async function restoreFromHistory(historyId: number, itemId: string, item
   const plain: Record<string, unknown> = { ...((e2e.isE2EEnabled.value && e2e.isUnlocked.value)
     ? await e2e.decryptItem(e2eType, histData as Record<string, unknown>).catch(() => histData)
     : histData) }
+
+  // 云端补过加密的历史里密码是三段串，还原成本地用的对象
+  if (typeof plain.password === 'string') plain.password = _parseRemotePassword(plain.password)
 
   // 已软删的条目不能直接 restore——updateGroup/updateBookmark 只改字段不清 deletedAt，
   // return true 误报成功但用户看不到恢复结果（组/书签仍在回收站）。
