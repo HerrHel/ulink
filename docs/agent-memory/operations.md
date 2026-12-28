@@ -23,3 +23,13 @@
 - **函数**　共享源修改后运行 `node scripts/build-fn-assets.mjs` 检查派生差异。数据库迁移、函数、前端分别记录状态。函数部署脚本为 scripts/deploy-cloudbase-fn.mjs。2095fab8 强制启动文件 LF，9ba58dfc 处理生成 JS 换行误报。历史项目记忆记载 CRLF 导致四个函数无法启动。CLI 成功后还需核对上游状态及业务冒烟（`3000f9fa:2725,2759`）。网络中断先查实际结果再决定重试，避免重复操作。
 - **发布确认**　核对 main 合并提交、CI 结论、deploy、`npm run check:prod` 输出。12-12 的 `c6a649c0:916` 实际读到线上 b65ac2f，本地当时缺合并提交，脚本返回无法判定。不能改写为自检全绿。工作区未提交的内容也不计入上线结果。
 - **运维**　maintenance 北京时间 03:00 备份，保留 30 天，09:00 工作流检查心跳。恢复演练 2026-12-24 首次在线上通过，每半年一次。证书提醒不等于续期与关联完成。死链检测与 AI 登录限制从 12-01 用户决定起生效（`8e332152:3462,3466`、890b871d）。海外探针仍服务检测，旧 Pages 主站已退役。新增浏览器直连域名需核对 src/config/cspSources.ts，早期宽松描述已被 62d4d74a 取代。
+
+- 2026-12-27 生产发布（2ff55ede）：实际迁移为 20261227000005_kb_targeted_reads.sql，已应用。api_kb_detail、api_kb_categories 在 anon / authenticated 下不可执行，service_role 可执行，空库返回符合预期。kb-api 和 maintenance 已更新，正式域名健康检查 200、无令牌分类和 MCP 均 401。维护函数 17:39 更新后 17:40 产生新对账记录，两个定时器齐全。当天备份关键表清单齐全，生成于更新前。未手动触发带清理的每日任务，未做生产退款或恢复。
+
+- 2026-12-27 最终验收：后续主线 6d3c99e8（AI 去重撤销点击超时，本地 5/5 和 CI 重跑通过）、d8699a00、2def0967 均已部署。验收时远端 main 与正式域名一致，包含 2ff55ede，[最终流水线](https://github.com/HerrHel/ulink/actions/runs/52091957698) 和 check:prod 均成功。根目录并行未提交内容没有随发布上传。
+
+- 2026-12-27 8b962441：当天生产快照经只读拉取、临时密钥加解密和 PGlite 恢复两次，24 表 13309 行通过，第二次含未知列检查。已用既有公钥补拉同日 .ulbk 并更新原计划任务脚本，重复执行跳过。持有人原密钥离线解密仅以测试密钥做契约验证。生产探测每小时 23 分，首轮 [外部探测](https://github.com/HerrHel/ulink/actions/runs/52098460498) 成功。复测入口见 [演练手册](../RELIABILITY_DRILLS.md)。
+
+- 2026-12-27 验收：8b962441 本地单测 8189 通过、32 跳过，数据库 519 通过，Node 监控 2 通过，严格构建通过。kb-api 已重建部署。[本轮 CI](https://github.com/HerrHel/ulink/actions/runs/52098397432) 和 [后续主线](https://github.com/HerrHel/ulink/actions/runs/52099184405) 通过。远端 main 和线上 2dc5097c 一致，23 个本轮文件与 8b962441 相同，check:prod 通过，知识库 health 200、无令牌分类和 MCP 401。根目录另有并行工作，不以根目录本机 HEAD 判线上状态。
+
+- 2026-12-28（北京时间）2017208d 基于 e13dc67b，在 .claude/worktrees/continuity-1227 中发布，保留根目录的并行工作。kb-api 已部署，远端 main 与线上版本一致，check:prod、[CI](https://github.com/HerrHel/ulink/actions/runs/52210702272)、[每日备份及引用巡检](https://github.com/HerrHel/ulink/actions/runs/52210759447) 通过。生产探测本机 IPv4 有一次 /app 6 秒，[异地复测](https://github.com/HerrHel/ulink/actions/runs/52212292884) 三轮 1595/625/555ms，匿名 MCP 和分类 401。Windows 原日备份保留，新增 ulink-differential-backup 每 15 分钟、ulink-weekly-restore 周日 11:30（本机时间），均实际运行退出 0。九表差量、24 张 public 表 14595 行于临时密钥内存库恢复核对，未验证长期私钥。任务文件在用户备份目录的版本子目录，迁移后从新发布树再运行 scripts/install-continuity.ps1，见 docs/BACKUP.md。
