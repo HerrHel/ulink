@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { observe } from './monitor-production.mjs'
+import { observe, brokenEntry } from './monitor-production.mjs'
 
 function run(change) {
   let time = 0
@@ -34,4 +34,12 @@ test('连续慢请求、伪健康页和一次匿名成功都会报警', async ()
   })
   for (const path of ['/app', '/kb-api/health', '/kb-api/v1/categories']) assert.ok(report.failures.includes(path))
   assert.doesNotMatch(JSON.stringify(report), /do-not-log|unexpected-content/)
+})
+
+test('只有三次完整响应都缺失应用节点才判为入口损坏', async () => {
+  const { rows } = await run(path => path === '/app' ? new Response('<html></html>') : undefined)
+  assert.ok(brokenEntry(rows))
+  const app = rows.find(r => r.path === '/app')
+  for (const change of [{ complete: false }, { valid: true }, { code: 503 }])
+    assert.equal(brokenEntry(rows.map(r => r === app ? { ...r, ...change } : r)), false)
 })

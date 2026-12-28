@@ -7,6 +7,7 @@
  *   断网后用同一 opId 重试不会重复生效。
  * - 隐私：不查询书签 / 笔记 / 对话正文、密码、ip_hash、兑换码明文。
  */
+import { healthSql } from '../continuity.mjs'
 import { randomBytes, randomInt } from 'node:crypto'
 
 export class InputError extends Error {}
@@ -59,6 +60,7 @@ const UNFULFILLED = 'private.unfulfilled_open(o.raw_callback, o.refunded_cents)'
 const MONTH = `(date_trunc('month', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai')`
 
 export const reads = {
+  health: () => healthSql,
   /** 转化统计：口径在数据库函数里，与手机后台同源 */
   funnel: () => 'SELECT public.admin_funnel()::text AS j',
 

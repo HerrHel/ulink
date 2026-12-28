@@ -36,7 +36,8 @@ export interface SyncRemotePort {
     userId: string,
     since: number,
   ): Promise<SyncPortResult<Array<{ id: string; updated_at_num?: number }>>>
-  selectAllIds(table: SyncTable, userId: string): Promise<SyncPortResult<Array<{ id: string }>>>
+  selectAllIds(table: SyncTable, userId: string, versions?: boolean): Promise<SyncPortResult<Array<{ id: string; updated_at?: string | null }>>>
+  readonly versionedIds?: boolean
   /**
    * 墓园查询（032 迁移 deleted_item_graveyard）：已被任意端彻底删除（物理 DELETE）
    * 的条目 id。补推判据（_enqueueMissingToCloud）据此把「云端缺 id」中真正属于
@@ -69,6 +70,7 @@ export async function runPageQuery<T>(
   from: number,
   to: number,
   toError: (err: { message: string; code?: string } | null) => SyncPortError,
+  owner?: string,
 ): Promise<{ data: T[] | null; error: SyncPortError; hasRange: boolean }> {
   let q = query
   if (typeof q.order === 'function') {
@@ -77,6 +79,13 @@ export async function runPageQuery<T>(
   const hasRange = typeof q.range === 'function'
   if (hasRange && q.range) q = q.range(from, to)
   const r = await q
+  // 仅列表接口使用此校验。缺失、串号或无主键的响应不能当作空库参与对账。
+  if (owner && !r.error && (!Array.isArray(r.data) || r.data.some(row =>
+    !row || (row.user_id !== undefined && row.user_id !== owner) ||
+    (orderBy[0] === 'table_name'
+      ? typeof row.table_name !== 'string' || !row.table_name || typeof row.item_id !== 'string' || !row.item_id
+      : typeof row.id !== 'string' || !row.id)
+  ))) return { data: null, error: { message: 'Invalid sync page' }, hasRange }
   // 两种 SDK 的 error 都是 { message, code? } | null（PostgREST 错误形态）
   return { data: (r.data as T[]) || null, error: toError(r.error as { message: string; code?: string } | null), hasRange }
 }
@@ -141,4 +150,15 @@ export async function fetchAllPages<T>(
     from = all.length - 1
   }
   return { data: all, error: null }
+}
+
+/** 对比两条排序路径的逐行版本，只有两份读取完全一致才能用于破坏性对账。 */
+export function sameVersions(rows: unknown[] | null, manifest: Array<{ id: string; updated_at?: string | null }> | null): boolean {
+  if (!rows || !manifest || rows.length !== manifest.length) return false
+  const versions = new Map(manifest.map(r => [r.id, r.updated_at]))
+  if (versions.size !== manifest.length) return false
+  for (const row of rows as Array<{ id: string; updated_at?: string | null }>) {
+    if (versions.get(row.id) !== row.updated_at || !versions.delete(row.id)) return false
+  }
+  return true
 }

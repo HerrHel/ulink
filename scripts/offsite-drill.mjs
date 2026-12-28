@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { ORDER } from './backup-tables.mjs'
 
 // 唯一写入目标是新建的内存数据库。原文以 SQL 参数传入，避免 JS 读写大整数丢精度。
-export async function drill(raw) {
+export async function drill(raw, delta) {
   const started = Date.now()
   let step = 'manifest'
   const db = new PGlite()
@@ -19,6 +19,14 @@ export async function drill(raw) {
     }
     await db.exec('BEGIN; CREATE TEMP TABLE snapshot (payload jsonb)')
     await db.query('INSERT INTO snapshot VALUES ($1::jsonb)', [raw])
+    const changes = delta && JSON.parse(delta).parts
+    if (delta) {
+      step = 'checkpoint'
+      const { replayCheckpoint } = await import('./checkpoint.mjs')
+      await replayCheckpoint(db, raw, delta)
+      const updated = (await db.query("SELECT payload->'row_counts' AS counts FROM snapshot")).rows[0]
+      Object.assign(counts, updated.counts)
+    }
     for (const t of ORDER) await db.exec(`ALTER TABLE public.${t} DISABLE TRIGGER USER`)
     for (const t of [...ORDER].reverse()) await db.exec(`DELETE FROM public.${t}`)
     for (const t of ORDER) {
@@ -27,7 +35,8 @@ export async function drill(raw) {
       const columns = await db.query(`SELECT attname FROM pg_attribute
         WHERE attrelid = 'public.${t}'::regclass AND attnum > 0 AND NOT attisdropped`)
       const names = new Set(columns.rows.map(r => r.attname))
-      if (tables[t].some(row => Object.keys(row).some(key => !names.has(key)))) throw Error()
+      if (tables[t].some(row => Object.keys(row).some(key => !names.has(key))) ||
+        (changes && changes[t]?.up.some(row => Object.keys(row).some(key => !names.has(key))))) throw Error()
       const rows = `jsonb_populate_recordset(NULL::public.${t}, (SELECT payload->'tables'->'${t}' FROM snapshot))`
       await db.exec(`INSERT INTO public.${t} OVERRIDING SYSTEM VALUE SELECT * FROM ${rows}`)
     }

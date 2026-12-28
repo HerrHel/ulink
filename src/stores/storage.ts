@@ -259,6 +259,7 @@ export async function idbKeysWithPrefix(prefix: string): Promise<string[]> {
  * 同时清理 localStorage 中的 lv_* 键（历史版本、偏好、UI 状态等）。
  */
 export async function clearAllLocalData(): Promise<void> {
+  try { indexedDB.deleteDatabase('ulink-search-cache') } catch { /* 可丢弃的派生数据 */ }
   // 注销只清「当前账号」：本机其他账号的分仓、损坏数据原件、导入撤销快照都是别人的本地数据，
   // 不能连带抹掉；分仓索引同理只去掉自己那条。
   const owner = safeGetItem('lv_data_owner') || ''

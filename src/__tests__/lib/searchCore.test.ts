@@ -38,6 +38,23 @@ describe('text.buildPinyinField', () => {
   })
 })
 
+it('恢复倒排后，按需生成的拼音、排序和高亮与冷建一致，增量修改后也一致', () => {
+  const cold = new HybridSearchIndex(py)
+  const warm = new HybridSearchIndex(py)
+  const patch = { reset: true, bookmarks: [bm('1', '重庆 App', { notes: '前端工具' }), bm('2', '重庆')],
+    groups: [grp('3', '开发 笔记', ['1'], { notes: '<p>正文</p>' })] }
+  cold.applyPatch(patch)
+  warm.restore(patch, structuredClone(cold.postingLists))
+  for (const index of [cold, warm]) index.compact()
+  const compare = () => {
+    for (const q of ['重庆', 'cq', 'chongqingapp', '前端', 'gongju', '开发笔记', 'kf', '正文', '杭州'])
+      expect(warm.search(q, { kinds: 'both' })).toEqual(cold.search(q, { kinds: 'both' }))
+  }
+  compare()
+  for (const index of [cold, warm]) index.applyPatch({ bookmarks: [bm('1', '杭州')] })
+  compare()
+})
+
 describe('HybridSearchIndex', () => {
   let idx: HybridSearchIndex
   beforeAll(() => { idx = new HybridSearchIndex(py) })

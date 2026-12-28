@@ -1,6 +1,7 @@
 /**
  * syncPull — selectSince + decrypt + merge + soft-delete + reconcile
  */
+import { sameVersions } from './syncPortCore.js'
 import { isSyncAllowedFor } from '../../lib/dataOwner.js'
 import { useDataStore } from '../../stores/data.js'
 import { useSyncStore } from '../../stores/sync.js'
@@ -53,9 +54,9 @@ export async function pullChanges(full = false): Promise<boolean> {
     // 双路），否则首次注册用户（云端空库）的本地整库会被对账删光。
     const [sinceResults, softDelResults, reconcileQueries] = await Promise.all([
       Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectSince(entityTypeToTable[type], userId, since))),
-      Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectSoftDeleted(entityTypeToTable[type], userId, since))),
+      full && port.versionedIds ? Promise.resolve(SYNC_ENTITY_ORDER.map(() => ({ data: [], error: null }))) : Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectSoftDeleted(entityTypeToTable[type], userId, since))),
       full
-        ? Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectAllIds(entityTypeToTable[type], userId)))
+        ? Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectAllIds(entityTypeToTable[type], userId, true)))
         : Promise.resolve(null),
     ])
     const receivedMono = performance.now()
@@ -83,6 +84,27 @@ export async function pullChanges(full = false): Promise<boolean> {
       const again = await port.selectSince('categories', userId, since)
       if (again.error) throw new Error(again.error.message)
       sinceResults[catIdx] = again
+    }
+
+    // 单表分页稳定仍不能保证正文、软删和独立清单是同一批版本。漂移只重读该表一次。
+    if (port.versionedIds && reconcileQueries) {
+      for (const [i, type] of SYNC_ENTITY_ORDER.entries()) {
+        const manifest = reconcileQueries[i]
+        if (manifest.error) throw Error(manifest.error.message)
+        if (sameVersions(sinceResults[i].data, manifest.data)) continue
+        const table = entityTypeToTable[type]
+        const [rows, ids] = await Promise.all([
+          port.selectSince(table, userId, 0), port.selectAllIds(table, userId, true),
+        ])
+        if (rows.error || ids.error || !sameVersions(rows.data, ids.data)) throw Error('同步期间云端数据发生变化，请重试')
+        sinceResults[i] = rows
+        reconcileQueries[i] = ids
+      }
+      // 全量正文包含软删行，复用同一版本，避免独立读到已被撤销的软删。
+      for (const [i, result] of sinceResults.entries()) {
+        const rows = (result.data ?? []) as Array<{ id: string; deleted_at?: unknown; updated_at_num?: number }>
+        softDelResults[i] = { data: rows.filter(r => r.deleted_at != null), error: null }
+      }
     }
 
     type RemoteRow = { id: string; updatedAt?: number; deletedAt?: number }

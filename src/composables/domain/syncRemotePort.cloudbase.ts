@@ -110,7 +110,7 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
           ['updated_at', 'id'],
           from,
           to,
-          toPortError,
+          toPortError, userId,
         ),
       )
     },
@@ -125,19 +125,20 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
           ['updated_at', 'id'],
           from,
           to,
-          toPortError,
+          toPortError, userId,
         ),
       )
     },
 
-    async selectAllIds(table, userId) {
+    versionedIds: true,
+    async selectAllIds(table, userId, versions = false) {
       return fetchAllPages<{ id: string }>((from, to) =>
         runPageQuery<{ id: string }>(
-          db.from(table).select('id').eq('user_id', userId) as unknown as PageableQuery,
+          db.from(table).select(versions ? 'id, updated_at' : 'id').eq('user_id', userId) as unknown as PageableQuery,
           ['id'],
           from,
           to,
-          toPortError,
+          toPortError, userId,
         ),
       )
     },
@@ -157,7 +158,7 @@ export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePo
           ['table_name', 'item_id'],
           from,
           to,
-          toPortError,
+          toPortError, userId,
         ),
       )
     },

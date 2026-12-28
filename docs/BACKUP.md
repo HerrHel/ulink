@@ -85,3 +85,13 @@ node scripts/restore-db-backup.mjs --day 2026-12-26 --apply --yes
 本机最新一份超过 3 天时，每天运行的任务会弹窗提醒。
 
 账号注销的清除够不到这些副本，所以只保留 30 天。
+
+## 日内差量与自动恢复核验（2026-12-28）
+
+从干净的发布版本运行 `powershell.exe -NoProfile -File scripts/install-continuity.ps1`。依赖已安装的 Node、PGlite、当前用户的 CloudBase CLI 登录状态及原有备份公钥。安装器把最小运行文件复制到用户备份目录中的版本子目录，不复制密钥。在数据库迁移或备份结构调整后重新安装，保持演练库与线上结构一致。
+
+- 保留原来的每日任务。Windows 任务 `ulink-differential-backup` 每隔 15 分钟运行 `node scripts/pull-offsite-backup.mjs --checkpoint`。缺少日备份时先拉全量。差量文件 `delta-YYYY-MM-DD.ulbk` 与同日的 `db-YYYY-MM-DD.ulbk` 配对，原子替换当天差量，沿用 30 天保留策略。只保留日内最新状态。设备关机、注销、CLI 过期、差量超过查询响应限制或基线过旧都可能增大数据缺口。检查任务退出码及备份目录下的 pull.log。
+- 单条只读 SQL 对比九张表的整行内容，覆盖书签、分类、组、属性、永久删除记录、账号限制、私密空间同步配置与条目、组分享密钥。每次都从当日日备份生成，覆盖物理删除。代价是扫描和排序随数据量增长。其余表停留在日备份时点，不能直接将混合时间点的数据覆盖生产库。事故时需核实注销记录、账务和跨表关联，单独处理认证和对象存储。
+- `ulink-weekly-restore` 在本机时间周日 11:30 执行 `node scripts/pull-offsite-backup.mjs --drill-latest --with-delta`。下载云端最新快照、用临时密钥做加密往返、回放迁移到内存库，分别校验基线和差量恢复。核对基线摘要、九表内容摘要、24 张 public 表的行数和双向差集。不会改动远端数据。此演练无法证明长期私钥可用。验证实际加密文件时，在本机交互执行 `node scripts/pull-offsite-backup.mjs --drill-file <日备份路径> --delta-file <同日差量路径>`，按提示输入口令。
+- `node scripts/pull-offsite-backup.mjs --health` 和本机管理页展示五类引用异常计数。backup-check 每日运行，异常导致任务失败，核实后再修复。容量估计以当前同步表和索引、每日原始快照分别按账号数线性外推。共享空间、小样本和用户使用差异会影响结果，不能由此推断并发能力或账单。
+- 站点发布后执行三轮探测。只有三次 /app 均完整返回 HTTP 200 且缺失应用节点、当前版本仍是本次提交、前一个生产版本有成功的 main 推送构建和可下载的匹配产物时才自动回退网站。复用保留的旧哈希资源，复核版本与探测，CI 仍显示失败。只回退静态站点，数据库和函数按发布清单独立处理。

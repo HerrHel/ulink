@@ -13,6 +13,8 @@
  * 发请求并返回 null（调用方用 includes 降级或上一版本的陈旧结果先顶上），Worker 回包写入缓存
  * 并递增 resultTick → 依赖它的 getter / computed 自动重算拿到正式结果。
  */
+import { inPrivateSpace } from './privateSpace.js'
+import { getInstanceOwner, isWriteAllowed } from './dataOwner.js'
 import { shallowRef } from 'vue'
 import type { Bookmark, SiblingGroup, Category, CustomAttribute } from '../types.js'
 import type { HybridSearchIndex } from './searchCore/hybridIndex.js'
@@ -149,7 +151,8 @@ class LargeScaleSearchClient {
         this.building = true
         this.ragReady = false
       }
-      this.post({ type: 'patch', epoch: this.epoch, patch })
+      const cacheOwner = patch.reset && !inPrivateSpace() && isWriteAllowed() ? getInstanceOwner() : undefined
+      this.post({ type: 'patch', epoch: this.epoch, patch, cacheOwner })
     } else if (this.local) {
       const t0 = performance.now()
       this.local.index.applyPatch(patch)

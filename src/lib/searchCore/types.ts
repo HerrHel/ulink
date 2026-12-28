@@ -90,14 +90,14 @@ export interface RagChunk {
 
 // ── Worker 消息协议 ──
 export type WorkerRequest =
-  | { type: 'patch'; epoch: number; patch: DataPatch }
+  | { type: 'patch'; epoch: number; patch: DataPatch; cacheOwner?: string }
   | { type: 'search'; reqId: number; epoch: number; query: string; opts: SearchOptions }
   | { type: 'rag'; reqId: number; epoch: number; query: string; maxChunks: number; neighbors: RagNeighbor[] }
   | { type: 'stats'; reqId: number }
 
 export type WorkerResponse =
   | { type: 'ready' }
-  | { type: 'patched'; epoch: number; ms: number; docs: number }
+  | { type: 'patched'; epoch: number; ms: number; docs: number; restored?: boolean }
   | { type: 'search'; reqId: number; epoch: number; hits: SearchHit[]; ms: number }
   | { type: 'rag'; reqId: number; epoch: number; chunks: RagChunk[]; ms: number }
   | { type: 'stats'; reqId: number; stats: Record<string, number> }

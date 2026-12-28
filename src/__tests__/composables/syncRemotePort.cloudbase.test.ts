@@ -193,6 +193,31 @@ describe('createCloudBaseSyncPort — upsert', () => {
   })
 })
 
+it('独立清单不受排序影响，缺行、重复、同 ID 改写都可识别', async () => {
+  const { sameVersions } = await import('../../composables/domain/syncPortCore')
+  const a = { id: 'a', updated_at: '1' }
+  const b = { id: 'b', updated_at: null }
+  expect(sameVersions([a, b], [b, a])).toBe(true)
+  expect(sameVersions([a], [a, b])).toBe(false)
+  expect(sameVersions([a, a], [a, b])).toBe(false)
+  expect(sameVersions([a], [{ ...a, updated_at: '2' }])).toBe(false)
+  expect(sameVersions(null, [])).toBe(false)
+})
+
+describe('同步读取完整性', () => {
+  it.each([null, {}, [null], [{ id: '' }], [{ id: 'a', user_id: 'other' }]].map(data => ({ data })))('拒绝畸形或跨账号数据 %#', async ({ data }) => {
+    const { client } = makeFakeDb(() => ({ data, error: null }))
+    const port = createCloudBaseSyncPort(client)
+    for (const result of await Promise.all([
+      port.selectSince('bookmarks', 'u1', 0), port.selectSoftDeleted('bookmarks', 'u1', 0), port.selectAllIds('bookmarks', 'u1', true),
+    ])) {
+      expect(result.error?.message).toBe('Invalid sync page')
+      expect(result.data).toBeNull()
+    }
+    expect((await port.selectGraveyardIds('u1')).error).toBeTruthy()
+  })
+})
+
 describe('createCloudBaseSyncPort — update 的 count 契约', () => {
   it('原生不返回 count 时补 head count，且过滤条件为 id + user_id', async () => {
     const { client, calls } = makeFakeDb((call) => {

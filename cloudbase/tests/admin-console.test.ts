@@ -96,7 +96,7 @@ describe('页面文件', () => {
 
 describe('读取', () => {
   it('全部只读接口可执行', async () => {
-    for (const p of ['overview', 'users', 'orders', 'feedback', 'errors', 'ops', 'user?uid=u1']) {
+    for (const p of ['overview', 'health', 'users', 'orders', 'feedback', 'errors', 'ops', 'user?uid=u1']) {
       const r = await get(p)
       expect(r.status, `${p} ${JSON.stringify(r.json)}`).toBe(200)
     }

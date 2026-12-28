@@ -224,10 +224,39 @@ try {
   if (existsSync(join(repo, '.git')) && (DIR + sep).startsWith(repo + sep)) fail('存放目录不能放在代码仓库里')
   if (args.includes('--init')) await init()
   else if (args.includes('--schedule')) schedule()
-  else if (args.includes('--drill-file') || args.includes('--drill-latest')) {
+  else if (args.includes('--health')) {
+    const { healthSql } = await import('./continuity.mjs')
+    const h = JSON.parse(query(healthSql))
+    console.log(h)
+    for (const accounts of [1000, 10000, 100000]) {
+      if (h.accounts > 0) console.log({ accounts, syncMiB: Math.ceil(h.sync_bytes * accounts / h.accounts / 1048576),
+        dailySnapshotMiB: Math.ceil(h.backup_bytes * accounts / h.accounts / 1048576) })
+    }
+    if (h.parents || h.categories || h.duplicates || h.malformed || h.members) fail('存在待核实的数据引用')
+  } else if (args.includes('--checkpoint')) {
+    const { checkpointSql } = await import('./checkpoint.mjs')
+    const day = query('SELECT day::text FROM public.db_backup ORDER BY day DESC LIMIT 1')
+    const sql = checkpointSql(day)
+    if (!Number.isFinite(Date.parse(day)) || Date.now() - Date.parse(day) > 48 * 3600000) fail('日备份过旧')
+    if (!existsSync(fileFor(day))) pull()
+    if (!existsSync(fileFor(day))) fail('缺少对应日备份')
+    const delta = query(sql)
+    const parsed = JSON.parse(delta)
+    if (parsed?.day !== day || !parsed.base || Object.keys(parsed.parts).length !== 9) fail('差量清单不完整')
+    const path = join(DIR, 'delta-' + day + '.ulbk')
+    const tmp = path + '.' + process.pid + '.tmp'
+    writeFileSync(tmp, encrypt(delta, readFileSync(PUBLIC_KEY)), { flag: 'wx' })
+    renameSync(tmp, path)
+    for (const name of readdirSync(DIR).filter(f => /^delta-\d{4}-\d{2}-\d{2}\.ulbk$/.test(f))) {
+      if (name.slice(6, 16) < new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10)) unlinkSync(join(DIR, name))
+    }
+    log('差量已保存 ' + day + ' ' + parsed.time)
+  } else if (args.includes('--drill-file') || args.includes('--drill-latest')) {
     const { drill } = await import('./offsite-drill.mjs')
     if (args.includes('--drill-file')) {
-      console.log('文件恢复演练', await drill((await readBackup(value('--drill-file'))).toString()))
+      const raw = (await readBackup(value('--drill-file'))).toString()
+      const delta = value('--delta-file') ? (await readBackup(value('--delta-file'))).toString() : undefined
+      console.log('文件恢复演练', await drill(raw, delta))
     } else {
       const day = query('SELECT day::text FROM public.db_backup ORDER BY day DESC LIMIT 1')
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) fail('备份日期无效')
@@ -235,7 +264,14 @@ try {
       const pair = generateKeyPairSync('rsa', { modulusLength: 3072 })
       const recovered = unseal(encrypt(raw, pair.publicKey), pair.privateKey).toString()
       if (recovered !== raw) fail('加密往返不一致')
-      console.log('最新快照恢复演练（临时密钥）', day, await drill(recovered))
+      const summary = await drill(recovered)
+      console.log('最新快照恢复演练（临时密钥）', day, summary)
+      if (args.includes('--with-delta')) {
+        const { checkpointSql } = await import('./checkpoint.mjs')
+        const delta = query(checkpointSql(day))
+        const verified = await drill(recovered, unseal(encrypt(delta, pair.publicKey), pair.privateKey).toString())
+        log('日备份和差量恢复成功 ' + day + ' ' + JSON.stringify(verified))
+      }
     }
   }
   else if (args.includes('--decrypt')) await decrypt(value('--decrypt'), value('--out'))
@@ -248,6 +284,6 @@ try {
     warnIfStale()
   }
 } catch (e) {
-  log(`✖ ${e.message}`)
+  log(`✖ ${e instanceof SyntaxError ? '响应格式错误' : e.message}`)
   process.exitCode = 1
 }

@@ -122,6 +122,22 @@ describe('本机备份', () => {
     expect(backups()[0]).not.toContain('2000')
   })
 
+  it('日内差量覆盖新增、更新、删除，重跑只保留当天一份且能离线回放', async () => {
+    const file = join(dir(), backups()[0])
+    await su(db, "UPDATE bookmarks SET title='新的秘密标题' WHERE id='b1'")
+    await su(db, "INSERT INTO bookmarks(user_id,id,title) VALUES ($1,'b2','第二条')", [U])
+    const r = await pull('', '--checkpoint')
+    expect(r.out).toContain('差量已保存')
+    const delta = join(dir(), backups().find(n => n.startsWith('delta-'))!)
+    expect(readFileSync(delta).includes('新的秘密标题')).toBe(false)
+    expect((await pull(PASS, '--drill-file', file, '--delta-file', delta)).code).toBe(0)
+    await su(db, "DELETE FROM bookmarks WHERE id='b2'")
+    expect((await pull('', '--checkpoint')).code).toBe(0)
+    expect(backups().filter(n => n.startsWith('delta-'))).toHaveLength(1)
+    const verified = await pull('', '--drill-latest', '--with-delta')
+    expect(verified.out).toContain('日备份和差量恢复成功')
+  }, 120000)
+
   it('库里数据和备份都没了：导入本机备份后整库恢复', async () => {
     const plain = join(home, 'plain.json')
     await su(db, 'DELETE FROM db_backup')
@@ -147,7 +163,7 @@ describe('本机备份', () => {
 
   it('下载到残缺内容时不保存，且提醒没有新备份', async () => {
     await su(db, `UPDATE db_backup SET day = day - 1`)
-    rmSync(join(dir(), backups()[0]))
+    for (const name of backups()) rmSync(join(dir(), name))
     await su(db, `UPDATE db_backup SET payload = jsonb_set(payload, '{row_counts,bookmarks}', '9')`)
     const r = await pull('')
     expect(r.code).toBe(1)

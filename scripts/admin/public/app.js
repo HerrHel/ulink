@@ -200,10 +200,15 @@ const card = (title, ...c) => h('section', { class: 'card' }, h('h3', {}, title)
 /** tools：页面顶部的搜索 / 筛选，只建一次，刷新时不动它，正在输入的字不会丢 */
 const pages = {
   overview: { name: '概览', view: async () => {
-    const [{ data: d }, f] = await Promise.all([api('overview'), api('funnel').then((r) => r.data, () => null)])
+    const [{ data: d }, health, f] = await Promise.all([api('overview'), api('health').then(r => r.data, () => null), api('funnel').then((r) => r.data, () => null)])
     badge('orders', d.unfulfilled)
     const warn = (text, act) => h('div', { class: 'error line' }, h('span', {}, text), act)
     return h('div', {},
+      health ? card('数据健康', [
+        h('p', {}, `最近备份 ${health.backup_day || '未找到'} · 数据表及索引 ${(Number(health.table_bytes) / 1048576).toFixed(1)} MiB`),
+        h('p', {}, `缺失或自指的父书签 ${num(health.parents)} · 失效组成员 ${num(health.members)} · 同组重复成员 ${num(health.duplicates)} · 异常成员列表 ${num(health.malformed)} · 缺失分类 ${num(health.categories)}`),
+        h('p', { class: 'muted small' }, '仅统计活跃记录的引用，回收站内仍存在的目标不算缺失。请核实后再处理。'),
+      ]) : warn('数据健康信息暂不可用'),
       d.unfulfilled > 0 && warn(`有 ${num(d.unfulfilled)} 笔收款需要处理`, h('button', { type: 'button', onclick: () => go('orders', { filter: 'unfulfilled' }) }, '去处理')),
       d.uncertain > 0 && warn(`有 ${num(d.uncertain)} 笔订单一直查不到是否已付款，请到商户后台核对`),
       reconcileStopped(d) && warn(`自动对账没有在运行，最近一次：${time(d.reconcile_at)}`),

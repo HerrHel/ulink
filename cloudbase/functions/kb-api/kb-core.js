@@ -303,6 +303,20 @@ var HybridSearchIndex = class {
     };
   }
   // ───────────────────────── 写入 ─────────────────────────
+  restoring = false;
+  /** 仅 Worker 的全量、已核对数据指纹的快照可复用倒排表。仍从当前数据生成原文和图谱。 */
+  restore(patch, postings) {
+    this.restoring = true;
+    try {
+      this.applyPatch(patch);
+      this.postings = postings;
+    } finally {
+      this.restoring = false;
+    }
+  }
+  get postingLists() {
+    return this.postings;
+  }
   applyPatch(patch) {
     if (patch.reset) this.clear();
     const touchedGroups = /* @__PURE__ */ new Set();
@@ -390,32 +404,15 @@ var HybridSearchIndex = class {
     const title = b.title || "";
     const notes = b.notes || "";
     const attrs = b.attrNames.join(" ");
-    const tPy = buildPinyinField(title, this.py);
-    const nPy = buildPinyinField(notes, this.py, NOTES_PINYIN_MAX);
-    const tCompact = compactField(title);
     const raw = [title, b.url || "", notes, b.username || "", attrs, "", "", "", "", ""];
-    const fields = [
-      title.toLowerCase(),
-      (b.url || "").toLowerCase(),
-      notes.toLowerCase(),
-      (b.username || "").toLowerCase(),
-      attrs.toLowerCase(),
-      tPy.full,
-      tPy.ini,
-      nPy.full,
-      nPy.ini,
-      tCompact.text
-    ];
-    const pyMaps = pyMapsOf(10, [[5, tPy, "full"], [6, tPy, "ini"], [7, nPy, "full"], [8, nPy, "ini"]]);
-    pyMaps[9] = tCompact.map;
     this.putDoc({
       key: `b:${id}`,
       id,
       kind: "bm",
       alive: true,
-      fields,
+      fields: [],
       raw,
-      pyMaps,
+      pyMaps: [],
       useCount: b.useCount || 0,
       title,
       url: b.url || ""
@@ -438,33 +435,15 @@ var HybridSearchIndex = class {
     const ct = childTitles.join(" ");
     const cu = childUrls.join(" ");
     const attrs = g.attrNames.join(" ");
-    const nPy = buildPinyinField(name, this.py);
-    const cPy = buildPinyinField(ct, this.py, NOTES_PINYIN_MAX);
-    const nCompact = compactField(name);
-    const notes = htmlToPlainText(g.notes);
-    const raw = [name, attrs, ct, cu, "", "", "", "", "", notes];
-    const fields = [
-      name.toLowerCase(),
-      attrs.toLowerCase(),
-      ct.toLowerCase(),
-      cu.toLowerCase(),
-      nPy.full,
-      nPy.ini,
-      cPy.full,
-      cPy.ini,
-      nCompact.text,
-      notes.toLowerCase()
-    ];
-    const pyMaps = pyMapsOf(10, [[4, nPy, "full"], [5, nPy, "ini"], [6, cPy, "full"], [7, cPy, "ini"]]);
-    pyMaps[8] = nCompact.map;
+    const raw = [name, attrs, ct, cu, "", "", "", "", "", htmlToPlainText(g.notes)];
     this.putDoc({
       key: `g:${id}`,
       id,
       kind: "grp",
       alive: true,
-      fields,
+      fields: [],
       raw,
-      pyMaps,
+      pyMaps: [],
       useCount: g.useCount || 0,
       title: name,
       bookmarkIds: g.bookmarkIds
@@ -475,12 +454,35 @@ var HybridSearchIndex = class {
     concepts.push({ key: `g:${id}`, label: name || void 0 });
     this.graph.set(`g:${id}`, concepts);
   }
+  // 恢复时已有倒排表，直到候选需要精确匹配时才生成拼音与高亮映射。
+  prepareFields(rec) {
+    if (rec.fields.length) return;
+    const offset = rec.kind === "bm" ? 5 : 4;
+    const primary = buildPinyinField(rec.raw[0], this.py);
+    const secondary = buildPinyinField(rec.raw[2], this.py, NOTES_PINYIN_MAX);
+    const compact = compactField(rec.raw[0]);
+    const f = rec.fields = rec.raw.map((text) => text.toLowerCase());
+    f[offset] = primary.full;
+    f[offset + 1] = primary.ini;
+    f[offset + 2] = secondary.full;
+    f[offset + 3] = secondary.ini;
+    f[offset + 4] = compact.text;
+    rec.pyMaps = pyMapsOf(10, [
+      [offset, primary, "full"],
+      [offset + 1, primary, "ini"],
+      [offset + 2, secondary, "full"],
+      [offset + 3, secondary, "ini"]
+    ]);
+    rec.pyMaps[offset + 4] = compact.map;
+  }
   putDoc(rec) {
     this.removeDoc(rec.key, false);
     const slot = this.slots.length;
     this.slots.push(rec);
     this.byKey.set(rec.key, slot);
     this.alive[rec.kind]++;
+    if (this.restoring) return;
+    this.prepareFields(rec);
     for (const field of rec.fields) {
       let prev = -1;
       for (let i = 0; i < field.length; i++) {
@@ -591,6 +593,7 @@ var HybridSearchIndex = class {
       for (const slot of scan) {
         const rec = this.slots[slot];
         if (!kindOk(rec)) continue;
+        this.prepareFields(rec);
         const fields = rec.kind === "bm" ? BM_FIELDS : GRP_FIELDS;
         let best = 0;
         for (let f = 0; f < rec.fields.length; f++) {
