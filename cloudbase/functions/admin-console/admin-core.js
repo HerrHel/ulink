@@ -396,6 +396,8 @@ var OPS = /* @__PURE__ */ new Map([
   ["grant", { title: "\u5EF6\u957F\u4F1A\u5458", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID"), days: int(a.days, 1, 366, "\u5929\u6570") }) }],
   ["ban", { title: "\u5C01\u7981\u7528\u6237", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID"), days: a.days === null ? null : int(a.days, 1, 3650, "\u5929\u6570") }) }],
   ["unban", { title: "\u89E3\u9664\u5C01\u7981", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID") }) }],
+  ["mark_internal", { title: "\u6807\u4E3A\u5185\u90E8\u8D26\u53F7", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID") }) }],
+  ["unmark_internal", { title: "\u53D6\u6D88\u5185\u90E8\u8D26\u53F7\u6807\u8BB0", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID") }) }],
   ["refund", { title: "\u767B\u8BB0\u9000\u6B3E", parse: (a) => ({ orderId: text(a.orderId, ID, "\u8BA2\u5355\u53F7"), cents: int(a.cents, 1, 1e8, "\u9000\u6B3E\u91D1\u989D\uFF08\u5206\uFF09") }) }],
   ["codes", { title: "\u521B\u5EFA\u5151\u6362\u7801", parse: (a) => ({ plan: text(a.plan, ID, "\u5957\u9910"), days: int(a.days, 1, 365, "\u6709\u6548\u671F"), codes: newCodes(int(a.count, 1, 10, "\u6570\u91CF")) }) }],
   ["resolve", { title: "\u6807\u8BB0\u5F02\u5E38\u6536\u6B3E\u5DF2\u5904\u7406", parse: (a) => ({ orderId: text(a.orderId, ID, "\u8BA2\u5355\u53F7") }) }],
@@ -408,6 +410,8 @@ var REASONS = {
   already_permanent: "\u8BE5\u7528\u6237\u5DF2\u662F\u6C38\u4E45\u4F1A\u5458\uFF0C\u65E0\u9700\u5EF6\u957F",
   self_ban: "\u4E0D\u80FD\u5C01\u7981\u81EA\u5DF1\u7684\u8D26\u53F7",
   not_banned: "\u8BE5\u7528\u6237\u5F53\u524D\u6CA1\u6709\u88AB\u5C01\u7981",
+  already_internal: "\u8FD9\u4E2A\u8D26\u53F7\u5DF2\u7ECF\u662F\u5185\u90E8\u8D26\u53F7",
+  not_internal: "\u8FD9\u4E2A\u8D26\u53F7\u6CA1\u6709\u6807\u4E3A\u5185\u90E8\u8D26\u53F7",
   order_not_found: "\u627E\u4E0D\u5230\u8FD9\u7B14\u5FAE\u4FE1 / \u652F\u4ED8\u5B9D\u8BA2\u5355",
   not_paid: "\u8FD9\u7B14\u8BA2\u5355\u4E0D\u662F\u5DF2\u652F\u4ED8\u72B6\u6001",
   invalid_refund_amount: "\u9000\u6B3E\u91D1\u989D\u4E0D\u5BF9",
@@ -656,7 +660,7 @@ function createAdminHandler(c, ports, opts = {}) {
     const offset = b.offset === void 0 ? 0 : b.offset;
     const q = b.q === void 0 ? "" : b.q;
     const filter = b.filter === void 0 ? "all" : b.filter;
-    if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > 1e6 || typeof q !== "string" || q.length > 120 || !["all", "pro", "banned", "unfulfilled"].includes(String(filter))) {
+    if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > 1e6 || typeof q !== "string" || q.length > 120 || !["all", "pro", "banned", "internal", "closed", "unfulfilled"].includes(String(filter))) {
       return fail(400, "\u53C2\u6570\u4E0D\u5BF9");
     }
     const data = view === "codes" ? await rpc("admin_codes", { p_offset: offset }) : view === "diag" ? await rpc("admin_diag", { p_uid: q }) : await rpc("admin_read", { p_view: view, p_q: q, p_filter: filter, p_offset: offset });

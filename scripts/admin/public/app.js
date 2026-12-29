@@ -65,7 +65,7 @@ const channelName = map({ wechat: '微信', alipay: '支付宝', redeem: '兑换
 const statusName = map({ pending: '待支付', paid: '已支付', failed: '已关闭', refunded: '已退款' })
 const sourceName = map({ order: '购买', redeem: '兑换码', manual: '人工开通', trial: '试用' })
 const actionName = map({
-  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_trial_reset: '重置 AI 试用', admin_refund: '登记退款', admin_resolve: '标记异常收款已处理', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
+  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_mark_internal: '标为内部账号', admin_unmark_internal: '取消内部账号标记', admin_trial_reset: '重置 AI 试用', admin_refund: '登记退款', admin_resolve: '标记异常收款已处理', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
   admin_login: '登录线上后台', admin_device: '线上后台新设备验证',
   order_create: '创建订单', order_status: '订单状态变化', ban_set: '封禁生效', ban_lift: '封禁解除', share_on: '开启分享', share_off: '关闭分享', share_password_set: '修改分享密码',
 })
@@ -224,6 +224,8 @@ const pages = {
         stat('封禁中', num(d.banned), '点开看名单', () => go('users', { filter: 'banned' })),
         stat('用过云同步', num(d.sync_users), '云端有书签记录的账号'),
         stat('本月 AI token', num(d.ai_tokens_month), '北京时间自然月')),
+      d.internal > 0 && h('p', { class: 'muted small' }, `以上人数、会员和 AI 用量已排除 ${num(d.internal)} 个内部账号；收入和报错包含全部账号。`),
+      d.closed > 0 && h('p', { class: 'muted small' }, `另有 ${num(d.closed)} 个已注销账号的登录记录待删除，不算在用户里。 `, h('button', { type: 'button', onclick: () => go('users', { filter: 'closed' }) }, '查看')),
       h('div', { class: 'cols' },
         card('转化统计', f?.since
           ? [table([['步骤', (r) => r[1]], ['近 7 天', (r) => num(f.d7[r[0]]), 'num'], ['近 30 天', (r) => num(f.d30[r[0]]), 'num']], FUNNEL),
@@ -244,11 +246,11 @@ const pages = {
             h('p', { class: 'muted small' }, '每台设备每个动作每天计一次；带子文件夹的占多数时，再考虑做子分类')))))
   } },
 
-  users: { name: '用户', tools: () => [searchBox(), chips('筛选', [['all', '全部'], ['pro', '会员'], ['banned', '封禁中']])], view: async () => {
+  users: { name: '用户', tools: () => [searchBox(), chips('筛选', [['all', '真实用户'], ['pro', '会员'], ['banned', '封禁中'], ['internal', '内部账号'], ['closed', '已注销']])], view: async () => {
     const { data, more } = await api('users', { params: { q: state.q, filter: state.filter, offset: state.offset } })
     return h('div', {}, table([
       ['用户', (r) => r.email || `无邮箱（${r.uid}）`, 'main'],
-      ['状态', (r) => (r.banned_until ? tag('bad', '封禁中') : r.pro ? tag('good', planName(r.plan_id)) : tag('muted', r.expires_at ? '会员已到期' : '免费'))],
+      ['状态', (r) => [r.internal && tag('muted', '内部'), r.closed_at ? tag('muted', '已注销') : (r.banned_until ? tag('bad', '封禁中') : r.pro ? tag('good', planName(r.plan_id)) : tag('muted', r.expires_at ? '会员已到期' : '免费'))]],
       ['会员到期', (r) => (r.pro && !r.expires_at ? '永久' : day(r.expires_at)), 'extra'],
       ['书签', (r) => num(r.bookmarks), 'num'],
       ['最近同步', (r) => ago(r.last_sync)],
@@ -486,7 +488,7 @@ function renderUser(entry, close) {
     : e.pro ? `${planName(e.plan_id)}，${e.expires_at ? `${time(e.expires_at)} 到期` : '永久'}（${sourceName(e.source)}）` : `已失效，${time(e.expires_at)} 到期`
   const waiting = () => (error ? h('div', {}, errorBox(error), h('button', { type: 'button', onclick: () => showUser(u.uid, u.email) }, '重新分析')) : h('p', { class: 'muted' }, '正在分析…'))
   const tabs = {
-    info: ['概况', () => [diag ? diagView(diag) : waiting(), h('h3', {}, '账号资料'), h('dl', {},
+    info: ['概况', () => [u.closed_at ? h('p', { class: 'muted' }, `这个账号已于 ${time(u.closed_at)} 注销，书签等数据已清空，只剩登录记录。核对后到云开发控制台的用户管理里删除。`) : diag ? diagView(diag) : waiting(), h('h3', {}, '账号资料'), h('dl', {},
       fact('注册时间', time(u.created_at)), fact('会员', member),
       fact('分组 / 公开分享', `${num(u.groups)} / ${num(u.public_groups)}`),
       fact('本月用量', u.usage.length ? u.usage.map((x) => `${metricName(x.metric)} ${num(x.amount)}`).join('，') : '无'),
@@ -509,12 +511,13 @@ function renderUser(entry, close) {
   box.replaceChildren(h('div', { class: 'top' },
     h('div', { class: 'head' }, h('div', {}, h('h2', {}, u.email || '无邮箱账号'),
       h('div', { class: 'small' }, tag(e?.pro ? 'good' : 'muted', e?.pro ? `${planName(e.plan_id)}，${e.expires_at ? `${day(e.expires_at)} 到期` : '永久'}` : e ? '会员已失效' : '免费'),
-        u.banned_until && tag('bad', banText(u.banned_until)), h('span', { class: 'muted' }, ago(u.created_at), '注册'))), close),
+        u.internal && tag('muted', '内部账号'), u.closed_at && tag('muted', '已注销'), u.banned_until && tag('bad', banText(u.banned_until)), h('span', { class: 'muted' }, ago(u.created_at), '注册'))), close),
     h('div', { class: 'acts' },
-      !(e?.pro && !e.expires_at) && h('button', { type: 'button', onclick: () => askGrant(u, changed) }, '延长会员'),
+      !u.closed_at && !(e?.pro && !e.expires_at) && h('button', { type: 'button', onclick: () => askGrant(u, changed) }, '延长会员'),
       u.ai_trial > 0 && h('button', { type: 'button', onclick: () => askTrialReset(u, diag?.trial_limit, changed) }, '重置试用'),
       u.banned_until ? h('button', { type: 'button', onclick: () => askUnban(u, changed) }, '解除封禁')
-        : h('button', { class: 'danger', type: 'button', onclick: () => askBan(u, changed) }, '封禁'),
+        : !u.closed_at && h('button', { class: 'danger', type: 'button', onclick: () => askBan(u, changed) }, '封禁'),
+      !u.closed_at && h('button', { type: 'button', onclick: () => askInternal(u, changed) }, u.internal ? '取消内部标记' : '标为内部账号'),
       u.email && copyButton('复制邮箱', u.email), copyButton('复制 ID', u.uid)), bar), body)
   box.dataset.uid = u.uid
   box.scrollTop = top
@@ -524,6 +527,7 @@ function renderUser(entry, close) {
 /** 常用原因：点一下就填好 */
 const NOTES = {
   grant: ['补偿', '活动赠送', '感谢反馈'], ban: ['违规内容', '恶意刷量', '滥用分享'], unban: ['误封', '申诉通过'],
+  mark_internal: ['我自己的账号', '测试账号'], unmark_internal: ['标错了', '改为正常使用'],
   refund: ['用户申请退款', '重复付款'], 'channel-refund': ['用户申请退款', '重复付款', '测试订单'], resolve: ['已在商户后台退款', '已核对，无需退款'],
   'trial-reset': ['补偿', '感谢反馈', '测试账号'], codes: ['送朋友', '活动赠送', '补偿', '测试'], void: ['不再需要', '发错了'],
 }
@@ -623,6 +627,15 @@ function askUnban(u, after) {
   ask({
     title: '解除封禁', submit: '确认解除', name: 'unban', after,
     effect: () => `${who(u)} 将立即恢复正常。`,
+    build: () => ({ uid: u.uid }),
+  })
+}
+
+function askInternal(u, after) {
+  ask({
+    title: u.internal ? '取消内部标记' : '标为内部账号', submit: u.internal ? '确认取消' : '确认标记', name: u.internal ? 'unmark_internal' : 'mark_internal', after,
+    effect: () => u.internal ? `${who(u)} 会重新计入统计，并出现在真实用户列表里。`
+      : `人数、会员和 AI 用量不再算 ${who(u)}，用户列表默认也不显示。账号本身的功能和会员都不变。`,
     build: () => ({ uid: u.uid }),
   })
 }

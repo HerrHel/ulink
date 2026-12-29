@@ -59,6 +59,11 @@ const UNFULFILLED = 'private.unfulfilled_open(o.raw_callback, o.refunded_cents)'
 /** 北京时间本月起点 */
 const MONTH = `(date_trunc('month', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai')`
 
+/** 不是内部账号（口径见迁移 20261229000020） */
+const REAL = (uid) => `${uid} NOT IN (SELECT uid FROM private.internal_accounts)`
+/** 没有注销；账号记录要人工删除，注销后仍在 auth.users 里 */
+const OPEN = 'private.uid_hash(sub) NOT IN (SELECT uid_hash FROM private.closed_accounts)'
+
 export const reads = {
   health: () => healthSql,
   /** 转化统计：口径在数据库函数里，与手机后台同源 */
@@ -66,19 +71,21 @@ export const reads = {
 
   overview: () => one(`
     SELECT
-      (SELECT count(*) FROM auth.users) AS users,
-      (SELECT count(*) FROM auth.users WHERE created_at > now() - interval '7 days') AS new7,
-      (SELECT count(*) FROM auth.users WHERE created_at > now() - interval '30 days') AS new30,
-      (SELECT count(DISTINCT user_id) FROM public.bookmarks) AS sync_users,
-      (SELECT count(*) FROM public.entitlements e WHERE ${PRO('e')}) AS pro,
-      (SELECT count(*) FROM public.entitlements e WHERE ${PRO('e')} AND e.expires_at < now() + interval '7 days') AS expiring,
+      (SELECT count(*) FROM auth.users WHERE ${REAL('sub')} AND ${OPEN}) AS users,
+      (SELECT count(*) FROM auth.users WHERE created_at > now() - interval '7 days' AND ${REAL('sub')} AND ${OPEN}) AS new7,
+      (SELECT count(*) FROM auth.users WHERE created_at > now() - interval '30 days' AND ${REAL('sub')} AND ${OPEN}) AS new30,
+      (SELECT count(DISTINCT user_id) FROM public.bookmarks WHERE ${REAL('user_id')}) AS sync_users,
+      (SELECT count(*) FROM public.entitlements e WHERE ${PRO('e')} AND ${REAL('e.user_id')}) AS pro,
+      (SELECT count(*) FROM public.entitlements e WHERE ${PRO('e')} AND e.expires_at < now() + interval '7 days' AND ${REAL('e.user_id')}) AS expiring,
       (SELECT count(*) FROM public.user_security WHERE banned_until > now()) AS banned,
       (SELECT coalesce(sum(amount_cents - coalesce(refunded_cents, 0)), 0) FROM public.orders
         WHERE channel IN ${CASH} AND status IN ('paid','refunded')) AS income_total,
       (SELECT coalesce(sum(amount_cents - coalesce(refunded_cents, 0)), 0) FROM public.orders
         WHERE channel IN ${CASH} AND status IN ('paid','refunded') AND paid_at >= ${MONTH}) AS income_month,
       (SELECT coalesce(sum(amount), 0) FROM public.usage_ledger
-        WHERE metric = 'ai.tokens.monthly' AND created_at >= ${MONTH}) AS ai_tokens_month,
+        WHERE metric = 'ai.tokens.monthly' AND created_at >= ${MONTH} AND ${REAL('user_id')}) AS ai_tokens_month,
+      (SELECT count(*) FROM auth.users u JOIN private.internal_accounts i ON i.uid = u.sub) AS internal,
+      (SELECT count(*) FROM auth.users u JOIN private.closed_accounts c ON c.uid_hash = private.uid_hash(u.sub)) AS closed,
       (SELECT count(*) FROM public.feedback_messages WHERE created_at > now() - interval '7 days') AS feedback7,
       (SELECT count(*) FROM public.error_logs WHERE created_at > now() - interval '1 day') AS errors1,
       (SELECT count(*) FROM public.orders o WHERE ${UNFULFILLED}) AS unfulfilled,
@@ -94,16 +101,23 @@ export const reads = {
     }
     if (filter === 'pro') where.push(PRO('e'))
     else if (filter === 'banned') where.push('s.banned_until > now()')
+    else if (filter === 'internal') where.push('i.uid IS NOT NULL')
+    else if (filter === 'closed') where.push('c.uid_hash IS NOT NULL')
     else if (filter !== 'all') throw new InputError('筛选条件不对')
+    // 真实用户与会员列表不含内部与已注销账号；搜索和封禁名单照样能看到
+    if (!s && (filter === 'all' || filter === 'pro')) where.push('i.uid IS NULL AND c.uid_hash IS NULL')
     return list(`
       SELECT u.sub AS uid, u.email, u.created_at, e.plan_id, e.expires_at,
              coalesce(${PRO('e')}, false) AS pro,
              CASE WHEN s.banned_until > now() THEN s.banned_until END AS banned_until,
              (SELECT count(*) FROM public.bookmarks b WHERE b.user_id = u.sub AND b.deleted_at IS NULL) AS bookmarks,
-             (SELECT max(b.updated_at) FROM public.bookmarks b WHERE b.user_id = u.sub) AS last_sync
+             (SELECT max(b.updated_at) FROM public.bookmarks b WHERE b.user_id = u.sub) AS last_sync,
+             i.uid IS NOT NULL AS internal, c.closed_at
         FROM auth.users u
         LEFT JOIN public.entitlements e ON e.user_id = u.sub
         LEFT JOIN public.user_security s ON s.user_id = u.sub
+        LEFT JOIN private.internal_accounts i ON i.uid = u.sub
+        LEFT JOIN private.closed_accounts c ON c.uid_hash = private.uid_hash(u.sub)
        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
        ORDER BY u.created_at DESC NULLS LAST, u.sub
        LIMIT ${PAGE + 1} OFFSET ${offset(off)}`)
@@ -113,6 +127,8 @@ export const reads = {
     const u = id(uid, '用户 ID')
     return one(`
       SELECT u.sub AS uid, u.email, u.created_at,
+        EXISTS (SELECT 1 FROM private.internal_accounts WHERE uid = ${u}) AS internal,
+        (SELECT closed_at FROM private.closed_accounts WHERE uid_hash = private.uid_hash(${u})) AS closed_at,
         (SELECT row_to_json(x) FROM (SELECT e.plan_id, p.name AS plan_name, e.status, e.source, e.started_at, e.expires_at,
             ${PRO('e')} AS pro FROM public.entitlements e LEFT JOIN public.plans p ON p.id = e.plan_id WHERE e.user_id = ${u}) x) AS ent,
         (SELECT banned_until FROM public.user_security WHERE user_id = ${u} AND banned_until > now()) AS banned_until,
@@ -231,6 +247,24 @@ export const writes = {
   v_detail := jsonb_build_object('note', ${reason});`)
   },
 
+  /** 内部账号：只影响后台统计，不影响账号本身 */
+  mark_internal: ({ uid, note: n }, opId) => {
+    const u = id(uid, '用户 ID')
+    const reason = note(n)
+    return write(opId, 'admin_mark_internal', '', `${requireUser(u)}
+  INSERT INTO private.internal_accounts (uid) VALUES (v_uid) ON CONFLICT DO NOTHING;
+  IF NOT FOUND THEN RAISE EXCEPTION 'admin_already_internal'; END IF;
+  v_detail := jsonb_build_object('note', ${reason});`)
+  },
+  unmark_internal: ({ uid, note: n }, opId) => {
+    const u = id(uid, '用户 ID')
+    const reason = note(n)
+    return write(opId, 'admin_unmark_internal', '', `${requireUser(u)}
+  DELETE FROM private.internal_accounts WHERE uid = v_uid;
+  IF NOT FOUND THEN RAISE EXCEPTION 'admin_not_internal'; END IF;
+  v_detail := jsonb_build_object('note', ${reason});`)
+  },
+
   /** 重置 AI 试用：已用次数归零；上限不变，老账号的保底次数保留 */
   'trial-reset': ({ uid, note: n }, opId) => {
     const u = id(uid, '用户 ID')
@@ -316,6 +350,8 @@ const REASONS = {
   admin_already_permanent: '该用户已是永久会员，无需延长',
   admin_trial_unused: '该用户还没用过试用次数，无需重置',
   admin_not_banned: '该用户当前没有被封禁',
+  admin_already_internal: '这个账号已经是内部账号',
+  admin_not_internal: '这个账号没有标为内部账号',
   admin_order_not_found: '找不到这笔微信 / 支付宝订单',
   admin_not_unfulfilled: '这笔收款已经处理过了',
   admin_plan_inactive: '这个套餐已停用',

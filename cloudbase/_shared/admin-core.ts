@@ -224,6 +224,8 @@ const OPS = new Map<string, { title: string; parse(a: Args): Args }>([
   ['grant', { title: '延长会员', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID'), days: int(a.days, 1, 366, '天数') }) }],
   ['ban', { title: '封禁用户', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID'), days: a.days === null ? null : int(a.days, 1, 3650, '天数') }) }],
   ['unban', { title: '解除封禁', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID') }) }],
+  ['mark_internal', { title: '标为内部账号', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID') }) }],
+  ['unmark_internal', { title: '取消内部账号标记', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID') }) }],
   ['refund', { title: '登记退款', parse: (a) => ({ orderId: text(a.orderId, ID, '订单号'), cents: int(a.cents, 1, 100_000_000, '退款金额（分）') }) }],
   ['codes', { title: '创建兑换码', parse: (a) => ({ plan: text(a.plan, ID, '套餐'), days: int(a.days, 1, 365, '有效期'), codes: newCodes(int(a.count, 1, 10, '数量')) }) }],
   ['resolve', { title: '标记异常收款已处理', parse: (a) => ({ orderId: text(a.orderId, ID, '订单号') }) }],
@@ -238,6 +240,8 @@ const REASONS: Record<string, string> = {
   already_permanent: '该用户已是永久会员，无需延长',
   self_ban: '不能封禁自己的账号',
   not_banned: '该用户当前没有被封禁',
+  already_internal: '这个账号已经是内部账号',
+  not_internal: '这个账号没有标为内部账号',
   order_not_found: '找不到这笔微信 / 支付宝订单',
   not_paid: '这笔订单不是已支付状态',
   invalid_refund_amount: '退款金额不对',
@@ -528,7 +532,7 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     const q = b.q === undefined ? '' : b.q
     const filter = b.filter === undefined ? 'all' : b.filter
     if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > 1_000_000
-      || typeof q !== 'string' || q.length > 120 || !['all', 'pro', 'banned', 'unfulfilled'].includes(String(filter))) {
+      || typeof q !== 'string' || q.length > 120 || !['all', 'pro', 'banned', 'internal', 'closed', 'unfulfilled'].includes(String(filter))) {
       return fail(400, '参数不对')
     }
     const data = view === 'codes'

@@ -172,6 +172,16 @@ describe('重置 AI 试用', () => {
     expect((await post('trial-reset', { uid: 'nobody' })).status).toBe(409)
     expect((await post('trial-reset', { uid: 't1', note: '' })).status).toBe(400)
   })
+  it('标记与取消内部账号：不能重复，概览随之变化', async () => {
+    const count = async () => (await get('overview')).json.data.internal
+    expect((await post('mark_internal', { uid: 'u5' })).status).toBe(200)
+    expect(await count()).toBe(1)
+    expect((await get('users?filter=internal')).json.data).toMatchObject([{ uid: 'u5', internal: true }])
+    expect((await post('mark_internal', { uid: 'u5' })).status).toBe(409)
+    expect((await post('unmark_internal', { uid: 'u5' })).status).toBe(200)
+    expect((await post('unmark_internal', { uid: 'u5' })).status).toBe(409)
+    expect(await count()).toBe(0)
+  })
 })
 
 describe('封禁与退款', () => {

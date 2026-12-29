@@ -104,6 +104,8 @@ export async function openDemo() {
     INSERT INTO entitlements (user_id, plan_id, source, expires_at) VALUES
       ('100001','plus_yearly','order', now() + interval '200 days'), ('100002','plus_monthly','order', now() + interval '3 days'),
       ('100003','plus_monthly','redeem', now() - interval '9 days');
+    INSERT INTO private.internal_accounts (uid) VALUES ('100002');
+    INSERT INTO private.closed_accounts (uid_hash) VALUES (private.uid_hash('100006'));
     INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, paid_at) VALUES
       ('demo-order-1','100001','plus_yearly',10800,'wechat','paid','k1', now()),
       ('demo-order-2','100002','plus_monthly',1500,'alipay','paid','k2', now()),

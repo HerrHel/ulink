@@ -89,7 +89,7 @@ const statusName = map({ pending: '待支付', paid: '已支付', failed: '已�
 const sourceName = map({ order: '购买', redeem: '兑换码', manual: '人工开通', trial: '试用' })
 const metricName = map({ 'ai.tokens.monthly': 'AI token', 'ai.requests.monthly': 'AI 请求', 'ai.requests': 'AI 请求（计数）', 'ai.chars': 'AI 字符' })
 const actionName = map({
-  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_refund: '登记退款', admin_resolve: '标记异常收款已处理', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
+  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_mark_internal: '标为内部账号', admin_unmark_internal: '取消内部账号标记', admin_refund: '登记退款', admin_resolve: '标记异常收款已处理', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
   admin_login: '登录线上后台', admin_device: '线上后台新设备验证', order_create: '创建订单', order_status: '订单状态变化',
   ban_set: '封禁生效', ban_lift: '封禁解除', share_on: '开启分享', share_off: '关闭分享', share_password_set: '修改分享密码',
 })
@@ -339,6 +339,8 @@ const PAGES = {
       row('封禁中', num(d.banned), () => go('users', { filter: 'banned' })),
       row('用过云同步', `${num(d.sync_users)} 个账号`),
       row('本月 AI token', num(d.ai_tokens_month))),
+    d.internal > 0 && h('p', { class: 'muted small' }, `以上人数、会员和 AI 用量已排除 ${num(d.internal)} 个内部账号；收入和报错包含全部账号。`),
+    d.closed > 0 && h('p', { class: 'muted small' }, `另有 ${num(d.closed)} 个已注销账号的登录记录待删除，不算在用户里。 `, h('button', { type: 'button', onclick: () => go('users', { filter: 'closed' }) }, '查看')),
     h('h2', {}, '转化统计'), funnelBox(d.funnel),
     h('h2', {}, '注册后存下自己的书签'), cohortBox(d.funnel),
     h('h2', {}, 'AI 结果采纳'), adoptionBox(d.funnel),
@@ -346,7 +348,7 @@ const PAGES = {
     h('button', { type: 'button', class: 'more plain', onclick: openPasskeys }, '指纹 / 面容设置'))
   } },
   users: { name: '用户', empty: '没有符合条件的用户', card: (u) => h('button', { class: 'box', type: 'button', onclick: () => openUser(u.uid) },
-    line(h('span', { class: 'name' }, u.email || '无邮箱账号'),
+    line(h('span', { class: 'name' }, u.email || '无邮箱账号'), u.internal && h('span', { class: 'tag muted' }, '内部'), u.closed_at && h('span', { class: 'tag muted' }, '已注销'),
       u.banned_until ? h('span', { class: 'tag bad' }, '封禁中') : h('span', { class: `tag ${u.pro ? 'good' : 'muted'}` }, u.pro ? 'PRO' : '免费')),
     small(`${num(u.bookmarks)} 个书签，${ago(u.created_at)}注册`)) },
   orders: { name: '订单', empty: '没有订单',
@@ -431,7 +433,7 @@ function searchBar() {
     // 点输入框里的 × 清空时直接恢复完整列表
     oninput: () => { if (!input.value && state.q) apply() } })
   const apply = () => { state.q = input.value.trim(); load() }
-  const chips = [['all', '全部'], ['pro', '会员'], ['banned', '封禁']].map(([v, t]) => h('button', { type: 'button', 'data-v': v, onclick: () => { state.filter = v; paint(); apply() } }, t))
+  const chips = [['all', '真实用户'], ['pro', '会员'], ['banned', '封禁'], ['internal', '内部'], ['closed', '已注销']].map(([v, t]) => h('button', { type: 'button', 'data-v': v, onclick: () => { state.filter = v; paint(); apply() } }, t))
   const paint = () => chips.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === state.filter)))
   paint()
   return h('form', { class: 'search', onsubmit: (e) => { e.preventDefault(); input.blur(); apply() } },
@@ -520,14 +522,15 @@ async function openUser(uid) {
   const e = u.ent
   const act = (name, label) => h('button', { type: 'button', onclick: () => openOp(name, u) }, label)
   const auditCard = (a) => row(h('span', {}, actionName(a.action), a.note && h('div', { class: 'muted small' }, a.note)), small(ago(a.created_at)))
-  const diag = h('div')
+  const diag = h('div', {}, u.closed_at && h('p', { class: 'muted' }, `这个账号已于 ${time(u.closed_at)} 注销，书签等数据已清空，只剩登录记录。核对后到云开发控制台的用户管理里删除。`))
   box.replaceChildren(head(u.email || '无邮箱账号'),
     h('p', { class: 'sub' }, h('span', { class: `tag ${e?.pro ? 'good' : 'muted'}` }, !e ? '免费' : e.pro ? `${planName(e.plan_id)}，${e.expires_at ? `${time(e.expires_at)} 到期` : '永久'}` : '会员已失效'),
-      u.banned_until && h('span', { class: 'tag bad' }, banText(u.banned_until)), h('span', { class: 'muted' }, `${ago(u.created_at)}注册`)),
+      u.internal && h('span', { class: 'tag muted' }, '内部账号'), u.closed_at && h('span', { class: 'tag muted' }, '已注销'), u.banned_until && h('span', { class: 'tag bad' }, banText(u.banned_until)), h('span', { class: 'muted' }, `${ago(u.created_at)}注册`)),
     diag,
     h('h2', {}, '操作'),
-    h('div', { class: 'acts' }, !(e?.pro && !e.expires_at) && act('grant', '延长会员'), u.email && copyButton('复制邮箱', u.email),
-      u.banned_until ? act('unban', '解除封禁') : act('ban', '封禁')),
+    h('div', { class: 'acts' }, !u.closed_at && !(e?.pro && !e.expires_at) && act('grant', '延长会员'), u.email && copyButton('复制邮箱', u.email),
+      u.banned_until ? act('unban', '解除封禁') : !u.closed_at && act('ban', '封禁'),
+      u.closed_at ? null : u.internal ? act('unmark_internal', '取消内部标记') : act('mark_internal', '标为内部账号')),
     h('div', { class: 'folds' },
       fold(`订单（${u.orders.length}）`, u.orders.length ? h('div', { class: 'list' }, u.orders.map((o) => orderCard(o, false, u.orders))) : h('p', { class: 'muted' }, '没有订单')),
       fold(`账号与后台记录（${u.audit.length}）`, u.audit.length ? h('div', { class: 'rows' }, u.audit.map(auditCard)) : h('p', { class: 'muted' }, '没有记录')),
@@ -540,7 +543,7 @@ async function openUser(uid) {
         row('用户 ID', h('span', { class: 'small' }, u.uid))),
       h('div', { class: 'acts' }, copyButton('复制用户 ID', u.uid), u.banned_until && act('ban', '修改封禁时长')))))
   box.scrollTop = 0
-  loadDiag(uid, diag)
+  if (!u.closed_at) loadDiag(uid, diag)
 }
 
 // ── 操作：填写 → 核对并输动态码 → 结果 ───────────────────
@@ -598,6 +601,11 @@ const OPS = {
     done: (r) => `已${banText(r.detail.banned_until)}` },
   unban: { title: '解除封禁', submit: '确认解除', notes: ['误封', '申诉通过'], fields: () => ({}),
     args: (u) => ({ uid: u.uid }), say: (u) => `解除对 ${who(u)} 的封禁`, done: () => '已解除封禁' },
+  mark_internal: { title: '标为内部账号', submit: '确认标记', notes: ['我自己的账号', '测试账号'], fields: () => ({}),
+    hint: '只影响后台统计：人数、会员和 AI 用量不再算这个账号，用户列表默认也不显示。账号本身的功能和会员都不变。',
+    args: (u) => ({ uid: u.uid }), say: (u) => `把 ${who(u)} 标为内部账号`, done: () => '已标记，统计里不再算这个账号' },
+  unmark_internal: { title: '取消内部标记', submit: '确认取消', notes: ['标错了', '改为正常使用'], fields: () => ({}),
+    args: (u) => ({ uid: u.uid }), say: (u) => `取消 ${who(u)} 的内部账号标记，重新计入统计`, done: () => '已取消，重新计入统计' },
   refund: { title: '登记退款', submit: '确认登记', danger: true, notes: ['用户申请退款', '重复付款'],
     // 全额退款只扣这笔订单的天数（docs/BILLING_OPS.md §6.5），列出其他订单方便核对
     warn: (o) => {
