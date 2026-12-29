@@ -364,4 +364,42 @@ describe('cbAuthGuard', () => {
       expect(mock.origInternalRefresh).not.toHaveBeenCalled()
     })
   })
+
+  describe('刷新在途时，另一个标签页登出或换号', () => {
+    const creds = (rt: string): CbCredentialsLike => ({
+      access_token: `at-${rt}`, refresh_token: rt, expires_in: 7200, expires_at: new Date(Date.now() - 1000).toISOString(),
+    })
+    async function refreshWhile(during: (m: ReturnType<typeof createMockCbApp>) => void) {
+      const m = createMockCbApp(creds('rt1'))
+      m.origInternalRefresh.mockImplementation(async () => {
+        during(m)
+        const next = { ...creds('rt2'), expires_at: new Date(Date.now() + 7200_000).toISOString() }
+        await m.oauth2client.localCredentials.setCredentials(next)
+        return next
+      })
+      installCbAuthGuard(m.app)
+      const result = await m.oauth2client._refreshToken(creds('rt1')).catch((e: unknown) => e)
+      return { m, result }
+    }
+
+    it('已登出：新令牌不写回，请求按未登录失败', async () => {
+      const { m, result } = await refreshWhile((x) => x.setStorageDirect(null))
+      expect(m.getStorage()).toBeNull()
+      expect(m.memorySyncs[m.memorySyncs.length - 1]).toBeNull()
+      expect(result).toMatchObject({ error: 'unauthenticated' })
+    })
+
+    it('已换号：不覆盖新账号的令牌', async () => {
+      const { m, result } = await refreshWhile((x) => x.setStorageDirect(creds('rt-B')))
+      expect(m.getStorage()?.refresh_token).toBe('rt-B')
+      expect(result).toMatchObject({ refresh_token: 'rt-B' })
+    })
+
+    it('期间没变、或存储一时读不出来：照常写入，不误登出', async () => {
+      const ok = await refreshWhile(() => {})
+      expect(ok.m.getStorage()?.refresh_token).toBe('rt2')
+      const bad = await refreshWhile((x) => { x.localCredentials.getStorageCredentials.mockRejectedValue(new Error('idb')) })
+      expect(bad.m.getStorage()?.refresh_token).toBe('rt2')
+    })
+  })
 })

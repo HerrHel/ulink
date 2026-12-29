@@ -77,7 +77,6 @@ export function _deleteWithoutEcho(
 ) {
   // bookmark 父被删前先记录存活后代，软删父后将后代解孤儿（与远端 permanentDelete 对齐）
   const descendantIds = type === 'bookmark' ? _collectLiveDescendants(ds, id) : []
-  const affectedIds = new Set([id, ...descendantIds])
   const dirtyBefore = new Set(ds._dirtyIds)
   const changedBefore = new Set(ds._changedFields.keys())
   // 组名单里的剔除只是这次删除的附带结果，不是本机移出成员：记了基准，他端恢复后就并不回来
@@ -95,7 +94,7 @@ export function _deleteWithoutEcho(
   // 判定，保留用户原本就有的未推编辑；衍生 dirty 仍被清（不在 Before 集合里）。
   for (const did of ds._dirtyIds) if (!dirtyBefore.has(did)) ds._dirtyIds.delete(did)
   for (const cid of ds._changedFields.keys()) if (!changedBefore.has(cid)) ds._changedFields.delete(cid)
-  for (const did of affectedIds) ds._newIds.delete(did)
+  ds._newIds.delete(id)
   const maps = { bookmark: ds._bmMap, group: ds._grpMap, category: ds._catMap, attribute: ds._attrMap }
   const item = maps[type][id] as { deletedAt?: number; updatedAt?: number } | undefined
   if (item?.deletedAt && deletedVersion) item.updatedAt = Math.min(item.updatedAt || deletedVersion, deletedVersion)
@@ -115,18 +114,17 @@ export function _permanentDeleteWithoutEcho(
   type: EntityType,
   id: string,
 ) {
-  const descendantIds = type === 'bookmark' ? _collectLiveDescendants(ds, id) : []
-  const affectedIds = new Set([id, ...descendantIds])
   const dirtyBefore = new Set(ds._dirtyIds)
   const changedBefore = new Set(ds._changedFields.keys())
   const deletedBefore = new Set(ds._deletedIds.keys())
 
   withoutGroupBase(() => _permanentDeleteHandlers[type]?.(ds, id))
 
-  for (const did of ds._dirtyIds) if (!dirtyBefore.has(did) || affectedIds.has(did)) ds._dirtyIds.delete(did)
-  for (const cid of ds._changedFields.keys()) if (!changedBefore.has(cid) || affectedIds.has(cid)) ds._changedFields.delete(cid)
-  for (const did of affectedIds) ds._newIds.delete(did)
-  for (const did of ds._deletedIds.keys()) if (!deletedBefore.has(did) || affectedIds.has(did)) ds._deletedIds.delete(did)
+  // 只清被删这一条：活着的子书签（只是解除父级）自己没推的修改要留着，否则永远不上云
+  for (const did of ds._dirtyIds) if (!dirtyBefore.has(did) || did === id) ds._dirtyIds.delete(did)
+  for (const cid of ds._changedFields.keys()) if (!changedBefore.has(cid) || cid === id) ds._changedFields.delete(cid)
+  ds._newIds.delete(id)
+  for (const did of ds._deletedIds.keys()) if (!deletedBefore.has(did) || did === id) ds._deletedIds.delete(did)
   try { useSyncStore().removeConflict(id, type) } catch { /* ignore */ }
 }
 

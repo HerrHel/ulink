@@ -15,6 +15,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { __setAuthDriverForTest, type AuthDriver, type AuthErrorLike, type AuthSession } from '../../lib/authDriver.js'
 import { K_SESSION_HINT, useAuthStore } from '../../stores/auth.js'
+import { useE2EStore } from '../../stores/e2e.js'
 import { CB_SDK_LOAD_FAILED } from '../../lib/cbCredentials.js'
 
 function fakeSession(id = 'u1'): AuthSession {
@@ -195,6 +196,43 @@ describe('运行中「会话消失」事件的抢救', () => {
 
     emit(null)
     await vi.waitFor(() => expect(store.isLoggedIn).toBe(false))
+  })
+
+  it('抢救时连不上服务端 → 保留登录态、不锁密钥；30 秒内再来一次也一样', async () => {
+    let offline = false
+    const down = { session: null, error: { message: 'Failed to fetch', code: 'unreachable' } }
+    const { driver, calls, emit } = makeDriver({
+      onGetSession: async () => (offline ? down : { session: fakeSession(), error: null }),
+      onRefresh: async () => down,
+    })
+    __setAuthDriverForTest(driver)
+    const store = useAuthStore()
+    await store.init()
+    const lock = vi.spyOn(useE2EStore(), 'lock')
+    offline = true
+    emit(null)
+    await new Promise((r) => setTimeout(r, 10))
+    emit(null) // 命中节流，走复查 getSession 的分支
+    await new Promise((r) => setTimeout(r, 10))
+    expect(calls).toContain('refreshSession')
+    expect(store.isLoggedIn).toBe(true)
+    expect(lock).not.toHaveBeenCalled()
+  })
+
+  it('抢救在途时用户主动退出 → 晚到的结果不把人登回来', async () => {
+    let done!: (r: SessionResult) => void
+    const { driver, emit } = makeDriver({
+      onGetSession: async () => ({ session: fakeSession(), error: null }),
+      onRefresh: () => new Promise((r) => { done = r }),
+    })
+    __setAuthDriverForTest(driver)
+    const store = useAuthStore()
+    await store.init()
+    emit(null)
+    await store.signOut()
+    done({ session: fakeSession(), error: null })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(store.isLoggedIn).toBe(false)
   })
 
   it('用户主动退出时不抢救（防用力过猛把人登回来）', async () => {
