@@ -329,6 +329,8 @@ export const aiEn = {
       'This step deletes, moves or clears data, so a confirmation card is ready. Check it and click its button to run it — nothing changes until you do.',
     emptyReplyAfterTools:
       'The actions were applied but the AI produced no summary. Expand the steps above for details, or say "undo" to revert.',
+    writeNotApplied: '⚠️ Checked: nothing in your library was changed this time. The action described above did not take effect.',
+    writeRetryStep: 'The action had not actually run, so the AI was asked to redo it',
     newSession: 'New session',
     alreadyNewSession: 'Already in a new session',
     turnRailTitle: 'Turn navigation',

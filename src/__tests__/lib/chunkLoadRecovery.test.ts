@@ -3,7 +3,7 @@
  * 60s 内不重复自愈（防刷新死循环）；非本站 /assets/ 资源不触发。
  */
 import { describe, it, expect, vi } from 'vitest'
-import { installChunkLoadRecovery, loadOptionalChunk, retryChunkUrl } from '../../lib/chunkLoadRecovery.js'
+import { holdReload, installChunkLoadRecovery, loadOptionalChunk, retryChunkUrl } from '../../lib/chunkLoadRecovery.js'
 
 /** 最小事件宿主：手动派发，不依赖 jsdom 的 window 生命周期 */
 function makeHost() {
@@ -179,6 +179,30 @@ describe('离线和未保存编辑保护', () => {
     } finally {
       dispose()
       vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('AI 处理期间', () => {
+  it('自愈刷新推迟到处理结束，不丢提问也不放弃自愈', async () => {
+    vi.useFakeTimers()
+    const { host, emit } = makeHost()
+    const reload = vi.fn()
+    const dispose = installChunkLoadRecovery({ sameOrigin: SAME_ORIGIN, window: host, clearCaches: async () => {}, reload, storage: makeStorage(), warn: () => {} })
+    try {
+      let finish!: () => void
+      const work = holdReload(() => new Promise<void>((ok) => { finish = ok }))
+      emit('vite:preloadError', { preventDefault: vi.fn() })
+      emit('error', assetError('SCRIPT', 'https://ulink.ren/assets/x-abc.js'))
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(reload).not.toHaveBeenCalled()
+      finish()
+      await work
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(reload).toHaveBeenCalledTimes(1)
+    } finally {
+      dispose()
+      vi.useRealTimers()
     }
   })
 })

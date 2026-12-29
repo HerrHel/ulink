@@ -16,7 +16,8 @@ import { buildSendSummary } from '../../../lib/ai/sendSummary.js'
 import { createAiAgentToolRunner } from '../useAiChatAgent.js'
 import type { AiChatEnv, AiChatUiHooks } from '../aiChatContract.js'
 import { retrieveVaultKnowledge } from './vaultRetrieval.js'
-import { createAgentLoop, executeToolCall } from './agentLoop.js'
+import { checkWriteClaim, hasExecutedWrite } from '../../../lib/ai/claimCheck.js'
+import { createAgentLoop, executeToolCall, missedWriteCall, CLAIM_REPLAY_MAX } from './agentLoop.js'
 import type { BranchOutcome, SubmitRun, ToolResultRecord } from './types.js'
 
 /** 模型接口拒收了请求本身（ai-chat 回 502，错误里带上游状态码 400） */
@@ -221,6 +222,11 @@ export function createLlmBranch(deps: LlmBranchDeps) {
           userTexts: userGivenTexts(chatTurns.value),
         })
 
+        const turnIndex = chatTurns.value.findIndex((x) => x.id === assistantTurn.id)
+        const previousTurnWrote = hasExecutedWrite(
+          chatTurns.value.slice(0, Math.max(0, turnIndex)).reverse().find((x) => x.role === 'assistant')?.toolResults,
+        )
+
         // 若大模型自主触发了标准 Tool Calling，即刻调度并挂载行动卡片
         if (!websiteUrl && llmRes.toolCalls?.length) {
           // 工具调用流已触发：清空首轮预发言草稿，避免续轮流式输出时突兀覆盖闪烁
@@ -254,7 +260,20 @@ export function createLlmBranch(deps: LlmBranchDeps) {
           const followUps = await runAgentFollowUps(
             run,
             { calls: llmRes.toolCalls, results: toolResults, reply: llmRes.reply || '' },
-            { history, contextSlice, profilePrompt, requestTraceId, runner },
+            { history, contextSlice, profilePrompt, requestTraceId, runner, previousTurnWrote },
+          )
+          if (followUps === 'stop') return 'stop'
+        } else if (!websiteUrl && checkWriteClaim({ userText: raw, reply: llmRes.reply || '', previousTurnWrote })) {
+          // 一个工具都没调就说「已保存」：先如实标注，再让模型补调用一次。
+          // 标注先落在正文里，补调用期间断网或停止，留下的也不是假话；新回复到了会整段替换。
+          assistantTurn.content += `\n\n${t('ai.writeNotApplied')}`
+          assistantTurn.steps.push({ text: t('ai.writeRetryStep'), done: true })
+          assistantTurn.toolCalls = []
+          assistantTurn.toolResults = []
+          const followUps = await runAgentFollowUps(
+            run,
+            { ...missedWriteCall(isZh.value), reply: (llmRes.reply || '').slice(0, CLAIM_REPLAY_MAX) },
+            { history, contextSlice, profilePrompt, requestTraceId, runner, previousTurnWrote },
           )
           if (followUps === 'stop') return 'stop'
         }

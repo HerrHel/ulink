@@ -16,6 +16,7 @@ import { useDataStore } from '../../stores/data.js'
 import { useI18n } from '../../i18n/index.js'
 import { toast } from '../../lib/toast.js'
 import { saveCandidates } from '../../lib/ai/candidateSave.js'
+import { holdReload } from '../../lib/chunkLoadRecovery.js'
 import { samePageKey } from '../../lib/samePage.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { saveAppData } from '../../stores/app.js'
@@ -158,7 +159,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
 
   // ── 行动卡片回写层（useAiActionCards）──
   const {
-    handleActionCardClick,
+    handleActionCardClick: runActionCard,
     getActionCardNavTarget,
     navigateToActionTarget,
     getCardCandidateList,
@@ -173,7 +174,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
     toggleDiffItemSelection,
     toggleSelectAllDiffItems,
     getDagPlan,
-    runSingleDagStep,
+    runSingleDagStep: runDagStep,
   } = useAiActionCards({
     ds,
     ui,
@@ -186,7 +187,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
   })
 
   // ── 请求编排层（useAiChatSubmit）──
-  const { handleAiSubmit, formatFoundCount } = useAiChatSubmit({
+  const { handleAiSubmit: submitAi, formatFoundCount } = useAiChatSubmit({
     ds,
     ui,
     aiQuery,
@@ -208,6 +209,11 @@ export function useAiChat(options: UseAiChatOptions = {}) {
     onQueryChanged,
     showAiTab,
   })
+
+  // 新版本刷新要等这些做完：中途刷新，提问和还没落盘的结果都会丢
+  const handleAiSubmit = () => holdReload(submitAi)
+  const handleActionCardClick: typeof runActionCard = (card, turn) => holdReload(() => runActionCard(card, turn))
+  const runSingleDagStep: typeof runDagStep = (card, stepId) => holdReload(() => runDagStep(card, stepId))
 
   function revokeUserMessage(turn: ChatTurn) {
     const idx = chatTurns.value.findIndex((t) => t.id === turn.id)
