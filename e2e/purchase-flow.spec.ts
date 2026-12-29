@@ -14,7 +14,7 @@
  *  3. 未登录点订阅 → 不发下单请求，弹出登录框
  *  4. 切换支付宝 → 以 alipay 渠道重新下单，展示收银台跳转链接
  */
-import { test, expect, type Page, type Route } from '@playwright/test'
+import { test, expect, devices, type Page, type Route } from '@playwright/test'
 
 const isProd = !!process.env.LV_E2E_PROD || process.env.npm_lifecycle_event === 'test:e2e:prod'
 
@@ -154,8 +154,9 @@ async function openSettings(page: Page) {
 }
 
 /** 经真实 UI 用密码登录（网关已 mock） */
-async function login(page: Page) {
-  await openSettings(page)
+async function login(page: Page, phone = false) {
+  // 手机上设置是整屏抽屉，会盖住顶栏的登录按钮
+  if (!phone) await openSettings(page)
   await page.getByRole('button', { name: '登录 / 注册' }).click()
   const modal = page.locator('.modal-mask.open')
   await modal.getByText('密码登录').click()
@@ -294,6 +295,45 @@ test.describe('购买流程（仅 prod 构建，CloudBase 形态）', () => {
     await expect(modal.frameLocator('[data-testid="alipay-embed"]').getByText('alipay-code')).toBeVisible()
     await expect(modal.locator('.pur-qr-frame img')).toHaveCount(0)
     await expect(modal.locator('a[href="https://openapi.alipay.com/gateway.do?e2e=1"]')).toBeVisible()
+  })
+
+  test.describe('手机', () => {
+    // defaultBrowserType 不能写在 describe 里，其余手机参数照用
+    const { defaultBrowserType: _browser, ...phone } = devices['Pixel 7']
+    test.use(phone)
+
+    test('默认支付宝大按钮；付完跳回自动查单并提示到账', async ({ page }, info) => {
+      const backend = await installBackend(page, { paidAfterPolls: 999 })
+      await gotoApp(page)
+      await login(page, true)
+      await page.goto('/app?upgrade=1')
+      const modal = page.locator('.pur-modal')
+      await modal.locator('.pur-cycle-tab').first().click()
+      await subscribeMonthly(modal)
+      await expect.poll(() => backend.payRequests.find((r) => r.action === 'create')?.channel).toBe('alipay')
+      const pay = modal.getByTestId('alipay-open')
+      await expect(pay).toBeInViewport()
+      await expect(pay).toHaveAttribute('href', /^https:\/\/openapi\.alipay\.com\//)
+      await expect(modal.locator('.pur-qr-frame')).toHaveCount(0)
+      expect((await pay.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      await page.screenshot({ path: info.outputPath('phone-alipay.png') })
+
+      await modal.getByTestId('channel-wechat').click()
+      await expect(modal.getByTestId('wechat-phone-tip')).toContainText('另一台手机')
+      await page.screenshot({ path: info.outputPath('phone-wechat.png') })
+
+      // 支付宝付完跳回首页：查单已到账
+      await page.route((u) => u.hostname === 'ulink.ren' && u.pathname === '/pay', async (route) => {
+        if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS })
+        const body = route.request().postDataJSON() as PayBody
+        if (body.action !== 'status') return route.fallback()
+        backend.paid = true
+        return json(route, { ok: true, order: { orderId: body.orderId, planId: 'plus_monthly', amountCents: 1500, channel: 'alipay', status: 'paid', expiresAt: null } })
+      })
+      await page.goto('/?out_trade_no=e2e#payment_success')
+      await expect(page.getByText('支付成功，会员已到账')).toBeVisible({ timeout: 20000 })
+      expect(page.url()).not.toContain('payment_success')
+    })
   })
 
   test('下单后刷新：提示未付完的订单，继续支付不重新下单，付完到账', async ({ page }) => {

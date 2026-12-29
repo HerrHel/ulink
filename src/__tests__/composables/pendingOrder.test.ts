@@ -1,5 +1,5 @@
 /** 未完成订单找回：到账 / 可继续付 / 已失效 / 换账号 / 断网 */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 const m = vi.hoisted(() => ({ check: vi.fn(), refresh: vi.fn(async () => ({})), toast: vi.fn(), action: vi.fn() }))
 vi.mock('../../composables/domain/usePayment.js', () => ({ usePayment: () => ({ checkStatus: m.check }) }))
 vi.mock('../../composables/domain/useEntitlement.js', () => ({ useEntitlement: () => ({ refresh: m.refresh }) }))
@@ -63,6 +63,52 @@ describe('未完成订单找回', () => {
     m.check.mockClear()
     expect(await lookupPendingOrder()).toBeNull()
     expect(m.check).not.toHaveBeenCalled()
+  })
+
+  describe('从支付宝付完跳回（#payment_success）', () => {
+    beforeEach(() => { vi.useFakeTimers(); history.replaceState(null, '', '/?out_trade_no=o1#payment_success') })
+    afterEach(() => { vi.useRealTimers(); history.replaceState(null, '', '/') })
+
+    it('先说正在确认，渠道稍后到账就提示成功，并清掉网址里的标记', async () => {
+      rememberPendingOrder(mk())
+      m.check.mockResolvedValueOnce(mk()).mockResolvedValueOnce(null).mockResolvedValue(mk({ status: 'paid' }))
+      const p = checkPendingOrderOnStart()
+      expect(location.href).not.toMatch(/payment_success|out_trade_no/)
+      await vi.runAllTimersAsync()
+      await p
+      expect(m.toast.mock.calls.map((c) => c[0])).toEqual(['正在确认付款结果…', '支付成功，会员已到账'])
+      expect(m.refresh).toHaveBeenCalledTimes(1)
+      expect(m.action).not.toHaveBeenCalled()
+      expect(m.check).toHaveBeenCalledTimes(3)
+    })
+    it('一直没到账：有限次数后说明还没收到结果，不说成功', async () => {
+      rememberPendingOrder(mk())
+      m.check.mockImplementation(async () => mk())
+      const p = checkPendingOrderOnStart()
+      await vi.runAllTimersAsync()
+      await p
+      expect(m.check.mock.calls.length).toBeLessThanOrEqual(6)
+      expect(m.toast).toHaveBeenCalledTimes(1)
+      expect(m.action).toHaveBeenCalledTimes(1)
+      expect(m.action.mock.calls[0][0]).toContain('还没收到')
+      expect(saved()).not.toBeNull()
+    })
+    it('断网一直查不到：同样给出说明，记录保留', async () => {
+      rememberPendingOrder(mk())
+      m.check.mockResolvedValue(null)
+      const p = checkPendingOrderOnStart()
+      await vi.runAllTimersAsync()
+      await p
+      expect(m.action).toHaveBeenCalledTimes(1)
+      expect(saved()).not.toBeNull()
+    })
+    it('原页面已先确认、没有待查订单：只刷新会员，不凭网址宣布成功', async () => {
+      await checkPendingOrderOnStart()
+      expect(m.check).not.toHaveBeenCalled()
+      expect(m.refresh).toHaveBeenCalledTimes(1)
+      expect(m.toast).not.toHaveBeenCalled()
+      expect(location.hash).toBe('')
+    })
   })
 })
 

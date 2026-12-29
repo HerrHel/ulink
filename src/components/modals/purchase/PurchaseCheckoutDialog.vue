@@ -5,7 +5,7 @@
       <div class="pur-checkout-left">
         <div class="pur-checkout-head">
           <h4 class="pur-co-title">{{ t('purchase.checkoutTitle') }}</h4>
-          <p class="pur-co-subtitle">{{ t('purchase.checkoutSubtitle') }}</p>
+          <p class="pur-co-subtitle">{{ t(phone ? 'purchase.checkoutSubtitlePhone' : 'purchase.checkoutSubtitle') }}</p>
         </div>
 
         <!-- 支付方式切换 Tab（微信支付 / 支付宝） -->
@@ -46,7 +46,29 @@
             </span>
             <span class="pur-qr-brand-name">{{ t(`purchase.channel.${channel}`) }}</span>
           </div>
-          <div class="pur-qr-frame">
+          <!-- 微信里打开：支付宝通常被拦，引导到系统浏览器 -->
+          <div v-if="phoneAlipay && inWechat" class="pur-phone-pay" data-testid="wechat-browser-tip">
+            <p class="pur-phone-title">{{ t('purchase.phone.browserTitle') }}</p>
+            <p class="pur-phone-tip">{{ t('purchase.phone.browserTip') }}</p>
+          </div>
+
+          <!-- 手机浏览器：直接去支付宝付，不让人扫自己屏幕上的码 -->
+          <div v-else-if="phoneAlipay" class="pur-phone-pay">
+            <a
+              v-if="!expired"
+              :href="alipayUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="pur-phone-btn"
+              data-testid="alipay-open"
+            >{{ t('purchase.phone.alipayOpen') }}</a>
+            <p v-if="!expired" class="pur-phone-tip">{{ t('purchase.phone.alipayTip') }}</p>
+            <p class="pur-countdown-tip">
+              {{ expired ? t('purchase.phone.expired') : t('purchase.phone.countdown', { time: countdown }) }}
+            </p>
+          </div>
+
+          <div v-else class="pur-qr-frame">
             <!-- 支付宝电脑端：官方嵌入式付款码（扫一次直接付款） -->
             <iframe
               v-if="embedUrl && qrDataUrl && !creating"
@@ -119,8 +141,9 @@
             </div>
           </div>
 
-          <template v-if="qrDataUrl && !creating">
-            <p class="pur-scan-tip">{{ t(`purchase.scan.${channel}`) }}</p>
+          <template v-if="qrDataUrl && !creating && !phoneAlipay">
+            <p v-if="phone && channel === 'wechat'" class="pur-phone-tip" data-testid="wechat-phone-tip">{{ t('purchase.phone.wechatTip') }}</p>
+            <p v-else class="pur-scan-tip">{{ t(`purchase.scan.${channel}`) }}</p>
             <p v-if="embedUrl && !expired" class="pur-countdown-tip">{{ t('purchase.alipaySlowHint') }}</p>
             <p class="pur-countdown-tip">
               {{ expired ? t('purchase.expired') : t('purchase.countdown', { time: countdown }) }}
@@ -217,6 +240,7 @@ import type { PaymentChannel, PaymentOrder } from '../../../composables/domain/u
 import { PAY_BRANDS, PAY_CHANNELS } from '../../../config/payBrands.js'
 import { isAlipayEmbedUrl } from '../../../contracts/pay.js'
 import { yen, type TierCardView } from '../../../lib/purchasePlans.js'
+import { isPhoneBrowser, isWeChatBrowser } from '../../../lib/payDevice.js'
 
 const props = defineProps<{
   plan: TierCardView
@@ -240,6 +264,16 @@ const emit = defineEmits<{
 const { locale } = useI18n()
 const isZh = computed(() => locale.value.startsWith('zh'))
 const embedUrl = computed(() => (props.channel === 'alipay' && isAlipayEmbedUrl(props.order?.qrCode) ? props.order.qrCode : ''))
+const phone = isPhoneBrowser()
+const inWechat = isWeChatBrowser()
+/** 支付宝收银台链接；轮询查单返回的订单可能不带 payUrl，手机订单的 qrCode 就是同一个链接 */
+const alipayUrl = computed(() => {
+  const o = props.order
+  if (!o || props.channel !== 'alipay') return ''
+  return o.payUrl || (o.qrCode?.startsWith('https://openapi.alipay.com/') ? o.qrCode : '')
+})
+/** 手机上支付宝订单已就绪：用按钮代替二维码 */
+const phoneAlipay = computed(() => phone && !!alipayUrl.value && !!props.qrDataUrl && !props.creating)
 /** 付款码页面由支付宝加载，常要好几秒；换订单时重新显示加载中 */
 const embedLoaded = ref(false)
 watch(embedUrl, () => { embedLoaded.value = false })
@@ -532,6 +566,39 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
 }
 .pur-direct-pay-link:hover {
   opacity: 0.8;
+}
+
+/* 手机付款：大按钮代替二维码 */
+.pur-phone-pay {
+  width: 100%;
+  padding: 8px 0 4px;
+}
+.pur-phone-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  border-radius: var(--radius-sm, 8px);
+  background: #1677ff;
+  color: #ffffff;
+  font-size: 1rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.pur-phone-btn:active {
+  opacity: 0.85;
+}
+.pur-phone-title {
+  margin: 0;
+  font-size: var(--fs-md, 0.95rem);
+  font-weight: 600;
+  color: var(--text);
+}
+.pur-phone-tip {
+  margin: 10px 0 6px;
+  font-size: var(--fs-sm, 0.82rem);
+  line-height: 1.6;
+  color: var(--text-secondary);
 }
 
 /* 订单明细小卡（轻盈通透，杜绝大黄块） */

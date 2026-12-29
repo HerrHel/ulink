@@ -164,6 +164,7 @@ import {
   type TierCardView,
 } from '../../lib/purchasePlans.js'
 import { trackFunnel } from '../../lib/funnel.js'
+import { isPhoneBrowser } from '../../lib/payDevice.js'
 import PurchaseTierCard from './purchase/PurchaseTierCard.vue'
 import PurchaseCompareTable from './purchase/PurchaseCompareTable.vue'
 import PurchaseCheckoutDialog from './purchase/PurchaseCheckoutDialog.vue'
@@ -234,6 +235,8 @@ const pendingOrder = ref<PaymentOrder | null>(null)
 const checkout = usePurchaseCheckout({
   pay,
   getPlanId: () => selectedPlan.value,
+  // 微信只有扫码支付，同一部手机上付不了
+  defaultChannel: isPhoneBrowser() ? 'alipay' : 'wechat',
   renderQr: (text) => QRCode.toDataURL(text, { width: 480, margin: 1 }),
   onCreateFailed: (err) => {
     if (err === 'channel_not_configured') {

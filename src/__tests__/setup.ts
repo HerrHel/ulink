@@ -3,7 +3,7 @@
 // 让直接走真实 storage.js 的测试拿到可持久的假库，不再报错。
 import 'fake-indexeddb/auto'
 import { setActivePinia, createPinia, getActivePinia } from 'pinia'
-import { vi, beforeEach, afterEach } from 'vitest'
+import { vi, beforeEach, afterEach, afterAll } from 'vitest'
 import { __resetSyncCircuit } from '../composables/domain/syncCircuit.js'
 
 // 导入前有预览弹窗：单测默认直接确认（测预览本身的用例自行 vi.unmock）
@@ -59,6 +59,13 @@ afterEach(() => {
   if (!data?._saveTimer) return
   clearTimeout(data._saveTimer)
   data._saveTimer = null
+})
+
+// 同步的历史快照等旁路写入不等待结果，且要先懒加载云开发 SDK，失败日志可能在整个文件跑完后才输出，
+// 撞上 vitest 清理 worker 就会「用例全绿却 exit 1」（Closing rpc while "onUserConsoleLog" was pending）。
+// 本钩子最先注册、最后执行：文件结束后的日志不再输出；未处理异常不受影响，照常判红。
+afterAll(() => {
+  for (const m of ['log', 'info', 'warn', 'error', 'debug'] as const) console[m] = () => {}
 })
 
 export { localStorageMock }

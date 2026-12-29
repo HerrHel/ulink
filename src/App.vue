@@ -335,7 +335,7 @@ watch(
     if (!logged) return
     clearGuestShareSaved()
     // 有没付完的订单才加载查单模块（刷新、关页或从支付宝跳回）
-    if (safeGetItem('lv_pay_pending')) void import('./composables/domain/pendingOrder.js').then(m => m.checkPendingOrderOnStart()).catch(() => {})
+    if (safeGetItem('lv_pay_pending') || location.hash.includes('payment_success')) void import('./composables/domain/pendingOrder.js').then(m => m.checkPendingOrderOnStart()).catch(() => {})
   },
   { immediate: true },
 )
