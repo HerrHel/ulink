@@ -113,7 +113,7 @@ const EMBED_QR_WIDTH = 172
 /**
  * 构造收银台跳转 URL（电脑网站支付与手机网站支付通用引擎）
  */
-function buildCashierUrl({ method, productCode, outTradeNo, subject, totalCents, timeoutMinutes = 30, returnUrl, embedWidth }) {
+function buildCashierUrl({ method, productCode, outTradeNo, subject, totalCents, timeoutMinutes = 30, embedWidth }) {
   if (!isAlipayConfigured()) throw new Error('alipay_not_configured')
 
   const bizContent = {
@@ -135,8 +135,9 @@ function buildCashierUrl({ method, productCode, outTradeNo, subject, totalCents,
     timestamp: nowTimestamp(),
     version: '1.0',
     notify_url: process.env.ALIPAY_NOTIFY_URL,
+    // 跳回地址写死：由请求指定的话，任何人都能让本商户签出跳往别处的付款链接
     // 嵌入模式不跳回：否则付完款整个应用会在小框里再打开一遍（到账由轮询负责）
-    ...(embedWidth ? {} : { return_url: returnUrl || 'https://ulink.ren/#payment_success' }),
+    ...(embedWidth ? {} : { return_url: 'https://ulink.ren/#payment_success' }),
     biz_content: JSON.stringify(bizContent),
   }
 
@@ -148,7 +149,7 @@ function buildCashierUrl({ method, productCode, outTradeNo, subject, totalCents,
  * 电脑网站支付（PC 跳转或扫码）
  * product_code: FAST_INSTANT_TRADE_PAY
  */
-async function createPagePayOrder({ outTradeNo, subject, totalCents, timeoutMinutes = 30, returnUrl }) {
+async function createPagePayOrder({ outTradeNo, subject, totalCents, timeoutMinutes = 30 }) {
   const base = {
     method: 'alipay.trade.page.pay',
     productCode: 'FAST_INSTANT_TRADE_PAY',
@@ -158,14 +159,14 @@ async function createPagePayOrder({ outTradeNo, subject, totalCents, timeoutMinu
     timeoutMinutes,
   }
   // qrCode 是可嵌入的付款码页面，不能再画成二维码：扫一个网址只会在手机上打开电脑收银台，还得再扫一次
-  return { payUrl: buildCashierUrl({ ...base, returnUrl }), qrCode: buildCashierUrl({ ...base, embedWidth: EMBED_QR_WIDTH }) }
+  return { payUrl: buildCashierUrl(base), qrCode: buildCashierUrl({ ...base, embedWidth: EMBED_QR_WIDTH }) }
 }
 
 /**
  * 手机网站支付（H5 自动唤起支付宝 App）
  * product_code: QUICK_WAP_PAY
  */
-async function createWapPayOrder({ outTradeNo, subject, totalCents, timeoutMinutes = 30, returnUrl }) {
+async function createWapPayOrder({ outTradeNo, subject, totalCents, timeoutMinutes = 30 }) {
   const payUrl = buildCashierUrl({
     method: 'alipay.trade.wap.pay',
     productCode: 'QUICK_WAP_PAY',
@@ -173,7 +174,6 @@ async function createWapPayOrder({ outTradeNo, subject, totalCents, timeoutMinut
     subject,
     totalCents,
     timeoutMinutes,
-    returnUrl,
   })
   return { payUrl, qrCode: payUrl }
 }
@@ -181,18 +181,18 @@ async function createWapPayOrder({ outTradeNo, subject, totalCents, timeoutMinut
 /**
  * 统一支付下单入口
  */
-async function createOrder({ outTradeNo, subject, totalCents, timeoutMinutes = 30, isMobile = false, returnUrl }) {
+async function createOrder({ outTradeNo, subject, totalCents, timeoutMinutes = 30, isMobile = false }) {
   if (isMobile) {
-    return createWapPayOrder({ outTradeNo, subject, totalCents, timeoutMinutes, returnUrl })
+    return createWapPayOrder({ outTradeNo, subject, totalCents, timeoutMinutes })
   }
-  return createPagePayOrder({ outTradeNo, subject, totalCents, timeoutMinutes, returnUrl })
+  return createPagePayOrder({ outTradeNo, subject, totalCents, timeoutMinutes })
 }
 
 /**
  * 兼容旧代码的预下单接口（直接导流到电脑网站支付，支持 PC 扫码/跳转）
  */
-async function createPrecreateOrder({ outTradeNo, subject, totalCents, timeoutMinutes = 30, returnUrl }) {
-  return createPagePayOrder({ outTradeNo, subject, totalCents, timeoutMinutes, returnUrl })
+async function createPrecreateOrder({ outTradeNo, subject, totalCents, timeoutMinutes = 30 }) {
+  return createPagePayOrder({ outTradeNo, subject, totalCents, timeoutMinutes })
 }
 
 /** 主动查单（统一交易查询接口，全产品线通用） */

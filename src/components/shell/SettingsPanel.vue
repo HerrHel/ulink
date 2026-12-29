@@ -312,7 +312,11 @@ async function refreshEntitlement() {
     await dl.refreshAutoCheckAllowed(entitlement.value)
     return
   }
-  await entService.refresh()
+  try {
+    await entService.refresh()
+  } catch {
+    return // 没查到时保留原有显示与设置，下次再拉
+  }
   // 权益变化会影响「自动全量检测」是否可用（Plus 专属）
   await dl.refreshAutoCheckAllowed(entitlement.value)
 }

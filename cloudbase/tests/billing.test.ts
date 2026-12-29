@@ -234,6 +234,26 @@ describe('退款', () => {
     expect(await refund(cur)).toMatchObject({ downgraded: true, deducted_days: 30 })
   })
 
+  it('后台延长接上的不算中断：买单 1 → 延长 → 买单 2，退单 1 照常扣；没接上的仍不扣', async () => {
+    const grant = (uid: string, days: number, daysAgo: number) => su(db, `INSERT INTO audit_log (uid, action, created_at, detail)
+      VALUES ($1, 'admin_grant', now() - make_interval(days => $2::int), jsonb_build_object('days', $3::int))`, [uid, daysAgo, days])
+    await makeUser(db, 'refund-g')
+    const g = await buy('refund-g', 'plus_monthly', 50)
+    await grant('refund-g', 30, 40)
+    await buy('refund-g', 'plus_monthly', 5)
+    await setLeft('refund-g', 40)
+    expect(await refund(g)).toMatchObject({ downgraded: false, deducted_days: 30 })
+    expect(await left('refund-g')).toBe(10)
+
+    await makeUser(db, 'refund-h')
+    const h = await buy('refund-h', 'plus_monthly', 100)
+    await grant('refund-h', 7, 90)
+    await buy('refund-h', 'plus_monthly', 5)
+    await setLeft('refund-h', 25)
+    expect(await refund(h)).toMatchObject({ downgraded: false, deducted_days: 0 })
+    expect(await left('refund-h')).toBe(25)
+  })
+
   it('[F-15] 永久会员不受退款影响；分次退满时只扣一次', async () => {
     await makeUser(db, 'refund-z'); await makeUser(db, 'refund-p')
     const perm = await buy('refund-z', 'plus_monthly')

@@ -229,7 +229,6 @@ async function handleAuthed(req, res, action, body, cors) {
           totalCents: order.amount_cents,
           timeoutMinutes: ORDER_TTL_MIN,
           isMobile,
-          returnUrl: parsed.value.returnUrl,
         })
       }
     } catch (e) {

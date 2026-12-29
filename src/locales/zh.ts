@@ -332,6 +332,7 @@ export const zh = {
     stashMergeDesc: '这些数据会上传到当前账号的云端',
     stashKeep: '保持分开',
     stashKeepDesc: '数据继续留在本机原账号名下，不上传，不再提示',
+    stashMergeFailed: '这些数据暂时读不出来，没有合并，仍保留在本机',
     stashMerged: '已合并 {n} 项到当前账号',
     ownerSwitchFailed: '本地数据切换账号失败（存储不可写），已暂停同步',
   },

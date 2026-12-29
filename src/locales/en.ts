@@ -337,6 +337,7 @@ export const en = {
     stashMergeDesc: 'They will be uploaded to this account’s cloud',
     stashKeep: 'Keep separate',
     stashKeepDesc: 'They stay on this device under the original account, not uploaded; won’t ask again',
+    stashMergeFailed: 'This data can’t be read right now. Nothing was merged; it stays on this device.',
     stashMerged: 'Merged {n} items into this account',
     ownerSwitchFailed: 'Couldn’t switch local data to this account (storage not writable); sync paused',
   },

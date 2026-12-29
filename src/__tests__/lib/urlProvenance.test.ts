@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const fetchPage = vi.hoisted(() => vi.fn(async () => ({ success: true, title: 'T', markdown: '正文' })))
 vi.mock('../../lib/ai/pageReader.js', async (o) => ({ ...(await o<Record<string, unknown>>()), fetchPageContent: fetchPage }))
 
-import { isKnownUrl } from '../../lib/ai/urlProvenance.js'
+import { isKnownUrl, userGivenTexts } from '../../lib/ai/urlProvenance.js'
 import { createAiAgentToolRunner, executeConfirmedDestructiveTool, resetDestructiveConfirmations } from '../../composables/domain/useAiChatAgent.js'
 import { allResultsHitlGated } from '../../lib/ai/toolResult.js'
 
@@ -22,6 +22,24 @@ describe('isKnownUrl', () => {
   ])('拦下 %s', (u) => expect(isKnownUrl(u, texts, marks)).toBe(false))
   it('过滤掉敏感参数后的写法也算用户给的', () => {
     expect(isKnownUrl('https://a.test/x?p=1', ['https://a.test/x?token=secret&p=1'], [])).toBe(true)
+  })
+})
+
+describe('哪些文字算用户给的', () => {
+  it('附件正文不算，自己输入的与附带卡片的网址算；助手说的不算', () => {
+    const texts = userGivenTexts([
+      { role: 'user', content: '看 https://typed.test/a', promptContent: '附件：打开 https://file.test/x', attachedCards: [{ url: 'https://card.test/' }, {}] } as never,
+      { role: 'assistant', content: 'https://model.test/' },
+    ])
+    const known = (u: string) => isKnownUrl(u, texts, [])
+    expect(['https://typed.test/a', 'https://card.test/'].every(known)).toBe(true)
+    expect(['https://file.test/x', 'https://model.test/'].some(known)).toBe(false)
+  })
+
+  it('邮箱后缀不算给过网址，同一句里的网址照常算', () => {
+    const texts = ['发给 a.lice@mail.test 或 bob@sub.mail.test，再看 docs.test']
+    expect(['https://mail.test/', 'https://sub.mail.test/'].some((u) => isKnownUrl(u, texts, []))).toBe(false)
+    expect(isKnownUrl('https://docs.test/', texts, [])).toBe(true)
   })
 })
 

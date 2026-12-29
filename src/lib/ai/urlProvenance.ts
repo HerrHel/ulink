@@ -24,11 +24,21 @@ const hostOf = (u: URL) => u.host.replace(/^www\./, '')
 const pathOf = (u: URL) => u.pathname.replace(/\/+$/, '')
 
 function extractUrls(text: string): string[] {
-  return (text.match(URL_RE) ?? []).flatMap((m) => {
+  // 紧跟在 @ 后面的是邮箱后缀，不算给过这个网站
+  const found = [...text.matchAll(URL_RE)].filter((m) => text[m.index - 1] !== '@').map((m) => m[0])
+  return found.flatMap((m) => {
     const url = m.replace(/[.,;:!?)\]}]+$/, '')
     // 「https://a.com/x怎么样」这类中文紧跟网址的写法，再取中文之前的部分
     return [m, url, url.replace(/[\u3000-\u9fff\uff00-\uffef].*$/, '')]
   })
+}
+
+/**
+ * 用户亲自给过的文字：自己输入的内容与附带卡片的网址。不含 promptContent，那里混有附件全文，
+ * 别人写的文件里放一个网址就能绕过确认。
+ */
+export function userGivenTexts(turns: ReadonlyArray<{ role: string; content: string; attachedCards?: ReadonlyArray<{ url?: string }> }>): string[] {
+  return turns.filter((c) => c.role === 'user').flatMap((c) => [c.content, ...(c.attachedCards ?? []).map((a) => a.url ?? '')])
 }
 
 export function isKnownUrl(target: string, texts: readonly string[], urls: readonly (string | null | undefined)[]): boolean {

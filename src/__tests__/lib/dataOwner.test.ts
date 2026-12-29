@@ -200,6 +200,34 @@ describe('崩溃恢复', () => {
   })
 })
 
+describe('崩溃恢复：写不进去', () => {
+  it('载入仍失败：保持锁定、不把 A 的数据归给 B，也不要求重载；能写后再启动即恢复，用过的分仓删掉', async () => {
+    await idbSet('linkvault_v2', mainWith(['a1']))
+    await idbSet(STASH_PREFIX + B, { v: 1, owner: B, savedAt: 1, main: mainWith(['b1']), vault: null, ops: [], ls: { lv_ai_profile: 'profile-of-b' } })
+    localStorage.setItem(K_DATA_OWNER, '__switching__')
+    localStorage.setItem(K_OWNER_JOURNAL, JSON.stringify({ from: A, to: B, stage: 'loading' }))
+
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('写满了', 'QuotaExceededError') })
+    await initDataOwner()
+    expect(getDataOwner()).toBe('__switching__')
+    expect(localStorage.getItem(K_OWNER_JOURNAL)).not.toBeNull()
+    expect([isWriteAllowed(), isSyncAllowedFor(A), isSyncAllowedFor(B)]).toEqual([false, false, false])
+    expect(await ensureOwnerFor(B)).toBe('failed')
+    put.mockRestore()
+    err.mockRestore()
+    warn.mockRestore()
+
+    __resetDataOwnerForTest()
+    await initDataOwner()
+    expect(getDataOwner()).toBe(B)
+    expect((await idbGet('linkvault_v2')).bookmarks[0].id).toBe('b1')
+    expect(localStorage.getItem('lv_ai_profile')).toBe('profile-of-b')
+    expect(await readStash(B)).toBeNull()
+  })
+})
+
 describe('不明归属分仓与多实例', () => {
   it('只有归属不明 / 旧 uuid 身份的分仓需要询问；确认后不再询问', () => {
     localStorage.setItem('lv_acct_stash_index', JSON.stringify({

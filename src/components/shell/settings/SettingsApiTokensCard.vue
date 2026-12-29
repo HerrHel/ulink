@@ -105,7 +105,8 @@ async function onCreate() {
       return
     }
     const key = r.reason === 'too_many_tokens' ? 'apiTokens.tooMany'
-      : r.reason === 'not_entitled' ? 'apiTokens.proOnly' : 'apiTokens.createFailed'
+      : r.reason === 'not_entitled' ? 'apiTokens.proOnly'
+        : r.reason === 'banned' ? 'apiTokens.banned' : 'apiTokens.createFailed'
     toast(t(key, { n: r.max ?? '' }), false)
   } finally {
     busy.value = false

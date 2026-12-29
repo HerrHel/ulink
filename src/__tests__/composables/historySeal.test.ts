@@ -8,7 +8,7 @@ import { sealCloudHistory, sealLocalHistory } from '../../composables/domain/his
 import { useE2ECipher } from '../../composables/domain/e2eCipher.js'
 import { _fieldsNeedUnlock } from '../../lib/e2eFields.js'
 import { _serializePassword } from '../../composables/domain/useSyncMapping.js'
-import { decryptPasswordWithKey, isThreePartCipher, safeBtoa } from '../../crypto.js'
+import { decryptPasswordWithKey, encrypt, isThreePartCipher, safeBtoa } from '../../crypto.js'
 import { useE2EStore } from '../../stores/e2e.js'
 
 let key: CryptoKey
@@ -16,6 +16,12 @@ beforeEach(async () => {
   rpc.mockReset()
   key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
 })
+/** 单测的 localStorage 桩列不出键名，补上，否则 sealLocalHistory 一条也找不到 */
+async function sealLocal(...names: string[]) {
+  const ls = localStorage as unknown as Record<string, unknown>
+  for (const n of names) ls[n] = ''
+  try { await sealLocalHistory(key, () => true) } finally { for (const n of names) delete ls[n] }
+}
 type Item = { id: number; username?: string; password?: string }
 
 describe('云端历史', () => {
@@ -36,6 +42,23 @@ describe('云端历史', () => {
     expect(await decryptPasswordWithKey(sent[200].username!, key)).toBe('张三')
   })
 
+  it('最早版本存成 JSON 文字的密文：只换写法，不再加密一层', async () => {
+    const cipher = await encrypt('原密码', key)
+    const [salt, iv, data] = cipher.split('.')
+    const json = JSON.stringify({ encrypted: true, salt, iv, data })
+    const looksLike = '{"encrypted":true}' // 恰好长这样的真密码，照常加密
+    rpc.mockResolvedValueOnce({ data: [{ id: 1, username: null, password: json }, { id: 2, username: null, password: looksLike }], error: null })
+      .mockResolvedValueOnce({ data: 2, error: null })
+    await sealCloudHistory(key, () => true)
+    const items = rpc.mock.calls[1][1].p_items as Item[]
+    expect(items[0].password).toBe(cipher)
+    expect(await decryptPasswordWithKey(items[1].password!, key)).toBe(looksLike)
+
+    localStorage.setItem('lv_hist:json', JSON.stringify([{ id: 1, created_at: '1', data: { password: json } }]))
+    await sealLocal('lv_hist:json')
+    expect(JSON.parse(localStorage.getItem('lv_hist:json')!)[0].data.password).toEqual({ encrypted: true, salt, iv, data })
+  })
+
   it('期间锁定或换号：不写回', async () => {
     rpc.mockResolvedValue({ data: [{ id: 1, username: 'a', password: null }], error: null })
     let n = 0
@@ -49,9 +72,10 @@ it('本机历史：只换 base64 密码，账号与其他版本不动', async ()
   localStorage.setItem('lv_hist:a', JSON.stringify([
     { id: 1, created_at: '1', data: { username: 'u', password: safeBtoa('旧密码') } }, { id: 2, created_at: '2', data: { password: sealed } }]))
   localStorage.setItem('lv_hist:b', '坏数据')
-  await sealLocalHistory(key, () => true)
+  await sealLocal('lv_hist:a', 'lv_hist:b')
   const [v1, v2] = JSON.parse(localStorage.getItem('lv_hist:a')!)
   expect(v1.data.username).toBe('u')
+  expect(v1.data.password).toMatchObject({ encrypted: true })
   expect(await decryptPasswordWithKey(v1.data.password, key)).toBe('旧密码')
   expect(v2.data.password).toEqual(sealed)
   expect(localStorage.getItem('lv_hist:b')).toBe('坏数据')

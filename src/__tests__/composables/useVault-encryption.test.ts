@@ -147,7 +147,8 @@ describe('useVault 加密 2.0：恢复密钥重置保留数据', () => {
     await persist.saveData(dataset('keep1', 'keep2') as any, 'vault')
     lockAndForget()
 
-    expect(await vault.resetVaultWithRecoveryKey(rk, 'new-password')).toBe(true)
+    // 粘贴时常带上空格、换行，小写也认
+    expect(await vault.resetVaultWithRecoveryKey(` ${rk.toLowerCase().replace(/-/g, ' - ')}\n`, 'new-password')).toBe(true)
     expect(await readVaultIds()).toEqual(['keep1', 'keep2'])
     lockAndForget()
     expect(await vault.unlockVault('old-password')).toBe(false)

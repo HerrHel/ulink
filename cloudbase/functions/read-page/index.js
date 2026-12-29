@@ -149,6 +149,18 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // 封禁中 / 已注销的账号：登录令牌过期前仍能通过鉴权，在这里拦下
+    const ban = await db.rpc('fn_assert_not_banned', { p_uid: uid })
+    if (ban.error) {
+      if (String(ban.error.message || ban.error).includes('account_banned')) {
+        sendJson(res, 403, { error: 'account_banned' }, cors)
+        return
+      }
+      console.error('[read-page] ban check failed (fail-closed):', ban.error)
+      sendJson(res, 503, { error: 'Service temporarily unavailable' }, cors)
+      return
+    }
+
     let body
     try {
       body = await readJsonBody(req)

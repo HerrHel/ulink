@@ -5,6 +5,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createRequire } from 'node:module'
 import { generateKeyPairSync } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const requireCjs = createRequire(import.meta.url)
@@ -17,7 +19,7 @@ const alipay = requireCjs(join(PAY_LIB, 'alipay.js')) as {
 }
 // 本地管理页是纯 .mjs 脚本，没有类型声明；这里测试的就是脚本行为
 // @ts-expect-error no d.ts for admin scripts
-import { refundNo, refundToChannel } from '../../scripts/admin/channel-refund.mjs'
+import { loadChannelEnv, refundNo, refundToChannel } from '../../scripts/admin/channel-refund.mjs'
 // @ts-expect-error no d.ts for admin scripts
 import { InputError, refundTarget } from '../../scripts/admin/queries.mjs'
 
@@ -134,5 +136,22 @@ describe('本地管理页退款编排', () => {
 
   it('订单号非法 → 读订单前就被拒绝', () => {
     expect(() => refundTarget("abc'; DROP TABLE orders;--")).toThrow(InputError)
+  })
+})
+
+describe('读取本机渠道密钥', () => {
+  it('引号内的多行 PEM 读全；单行、单引号、空值照旧，且不吞下一行', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lv-env-'))
+    const file = join(dir, 'env')
+    const names = ['WXPAY_T_PEM', 'WXPAY_T_LINE', 'ALIPAY_T_EMPTY', 'ALIPAY_T_QUOTE', 'ALIPAY_T_LAST']
+    try {
+      writeFileSync(file, ['WXPAY_T_PEM="-----BEGIN X-----', 'abc=', '-----END X-----"', 'WXPAY_T_LINE=-----BEGIN X-----\\nabc', 'ALIPAY_T_EMPTY=',
+        "ALIPAY_T_QUOTE = 'v 1' ", 'OTHER=1', 'ALIPAY_T_LAST=9'].join('\r\n'))
+      loadChannelEnv(file)
+      expect(names.map((n) => process.env[n])).toEqual(['-----BEGIN X-----\nabc=\n-----END X-----', '-----BEGIN X-----\\nabc', '', 'v 1', '9'])
+    } finally {
+      for (const n of names) delete process.env[n]
+      rmSync(dir, { recursive: true })
+    }
   })
 })

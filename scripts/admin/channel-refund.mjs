@@ -19,9 +19,8 @@ const alipay = require(resolve(ROOT, 'cloudbase/functions/pay/lib/alipay.js'))
 export function loadChannelEnv(file = resolve(ROOT, '.env.local')) {
   if (!existsSync(file)) return
   const raw = readFileSync(file, 'utf8').replace(/\r\n/g, '\n')
-  for (const line of raw.split('\n')) {
-    const m = /^\s*(WXPAY_[A-Z0-9_]+|ALIPAY_[A-Z0-9_]+)\s*=\s*(.*)$/.exec(line)
-    if (!m) continue
+  // 带引号的值可以跨多行（直接粘贴的 PEM 密钥）
+  for (const m of raw.matchAll(/^[ \t]*(WXPAY_[A-Z0-9_]+|ALIPAY_[A-Z0-9_]+)[ \t]*=[ \t]*("[^"]*"[ \t]*$|'[^']*'[ \t]*$|.*$)/gm)) {
     let v = m[2].trim()
     if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1)
     if (!process.env[m[1]]) process.env[m[1]] = v

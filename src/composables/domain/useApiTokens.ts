@@ -21,7 +21,7 @@ export interface ApiTokenRow {
 
 export type CreateTokenResult =
   | { ok: true; token: string; id: string; prefix: string; expires_at: string }
-  | { ok: false; reason: 'not_entitled' | 'too_many_tokens' | 'bad_days' | 'login_required' | 'error'; max?: number }
+  | { ok: false; reason: 'not_entitled' | 'too_many_tokens' | 'bad_days' | 'login_required' | 'banned' | 'error'; max?: number }
 
 export const API_TOKEN_DAYS = [30, 90, 365] as const
 
