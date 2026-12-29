@@ -530,6 +530,10 @@ test.describe('批量补齐备注和标签（mock）', () => {
       await route.fulfill({ headers: cors, json: { choices: [{ message: { content: JSON.stringify(rows) } }] } }).catch(() => {})
     })
     await gotoAppSignedIn(page, cb)
+    // 登录窗口关闭时首次同步可能还在确认数据归属。等示例书签落到模拟云端且同步锁释放，
+    // 避免在导入预览期间切换归属，触发跨账号写保护。
+    await expect.poll(() => cb.live('bookmarks').length, { timeout: 20000 }).toBeGreaterThan(0)
+    await page.evaluate(() => navigator.locks.request('linkvault-sync', async () => {}))
     await page.locator('#importFile').setInputFiles({ name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
     await page.getByTestId('lv-import-confirm').click()
     await expectPersisted(page, 'enrich119.example.com')
