@@ -13,7 +13,7 @@
       <div class="card-logo tile-icon" :style="tileFallbackStyle">
         <BrandLogo v-if="isOfficialBrand" :size="30" />
         <template v-else>
-          <img v-if="iconSrc" :key="iconSrc" :src="iconSrc" alt="" loading="lazy" decoding="async" :class="{ 'img-loaded': imgLoaded, 'dark-invert': isDarkInvert }" @load="onImgLoad" @error="onImgError">
+          <img v-if="iconSrc" :key="iconSrc" :crossorigin="iconCors(iconSrc)" :src="iconSrc" alt="" loading="lazy" decoding="async" :class="{ 'img-loaded': imgLoaded, 'dark-invert': isDarkInvert }" @load="onImgLoad" @error="onImgError">
           <span class="card-logo-fallback">{{ tileInitial }}</span>
         </template>
         <span v-if="isPinned" class="tile-badge tile-badge-pin" :title="t('cards.pinned')" v-html="I.pin"></span>
@@ -32,7 +32,7 @@
         <div class="card-logo" :title="t('cards.openLink')" @click.stop="onOpenClick">
           <BrandLogo v-if="isOfficialBrand" :size="28" />
           <template v-else>
-            <img v-if="iconSrc" :key="iconSrc" :src="iconSrc" alt="" loading="lazy" decoding="async" :class="{ 'img-loaded': imgLoaded, 'dark-invert': isDarkInvert }" @load="onImgLoad" @error="onImgError">
+            <img v-if="iconSrc" :key="iconSrc" :crossorigin="iconCors(iconSrc)" :src="iconSrc" alt="" loading="lazy" decoding="async" :class="{ 'img-loaded': imgLoaded, 'dark-invert': isDarkInvert }" @load="onImgLoad" @error="onImgError">
             <span class="card-logo-fallback">{{ displayText(bookmark.title).charAt(0) || '?' }}</span>
           </template>
         </div>
@@ -90,7 +90,9 @@
       <div class="sub-sites" v-if="children.length">
         <span class="group-inline-card" v-for="sub in children" :key="sub.id" contenteditable="false" :data-bm-id="sub.id" :draggable="!uiStore.touchUi" @click.stop="visitSub(sub)">
           <BrandLogo v-if="isOfficialSubBrand(sub)" :size="16" />
-          <img v-else :src="subIconSrc(sub)" loading="lazy" decoding="async" alt="" :class="{ 'dark-invert': isSubDarkInvert(sub) }" @load="onSubImgLoad($event, sub)" @error="onSubImgError($event, sub.title)">
+          <span v-else class="gic-logo" :data-initial="Array.from(displayText(sub.title).trim())[0] || '?'">
+            <img :crossorigin="iconCors(subIconSrc(sub))" :src="subIconSrc(sub)" loading="lazy" decoding="async" alt="" :class="{ 'dark-invert': isSubDarkInvert(sub) }" @load="onSubImgLoad($event, sub)" @error="onSubImgError($event, sub.title)">
+          </span>
           <span v-if="hlRegex" class="gic-name" v-html="highlight(displayText(sub.title), hlRegex, searchQuery)"></span>
           <span v-else class="gic-name">{{ displayText(sub.title) }}</span>
           <span v-if="!isShareReadonly" class="gic-btn" @click.stop="doOpenDetail(sub.id)">{{ t('cards.detailBtn') }}</span>
@@ -116,7 +118,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { favicon, getTagNames, copyToClipboard, domain, displayText, stripEntranceAnim, faviconInitials, isDarkInvertSite, getOfficialDarkIcon } from '../../utils.js'
-import { analyzeImageElement } from '../../lib/iconAnalyzer.js'
+import { analyzeImageElement, iconCors, retryWithoutCors } from '../../lib/iconAnalyzer.js'
 import { I } from '../../config/icons.js'
 import { decryptPasswordWithKey } from '../../crypto.js'
 import { highlight, buildHighlightRegex } from './highlight.js'
@@ -144,6 +146,7 @@ import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 
 function onImgError(e: Event) {
   const img = e.target as HTMLImageElement
+  if (retryWithoutCors(img)) return
   imgLoaded.value = false
   // 自定义或深色资源失效时，仍可使用与推荐卡相同的站点图标。
   const fallback = favicon(props.bookmark.url)
@@ -157,6 +160,7 @@ function onImgError(e: Event) {
 // 子书签图标加载失败时先回退用父书签（本卡片）的图标，父图标也不可用再降级为首字母占位，避免破图
 function onSubImgError(e: Event, name?: string) {
   const img = e.target as HTMLImageElement
+  if (retryWithoutCors(img)) return
   const stage = img.dataset.fallback
   if (!stage) {
     const parentIcon = iconSrc.value
@@ -273,6 +277,7 @@ function isSubDarkInvert(sub: Bookmark): boolean {
   return isDarkInvertSite(sub.url, sub.icon, sub.attributes)
 }
 function onSubImgLoad(e: Event, sub: Bookmark) {
+  (e.target as HTMLImageElement).parentElement?.setAttribute('data-loaded', '')
   if (subOfficialDark(sub)) return
   const img = e.target as HTMLImageElement
   if (img) {

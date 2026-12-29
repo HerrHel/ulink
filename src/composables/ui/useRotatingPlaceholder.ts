@@ -17,22 +17,23 @@ export interface RotatingTipItem {
   en: string
 }
 
+/** 输入框只有一行，手机上约放得下 22 个汉字 / 44 个字母，超出会被截断（有单测把关） */
 export const WORKSPACE_TIPS: readonly RotatingTipItem[] = [
   {
-    zh: '粘贴视频链接，提取标题/简介/字幕里出现的网站并整理笔记…',
-    en: 'Paste a video link to extract sites from its title/description/subtitles...',
+    zh: '粘贴视频链接，整理里面提到的网站',
+    en: 'Paste a video link to collect its sites',
   },
   {
-    zh: '向与链提问，或拖拽卡片到此处直接引用…',
-    en: 'Ask ulink anything, or drop cards here to mention...',
+    zh: '向与链提问，或把卡片拖到这里',
+    en: 'Ask ulink anything, or drop cards here',
   },
   {
-    zh: '输入“整理所有未分类书签”，一键智能归类到对应目录…',
-    en: 'Try "organize uncategorized bookmarks" to auto-categorize...',
+    zh: '试试“整理所有未分类书签”',
+    en: 'Try "organize uncategorized bookmarks"',
   },
   {
-    zh: '输入“整理所有学习相关书签”，一键智能归类到对应分类…',
-    en: 'Try "organize all my study bookmarks" to auto-group them...',
+    zh: '试试“整理所有学习相关书签”',
+    en: 'Try "organize all my study bookmarks"',
   },
 ]
 

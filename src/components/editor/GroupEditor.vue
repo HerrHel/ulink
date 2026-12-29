@@ -10,6 +10,7 @@ import { isThreePartCipher } from '../../crypto.js'
 import { t, tN } from '../../i18n/index.js'
 import { I } from '../../config/icons.js'
 import { Editor, Node } from '@tiptap/core'
+import type { DOMOutputSpec } from '@tiptap/pm/model'
 import Document from '@tiptap/extension-document'
 import Paragraph from '@tiptap/extension-paragraph'
 import Text from '@tiptap/extension-text'
@@ -39,22 +40,13 @@ import { pushUndo } from '../../composables/domain/useUndo.js'
 import { isImageFile, uploadAndInsertImages } from '../../composables/domain/useImageUpload.js'
 // 自定义图片扩展：不可选中（打字不误删）+ hover 手柄拖拽改大小，行为对齐 Word 嵌入型
 import { createNoteWriter } from './noteHtml.js'
+import { inlineCardView } from './inlineCardView.js'
 import { UploadedImage } from '../../lib/imageExtension.js'
 
 // 内联卡片 DOM 属性名（TipTap 节点 attrs 键 + HTML 属性）
 const BM_ID_ATTR = 'data-bm-id'
 
-const InlineCard = Node.create({
-  name: 'inlineCard', group: 'inline', inline: true, atom: true, selectable: true,
-  addAttributes: () => ({ [BM_ID_ATTR]: { default: null } }),
-  parseHTML: () => [{ tag: 'span.group-inline-card[' + BM_ID_ATTR + ']', getAttrs: el => {
-    const id = el.getAttribute(BM_ID_ATTR)
-    // 排除组引用卡片（data-bm-id 以 "ref:" 开头），让 GroupRefCard 节点处理
-    if (id && id.startsWith('ref:')) return false
-    return id ? { [BM_ID_ATTR]: id } : false
-  }}],
-  renderHTML: ({ node }) => {
-    const id = node.attrs[BM_ID_ATTR]
+function inlineCardSpec(id: string): DOMOutputSpec {
     const bm = useDataStore().bookmarkMap[id]
     // A5-003：软删仍保留 data-bm-id，避免 getHTML() 剥属性后任意击键永久抹掉内联卡片；
     // UI 用 is-deleted 灰显/不可点，恢复书签后 parseHTML 仍能识别。
@@ -72,6 +64,21 @@ const InlineCard = Node.create({
       ['span', { class: 'gic-domain' }, domain(bm.url)],
       ['span', { class: 'gic-btn' }, t('cards.detailBtn')]
     ]
+}
+
+const InlineCard = Node.create({
+  name: 'inlineCard', group: 'inline', inline: true, atom: true, selectable: true,
+  addAttributes: () => ({ [BM_ID_ATTR]: { default: null } }),
+  parseHTML: () => [{ tag: 'span.group-inline-card[' + BM_ID_ATTR + ']', getAttrs: el => {
+    const id = el.getAttribute(BM_ID_ATTR)
+    // 排除组引用卡片（data-bm-id 以 "ref:" 开头），让 GroupRefCard 节点处理
+    if (id && id.startsWith('ref:')) return false
+    return id ? { [BM_ID_ATTR]: id } : false
+  }}],
+  renderHTML: ({ node }) => inlineCardSpec(node.attrs[BM_ID_ATTR]),
+  addNodeView: () => ({ node }) => {
+    const id = node.attrs[BM_ID_ATTR]
+    return inlineCardView(inlineCardSpec(id), useDataStore().bookmarkMap[id])
   },
 })
 

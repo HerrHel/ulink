@@ -148,7 +148,7 @@ export function useAiChat(options: UseAiChatOptions = {}) {
     // 6. 书签库体检
     if (hints.length < 4) {
       hints.push({
-        label: isZh.value ? '资产体检' : 'Library health',
+        label: isZh.value ? '书签体检' : 'Library health',
         query: isZh.value ? '帮我给书签库做一次健康体检' : 'Audit my bookmark vault health',
       })
     }

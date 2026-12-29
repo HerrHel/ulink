@@ -69,7 +69,7 @@ export const aiCmdEn = {
     helpTitle: 'ulink in-app commands',
     helpHealth: '- Library health check:',
     helpHealthUsage: '  /health or "health check"',
-    helpInbox: '- Inbox zero:',
+    helpInbox: '- Sort uncategorized:',
     helpInboxUsage: '  /inbox or "organize inbox", "clean up uncategorized"',
     helpEnrich: '- Fill in notes and tags:',
     helpEnrichUsage: '  /enrich or "fill in missing notes and tags"',

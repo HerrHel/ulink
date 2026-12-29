@@ -3,7 +3,7 @@
  *
  * 两消费方 BookmarkModal.vue + ChildBookmarkEditModal.vue 此前内联同形重复实现，
  * 抽纯模块后此测锁单一真相源。三态 (enabled × unlocked) 全组合：
- *   (false, false) disabled+locked   隐藏禁用 → fieldsOpen=false, hint「开启 E2E 后可存储」
+ *   (false, false) disabled+locked   隐藏禁用 → fieldsOpen=false, hint「开启加密后可保存账号密码」
  *   (false, true)  disabled+unlocked  E2E 未开却已解锁（理论可达：未开 E2E 时 unlocked 也通常 false，
  *                  但函数契约应独立处理——disabled 一律「开启 E2E」引导，不看 unlocked）→ fieldsOpen=false, hint「开启 E2E」
  *   (true,  false) enabled+locked    → fieldsOpen=false, hint「点击解锁后可编辑」（引导解锁非线性重置）
@@ -37,26 +37,26 @@ describe('e2eHintText 三态门控 hint 护栏', () => {
   })
 
   describe('e2eHintBoth 账户与密码合一文案', () => {
-    it('disabled + locked → 「开启 E2E 后可存储」（引导去开启）', () => {
-      expect(e2eHintBoth({ enabled: false, unlocked: false })).toBe('开启 E2E 后可存储')
+    it('disabled + locked → 「开启加密后可保存账号密码」（引导去开启）', () => {
+      expect(e2eHintBoth({ enabled: false, unlocked: false })).toBe('开启加密后可保存账号密码')
     })
-    it('disabled + unlocked → 「开启 E2E 后可存储」（不管解锁态，disabled 一律引导开启）', () => {
-      expect(e2eHintBoth({ enabled: false, unlocked: true })).toBe('开启 E2E 后可存储')
+    it('disabled + unlocked → 「开启加密后可保存账号密码」（不管解锁态，disabled 一律引导开启）', () => {
+      expect(e2eHintBoth({ enabled: false, unlocked: true })).toBe('开启加密后可保存账号密码')
     })
     it('enabled + locked → 「点击解锁后可编辑」（引导去解锁非线性重置）', () => {
       expect(e2eHintBoth({ enabled: true, unlocked: false })).toBe('点击解锁后可编辑')
     })
     it('enabled + unlocked → else 分支「开启 E2E」（此态 hint 不展示，文案值非用户可见）', () => {
       // 字段已开放遮罩移除，hint 不展示但函数仍返 else 值——锁真实行为
-      expect(e2eHintBoth({ enabled: true, unlocked: true })).toBe('开启 E2E 后可存储')
+      expect(e2eHintBoth({ enabled: true, unlocked: true })).toBe('开启加密后可保存账号密码')
     })
     it('三态穷举：仅 enabled+locked 返「点击解锁」其余全「开启 E2E」', () => {
       // 完整三态表锁全组合不漂移
       const cases: Array<[boolean, boolean, string]> = [
-        [false, false, '开启 E2E 后可存储'],
-        [false, true, '开启 E2E 后可存储'],
+        [false, false, '开启加密后可保存账号密码'],
+        [false, true, '开启加密后可保存账号密码'],
         [true, false, '点击解锁后可编辑'],
-        [true, true, '开启 E2E 后可存储'],
+        [true, true, '开启加密后可保存账号密码'],
       ]
       for (const [en, un, expected] of cases) {
         expect(e2eHintBoth({ enabled: en, unlocked: un })).toBe(expected)
@@ -93,7 +93,7 @@ describe('e2eHintText — 英文界面不再显示中文提示', () => {
   it('切到 en-US 后提示均为英文', () => {
     setLocale('en-US')
     try {
-      expect(e2eHintBoth({ enabled: false, unlocked: false })).toBe('Turn on E2E to store them')
+      expect(e2eHintBoth({ enabled: false, unlocked: false })).toBe('Turn on encryption to save these')
       expect(e2eHintBoth({ enabled: true, unlocked: false })).toBe('Unlock to edit')
     } finally {
       setLocale('zh-CN')

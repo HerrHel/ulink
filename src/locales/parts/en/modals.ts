@@ -41,7 +41,7 @@ export const modalsEn = {
       aiFetchBtn: 'Smart Extract',
       accountAndPassword: 'Account & password',
       e2eHintUnlockBoth: 'Unlock to edit',
-      e2eHintEnableBoth: 'Turn on E2E to store them',
+      e2eHintEnableBoth: 'Turn on encryption to save these',
       aiFetching: 'Extracting…',
       aiFetched: 'Extracted',
       aiFetchHint: 'Fetch real page title, description, and suggested tags',

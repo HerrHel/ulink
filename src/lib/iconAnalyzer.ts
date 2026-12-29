@@ -10,6 +10,8 @@
  * 4. 仅在当前页面保留有限数量的分析结果，避免同步读写整份网址缓存。
  */
 
+import { FAVICON_PROVIDER_URL } from '../config/urls.js'
+
 const MAX_CACHE_ENTRIES = 500
 
 const GITHUB_SVG_PATH =
@@ -119,6 +121,22 @@ export function analyzePixelData(width: number, height: number, data: Uint8Clamp
 
   // 实底方块、浅色白标或彩色标均保持原样
   return false
+}
+
+/**
+ * 图标服务允许跨域读取，按 CORS 方式加载才能取到像素、判断要不要反色；
+ * 其他来源（用户自定义图标等）多半不带跨域头，照普通方式加载，免得图标直接裂掉。
+ */
+export function iconCors(src?: string | null): 'anonymous' | undefined {
+  return src?.startsWith(FAVICON_PROVIDER_URL) ? 'anonymous' : undefined
+}
+
+/** CORS 方式没加载出来时按普通方式再试一次；返回 true 表示已重试，调用方先别走降级 */
+export function retryWithoutCors(img: HTMLImageElement): boolean {
+  if (!img.hasAttribute('crossorigin')) return false
+  img.removeAttribute('crossorigin')
+  img.src = img.getAttribute('src') || ''
+  return true
 }
 
 /** 共享的 16x16 离屏采样画布（单例复用，极度轻量） */

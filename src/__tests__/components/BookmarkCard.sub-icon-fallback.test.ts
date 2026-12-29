@@ -57,6 +57,12 @@ function mountWithChild(parentOver: Partial<Bookmark> = {}, childOver: Partial<B
   ;(ds as any)._syncMaps()
   const w = mount(BookmarkCard, { props: { bookmark: parent } })
   const img = w.find('.sub-sites .group-inline-card img')
+  // 图标服务先按跨域方式加载（为了读像素判断反色），失败时去掉跨域、同一地址再试一次，之后才走回退链
+  expect(img.attributes('crossorigin')).toBe('anonymous')
+  const src = img.attributes('src')
+  void img.trigger('error')
+  expect(img.attributes('crossorigin')).toBeUndefined()
+  expect(img.attributes('src')).toBe(src)
   return { w, img, parent, child }
 }
 

@@ -5,7 +5,7 @@
  * 重复实现，抽独立纯模块供单测护栏 + 单一真相源防两份漂移。
  *
  * 三态语义（E2E 启用 × 解锁）：
- *   - disabled  | unlocked?  → fieldsOpen=false | hint 「开启 E2E 后可存储」（引导用户去开启）
+ *   - disabled  | unlocked?  → fieldsOpen=false | hint 「开启加密后可保存账号密码」（引导用户去开启）
  *   - enabled   | locked     → fieldsOpen=false | hint 「点击解锁后可编辑」（引导用户去解锁）
  *   - enabled   | unlocked   → fieldsOpen=true  | hint 不显示（账户、密码两个输入框直接可用）
  *
@@ -31,7 +31,7 @@ export function e2eFieldsOpen(state: E2EState): boolean {
 /**
  * 账户与密码合成一行时的 hint：
  *   enabled && !unlocked → 「点击解锁后可编辑」
- *   disabled             → 「开启 E2E 后可存储」
+ *   disabled             → 「开启加密后可保存账号密码」
  * 已解锁时字段直接显示、不渲染提示，返回值不可见。
  */
 export function e2eHintBoth(state: E2EState): string {

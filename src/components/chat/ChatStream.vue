@@ -267,13 +267,14 @@ function canShowSuggestedReplies(turn: ChatTurn, tIdx: number): boolean {
   margin: 0;
 }
 
-.chat-quick-hints {
+.chat-hint-list {
   display: flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 6px;
-  max-width: 280px;
+  gap: 8px;
+  margin-top: 10px;
+  max-width: 300px;
 }
 
 .hint-dot {

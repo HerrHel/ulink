@@ -320,6 +320,17 @@
    就会撑开 inline-card，组内书签图标大小不一。 */
 .group-body .group-inline-card img,.group-body .group-inline-card svg,
 .group-tiptap .group-inline-card img,.group-tiptap .group-inline-card svg{width:16px;height:16px;border-radius:var(--radius-xs);display:block;flex-shrink:0;max-width:16px;max-height:16px}
+/* 图标没到之前先显示首字母（data-initial），到了换成图标，与书签卡片一致 */
+.gic-logo{position:relative;display:inline-flex;width:16px;height:16px;flex-shrink:0}
+.gic-logo::before{
+  content:attr(data-initial);position:absolute;inset:0;
+  display:flex;align-items:center;justify-content:center;
+  border-radius:var(--radius-xs);background:var(--card-badge-bg);color:var(--accent);
+  font-size:10px;font-weight:700;line-height:1;text-transform:uppercase;
+}
+.group-inline-card .gic-logo img{opacity:0;margin:0}
+.gic-logo[data-loaded]::before{display:none}
+.group-inline-card .gic-logo[data-loaded] img{opacity:1}
 .group-inline-card .gic-note-icon{display:inline-flex;align-items:center;color:var(--accent)}
 .group-inline-card .gic-name{color:var(--text);cursor:pointer;min-width:0;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .group-inline-card .gic-name:hover{color:var(--accent)}

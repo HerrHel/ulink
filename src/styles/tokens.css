@@ -67,7 +67,8 @@
   /* 标题字体：思源宋体，与宣传页 /about 的 --serif 同源（自托管切片见 public/fonts/gf.css，仅 600/700 字重；标题统一用 700，600 偏细） */
   --font-display:'Noto Serif SC','Source Han Serif SC','Songti SC','STSong',serif;
   --font-mono:'JetBrains Mono','SF Mono','Cascadia Code','Consolas',monospace;
-  --danger:#dc2626;
+  /* 全站只用一种红：删除、退出、报错都跟 --rose */
+  --danger:var(--rose);
   --accent-dark:#0e2270;
   --vault-color:#7c3aed;
   --ease-out:cubic-bezier(0.16,1,0.3,1);
@@ -152,7 +153,7 @@
   --rail-border:#27272E;
   --overlay:rgba(0,0,0,0.6);
   --card-badge-bg:rgba(255,255,255,0.05);
-  --danger:#ef4444;
+  --danger:var(--rose);
   --accent-dark:#2360DA;
   --vault-color:#a78bfa;
   --text-on-accent:#ffffff;

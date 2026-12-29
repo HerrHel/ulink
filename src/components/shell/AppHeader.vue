@@ -1,5 +1,5 @@
 <template>
-  <header class="panel-header" @dblclick="onDblClick">
+  <header ref="headerRef" class="panel-header" :class="{ 'header-tight': tight && !ui.focusedGroupId && !shareMode && ui.activeView !== 'ai' }" @dblclick="onDblClick">
     <div class="header-left">
       <button v-show="!ui.focusedGroupId && !shareMode" class="hamburger-btn" id="hamburgerBtn" @click="$emit('toggle-rail')" :title="t('shell.menu')" :aria-label="t('shell.menu')">
         <span aria-hidden="true" v-html="I.hamburger"></span>
@@ -127,7 +127,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, onUnmounted, defineAsyncComponent } from 'vue'
+import { computed, ref, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { pushNavState } from '../../composables/interaction/useKeyboardOps.js'
@@ -153,6 +153,20 @@ const emit = defineEmits(['toggle-rail', 'exit-focus', 'focus-title-change', 'to
 
 const auth = useAuth()
 const syncState = useSyncState()
+
+// 平板上打开右侧面板后顶栏只剩三四百像素：居中的搜索框会压到标题和数量上，改为依次排开、收起数量。
+// 要看的是顶栏自己的宽度而不是窗口宽度，媒体查询做不到
+const headerRef = ref<HTMLElement | null>(null)
+const tight = ref(false)
+let headerObserver: ResizeObserver | undefined
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined' || !headerRef.value) return
+  headerObserver = new ResizeObserver(([entry]) => {
+    tight.value = !ui.isMobile && entry.contentRect.width > 0 && entry.contentRect.width < 500
+  })
+  headerObserver.observe(headerRef.value)
+})
+onUnmounted(() => headerObserver?.disconnect())
 const syncPopover = useSyncStatusStore()
 
 // 分享只读态：标题 + 只读 chip + 「保存至我的库」

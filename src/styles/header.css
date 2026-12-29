@@ -251,6 +251,10 @@ html:not([data-theme="dark"]) .share-theme-btn svg{
 .header-right{
   display:flex;align-items:center;justify-content:flex-end;gap:6px;
 }
+/* 顶栏太窄（平板 + 右侧面板）：搜索框回到标题与按钮之间，数量收起 */
+.header-tight .header-search{position:relative;left:auto;transform:none;width:auto;min-width:0;max-width:none}
+.header-tight .header-left{max-width:140px}
+.header-tight .panel-count{display:none}
 .search-box{
   position:relative;width:100%;
 }

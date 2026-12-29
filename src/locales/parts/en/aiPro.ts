@@ -357,8 +357,8 @@ export const aiEn = {
     slashHelpDesc: 'View all available commands',
     slashHealthTitle: 'Health check',
     slashHealthDesc: 'Library health check and suggestions',
-    slashInboxTitle: 'Inbox Zero',
-    slashInboxDesc: 'Smart uncategorized triage',
+    slashInboxTitle: 'Sort uncategorized',
+    slashInboxDesc: 'Move them into fitting categories',
     slashEnrichTitle: 'Fill in notes & tags',
     slashEnrichDesc: 'Add missing notes and tags in bulk',
     enrichProgress: 'Working: {done} of {total} done. You can stop anytime',
@@ -446,7 +446,7 @@ export const aiEn = {
 
     // ── Draft Diff Sandbox ──
     draftDiffBadge: 'Draft Diff Sandbox',
-    draftDiffInboxTitle: 'Inbox Zero · Staging Draft Diff',
+    draftDiffInboxTitle: 'Sort uncategorized · Preview',
     draftDiffInboxSummary: 'Detected {total} change candidates ({modify} category moves, {nest} sublink nesting)',
     draftDiffEnrichTitle: 'Fill in notes and tags',
     draftDiffEnrichSummary: '{n} bookmarks; only checked ones are written',

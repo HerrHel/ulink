@@ -349,10 +349,10 @@ export const aiZh = {
     // 斜杠指令联想（与 SLASH_COMMANDS 一一对应）
     slashHelpTitle: '帮助',
     slashHelpDesc: '查看全部可用指令',
-    slashHealthTitle: '资产体检',
-    slashHealthDesc: '全库健康度体检与优化建议',
-    slashInboxTitle: '收件箱清零',
-    slashInboxDesc: '未分类书签智能归类',
+    slashHealthTitle: '书签体检',
+    slashHealthDesc: '检查重复、失效和未整理的书签',
+    slashInboxTitle: '整理未分类',
+    slashInboxDesc: '把未分类的书签归到合适的分类',
     slashEnrichTitle: '补齐备注和标签',
     slashEnrichDesc: '批量补上缺失的备注与标签',
     enrichProgress: '正在处理，已完成 {done} / {total}，可随时停止',
@@ -415,7 +415,7 @@ export const aiZh = {
     planDefaultTitle: '知识资产任务规划流水线',
     planVaultHealthTitle: '知识库全景资产治理流水线',
     planVaultHealthDesc: '系统化扫描全库、聚类待整理书签、去除重复项并验证健康度',
-    planStepScanTitle: '全库资产健康体检',
+    planStepScanTitle: '书签体检',
     planStepScanDesc: '扫描全库书签与分类分布，评估健康指标',
     planStepInboxDiffTitle: '收件箱聚类与虚拟草稿',
     planStepInboxDiffDesc: '基于域名语义聚类未分类项并生成演练草稿',
@@ -440,7 +440,7 @@ export const aiZh = {
 
     // ── 虚拟演练草稿层 (Draft Diff Sandbox) ──
     draftDiffBadge: '虚拟演练草稿沙盒',
-    draftDiffInboxTitle: '收件箱清零 · 虚拟演练草稿',
+    draftDiffInboxTitle: '整理未分类 · 预览',
     draftDiffInboxSummary: '共检测到 {total} 项变更候选（{modify} 项分类迁移，{nest} 项子链归属）',
     draftDiffEnrichTitle: '补齐备注和标签',
     draftDiffEnrichSummary: '共 {n} 个书签，勾选的才会写入',
