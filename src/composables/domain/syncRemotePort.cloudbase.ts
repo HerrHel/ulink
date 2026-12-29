@@ -25,6 +25,7 @@ import {
 } from './syncPortCore.js'
 import type { createSyncTraffic } from './syncTraffic.js'
 import { getCbDb, type RdbClient } from '../../lib/cloudbase.js'
+import { loadOptionalChunk, retryChunkUrl } from '../../lib/chunkLoadRecovery.js'
 
 /** 同步表主键：027_per_user_id_composite_pk 起为复合主键 */
 const ON_CONFLICT = 'user_id,id'
@@ -61,12 +62,29 @@ function writtenAfter<Q extends { gt(column: string, value: unknown): Q }>(q: Q,
   return since > 0 ? q.gt('updated_at', new Date(since).toISOString()) : q
 }
 
+type TrafficModule = typeof import('./syncTraffic.js')
+let _trafficError: unknown
+
+/** 调度器拿不到时同步稍后重试即可，不能触发整页刷新；错误按网络问题归类，不计入推送重试次数 */
+async function loadTraffic(): Promise<TrafficModule> {
+  const url = _trafficError ? retryChunkUrl('syncTraffic', _trafficError) : ''
+  try {
+    return await loadOptionalChunk<TrafficModule>(() => url
+      ? import(/* @vite-ignore */ url)
+      : import('./syncTraffic.js'))
+  } catch (e) {
+    _trafficError = e
+    console.warn('[sync] 调度器加载失败', e)
+    throw new Error('网络异常，同步组件加载失败，请稍后重试')
+  }
+}
+
 export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePort {
   // 本地使用无需调度器，首次访问远端才加载。加载失败后允许下一轮重试。
   type Traffic = ReturnType<typeof createSyncTraffic>
   let traffic: Promise<Traffic> | undefined
   const run: Traffic['run'] = async (kind, send) => {
-    traffic ??= import('./syncTraffic.js').then(m => m.createSyncTraffic()).catch(e => {
+    traffic ??= loadTraffic().then(m => m.createSyncTraffic()).catch(e => {
       traffic = undefined
       throw e
     })

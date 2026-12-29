@@ -82,6 +82,14 @@ describe('正文提取', () => {
     for (const gone of ['菜单', '假', '注释', '页脚', '.a{}']) expect(text).not.toContain(gone)
   })
 
+  it('「İ」转小写会变长，不能让闭合标签的位置错开', () => {
+    const i = 'İ'.repeat(60)
+    const text = pageToText(page(`<TITLE>${i}Haber</TITLE><p>${i}</p><script>x()</SCRIPT><p>正文甲</p><nav>菜单</nav><p>正文乙</p>`))
+    expect(text).toContain(`Title: ${i}Haber\n`)
+    expect(text).toContain(`${i}\n正文甲\n正文乙`)
+    for (const gone of ['x()', '菜单', '<']) expect(text).not.toContain(gone)
+  })
+
   it('按页面声明的 GBK 解码', () => {
     const gbk = Buffer.concat([Buffer.from('<meta charset="gbk"><p>'), Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), Buffer.from('</p>')])
     expect(pageToText(page(gbk))).toContain('中文')

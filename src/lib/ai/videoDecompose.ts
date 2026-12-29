@@ -198,6 +198,24 @@ function captureFrameAtTime(
   })
 }
 
+/** 已加载的视频的时长；没有索引的 WebM 会报 Infinity，跳到末尾逼浏览器算出来。读不到返回 0 */
+async function loadedDuration(video: HTMLVideoElement): Promise<number> {
+  const known = () => (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0)
+  if (known() || video.duration !== Infinity) return known()
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer)
+      video.removeEventListener('durationchange', onChange)
+      resolve()
+    }
+    const onChange = () => { if (known()) finish() }
+    const timer = setTimeout(finish, 3000)
+    video.addEventListener('durationchange', onChange)
+    video.currentTime = 1e101
+  })
+  return known()
+}
+
 /**
  * 分桶自适应抽取视频关键帧（支持每抽出一帧即触发 onFrameReady 回调，实现边抽边传）
  */
@@ -207,14 +225,12 @@ export async function extractKeyframesFromVideo(
   frameCount = MAX_VIDEO_FRAMES,
   onProgress?: (text: string) => void,
   onFrameReady?: (frame: DecomposedFrame) => void,
+  signal?: AbortSignal,
 ): Promise<DecomposedFrame[]> {
   if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
     return []
   }
 
-  // 约每 5 秒一帧；短视频每 2 秒一帧、最多 8 帧，免得一闪而过的网址被漏掉
-  const shortFloor = Math.min(8, Math.ceil(durationSec / 2))
-  const actualFrameCount = Math.min(frameCount, Math.max(4, shortFloor, Math.floor(durationSec / 5)))
   const frames: DecomposedFrame[] = []
   const url = URL.createObjectURL(videoFile)
   const video = document.createElement('video')
@@ -250,13 +266,19 @@ export async function extractKeyframesFromVideo(
       video.src = url
     })
 
-    const bucketDuration = durationSec / actualFrameCount
+    // 选文件时只等 300 毫秒读时长，大文件常读不到（传进来是 0）：这里视频已加载，重新读一次
+    const total = durationSec > 0 ? durationSec : await loadedDuration(video)
+    // 约每 5 秒一帧；短视频每 2 秒一帧、最多 8 帧，免得一闪而过的网址被漏掉。时长仍未知时只取开头一帧
+    const shortFloor = Math.min(8, Math.ceil(total / 2))
+    const actualFrameCount = total > 0 ? Math.min(frameCount, Math.max(4, shortFloor, Math.floor(total / 5))) : 1
+    const bucketDuration = total / actualFrameCount
     let slowSeekCount = 0
 
     for (let i = 0; i < actualFrameCount; i++) {
+      if (signal?.aborted) break
       const bucketStart = i * bucketDuration
       // 采样桶内中点附近（留前后余量，避免正好切在翻页残影）
-      const candidateTime = Math.min(durationSec - 0.2, bucketStart + bucketDuration * 0.45)
+      const candidateTime = Math.max(0, Math.min(total - 0.2, bucketStart + bucketDuration * 0.45))
       onProgress?.(`正在提取关键画面 (${i + 1}/${actualFrameCount})…`)
 
       const res = await captureFrameAtTime(
@@ -309,12 +331,14 @@ export async function decomposeVideoForAi(
   durationSec: number,
   userId: string,
   onProgress?: (text: string) => void,
+  signal?: AbortSignal,
 ): Promise<VideoDecomposeResult> {
   onProgress?.('正在拆解视频多模态数据…')
 
   // 1. 音轨提取与立即上传流水线（流水线 1）
   const audioUploadPromise = (async () => {
     const audioResult = await extractAndCompressAudioFromVideo(videoFile, onProgress)
+    signal?.throwIfAborted()
     if (audioResult && audioResult.file) {
       onProgress?.('正在上传视频核心音轨…')
       const uploaded = await uploadDeepMediaFile(audioResult.file, userId)
@@ -362,7 +386,9 @@ export async function decomposeVideoForAi(
     MAX_VIDEO_FRAMES,
     onProgress,
     handleFrameReady,
+    signal,
   )
+  signal?.throwIfAborted()
 
   // 4. 等待所有流式上传任务与音频上传全部收口（此时大部分上传早已在前面完成）
   onProgress?.('正在收拢音画时序数据…')

@@ -1,7 +1,7 @@
 /**
  * videoDecompose.test.ts — 视频智能音画拆解单测
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   formatTimestamp,
   calculateFrameQuality,
@@ -101,5 +101,60 @@ describe('视频音画拆解模块 (videoDecompose.ts)', () => {
     expect(result.audioUrl).toContain('presentation_audio.mp3')
     expect(result.timeIndexPrompt).toContain('【视频核心语音】')
     expect(onProgress).toHaveBeenCalled()
+  })
+})
+
+describe('抽帧时间点', () => {
+  /** 假视频元素：记录每次跳转的位置；1e101 是「逼出时长」的跳转，不算抽帧 */
+  function fakeVideo(duration: number, revealed = duration) {
+    const seeks: number[] = []
+    const video = Object.assign(new EventTarget(), { duration, videoWidth: 640, videoHeight: 360, onloadeddata: null as null | (() => void) })
+    Object.defineProperty(video, 'src', { set: () => queueMicrotask(() => video.onloadeddata?.()) })
+    Object.defineProperty(video, 'currentTime', { set: (t: number) => {
+      if (t > 1e100) { video.duration = revealed; queueMicrotask(() => video.dispatchEvent(new Event('durationchange'))); return }
+      seeks.push(t)
+      queueMicrotask(() => video.dispatchEvent(new Event('seeked')))
+    } })
+    const px = new Uint8ClampedArray(160 * 90 * 4).map((_, i) => (i < 28800 ? 220 : 40))
+    const canvas = () => ({
+      getContext: () => ({ drawImage: () => {}, getImageData: () => ({ data: px }) }),
+      toBlob: (cb: (b: Blob) => void) => cb(new Blob(['x'], { type: 'image/webp' })),
+    })
+    const create = document.createElement.bind(document)
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string) =>
+      tag === 'video' ? video : tag === 'canvas' ? canvas() : create(tag)) as typeof document.createElement)
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }))
+    return seeks
+  }
+  const file = new File(['v'], 'a.mp4', { type: 'video/mp4' })
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  it.each([['直接读到', 60, 60], ['WebM 没有索引', Infinity, 60]])('选文件时没读到时长：用视频自己的时长（%s）', async (_n, duration, revealed) => {
+    const seeks = fakeVideo(duration, revealed)
+    const frames = await extractKeyframesFromVideo(file, 0)
+    expect(frames).toHaveLength(12)
+    expect(new Set(seeks).size).toBe(12)
+    expect(Math.max(...seeks)).toBeGreaterThan(50)
+  })
+
+  it('始终读不到时长时只取开头一帧，不重复截同一画面', async () => {
+    const seeks = fakeVideo(NaN)
+    expect(await extractKeyframesFromVideo(file, 0)).toHaveLength(1)
+    expect(seeks).toEqual([0])
+  })
+
+  it('极短视频不会跳到负数位置', async () => {
+    const seeks = fakeVideo(0.1)
+    await extractKeyframesFromVideo(file, 0.1)
+    expect(Math.min(...seeks)).toBeGreaterThanOrEqual(0)
+  })
+
+  it('中途停止：不再抽帧，也不上传音轨', async () => {
+    fakeVideo(60)
+    vi.spyOn(audioModule, 'extractAndCompressAudioFromVideo').mockResolvedValue({ file: new File(['a'], 'a.mp3'), durationSec: 60 })
+    const up = vi.spyOn(uploadModule, 'uploadDeepMediaFile')
+    up.mockClear()
+    await expect(decomposeVideoForAi(file, 60, 'u1', undefined, AbortSignal.abort())).rejects.toThrow(/abort/i)
+    expect(up).not.toHaveBeenCalled()
   })
 })

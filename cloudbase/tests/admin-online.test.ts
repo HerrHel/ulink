@@ -549,6 +549,20 @@ describe('写操作', () => {
     expect(await audits('admin_mark_internal')).toHaveLength(1)
     expect((await su<J>(db, `SELECT has_table_privilege('authenticated', 'private.internal_accounts', 'SELECT') AS a`))[0].a).toBe(false)
   })
+  it('已注销的账号不能延长会员或标为内部，解封仍可用', async () => {
+    await su(db, `INSERT INTO private.closed_accounts (uid_hash) VALUES (private.uid_hash('u2'))`)
+    await su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ('u2', now() + interval '1 day') ON CONFLICT (user_id) DO UPDATE SET banned_until = EXCLUDED.banned_until`)
+    const before = await su(db, `SELECT * FROM entitlements WHERE user_id = 'u2'`)
+    for (const [op, args] of [['grant', { days: 1 }], ['mark_internal', {}]] as const) {
+      const r = await write(op, { uid: 'u2', ...args })
+      expect(r.status).toBe(409)
+      expect(r.body.error).toContain('已注销')
+    }
+    expect(await su(db, `SELECT * FROM entitlements WHERE user_id = 'u2'`)).toEqual(before)
+    expect(await su(db, `SELECT * FROM private.internal_accounts WHERE uid = 'u2'`)).toEqual([])
+    expect((await write('unban', { uid: 'u2' })).status).toBe(200)
+    await su(db, 'DELETE FROM private.closed_accounts')
+  })
   it('登记退款：累计不超过订单金额，全额终止会员，兑换码不能退', async () => {
     await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, paid_at)
       VALUES ('o9','u1','plus_monthly',1500,'alipay','paid','k9',now())`)

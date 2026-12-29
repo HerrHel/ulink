@@ -825,6 +825,8 @@ const server = http.createServer(async (req, res) => {
       // 但仍要读空 body 释放 undici 连接，否则高频 502 会耗尽连接池。
       await upstream.text().catch(() => '')
       logEvent('error', 'upstream_failed', { status: 502, errorKind: 'upstream_non_2xx', upstreamStatus: upstream.status })
+      // 先退还次数、冲正预扣再回应：前端收到 400 会马上用同一提问标识重发，晚退会被当成新提问再扣一次
+      await finalize('upstream_failed', { status: 502, errorKind: 'upstream_non_2xx' })
       sendJson(res, 502, { error: 'AI 服务请求失败 (' + upstream.status + ')' }, cors)
       return
     }

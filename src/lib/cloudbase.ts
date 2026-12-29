@@ -18,7 +18,7 @@
  * - 计数走 `select('*', { count: 'exact' })`，不是 `.count()`
  */
 import { CB_SDK_LOAD_FAILED } from './cbCredentials.js'
-import { loadOptionalChunk } from './chunkLoadRecovery.js'
+import { loadOptionalChunk, retryChunkUrl } from './chunkLoadRecovery.js'
 
 const envId = import.meta.env.VITE_CLOUDBASE_ENV_ID as string | undefined
 const publishableKey = import.meta.env.VITE_PUBLISHABLE_KEY as string | undefined
@@ -125,18 +125,12 @@ type SdkModule = typeof import('./cloudbaseSdk.js')
 
 let _importFailed = false
 
-/**
- * 浏览器会记住加载失败的模块，同一地址再 import() 直接失败、不发请求，
- * 所以失败过之后要换一个带参数的地址。地址取自 Vite 预加载时插入的 <link>；
- * SDK 必须是单个分包（见 build/manualChunks.ts），否则它的静态依赖仍会命中失败记录。
- */
+/** 失败过之后换地址重试。SDK 必须是单个分包（见 build/manualChunks.ts），否则它的静态依赖仍会命中失败记录。 */
 async function importSdkOnce(): Promise<SdkModule> {
-  const href = _importFailed && typeof document !== 'undefined'
-    ? document.querySelector<HTMLLinkElement>('link[href*="/assets/cloudbaseSdk-"]')?.href
-    : ''
+  const url = _importFailed ? retryChunkUrl('cloudbaseSdk') : ''
   try {
-    return await loadOptionalChunk<SdkModule>(() => href
-      ? import(/* @vite-ignore */ `${href.split('?')[0]}?retry=${Date.now()}`)
+    return await loadOptionalChunk<SdkModule>(() => url
+      ? import(/* @vite-ignore */ url)
       : import('./cloudbaseSdk.js'))
   } catch (e) {
     _importFailed = true

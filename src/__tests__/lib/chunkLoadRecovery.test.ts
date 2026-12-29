@@ -3,7 +3,7 @@
  * 60s 内不重复自愈（防刷新死循环）；非本站 /assets/ 资源不触发。
  */
 import { describe, it, expect, vi } from 'vitest'
-import { installChunkLoadRecovery, loadOptionalChunk } from '../../lib/chunkLoadRecovery.js'
+import { installChunkLoadRecovery, loadOptionalChunk, retryChunkUrl } from '../../lib/chunkLoadRecovery.js'
 
 /** 最小事件宿主：手动派发，不依赖 jsdom 的 window 生命周期 */
 function makeHost() {
@@ -196,6 +196,7 @@ describe('loadOptionalChunk（后台加载、失败不刷新页面）', () => {
     })).rejects.toThrow('load failed')
     // <link modulepreload> 的失败事件会晚于 import() 落定才到
     emit('error', assetError('LINK', 'https://ulink.ren/assets/cloudbaseSdk-abc.js'))
+    emit('error', assetError('LINK', 'https://ulink.ren/assets/syncTraffic-abc.js'))
     await Promise.resolve()
     expect(reload).not.toHaveBeenCalled()
     expect(preventDefault).not.toHaveBeenCalled()
@@ -206,5 +207,27 @@ describe('loadOptionalChunk（后台加载、失败不刷新页面）', () => {
 
   it('import() 被以 undefined 兑现时按失败处理', async () => {
     await expect(loadOptionalChunk(async () => undefined)).rejects.toThrow()
+  })
+})
+
+describe('retryChunkUrl', () => {
+  it('没有 <link> 时从报错信息取原地址，只认本站的同名分包', () => {
+    const err = (u: string) => new TypeError(`Failed to fetch dynamically imported module: ${u}`)
+    const at = `${location.origin}/assets/syncTraffic-abc.js`
+    expect(retryChunkUrl('syncTraffic', err(at))).toMatch(new RegExp(`^${at}\\?retry=\\d+$`))
+    // 再次失败时报错里已带参数，不能越拼越长
+    expect(retryChunkUrl('syncTraffic', err(`${at}?retry=1`))).toMatch(/\.js\?retry=\d+$/)
+    expect(retryChunkUrl('syncTraffic', err(`${location.origin}/assets/app-abc.js`))).toBe('')
+    expect(retryChunkUrl('syncTraffic', err('https://evil.example/assets/syncTraffic-abc.js'))).toBe('')
+  })
+
+  it('取预加载 <link> 的地址并换参数；没有 <link> 时返回空串', () => {
+    expect(retryChunkUrl('syncTraffic')).toBe('')
+    const link = document.createElement('link')
+    link.href = '/assets/syncTraffic-abc.js?retry=1'
+    document.head.append(link)
+    try {
+      expect(retryChunkUrl('syncTraffic')).toMatch(/\/assets\/syncTraffic-abc\.js\?retry=\d{10,}$/)
+    } finally { link.remove() }
   })
 })

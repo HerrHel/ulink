@@ -522,7 +522,8 @@ async function openUser(uid) {
   const e = u.ent
   const act = (name, label) => h('button', { type: 'button', onclick: () => openOp(name, u) }, label)
   const auditCard = (a) => row(h('span', {}, actionName(a.action), a.note && h('div', { class: 'muted small' }, a.note)), small(ago(a.created_at)))
-  const diag = h('div', {}, u.closed_at && h('p', { class: 'muted' }, `这个账号已于 ${time(u.closed_at)} 注销，书签等数据已清空，只剩登录记录。核对后到云开发控制台的用户管理里删除。`))
+  const diag = h('div', {}, u.closed_at && h('p', { class: 'muted' }, `这个账号已于 ${time(u.closed_at)} 注销，书签等数据已清空，只剩登录记录。核对后到云开发控制台的用户管理里删除。`),
+    u.closed_at && u.banned_until && h('p', { class: 'bad' }, '注意：账号还在封禁中，删除后对方可以用同一邮箱重新注册，等于提前解封。'))
   box.replaceChildren(head(u.email || '无邮箱账号'),
     h('p', { class: 'sub' }, h('span', { class: `tag ${e?.pro ? 'good' : 'muted'}` }, !e ? '免费' : e.pro ? `${planName(e.plan_id)}，${e.expires_at ? `${time(e.expires_at)} 到期` : '永久'}` : '会员已失效'),
       u.internal && h('span', { class: 'tag muted' }, '内部账号'), u.closed_at && h('span', { class: 'tag muted' }, '已注销'), u.banned_until && h('span', { class: 'tag bad' }, banText(u.banned_until)), h('span', { class: 'muted' }, `${ago(u.created_at)}注册`)),
