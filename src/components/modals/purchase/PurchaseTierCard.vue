@@ -41,7 +41,6 @@
 
     <!-- 价格区域（紧随行动按钮下方，含划线原价与立省标签） -->
     <div class="pur-card-pricing">
-      <span class="pur-from-label">{{ t('purchase.fromLabel') || '起步价' }}</span>
       <div class="pur-price-main">
         <span class="pur-amount-num">{{ priceYuan(card.priceCents) }}</span>
         <span class="pur-period-tag">/ {{ card.periodLabel }}</span>
@@ -74,7 +73,10 @@
       <div v-for="(item, fi) in card.bullets" :key="fi" class="pur-feature-item">
         <span class="pur-check-mark" aria-hidden="true">✓</span>
         <div class="pur-feature-content">
-          <span class="pur-feature-text" :class="{ 'is-bold': item.highlight }">{{ item.text }}</span>
+          <span class="pur-feature-line">
+            <span class="pur-feature-text" :class="{ 'is-bold': item.highlight }">{{ item.text }}</span>
+            <span v-if="item.value" class="pur-feature-value">{{ item.value }}</span>
+          </span>
           <span v-if="item.sub" class="pur-feature-sub">{{ item.sub }}</span>
         </div>
       </div>
@@ -260,14 +262,6 @@ const buttonLabel = computed(() => {
 .pur-card-pricing {
   margin-bottom: 16px;
 }
-.pur-from-label {
-  display: block;
-  font-size: 11px;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  margin-bottom: 2px;
-}
 .pur-price-main {
   display: flex;
   align-items: baseline;
@@ -361,6 +355,8 @@ const buttonLabel = computed(() => {
   flex-shrink: 0;
 }
 .pur-feature-content {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -369,6 +365,20 @@ const buttonLabel = computed(() => {
   font-size: var(--fs-xs, 0.75rem);
   line-height: 1.4;
   color: var(--text);
+}
+.pur-feature-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pur-feature-value {
+  flex-shrink: 0;
+  font-size: var(--fs-xs, 0.75rem);
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 .pur-feature-text.is-bold {
   font-weight: 600;

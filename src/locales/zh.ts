@@ -417,7 +417,7 @@ export const zh = {
     aiEnrichFreeTrialBadge: 'AI 试用剩余 {remaining}/{total}',
     aiEnrichFreeTrialBadgeUnknown: '试用',
     aiEnrichExhaustedTitle: 'AI 试用次数已用完',
-    aiEnrichExhaustedDesc: '免费版共可体验 {n} 次 AI（预填、补齐、对话共用）。升级 PRO 即可不限次使用全部 AI 功能',
+    aiEnrichExhaustedDesc: '免费版共可体验 {n} 次 AI（预填、补齐、对话共用）。升级 PRO 后每月次数更多，并按月恢复',
     aiEnrichUpgradeNow: '立即升级 PRO',
 
 
@@ -669,7 +669,7 @@ export const zh = {
     quotaTzCooldown: '30 天内只能修改一次，{date} 后可再改',
     quotaTzFailed: '修改失败，请稍后再试',
     aiTrialTitle: 'AI 试用',
-    aiTrialRemaining: '剩余 {remaining} / {total} 次 · 终身有效，不按月重置；升级 PRO 不限次',
+    aiTrialRemaining: '剩余 {remaining} / {total} 次 · 终身有效，不按月重置；PRO 次数更多，每月恢复',
     aiTrialExhausted: '{total} 次已全部用完 · 升级 PRO 可继续使用 AI',
     freePlan: '免费版',
     planPlusMonthly: 'PRO 月付',

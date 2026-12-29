@@ -425,7 +425,7 @@ export const en = {
     aiEnrichFreeTrialBadge: 'AI trial {remaining}/{total} left',
     aiEnrichFreeTrialBadgeUnknown: 'Trial',
     aiEnrichExhaustedTitle: 'AI trial used up',
-    aiEnrichExhaustedDesc: 'The free plan includes {n} AI uses in total (prefill, enrich and chat combined). Upgrade to PRO for unlimited AI',
+    aiEnrichExhaustedDesc: 'The free plan includes {n} AI uses in total (prefill, enrich and chat combined). PRO gives you more uses, renewed every month',
     aiEnrichUpgradeNow: 'Upgrade to PRO',
 
 
@@ -688,7 +688,7 @@ export const en = {
     quotaTzCooldown: 'You can change this once every 30 days. Next change available {date}',
     quotaTzFailed: 'Could not change it. Please try again later',
     aiTrialTitle: 'AI trial',
-    aiTrialRemaining: '{remaining} / {total} left · lifetime, never resets; PRO is unlimited',
+    aiTrialRemaining: '{remaining} / {total} left · lifetime, never resets; PRO has more, renewed monthly',
     aiTrialExhausted: 'All {total} uses spent · upgrade to PRO to keep using AI',
     freePlan: 'Free',
     planPlusMonthly: 'PRO Monthly',
