@@ -16,6 +16,7 @@ import { pwaOptions } from './build/pwa';
 import { manualChunks } from './build/manualChunks';
 import { compactPinyinPlugin } from './build/plugins/compactPinyin';
 import { slimRdbClientPlugin } from './build/plugins/slimRdbClient';
+import { openFlagPlugin } from './build/plugins/openFlag';
 
 /**
  * Vite 配置（2026-12-01 起只做「装配」：插件实现在 build/plugins/，PWA 与分包在 build/pwa.ts、build/manualChunks.ts，说明见 AGENTS.md「构建系统」）。
@@ -50,6 +51,7 @@ export default defineConfig({
     __GIT_COMMIT__: JSON.stringify(meta.commitShort),
   },
   plugins: [
+    openFlagPlugin(),
     compactPinyinPlugin(),
     slimRdbClientPlugin(),
     legalDocsPlugin({ dir: here('./docs/legal') }),
@@ -97,8 +99,9 @@ export default defineConfig({
       }
     }
   },
+  // 默认不自动打开浏览器：临时在其他端口起的服务不该弹网页；`npm run dev` 自带 --open
   server: {
-    open: true,
+    open: false,
   },
   preview: {},
 });
