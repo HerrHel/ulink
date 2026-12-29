@@ -67,6 +67,7 @@ main.stale { opacity: .5; }
 
 /* ── 卡片与数字 ── */
 .stat, .card, .table { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); }
+.stats + p { margin-top: 10px; }
 .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .stat { display: block; padding: 14px 16px; color: var(--text-secondary); font-weight: 500; text-align: left; white-space: normal; }
 .stat b { display: block; color: var(--text); font-size: var(--fs-2xl); font-weight: 700; line-height: 1.5; font-variant-numeric: tabular-nums; }

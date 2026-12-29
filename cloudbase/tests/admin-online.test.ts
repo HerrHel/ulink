@@ -127,6 +127,38 @@ describe('admin_read', () => {
       expect(await rpc('admin_read', { p_view: view, ...b }), `${view} ${JSON.stringify(a)}`).toEqual(await local(reads[view](a)))
     }
   })
+  it('内部与已注销账号不算现有用户，默认列表不显示；搜索、专门筛选和封禁名单看得到，收入照算', async () => {
+    const uids = async (args: J) => ((await rpc('admin_read', { p_view: 'users', ...args })) as J[]).map((r) => r.uid)
+    const before = await rpc('admin_read', { p_view: 'overview' })
+    const cohort = async () => ((await rpc('admin_funnel', {})) as { cohorts: { registered: number }[] }).cohorts.reduce((n, c) => n + c.registered, 0)
+    const registered = await cohort()
+    await su(db, `INSERT INTO private.internal_accounts (uid) VALUES ('u1'), ('u3')`)
+    await su(db, `INSERT INTO private.closed_accounts (uid_hash) VALUES (private.uid_hash('u2'))`)
+    const after = await rpc('admin_read', { p_view: 'overview' })
+    expect(after).toMatchObject({ users: before.users - 3, new7: before.new7 - 3, pro: before.pro - 1, expiring: before.expiring - 1, ai_tokens_month: 0, internal: 2, closed: 1,
+      income_total: before.income_total, banned: before.banned, errors1: before.errors1 })
+    // 注销的人确实注册过，注册周统计仍算；内部账号不算
+    expect(await cohort()).toBe(registered - 2)
+    expect(await uids({})).toEqual(['boss'])
+    expect(await uids({ p_filter: 'pro' })).toEqual([])
+    expect((await uids({ p_filter: 'internal' })).sort()).toEqual(['u1', 'u3'])
+    expect(await uids({ p_filter: 'closed' })).toEqual(['u2'])
+    expect(await uids({ p_filter: 'banned' })).toEqual(['u3'])
+    expect(await uids({ p_q: 'u1@' })).toEqual(['u1'])
+    expect(await uids({ p_q: 'u2@' })).toEqual(['u2'])
+    expect(await rpc('admin_read', { p_view: 'user', p_q: 'u1' })).toMatchObject({ internal: true, closed_at: null })
+    expect((await rpc('admin_read', { p_view: 'user', p_q: 'u2' })).closed_at).toBeTruthy()
+    // 与本机管理页同口径
+    for (const filter of ['all', 'pro', 'banned', 'internal', 'closed']) {
+      const v = Object.values((await su<J>(db, reads.users({ filter })))[0])[0]
+      expect(typeof v === 'string' ? JSON.parse(v) : v, filter).toEqual(await rpc('admin_read', { p_view: 'users', p_filter: filter }))
+    }
+    // 注销时标记一并去掉，不留账号标识
+    await su(db, `INSERT INTO private.closed_accounts (uid_hash) VALUES (private.uid_hash('u3'))`)
+    expect(await su(db, 'SELECT uid FROM private.internal_accounts')).toEqual([{ uid: 'u1' }])
+    await su(db, 'DELETE FROM private.internal_accounts')
+    await su(db, 'DELETE FROM private.closed_accounts')
+  })
   it('不泄露兑换码与 ip_hash，未知视图报错', async () => {
     for (const p_view of ['overview', 'users', 'orders', 'feedback', 'errors']) {
       expect(JSON.stringify(await rpc('admin_read', { p_view }))).not.toMatch(/SECRETCODE|ip_hash|idempotency/)
@@ -505,6 +537,17 @@ describe('写操作', () => {
     expect((await write('unban', { uid: 'u1' })).status).toBe(409)
     expect((await write('ban', { uid: 'boss', days: 1 })).body.error).toContain('自己')
     expect(await banned('boss')).toBe(false)
+  })
+  it('标记与取消内部账号：不能重复，写审计并发邮件；普通用户读不到名单', async () => {
+    expect((await write('mark_internal', { uid: 'u1' })).body.data).toMatchObject({ ok: true, action: 'admin_mark_internal', email: 'u1@example.test' })
+    expect(ports.notify.mock.calls[0].join()).toContain('标为内部账号')
+    expect((await call({ action: 'users', filter: 'internal' })).body.data).toMatchObject([{ uid: 'u1', internal: true }])
+    expect((await write('mark_internal', { uid: 'u1' })).body.error).toContain('已经是')
+    expect((await write('unmark_internal', { uid: 'u1' })).status).toBe(200)
+    expect((await write('unmark_internal', { uid: 'u1' })).status).toBe(409)
+    expect((await write('mark_internal', { uid: 'nobody' })).status).toBe(409)
+    expect(await audits('admin_mark_internal')).toHaveLength(1)
+    expect((await su<J>(db, `SELECT has_table_privilege('authenticated', 'private.internal_accounts', 'SELECT') AS a`))[0].a).toBe(false)
   })
   it('登记退款：累计不超过订单金额，全额终止会员，兑换码不能退', async () => {
     await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, paid_at)
