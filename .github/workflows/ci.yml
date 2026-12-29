@@ -125,6 +125,8 @@ jobs:
         if: always()
         with:
           name: vitest-blob-${{ matrix.shard }}
+          # 只重跑失败分片时替换掉上次的报告，否则 coverage 可能仍合并到旧的失败结果
+          overwrite: true
           path: .vitest-reports/
           include-hidden-files: true
           retention-days: 1
