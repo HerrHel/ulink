@@ -128,6 +128,25 @@ describe('CSP 违规遥测', () => {
     expect(reportError).toHaveBeenCalledTimes(2)
   })
 
+  it('夸克 / UC 自己插的请求不上报；它们的其他违规、别的浏览器里的同一来源照常上报', async () => {
+    const { handleCspViolation } = await import('../../lib/cspTelemetry')
+    const ua = vi.spyOn(navigator, 'userAgent', 'get')
+    const hit = (blockedURI: string) => handleCspViolation({ effectiveDirective: 'connect-src', violatedDirective: 'connect-src', blockedURI, disposition: 'enforce' })
+    const injected = ['https://g.alicdn.com/a.js', 'https://px.wpk.quark.cn/api', 'https://track.uc.cn/collect']
+    try {
+      for (const b of ['Quark/10.23.5.1210', 'UCBrowser/17.0']) {
+        ua.mockReturnValue(`Mozilla/5.0 (Linux; Android 16) Chrome/144.0 ${b} Mobile Safari/537.36`)
+        injected.forEach(hit)
+      }
+      expect(reportError).not.toHaveBeenCalled()
+      hit('https://api.example/x')
+      expect(reportError).toHaveBeenCalledTimes(1)
+      ua.mockReturnValue('Mozilla/5.0 (Windows NT 10.0) Chrome/156.0 Safari/537.36')
+      injected.forEach(hit)
+      expect(reportError).toHaveBeenCalledTimes(4)
+    } finally { ua.mockRestore() }
+  })
+
   it('installCspTelemetry 监听 securitypolicyviolation', async () => {
     const { installCspTelemetry } = await import('../../lib/cspTelemetry')
     installCspTelemetry()
