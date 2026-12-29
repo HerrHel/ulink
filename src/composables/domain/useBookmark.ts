@@ -136,6 +136,8 @@ interface BmFormState {
   _requireEncryption: boolean
   /** 用户已决定「仍然保存 / 作为同级或子书签」的网址（samePageKey），同一次填写不重复问 */
   _confirmedKey: string
+  /** 原密码是密文但没解出来：框里为空不代表用户清空了，保存时沿用原值 */
+  _pwUnread: boolean
 }
 
 /**
@@ -187,6 +189,7 @@ export const bmForm = reactive<BmFormState>({
   _userEditedCategory: false,
   _requireEncryption: false,
   _confirmedKey: '',
+  _pwUnread: false,
   _userEditedParent: false,
 })
 
@@ -280,6 +283,7 @@ export async function openBmModal(editId?: string) {
     } else {
       bmForm.password = safeDecodePassword(bm?.password as string || '')
     }
+    bmForm._pwUnread = isEncryptedPw && !bmForm.password
 
     bmForm.aiSuggestCatId = null
     bmForm.aiSuggestAttrIds = []
@@ -313,6 +317,17 @@ export async function openBmModal(editId?: string) {
     bmForm.isOpen = true
     loadBookmarkAssist().catch(() => { /* 用到时会再试；分包失效由 chunkLoadRecovery 处理 */ })
   } finally { _opening = false }
+}
+
+/** 弹窗开着时才解锁（打开时取消过解锁）：把没解出来的密码补进框里；用户已输入新密码则不动 */
+export async function loadUnreadPassword(): Promise<void> {
+  const id = bmForm.id
+  const key = useE2EStore().cryptoKey as CryptoKey | null
+  if (!bmForm._pwUnread || !key) return
+  const pw = await decryptPasswordWithKey(useDataStore().bookmarkMap[id]?.password, key)
+  if (!pw || !bmForm.isOpen || bmForm.id !== id || !bmForm._pwUnread) return
+  bmForm._pwUnread = false
+  if (!bmForm.password) bmForm.password = pw
 }
 
 export function closeBmModal() {
@@ -483,7 +498,7 @@ export async function saveBm() {
         return
       }
       if (!await confirmUrlEdit(bmForm.id, url)) return
-      if (orig && !bmForm.password && await isUnreadablePassword(orig.password, useE2EStore().cryptoKey as CryptoKey)) data.password = orig.password
+      if (orig && !bmForm.password && (bmForm._pwUnread || await isUnreadablePassword(orig.password, useE2EStore().cryptoKey as CryptoKey))) data.password = orig.password
       ds.updateBookmark(bmForm.id, data)
       toast(t('msg.bookmarkUpdated'))
     } else {

@@ -466,7 +466,7 @@ export function useDeadLinkChecker() {
   async function checkAll(batchSize = 5, intervalMs = 200, maxCount = 0, mode: 'manual' | 'auto' = 'manual'): Promise<void> {
     if (checking.value) return
     // 私密空间的网址不自动发出去，只在用户主动检查时才发
-    if (mode === 'auto' && inPrivateSpace()) return
+    if (mode === 'auto' && (inPrivateSpace() || navigator.onLine === false)) return
     // 未登录不跑全量检测：服务端只服务登录用户，跑下去每条都是「未确认」（入口另有登录引导）
     if (!(await getApiToken().catch(() => null))) return
     // 等令牌期间可能已有另一次检测开始
@@ -487,6 +487,8 @@ export function useDeadLinkChecker() {
     if (bookmarks.length === 0) return
 
     checking.value = true
+    // 真正开始了才计时：离线、未登录、在私密空间等提前返回的不算，免得再等 7 天
+    if (mode === 'auto') safeSetItem(AUTO_CHECK_KEY, String(Date.now()))
     progress.value = { done: 0, total: bookmarks.length, truncated }
     // 每次检测各用各的中止信号：停止后马上再开时，旧任务不能误读新任务的信号而继续跑
     const run = new AbortController()
@@ -821,9 +823,6 @@ export function useDeadLinkChecker() {
     const last = parseInt(safeGetItem(AUTO_CHECK_KEY) || '0', 10)
     if (Date.now() - last > AUTO_INTERVAL_MS && !checking.value) {
       checkAll(5, 200, autoScanLimit.value, 'auto')
-      // DLC-4：只在检测实际运行时更新时间戳。旧实现无条件更新——跳过本次检测时
-      // 仍刷时间戳，导致「启动即检测」意图被破坏（需再等 7 天才触发）。
-      safeSetItem(AUTO_CHECK_KEY, String(Date.now()))
     }
     // 启动定时循环（每 6 小时检查一次）
     if (_autoCheckTimer) clearInterval(_autoCheckTimer)
@@ -831,7 +830,6 @@ export function useDeadLinkChecker() {
       const last2 = parseInt(safeGetItem(AUTO_CHECK_KEY) || '0', 10)
       if (Date.now() - last2 > AUTO_INTERVAL_MS && !checking.value) {
         checkAll(5, 200, autoScanLimit.value, 'auto')
-        safeSetItem(AUTO_CHECK_KEY, String(Date.now()))
       }
     }, 6 * 60 * 60 * 1000)
 

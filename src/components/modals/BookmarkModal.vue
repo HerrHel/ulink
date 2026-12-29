@@ -255,7 +255,7 @@
 import { computed, watch, nextTick, ref, onBeforeUnmount } from 'vue'
 import { useAppStore } from '../../stores/app.js'
 import { displayText, domain } from '../../utils.js'
-import { bmForm, closeBmModal, saveBm, isBmSaving, previewIconUrl, clearIcon, autoFetchFromUrl, triggerAiFetch, applyAiCategory, applyAiAttributes, dismissAiSuggestions, deleteBookmarkWithUndo } from '../../composables/domain/useBookmark.js'
+import { bmForm, closeBmModal, saveBm, isBmSaving, loadUnreadPassword, previewIconUrl, clearIcon, autoFetchFromUrl, triggerAiFetch, applyAiCategory, applyAiAttributes, dismissAiSuggestions, deleteBookmarkWithUndo } from '../../composables/domain/useBookmark.js'
 import { I } from '../../config/icons.js'
 import { ATTR_IS_GROUP } from '../../config/constants.js'
 import { useE2E } from '../../composables/domain/useE2E.js'
@@ -286,6 +286,7 @@ function onE2EHintClick() {
     store.modals.e2eSetup = true
   }
 }
+watch(e2e.isUnlocked, (on) => { if (on) void loadUnreadPassword() })
 // A2-004：按钮禁用；isBmSaving 非响应式，用本地 saving 包一层
 const saving = ref(false)
 

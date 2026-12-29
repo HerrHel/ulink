@@ -268,8 +268,9 @@ export function createCloudBaseAuthDriver(
     },
 
     onAuthStateChange(cb) {
+      let latest: AuthSession | null = null
       const subscribe = () => auth()?.onAuthStateChange?.((event, session) => {
-        const mapped = mapSession(session)
+        const mapped = latest = mapSession(session)
         const nextUserId = (mapped?.user?.id as string | undefined) ?? ''
         // 仅在登出 / 切号时作废旧代次；TOKEN_REFRESHED 只是 token 轮换，
         // 不该作废在途的 getUser() 资料补全（否则昵称/头像退回默认）。
@@ -292,7 +293,8 @@ export function createCloudBaseAuthDriver(
             if (curGen !== _authGen) return
             const full = res?.data?.user
             if (!full) return
-            const withProfile = mapSession({ user: full })
+            // 只换用户资料，令牌与过期时间沿用最近一次事件的：丢了过期时间，到期前的主动续期就停了
+            const withProfile = mapSession({ ...latest, user: full })
             if (withProfile?.user) cb(withProfile)
           })
           .catch(() => { /* 补全失败保持首帧结果 */ })

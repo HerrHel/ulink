@@ -82,7 +82,7 @@ async function admit(req, action) {
   return { ok: true, uid }
 }
 
-/** 请求本身合法之后才扣：先扣个人当日次数，再扣全局日预算（与身份无关的最后一道闸） */
+/** 请求合法、且有 AI 访问权（candidates）之后才扣：先扣个人当日次数，再扣全局日预算（与身份无关的最后一道闸） */
 async function spendDaily(uid) {
   const own = await consumeBuckets(rpcConsume(getDb()), [
     { key: `ai-api:daily:uid:${uid}:${shanghaiDay()}`, limit: AIAPI_USER_DAILY, windowSecs: 90000 },
@@ -94,7 +94,7 @@ async function spendDaily(uid) {
 }
 
 // AI 访问权判断与退还：见 ./ai-access.js（独立成模块以便单测）
-const { checkAiAccess, refundAiAccess, extractSkipsAi, requestProblem } = require('./ai-access.js')
+const { openAccess, refundAiAccess, extractSkipsAi, requestProblem } = require('./ai-access.js')
 
 // 派生产物（esbuild 从 functions/api/*.ts 生成，请勿手改）
 const candidates = require('./ai-candidates.js')
@@ -255,25 +255,12 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, problem.status, { success: false, error: problem.error }, req)
       return
     }
-    const daily = await spendDaily(uid)
-    if (!daily.ok) {
-      sendJson(res, daily.status, { success: false, error: daily.error }, req)
+    const opened = await openAccess({ db, uid, action, skipsAi: extractSkipsAi(action, bodyBuffer), spend: spendDaily })
+    if (!opened.ok) {
+      sendJson(res, opened.status, { success: false, error: opened.error }, req)
       return
     }
-    // 只读网页（noAi）不查也不扣 AI 次数；aiGate 为 null，前端不会误报「试用用完」
-    access = extractSkipsAi(action, bodyBuffer)
-      ? { allowed: false, consumed: null, reason: null }
-      : await checkAiAccess(db, uid)
-
-    // candidates 是纯 AI 能力：无访问权直接拒绝（402 = 需付费 / 试用用完；401 = 需登录）
-    if (action === 'candidates' && !access.allowed) {
-      const status = access.reason === 'login_required' ? 401
-        : access.reason === 'account_banned' ? 403
-        : access.reason === 'quota_unavailable' ? 503
-          : access.reason === 'daily_exhausted' || access.reason === 'monthly_exhausted' ? 429 : 402
-      sendJson(res, status, { success: false, error: access.reason }, req)
-      return
-    }
+    access = opened.access
 
     const webReq = toWebRequest(req, bodyBuffer)
     const context = {

@@ -101,6 +101,9 @@ export function installCbAuthGuard(app: unknown): void {
   let _suppressNullClear = 0
   let _inExplicitSignOut = false
   let _activeRefreshOldToken: string | null = null
+  /** 本次刷新开始时存储里的 refresh_token（只在内存里有时为 null，不做「期间被清」判断） */
+  let _activeStoredToken: string | null = null
+  let _refreshDropped = false
   let _inTabChain: Promise<unknown> = Promise.resolve()
 
   const runExclusive = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -110,6 +113,18 @@ export function installCbAuthGuard(app: unknown): void {
     )
     _inTabChain = task.catch(() => {})
     return task
+  }
+
+  /** 刷新在途期间，别的标签页登出或换了账号：存储里已不是刷新开始时那份凭证。读不出来不算 */
+  const endedElsewhere = async (): Promise<boolean> => {
+    if (!_activeStoredToken) return false
+    try {
+      const res = await origGetStorageCredentials()
+      const now = res && !res.isAccessKeyCredentials ? res.credentials?.refresh_token : null
+      return now !== _activeStoredToken
+    } catch {
+      return false
+    }
   }
 
   const readStoredUserCreds = async (): Promise<CbCredentialsLike | null> => {
@@ -134,6 +149,11 @@ export function installCbAuthGuard(app: unknown): void {
           return
         }
       }
+    }
+    // 登出后才返回的刷新结果不能写回，否则会把已登出的会话复活、或盖掉新登录的账号
+    if (!isClear && await endedElsewhere()) {
+      _refreshDropped = true
+      return
     }
     return origSetCredentials(val, opts)
   }
@@ -160,8 +180,16 @@ export function installCbAuthGuard(app: unknown): void {
 
       const prevRefresh = effective?.refresh_token ?? null
       _activeRefreshOldToken = prevRefresh
+      _activeStoredToken = stored?.refresh_token ?? null
+      _refreshDropped = false
       try {
         const res = await origRefreshToken(effective, opts)
+        if (_refreshDropped) {
+          const now = await readStoredUserCreds()
+          origSyncMemory(now)
+          if (now?.access_token) return now
+          throw { error: 'unauthenticated', error_description: 'signed out in another tab' }
+        }
         if (!res?.access_token && prevRefresh) {
           const after = await readStoredUserCreds()
           if (after?.refresh_token && after.refresh_token !== prevRefresh && after.access_token) {
@@ -182,6 +210,7 @@ export function installCbAuthGuard(app: unknown): void {
         throw err
       } finally {
         _activeRefreshOldToken = null
+        _activeStoredToken = null
       }
     })
 

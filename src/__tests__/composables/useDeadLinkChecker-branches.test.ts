@@ -692,6 +692,22 @@ describe('autoCheck 定时检测契约', () => {
     expect(checking.value).toBe(false)
   })
 
+  it('自动检测没跑成（离线）不计时，下次打开还会再试', async () => {
+    const ds = useDataStore()
+    seedBm(ds, { id: 'off', url: 'https://offline.example' })
+    const old = String(Date.now() - 8 * 7 * 24 * 60 * 60 * 1000)
+    localStorageMock.setItem('lv_autoDeadCheck', old)
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const { startAutoCheck, stopAutoCheck, autoCheckAllowed } = useDeadLinkChecker()
+    autoCheckAllowed.value = true
+    startAutoCheck()
+    await new Promise(r => setTimeout(r, 30))
+    stopAutoCheck()
+    online.mockRestore()
+    expect(invokeMock).not.toHaveBeenCalled()
+    expect(localStorageMock.getItem('lv_autoDeadCheck')).toBe(old)
+  })
+
   it('手动全量检测 checkAll 默认传 mode=manual，定时自动巡检 startAutoCheck 才传 mode=auto', async () => {
     const ds = useDataStore()
     seedBm(ds, { id: 'm1', url: 'https://manual.example' })

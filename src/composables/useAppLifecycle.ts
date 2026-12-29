@@ -82,6 +82,7 @@ export async function reloadFromOtherInstance(): Promise<void> {
   ds.siblingGroups = loaded.siblingGroups
   ds._syncMaps()
   ds._restoreDeletedGroupMemberships()
+  ds._restoreDeletedAttrMemberships()
   if (_merged && !useAuth().isLoggedIn) restoreDirty(ds, loaded)
   _merged = false
 }
@@ -120,6 +121,7 @@ export function useAppLifecycle() {
       ds._syncMaps()
       // 跨会话恢复软删书签的组归属映射，否则回收站 restore 永远丢组关系（DATA-2）
       ds._restoreDeletedGroupMemberships()
+      ds._restoreDeletedAttrMemberships()
       // 未登录期间的离线修改：待同步标记在上次会话已落盘，并回内存等登录后补推
       restoreDirty(ds, loaded)
     } finally {

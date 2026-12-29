@@ -12,7 +12,9 @@ const require = createRequire(import.meta.url)
 const { checkNotBanned } = require('../../cloudbase/functions/ai-api/ban-check.js') as {
   checkNotBanned: (db: unknown, uid: string) => Promise<{ ok: boolean; status?: number; error?: string }>
 }
-const { checkAiAccess, refundAiAccess, extractSkipsAi, requestProblem } = require('../../cloudbase/functions/ai-api/ai-access.js') as {
+const { openAccess, checkAiAccess, refundAiAccess, extractSkipsAi, requestProblem } = require('../../cloudbase/functions/ai-api/ai-access.js') as {
+  openAccess: (o: { db: unknown; uid: string; action: string; skipsAi: boolean; spend: (uid: string) => Promise<{ ok: boolean; status?: number; error?: string }> }) =>
+    Promise<{ ok: boolean; status?: number; error?: string; access?: { allowed: boolean; consumed: string | null; reason: string | null } }>
   extractSkipsAi: (action: string, body: Buffer | undefined) => boolean
   requestProblem: (action: string, method: string, body: Buffer | undefined, queryUrl: string | null) => { status: number; error: string } | null
   checkAiAccess: (db: unknown, uid: string | null) => Promise<{
@@ -169,12 +171,53 @@ describe('requestProblem（不合法的请求不占当天预算）', () => {
     ['extract', 'POST', body({ url: 'ftp://a.example' }), null, 400],
     ['extract', 'POST', body({ url: 'https://' }), null, 400],
     ['extract', 'GET', undefined, null, 400],
+    ['candidates', 'POST', body({ query: '没有类型' }), null, 400],
+    ['candidates', 'POST', body({ type: 'x', query: 'a' }), null, 400],
+    ['candidates', 'POST', body({ type: 'intent' }), null, 400],
+    ['candidates', 'POST', body({ type: 'intent', query: ' `\u200b\u0000 ' }), null, 400],
   ])('%s %s 不合法', (action, method, raw, query, status) => {
     expect(requestProblem(action, method, raw, query)?.status).toBe(status)
   })
   it('合法请求放行', () => {
     expect(requestProblem('extract', 'POST', body({ url: ' https://a.example/x ' }), null)).toBeNull()
     expect(requestProblem('extract', 'GET', undefined, 'https://a.example')).toBeNull()
-    expect(requestProblem('candidates', 'POST', body({ query: '找网站' }), null)).toBeNull()
+    expect(requestProblem('candidates', 'POST', body({ type: 'intent', query: '找网站' }), null)).toBeNull()
+    expect(requestProblem('candidates', 'POST', body({ type: 'similar', targetUrl: 'https://a.example' }), null)).toBeNull()
+  })
+})
+
+describe('openAccess（先查 AI 访问权，再扣当天预算）', () => {
+  const spendOk = () => vi.fn(async () => ({ ok: true }))
+  const exhausted = { consume_ai_access: { data: { ok: false } } }
+
+  it('试用用完的账号请求 candidates：402，且不占当天预算', async () => {
+    const spend = spendOk()
+    expect(await openAccess({ db: fakeDb(exhausted), uid: 'u', action: 'candidates', skipsAi: false, spend }))
+      .toEqual({ ok: false, status: 402, error: 'ai_trial_exhausted' })
+    expect(spend).not.toHaveBeenCalled()
+  })
+
+  it('试用用完仍可读网页（extract）：照常扣预算并放行', async () => {
+    const spend = spendOk()
+    const r = await openAccess({ db: fakeDb(exhausted), uid: 'u', action: 'extract', skipsAi: false, spend })
+    expect(r).toMatchObject({ ok: true, access: { allowed: false, reason: 'ai_trial_exhausted' } })
+    expect(spend).toHaveBeenCalledTimes(1)
+  })
+
+  it('noAi：不碰 AI 次数，只扣预算', async () => {
+    const db = fakeDb({})
+    const spend = spendOk()
+    expect((await openAccess({ db, uid: 'u', action: 'extract', skipsAi: true, spend })).ok).toBe(true)
+    expect(db.calls).toHaveLength(0)
+    expect(spend).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['预算用完', async () => ({ ok: false, status: 503, error: 'budget_exhausted' }), 'budget_exhausted'],
+    ['扣预算出错', async () => { throw new Error('db down') }, 'quota_unavailable'],
+  ])('%s：退回刚扣的试用次数', async (_n, spend, error) => {
+    const db = fakeDb({ consume_ai_access: { data: { ok: true, tier: 'trial' } }, refund_ai_trial: { data: null } })
+    expect(await openAccess({ db, uid: 'u', action: 'candidates', skipsAi: false, spend })).toEqual({ ok: false, status: 503, error })
+    expect(db.calls.map((c) => c.fn)).toEqual(['consume_ai_access', 'refund_ai_trial'])
   })
 })

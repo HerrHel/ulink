@@ -1,7 +1,7 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import { getAuthDriver, type AuthDriver } from '../lib/authDriver.js'
-import { CB_SDK_LOAD_FAILED, isCredentialsFresh, parseExpiresAtMs } from '../lib/cbCredentials.js'
+import { CB_SDK_LOAD_FAILED, isCredentialsFresh, isTransientAuthError, parseExpiresAtMs } from '../lib/cbCredentials.js'
 import { dbRpc } from '../lib/dbApi.js'
 import { t } from '../i18n/index.js'
 import { useE2EStore } from './e2e.js'
@@ -353,6 +353,8 @@ export const useAuthStore = defineStore('auth', () => {
   type RecoverRefreshResult = {
     session: AuthSession | null
     reason: 'ok' | 'inflight' | 'throttled' | 'no-driver'
+    /** 没刷成只因连不上，登录是否有效未知 */
+    transient?: boolean
   }
   async function _recoverRefresh(driver: AuthDriver): Promise<RecoverRefreshResult> {
     if (typeof driver.refreshSession !== 'function') return { session: null, reason: 'no-driver' }
@@ -361,8 +363,8 @@ export const useAuthStore = defineStore('auth', () => {
     _lastRecoverAt = Date.now()
     _recovering = true
     try {
-      const { session: refreshed } = await driver.refreshSession()
-      return { session: refreshed ?? null, reason: 'ok' }
+      const { session: refreshed, error } = await driver.refreshSession()
+      return { session: refreshed ?? null, reason: 'ok', transient: isTransientAuthError(error) }
     } catch {
       return { session: null, reason: 'ok' }
     } finally {
@@ -385,13 +387,18 @@ export const useAuthStore = defineStore('auth', () => {
       applySession(null)
       return
     }
-    const { session: refreshed, reason } = await _recoverRefresh(driver)
-    if (reason === 'inflight') return
+    const uid = user.value?.id
+    /** 等待期间用户主动退出或换了账号：这次抢救的结果作废 */
+    const stale = () => _manualSignOut || user.value?.id !== uid
+    const { session: refreshed, reason, transient } = await _recoverRefresh(driver)
+    // 连不上时保留登录态：联网 / 切回窗口 / 到期前会再试（ensureFreshSession）
+    if (reason === 'inflight' || transient || stale()) return
     if (reason === 'throttled') {
       // 刚抢救过又被判定无会话：先复查本地是否已有有效会话（如另一标签或刚完成的那次刷新），
       // 确实没有才落定为登出。
       try {
-        const { session: current } = await driver.getSession()
+        const { session: current, error } = await driver.getSession()
+        if (stale() || isTransientAuthError(error)) return
         if (current?.user) {
           applySession(current)
           return

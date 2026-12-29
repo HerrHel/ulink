@@ -103,6 +103,19 @@ describe('onAuthStateChange _authGen 递增时机（#46）', () => {
     expect(seen.some((s) => (s as { user?: { user_metadata?: { display_name?: string } } })?.user?.user_metadata?.display_name === '昵称')).toBe(true)
   })
 
+  it('补全资料只换用户信息：令牌与过期时间沿用最近一次事件的', async () => {
+    const { createCloudBaseAuthDriver } = await import('../../lib/authDriver.js')
+    const h = makeGenHarness()
+    const seen: Array<Record<string, unknown> | null> = []
+    createCloudBaseAuthDriver(h.fakeAuth as never).onAuthStateChange((s) => seen.push(s as never))
+    const user = { id: 'u1', email: 'a@b.com' }
+    h.cb('SIGNED_IN', { access_token: 'at-1', refresh_token: 'rt-1', expires_at: 1, user })
+    h.cb('TOKEN_REFRESHED', { access_token: 'at-2', refresh_token: 'rt-2', expires_at: 2, user })
+    h.resolveUser({ data: { user: { id: 'u1', user_metadata: { display_name: '昵称' } } } })
+    await vi.waitFor(() => expect(seen).toHaveLength(3))
+    expect(seen[2]).toMatchObject({ access_token: 'at-2', refresh_token: 'rt-2', expires_at: 2, user: { user_metadata: { display_name: '昵称' } } })
+  })
+
   it('SIGNED_OUT 递增代次：作废在途 getUser 资料补全', async () => {
     const { createCloudBaseAuthDriver } = await import('../../lib/authDriver.js')
     const h = makeGenHarness()

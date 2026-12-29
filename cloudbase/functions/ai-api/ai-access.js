@@ -97,6 +97,13 @@ function requestProblem(action, method, bodyBuffer, queryUrl) {
     } catch { /* 下面统一按非法处理 */ }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return { status: 400, error: 'invalid_json' }
   }
+  if (action === 'candidates') {
+    if (body.type !== 'similar' && body.type !== 'intent') return { status: 400, error: 'invalid_type' }
+    // 与 handler 的 sanitizeForPrompt 同口径：只有控制字符 / 反引号 / 空白也算空
+    if (body.type === 'intent' && !String(body.query ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff`]/g, ' ').trim()) {
+      return { status: 400, error: 'empty_query' }
+    }
+  }
   if (action !== 'extract') return null
   const raw = isPost ? body.url : queryUrl
   if (typeof raw !== 'string' || !/^https?:\/\//i.test(raw.trim())) return { status: 400, error: 'invalid_url' }
@@ -108,4 +115,31 @@ function requestProblem(action, method, bodyBuffer, queryUrl) {
   }
 }
 
-module.exports = { checkAiAccess, refundAiAccess, extractSkipsAi, requestProblem }
+/**
+ * 先查 AI 访问权、再扣当天次数与全站预算（spend）：没有访问权的 candidates 不占预算；
+ * 预算不够时把刚扣的 AI 次数退回去。
+ * 返回 { ok: true, access } 或 { ok: false, status, error }。
+ */
+async function openAccess({ db, uid, action, skipsAi, spend }) {
+  // 只读网页（noAi）不查也不扣 AI 次数；aiGate 为 null，前端不会误报「试用用完」
+  const access = skipsAi ? { allowed: false, consumed: null, reason: null } : await checkAiAccess(db, uid)
+  // candidates 是纯 AI 能力：无访问权直接拒绝（402 = 需付费 / 试用用完；401 = 需登录）
+  if (action === 'candidates' && !access.allowed) {
+    const status = { login_required: 401, account_banned: 403, quota_unavailable: 503, daily_exhausted: 429, monthly_exhausted: 429 }[access.reason] || 402
+    return { ok: false, status, error: access.reason }
+  }
+  let daily
+  try {
+    daily = await spend(uid)
+  } catch (err) {
+    console.error('[ai-api] daily spend threw (fail-closed):', String(err))
+    daily = { ok: false, status: 503, error: 'quota_unavailable' }
+  }
+  if (!daily.ok) {
+    if (access.consumed) await refundAiAccess(db, uid, access.consumed, access)
+    return daily
+  }
+  return { ok: true, access }
+}
+
+module.exports = { openAccess, checkAiAccess, refundAiAccess, extractSkipsAi, requestProblem }
