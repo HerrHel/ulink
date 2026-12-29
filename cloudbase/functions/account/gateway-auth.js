@@ -26,15 +26,37 @@ __export(gateway_auth_exports, {
 module.exports = __toCommonJS(gateway_auth_exports);
 function createGatewayAuth(d) {
   const base = `https://${d.envId}.api.tcloudbasegateway.com/auth/v1`;
-  const post = async (path, body) => {
+  const send = async (method, path, body, access, timeoutMs = 8e3) => {
     const res = await (d.fetch ?? fetch)(`${base}/${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_id: d.envId, ...body }),
-      signal: AbortSignal.timeout(8e3)
+      method,
+      headers: { "Content-Type": "application/json", ...access ? { Authorization: `Bearer ${access}` } : {} },
+      ...body ? { body: JSON.stringify(body) } : {},
+      signal: AbortSignal.timeout(timeoutMs)
     });
     const json = await res.json().catch(() => ({}));
     return { ok: res.ok, status: res.status, json };
+  };
+  const post = (path, body) => send("POST", path, { client_id: d.envId, ...body });
+  const verifyOwner = async (email, verificationId, code) => {
+    const v = await post("verification/verify", { verification_id: verificationId, verification_code: code });
+    if (v.status >= 500) throw new Error(`verify code: ${v.status}`);
+    const token = v.json.verification_token;
+    if (!v.ok || typeof token !== "string") return null;
+    const s = await post("signin", { username: email, verification_token: token });
+    const access = s.json.access_token;
+    if (!s.ok || typeof access !== "string") throw new Error(`signin: ${s.status} ${String(s.json.error || "")}`);
+    const uid = await d.verifyToken(`Bearer ${access}`);
+    if (!uid) return null;
+    return {
+      uid,
+      async deleteAccount() {
+        const g = await send("POST", "user/sudo", { verification_token: token }, access, 4e3);
+        const sudo = g.json.sudo_token;
+        if (!g.ok || typeof sudo !== "string" || !sudo) throw new Error(`sudo: ${g.status} ${String(g.json.error || "")}`);
+        const r = await send("DELETE", `user/me?sudo_token=${encodeURIComponent(sudo)}`, void 0, access, 6e3);
+        if (!r.ok) throw new Error(`delete account: ${r.status} ${String(r.json.error || "")}`);
+      }
+    };
   };
   return {
     async sendCode(email) {
@@ -43,16 +65,8 @@ function createGatewayAuth(d) {
       if (!r.ok || typeof id !== "string" || !id) throw new Error(`send code: ${r.status} ${String(r.json.error || "")}`);
       return id;
     },
-    async verifyCode(email, verificationId, code) {
-      const v = await post("verification/verify", { verification_id: verificationId, verification_code: code });
-      if (v.status >= 500) throw new Error(`verify code: ${v.status}`);
-      const token = v.json.verification_token;
-      if (!v.ok || typeof token !== "string") return null;
-      const s = await post("signin", { username: email, verification_token: token });
-      const access = s.json.access_token;
-      if (!s.ok || typeof access !== "string") throw new Error(`signin: ${s.status} ${String(s.json.error || "")}`);
-      return d.verifyToken(`Bearer ${access}`);
-    }
+    verifyOwner,
+    verifyCode: async (email, verificationId, code) => (await verifyOwner(email, verificationId, code))?.uid ?? null
   };
 }
 // Annotate the CommonJS export names for ESM import in node:

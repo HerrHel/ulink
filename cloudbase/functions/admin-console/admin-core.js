@@ -32,6 +32,7 @@ __export(admin_core_exports, {
   readAdminConfig: () => readAdminConfig,
   readPasskey: () => readPasskey,
   seal: () => seal,
+  sendAlerts: () => sendAlerts,
   sendBillingAlerts: () => sendBillingAlerts,
   summarizeDevices: () => summarizeDevices,
   totpAt: () => totpAt,
@@ -45,15 +46,37 @@ var import_node_crypto2 = require("node:crypto");
 // cloudbase/_shared/gateway-auth.ts
 function createGatewayAuth(d) {
   const base = `https://${d.envId}.api.tcloudbasegateway.com/auth/v1`;
-  const post = async (path, body) => {
+  const send = async (method, path, body, access, timeoutMs = 8e3) => {
     const res = await (d.fetch ?? fetch)(`${base}/${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_id: d.envId, ...body }),
-      signal: AbortSignal.timeout(8e3)
+      method,
+      headers: { "Content-Type": "application/json", ...access ? { Authorization: `Bearer ${access}` } : {} },
+      ...body ? { body: JSON.stringify(body) } : {},
+      signal: AbortSignal.timeout(timeoutMs)
     });
     const json = await res.json().catch(() => ({}));
     return { ok: res.ok, status: res.status, json };
+  };
+  const post = (path, body) => send("POST", path, { client_id: d.envId, ...body });
+  const verifyOwner = async (email, verificationId, code) => {
+    const v = await post("verification/verify", { verification_id: verificationId, verification_code: code });
+    if (v.status >= 500) throw new Error(`verify code: ${v.status}`);
+    const token = v.json.verification_token;
+    if (!v.ok || typeof token !== "string") return null;
+    const s = await post("signin", { username: email, verification_token: token });
+    const access = s.json.access_token;
+    if (!s.ok || typeof access !== "string") throw new Error(`signin: ${s.status} ${String(s.json.error || "")}`);
+    const uid = await d.verifyToken(`Bearer ${access}`);
+    if (!uid) return null;
+    return {
+      uid,
+      async deleteAccount() {
+        const g = await send("POST", "user/sudo", { verification_token: token }, access, 4e3);
+        const sudo = g.json.sudo_token;
+        if (!g.ok || typeof sudo !== "string" || !sudo) throw new Error(`sudo: ${g.status} ${String(g.json.error || "")}`);
+        const r = await send("DELETE", `user/me?sudo_token=${encodeURIComponent(sudo)}`, void 0, access, 6e3);
+        if (!r.ok) throw new Error(`delete account: ${r.status} ${String(r.json.error || "")}`);
+      }
+    };
   };
   return {
     async sendCode(email) {
@@ -62,16 +85,8 @@ function createGatewayAuth(d) {
       if (!r.ok || typeof id !== "string" || !id) throw new Error(`send code: ${r.status} ${String(r.json.error || "")}`);
       return id;
     },
-    async verifyCode(email, verificationId, code) {
-      const v = await post("verification/verify", { verification_id: verificationId, verification_code: code });
-      if (v.status >= 500) throw new Error(`verify code: ${v.status}`);
-      const token = v.json.verification_token;
-      if (!v.ok || typeof token !== "string") return null;
-      const s = await post("signin", { username: email, verification_token: token });
-      const access = s.json.access_token;
-      if (!s.ok || typeof access !== "string") throw new Error(`signin: ${s.status} ${String(s.json.error || "")}`);
-      return d.verifyToken(`Bearer ${access}`);
-    }
+    verifyOwner,
+    verifyCode: async (email, verificationId, code) => (await verifyOwner(email, verificationId, code))?.uid ?? null
   };
 }
 
@@ -447,6 +462,30 @@ async function sendBillingAlerts(ports, origin) {
   await ports.rpc("mark_billing_alerts", { p_keys: list.map((a) => a.key) });
   return list.length;
 }
+async function sendClosedAlert(ports, origin) {
+  const rows = await ports.rpc("list_closed_alerts", {});
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return 0;
+  const day = (ms) => new Date(ms).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai", month: "long", day: "numeric" });
+  const first = Date.parse(list[0].at);
+  await ports.notify(
+    `\u4E0E\u94FE\uFF1A\u6709 ${list.length} \u4E2A\u5DF2\u6CE8\u9500\u8D26\u53F7\u5F85\u5220\u9664`,
+    `\u6709 ${list.length} \u4E2A\u8D26\u53F7\u5DF2\u6CE8\u9500\uFF0C\u4E66\u7B7E\u7B49\u6570\u636E\u5DF2\u6E05\u7A7A\uFF0C\u4F46\u767B\u5F55\u8BB0\u5F55\u6CA1\u80FD\u81EA\u52A8\u5220\u9664\uFF08\u51FA\u9519\uFF0C\u6216\u8D26\u53F7\u5728\u5C01\u7981\u4E2D\uFF09\uFF0C\u9700\u8981\u4F60\u624B\u52A8\u5220\u3002
+
+\u6700\u65E9\u6CE8\u9500\uFF1A${day(first)}
+\u8BF7\u5728 ${day(first + 3 * DAY)} \u524D\u5220\u9664\uFF08\u9690\u79C1\u653F\u7B56\u627F\u8BFA 3 \u4E2A\u5DE5\u4F5C\u65E5\u5185\u79FB\u9664\uFF09
+
+\u5230 ${origin} \u7684\u7528\u6237\u9875\u9009\u300C\u5DF2\u6CE8\u9500\u300D\u6838\u5BF9\u90AE\u7BB1\uFF0C\u518D\u5230\u4E91\u5F00\u53D1\u63A7\u5236\u53F0\u7684\u7528\u6237\u7BA1\u7406\u91CC\u5220\u9664\u3002\u6CA1\u5220\u5B8C\u4E4B\u524D\uFF0C\u6BCF\u5929\u4F1A\u518D\u63D0\u9192\u4E00\u6B21\u3002`
+  );
+  await ports.rpc("mark_billing_alerts", { p_keys: list.map((a) => a.key) });
+  return 1;
+}
+async function sendAlerts(ports, origin) {
+  const done = await Promise.allSettled([sendBillingAlerts(ports, origin), sendClosedAlert(ports, origin)]);
+  const bad = done.find((r) => r.status === "rejected");
+  if (bad) throw bad.reason;
+  return done.reduce((n, r) => n + (r.status === "fulfilled" ? r.value : 0), 0);
+}
 var DAY = 864e5;
 var MASS = 50;
 function diagnose(d, nowMs) {
@@ -728,6 +767,7 @@ function createAdminHandler(c, ports, opts = {}) {
   readAdminConfig,
   readPasskey,
   seal,
+  sendAlerts,
   sendBillingAlerts,
   summarizeDevices,
   totpAt,
