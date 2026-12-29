@@ -81,7 +81,20 @@ function createDb() {
     })
     return q
   }
-  return { client: { from } as unknown as RdbClient, tables, stats }
+  let version = 0
+  const rpc = async (name: string, { p_since }: { p_since: string }) => {
+    if (name !== 'sync_delta_v1') throw Error(name)
+    if (stats.fail) return { data: null, error: { message: '500' } }
+    const data: Record<string, unknown> = { owner: USER, tag: String(++version) }
+    for (const table of Object.values(TABLE)) {
+      const rows = [...tables[table].values()].filter(r =>
+        r.user_id === USER && val('updated_at', r.updated_at) > Date.parse(p_since))
+      data[table] = rows.length > 64 ? null : rows.map(r => ({ ...r }))
+      if (data[table]) stats.rows += rows.length
+    }
+    return { data, error: null }
+  }
+  return { client: { from, rpc } as unknown as RdbClient, tables, stats }
 }
 
 const base = { icon: '', order: 0, attributes: {}, categoryId: 'uncategorized', isExpanded: false, useCount: 0 }
