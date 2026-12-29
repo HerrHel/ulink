@@ -113,4 +113,37 @@ describe('lazyModal', () => {
     expect(wrapper.find('.the-modal').exists()).toBe(true)
     expect(show).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['抛错', async () => { throw new Error('net') }],
+    ['报错被拦下、兑现为空', async () => undefined],
+  ])('联网但下载失败（%s）：提示并收起，再点会重新下载', async (_n, broken) => {
+    const open = ref(true)
+    const load = vi.fn(async () => ({ default: Modal, [Symbol.toStringTag]: 'Module' })).mockImplementationOnce(broken as never)
+    const Lazy = lazyModal(load, () => { open.value = false })
+    const show = vi.spyOn(useToastStore(), 'show')
+    const wrapper = mount({ render: () => (open.value ? h(Lazy) : null) }, { global: { config: { errorHandler: () => {} } } })
+    await flushPromises()
+    expect(open.value).toBe(false)
+    expect(show).toHaveBeenCalledTimes(1)
+    open.value = true
+    await flushPromises()
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.the-modal').exists()).toBe(true)
+    expect(show).toHaveBeenCalledTimes(1)
+  })
+
+  it('没在等它打开时，后台补下载失败不打扰', async () => {
+    const { open, load, show } = setup()
+    online = false
+    open.value = true
+    await flushPromises()
+    show.mockClear()
+    load.mockRejectedValueOnce(new Error('net'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await goOnline()
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(show).not.toHaveBeenCalled()
+  })
 })

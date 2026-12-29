@@ -238,7 +238,7 @@ DELETE FROM private.closed_accounts WHERE uid_hash = private.uid_hash('<uid>');
 
 1. `npm run admin` → 订单页或用户详情 → 已支付的微信/支付宝订单旁点 **一键原路退款**（需填原因）；
 2. 本机服务端直接调渠道退款接口（微信 `/v3/refund/domestic/refunds`、支付宝 `alipay.trade.refund`），退回该订单剩余全部金额；
-3. 渠道确认后（微信 `SUCCESS` / `PROCESSING`，支付宝 `fund_change=Y` 或退款查询为 `REFUND_SUCCESS`）才自动执行与「登记退款」相同的登记：`mark_order_refunded` + 扣减这笔订单的套餐天数 + 写审计（同一 `opId` 幂等），退款单号存进 `orders.raw_callback.refund`；微信「退款关闭 / 退款异常」、支付宝未确认时不登记、不扣会员，按页面提示处理；微信受理后又变成「退款异常」不会自动通知，以商户平台为准；
+3. 渠道确认后（微信 `SUCCESS` / `PROCESSING`，支付宝 `fund_change=Y` 或退款查询为 `REFUND_SUCCESS`）才自动执行与「登记退款」相同的登记：`mark_order_refunded` + 扣减这笔订单的套餐天数 + 写审计（同一 `opId` 幂等），退款单号存进 `orders.raw_callback.refund`；微信「退款关闭 / 退款异常」、支付宝未确认时不登记、不扣会员，按页面提示处理；微信受理后又没退成的，微信会回调 `pay` 并发提醒邮件（会员已扣，不自动改回；见 `ADMIN_CONSOLE.md`），仍以商户平台为准；
 4. 退款单号 `RF_<订单号>[_<已退金额分>]` 由订单状态决定，渠道侧按它幂等：网络失败后重试不会重复退钱；
 5. 限制：只退整单剩余金额（不支持部分退款）；本机需在 `.env.local` 配渠道密钥（`--demo` 演示模式不可用）；手机在线后台同样可退，24 小时最多 5 笔、合计 300 元，两边共用退款单号，不会重复退钱。
 

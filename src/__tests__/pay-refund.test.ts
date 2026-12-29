@@ -71,6 +71,7 @@ describe('微信退款 createRefund', () => {
       transaction_id: 'wx-tx-1',
       out_refund_no: 'RF_abc',
       reason: '测试订单',
+      notify_url: 'https://example.test/n',
       amount: { refund: 1500, total: 1500, currency: 'CNY' },
     })
   })

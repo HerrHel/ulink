@@ -38,7 +38,7 @@ async function rpc(name, args) {
   return r.data
 }
 
-async function sendNotice(to, subject, text) {
+async function sendNotice(to, subject, text, limitMs = 8000) {
   const from = process.env.SMTP_USER || ''
   const pass = process.env.SMTP_PASS || ''
   if (!from || !pass) throw new Error('smtp_not_configured')
@@ -48,19 +48,20 @@ async function sendNotice(to, subject, text) {
       await session.connect()
       await session.sendMail(from, to, buildMime(subject, text, from, to, '', 'ulink.ren'))
       await session.quit()
-    })(), 8000, 'SMTP')
+    })(), limitMs, 'SMTP')
   } finally {
     session.close()
   }
 }
 
-/** 请 pay 退款：渠道密钥只在 pay，这里只传已确认的退款单号。渠道最慢约 20 秒，本函数上限 30 秒 */
+/** 请 pay 退款：渠道密钥只在 pay，这里只传已确认的退款单号。
+ * 渠道最慢约 13 秒（支付宝申请 8 秒 + 查询 5 秒），等 18 秒，再发邮件 5 秒，要赶在本函数 30 秒上限前回复 */
 async function refund(refundNo) {
   const res = await fetch(PAY_REFUND_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', [INTERNAL_HEADER]: signInternal(API_KEY, `refund:${refundNo}`) },
     body: JSON.stringify({ refundNo }),
-    signal: AbortSignal.timeout(23000),
+    signal: AbortSignal.timeout(18000),
   })
   const out = await res.json().catch(() => null)
   if (!res.ok || typeof out?.ok !== 'boolean') throw new Error(`pay refund: HTTP ${res.status}`)
@@ -74,7 +75,7 @@ function createLiveHandler() {
     const r = await verifyCbToken(bearer, { envId: ENV_ID })
     return r.ok ? r.uid : null
   }
-  const notify = (subject, text) => sendNotice(config.email, subject, text)
+  const notify = (subject, text, limitMs) => sendNotice(config.email, subject, text, limitMs)
   return {
     handler: createAdminHandler(config, { rpc, notify, refund, ...createGatewayAuth({ envId: ENV_ID, verifyToken }) }),
     billingAlerts: () => sendAlerts({ rpc, notify }, config.origin),

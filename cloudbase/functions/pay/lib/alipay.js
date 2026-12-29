@@ -243,6 +243,18 @@ async function queryOrder(outTradeNo) {
   }
 }
 
+/** 退款最多连着请求两次（申请 + 查询），后台函数在等：比平时短，超时按「不确定」处理，可安全重试 */
+const refundTimeout = (ms) => AbortSignal.timeout(Math.min(Number(process.env.ALIPAY_API_TIMEOUT_MS || 10000), ms))
+
+/** status / gatewayCode 供上层分辨「没处理完」与「明确拒绝」：code 会被更细的 sub_code 盖掉 */
+function refundError(prefix, node, status) {
+  const err = new Error(`${prefix}: ` + (node.sub_msg || node.sub_code || node.code || 'no_response'))
+  err.code = node.sub_code || node.code || 'NO_RESPONSE'
+  err.gatewayCode = node.code
+  err.status = status
+  return err
+}
+
 /**
  * 申请退款（alipay.trade.refund，全额或部分）。
  * 同一 out_request_no 重复请求不会重复退钱；refund_amount 单位是「元」。
@@ -273,14 +285,12 @@ async function refundOrder({ outTradeNo, refundCents, outRequestNo, reason }) {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
     body: new URLSearchParams(params).toString(),
-    signal: AbortSignal.timeout(Number(process.env.ALIPAY_API_TIMEOUT_MS || 10000)),
+    signal: refundTimeout(8000),
   })
   const json = await res.json()
   const node = json?.alipay_trade_refund_response || {}
   if (node.code !== '10000') {
-    const err = new Error('alipay_refund_failed: ' + (node.sub_msg || node.sub_code || node.code || 'no_response'))
-    err.code = node.sub_code || node.code || 'NO_RESPONSE'
-    throw err
+    throw refundError('alipay_refund_failed', node, res.status)
   }
   return {
     refundId: node.trade_no || null,
@@ -311,13 +321,11 @@ async function queryRefund({ outTradeNo, outRequestNo }) {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
     body: new URLSearchParams(params).toString(),
-    signal: AbortSignal.timeout(Number(process.env.ALIPAY_API_TIMEOUT_MS || 10000)),
+    signal: refundTimeout(5000),
   })
   const node = (await res.json())?.alipay_trade_fastpay_refund_query_response || {}
   if (node.code !== '10000') {
-    const err = new Error('alipay_refund_query_failed: ' + (node.sub_msg || node.sub_code || node.code || 'no_response'))
-    err.code = node.sub_code || node.code || 'NO_RESPONSE'
-    throw err
+    throw refundError('alipay_refund_query_failed', node, res.status)
   }
   return { status: node.refund_status === 'REFUND_SUCCESS' ? 'SUCCESS' : 'UNCONFIRMED', raw: node }
 }
