@@ -304,7 +304,7 @@ export const aiZh = {
     quotaChipAnonymous: '登录后可免费试用 AI',
     quotaChipUpgrade: '升级 PRO',
     quotaChipLogin: '去登录',
-    quotaChipHint: '免费用户可终身试用 AI，对话、预填、整理每次成功调用计 1 次，失败自动退还；升级 PRO 不限次',
+    quotaChipHint: '免费用户可终身试用 AI，对话、预填、整理每次成功调用计 1 次，失败自动退还；PRO 次数更多，每月恢复',
     quotaChipAnonymousHint: 'AI 试用次数记在账号上，登录后即可使用',
     quotaChipProDaily: '今日已接近单日上限：剩 {remaining} / {total} 次',
     quotaChipProMonthReq: '本月 AI 剩余 {remaining} / {total} 次',

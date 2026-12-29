@@ -14,7 +14,7 @@
           v-for="col in cols"
           :key="col.id"
           class="pur-compare-col"
-          :class="{ current: col.id === currentPlanId }"
+          :class="{ current: isCurrent(col) }"
         >
           {{ col.name }}
         </span>
@@ -27,9 +27,9 @@
             v-for="col in cols"
             :key="col.id"
             class="pur-compare-val"
-            :class="{ current: col.id === currentPlanId, off: !col.features[f.key] }"
+            :class="{ current: isCurrent(col), off: !col.features[f.key] }"
           >
-            {{ fmtFeature(f.key, col.features[f.key]) }}
+            {{ fmtFeature(f.key, col.features[f.key], isZh) }}
           </span>
         </div>
         <div v-if="gi < groups.length - 1" class="pur-compare-gap"></div>
@@ -43,12 +43,13 @@
 import { computed, ref } from 'vue'
 import { t } from '../../../i18n/index.js'
 import type { PlanRow } from '../../../composables/domain/usePurchasePlans.js'
-import { buildCompareCols, buildCompareGroups, fmtFeature } from '../../../lib/purchasePlans.js'
+import { buildCompareCols, buildCompareGroups, fmtFeature, isSamePlanTier, type CompareCol } from '../../../lib/purchasePlans.js'
 
-const props = defineProps<{ plans: PlanRow[]; currentPlanId?: string }>()
+const props = defineProps<{ plans: PlanRow[]; currentPlanId?: string; isZh?: boolean }>()
 
 const open = ref(false)
 const cols = computed(() => buildCompareCols(props.plans))
+const isCurrent = (col: CompareCol) => col.planIds.some((id) => isSamePlanTier(id, props.currentPlanId))
 const groups = computed(() => buildCompareGroups(cols.value))
 </script>
 
