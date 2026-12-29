@@ -13,7 +13,8 @@
 }
 .rail-logo{
   display:flex;align-items:center;gap:8px;
-  padding:6px 14px 2px;
+  /* 左 18px = 菜单图标的左边线（.rail-nav 8px + .rail-item 10px），骨架屏 .boot-rail 同值 */
+  padding:6px 14px 2px 18px;
   font-family:var(--font-display);
   font-size:var(--fs-lg);font-weight:700;
   letter-spacing:-0.01em;
@@ -31,7 +32,7 @@
 }
 .rail-section-header{
   display:flex;align-items:center;justify-content:space-between;
-  padding:10px 18px 4px 14px;
+  padding:10px 18px 4px;
   flex-shrink:0;
 }
 .rail-section-header .rail-section-label{

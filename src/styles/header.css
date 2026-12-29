@@ -3,7 +3,8 @@
   position:relative;
   display:grid;grid-template-columns:auto 1fr auto;align-items:center;
   gap:14px;
-  padding:0 8px;
+  /* 左 20px：标题与下方筛选栏、卡片同一条左边线（骨架屏 .boot-head 同值） */
+  padding:0 8px 0 20px;
   height:52px;
   border-bottom:1px solid var(--border-light);
   background:var(--surface);
