@@ -53,13 +53,22 @@ vi.mock('../../utils.js', async (importOriginal) => {
 })
 
 // useE2E（composable）与 useE2EStore 都要用：composable 给模板 e2eFieldsOpen computed 等，
-// 这里返固定 false（isUnlocked=false）让走 pendingUnlock 分支
-vi.mock('../../composables/domain/useE2E.js', () => ({
-  useE2E: () => ({
-    isE2EEnabled: { value: true },
-    isUnlocked: { value: false },
-  }),
-}))
+// 它只决定密码框显不显示；加载 / 解密分支看的是 useE2EStore。未解锁时密码框不渲染，
+// 所以各用例先按原时序跑完竞态，最后才 revealPw() 把密码框显示出来，读到的就是表单里的真实值
+const uiState = vi.hoisted(() => ({ unlocked: null as any }))
+vi.mock('../../composables/domain/useE2E.js', async () => {
+  const { ref } = await import('vue')
+  uiState.unlocked = ref(false)
+  return { useE2E: () => ({ isE2EEnabled: ref(true), isUnlocked: uiState.unlocked }) }
+})
+async function revealPw(root: Element): Promise<HTMLInputElement | null> {
+  const loads = decryptMock.mock.calls.length
+  uiState.unlocked.value = true
+  await nextTick()
+  // 显示密码框本身不得触发重新解密，否则会把竞态写错的值盖掉、测不出问题
+  expect(decryptMock.mock.calls.length).toBe(loads)
+  return root.querySelector('.pw-input')
+}
 
 vi.mock('../../config/icons.js', () => ({ I: { close: '<svg/>', eye: '<svg/>', eyeOff: '<svg/>' } }))
 
@@ -98,6 +107,7 @@ function mountComp(childId: string) {
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  uiState.unlocked.value = false
   decryptMock.mockReset()
   safeDecodePasswordMock.mockReset()
   // decrypt 按 cipher 内容映射到不同明文——A_CIPHER→A_PLAINTEXT, B_CIPHER→B_PLAINTEXT
@@ -158,7 +168,7 @@ describe('ChildBookmarkEditModal 跨 childId 竞态——代际 token 防旧 awa
     // 修复前：A 的旧 await 解锁后仍按闭包锁定的 bm=A 解密 → 写 A_PLAINTEXT 到 form.password
     //         → A 的明文显示在 B 的密码框（视觉泄漏）。
     // 修复后：A 的旧 await 写入前 `if (localGen !== _loadGen) return` 短路，B 的 await 写入 B_PLAINTEXT。
-    const pwInput = w.element.querySelector('.pw-input') as HTMLInputElement | null
+    const pwInput = await revealPw(w.element)
     expect(pwInput, '密码框应存在').toBeTruthy()
     expect(pwInput!.value).toBe('B_PLAINTEXT')
     expect(pwInput!.value).not.toBe('A_PLAINTEXT')
@@ -190,7 +200,7 @@ describe('ChildBookmarkEditModal 跨 childId 竞态——代际 token 防旧 awa
     await nextTick()
     await nextTick()
 
-    const pwInput = w.element.querySelector('.pw-input') as HTMLInputElement | null
+    const pwInput = await revealPw(w.element)
     expect(pwInput, '密码框应存在').toBeTruthy()
     expect(pwInput!.value).toBe('A_PLAINTEXT')
 
@@ -226,7 +236,7 @@ describe('ChildBookmarkEditModal 跨 childId 竞态——代际 token 防旧 awa
     await nextTick()
     await nextTick()
 
-    const pwInput = w.element.querySelector('.pw-input') as HTMLInputElement | null
+    const pwInput = await revealPw(w.element)
     expect(pwInput, '密码框应存在').toBeTruthy()
     // 取消解锁 → 密码框空，绝不显示 A 的明文
     expect(pwInput!.value).toBe('')

@@ -603,3 +603,24 @@ describe('ChildBookmarkEditModal 正文分支契约', () => {
     })
   })
 })
+
+describe('账户与密码：填不了时只占一行', () => {
+  it('未解锁只有一行提示、没有输入框；解锁后两个输入框都出现', async () => {
+    const ds = useDataStore()
+    seedBm(ds, 'child-x')
+    e2eState.enabled.value = true
+    e2eState.unlocked.value = false
+    const w = mountComp()
+    await nextTick()
+    expect(w.findAll('.e2estub')).toHaveLength(1)
+    expect(w.find('#cbmUsername').exists()).toBe(false)
+    expect(w.find('#cbmPassword').exists()).toBe(false)
+
+    e2eState.unlocked.value = true
+    await nextTick()
+    expect(w.findAll('.e2estub')).toHaveLength(0)
+    expect(w.find('#cbmUsername').exists()).toBe(true)
+    expect(w.find('#cbmPassword').exists()).toBe(true)
+    w.unmount()
+  })
+})

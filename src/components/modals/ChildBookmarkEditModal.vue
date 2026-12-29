@@ -13,21 +13,22 @@
         <label class="form-label" for="cbmTitle">{{ t('modal.bookmark.siteName') }}</label>
         <input type="text" class="form-input" id="cbmTitle" data-testid="lv-cbm-title" v-model="form.title" :placeholder="t('modal.bookmark.titlePlaceholder')" ref="titleRef">
       </div>
-      <div class="form-row">
+      <!-- 加密未开启或未解锁：两个字段都填不了，只占一行（与 BookmarkModal 一致） -->
+      <div v-if="!e2eFieldsOpen" class="form-group">
+        <span class="form-label">{{ t('modal.bookmark.accountAndPassword') }}</span>
+        <E2ELockOverlay disabled :hint="e2eHintBoth" @hint-click="onE2EHintClick" />
+      </div>
+      <div v-else class="form-row">
         <div class="form-group">
           <label class="form-label" for="cbmUsername">{{ t('cards.account') }}</label>
-          <E2ELockOverlay :disabled="!e2eFieldsOpen" :hint="e2eHintAccount" @hint-click="onE2EHintClick">
-            <input type="text" class="form-input" id="cbmUsername" v-model="form.username" :placeholder="t('modal.bookmark.username')">
-          </E2ELockOverlay>
+          <input type="text" class="form-input" id="cbmUsername" v-model="form.username" :placeholder="t('modal.bookmark.username')">
         </div>
         <div class="form-group">
           <label class="form-label" for="cbmPassword">{{ t('cards.password') }}</label>
-          <E2ELockOverlay :disabled="!e2eFieldsOpen" :hint="e2eHintPassword" @hint-click="onE2EHintClick">
-            <div class="pw-wrap">
-              <input :type="form.showPassword ? 'text' : 'password'" class="form-input pw-input" id="cbmPassword" v-model="form.password" :placeholder="t('cards.password')">
-              <button class="pw-toggle" type="button" :title="form.showPassword ? t('cards.hidePassword') : t('cards.showPassword')" @click="form.showPassword = !form.showPassword" v-html="form.showPassword ? I.eyeOff : I.eye"></button>
-            </div>
-          </E2ELockOverlay>
+          <div class="pw-wrap">
+            <input :type="form.showPassword ? 'text' : 'password'" class="form-input pw-input" id="cbmPassword" v-model="form.password" :placeholder="t('cards.password')">
+            <button class="pw-toggle" type="button" :title="form.showPassword ? t('cards.hidePassword') : t('cards.showPassword')" @click="form.showPassword = !form.showPassword" v-html="form.showPassword ? I.eyeOff : I.eye"></button>
+          </div>
         </div>
       </div>
       <div class="form-group">
@@ -62,7 +63,7 @@ import { confirmUrlEdit } from '../../composables/domain/useBookmark.js'
 import { useE2E } from '../../composables/domain/useE2E.js'
 import { toast } from '../../lib/toast.js'
 import E2ELockOverlay from '../ui/E2ELockOverlay.vue'
-import { e2eFieldsOpen as e2eFieldsOpenLogic, e2eHintAccount as e2eHintAccountLogic, e2eHintPassword as e2eHintPasswordLogic } from './e2eHintText.js'
+import { e2eFieldsOpen as e2eFieldsOpenLogic, e2eHintBoth as e2eHintBothLogic } from './e2eHintText.js'
 import { t } from '../../i18n/index.js'
 
 const props = defineProps<{ childId: string }>()
@@ -87,8 +88,7 @@ const titleRef = ref<HTMLInputElement | null>(null)
 const saving = ref(false)
 
 const e2eFieldsOpen = computed(() => e2eFieldsOpenLogic({ enabled: e2e.isE2EEnabled.value, unlocked: e2e.isUnlocked.value }))
-const e2eHintAccount = computed(() => e2eHintAccountLogic({ enabled: e2e.isE2EEnabled.value, unlocked: e2e.isUnlocked.value }))
-const e2eHintPassword = computed(() => e2eHintPasswordLogic({ enabled: e2e.isE2EEnabled.value, unlocked: e2e.isUnlocked.value }))
+const e2eHintBoth = computed(() => e2eHintBothLogic({ enabled: e2e.isE2EEnabled.value, unlocked: e2e.isUnlocked.value }))
 function onE2EHintClick() {
   if (e2e.isE2EEnabled.value && !e2e.isUnlocked.value) {
     ui.modals.e2eUnlock = true

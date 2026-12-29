@@ -5,9 +5,9 @@
  * 重复实现，抽独立纯模块供单测护栏 + 单一真相源防两份漂移。
  *
  * 三态语义（E2E 启用 × 解锁）：
- *   - disabled  | unlocked?  → fieldsOpen=false | hint 「开启 E2E 后可存储 X」（引导用户去开启）
- *   - enabled   | locked     → fieldsOpen=false | hint 「点击解锁后可编辑 X」（引导用户去解锁）
- *   - enabled   | unlocked   → fieldsOpen=true  | hint 不显示（字段已开放，E2ELockOverlay 不渲染遮罩）
+ *   - disabled  | unlocked?  → fieldsOpen=false | hint 「开启 E2E 后可存储」（引导用户去开启）
+ *   - enabled   | locked     → fieldsOpen=false | hint 「点击解锁后可编辑」（引导用户去解锁）
+ *   - enabled   | unlocked   → fieldsOpen=true  | hint 不显示（账户、密码两个输入框直接可用）
  *
  * 文案走 i18n（modal.bookmark.e2eHint*）：曾写死中文，英文界面也显示中文提示。
  *
@@ -29,29 +29,11 @@ export function e2eFieldsOpen(state: E2EState): boolean {
 }
 
 /**
- * 账户 hint 文案：
- *   enabled && !unlocked → 「点击解锁后可编辑账户」
- *   否则（disabled 或 unlocked）→ 「开启 E2E 后可存储账户」
- *
- * 注：unlocked 态下 E2ELockOverlay 不渲染遮罩故 hint 不展示，但此函数返回值在
- * unlocked 时也走 else 分支（前半 !unlocked=false 失败，联 enabled 是 false 时整体 false）——
- * 实际 unlocked 时 enabled=true → !unlocked=false → 走 else 返「开启 E2E 后可存储账户」，
- * 但 UI 不展示此 hint（遮罩已移除）。文案值仅当 !unlocked 时实际可见。
+ * 账户与密码合成一行时的 hint：
+ *   enabled && !unlocked → 「点击解锁后可编辑」
+ *   disabled             → 「开启 E2E 后可存储」
+ * 已解锁时字段直接显示、不渲染提示，返回值不可见。
  */
-export function e2eHintAccount(state: E2EState): string {
-  return state.enabled && !state.unlocked
-    ? t('modal.bookmark.e2eHintUnlockAccount')
-    : t('modal.bookmark.e2eHintEnableAccount')
-}
-
-/** 密码 hint 文案：与 e2eHintAccount 同形仅末词不同（账户→密码） */
-export function e2eHintPassword(state: E2EState): string {
-  return state.enabled && !state.unlocked
-    ? t('modal.bookmark.e2eHintUnlockPassword')
-    : t('modal.bookmark.e2eHintEnablePassword')
-}
-
-/** 账户与密码合成一行时的 hint（新建 / 编辑书签弹窗），三态判定与上面两个相同 */
 export function e2eHintBoth(state: E2EState): string {
   return state.enabled && !state.unlocked
     ? t('modal.bookmark.e2eHintUnlockBoth')
