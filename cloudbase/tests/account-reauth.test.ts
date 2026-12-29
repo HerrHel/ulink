@@ -10,18 +10,22 @@ type J = Record<string, unknown>
 let server: Server
 let base = ''
 let limited = ''
+let deletable = true
 const rpc = vi.fn(async (name: string, args: J): Promise<{ data: unknown; error: unknown }> => {
   if (name === 'consume_rate_limit') return { data: !limited || !String(args.p_key).startsWith(limited), error: null }
+  if (name === 'closed_account_deletable') return { data: deletable, error: null }
   return { data: name === 'purge_user_data' ? { ok: true } : [], error: null }
 })
+const deleteAccount = vi.fn(async () => {})
 const gateway = {
   sendCode: vi.fn(async () => 'vid'),
-  verifyCode: vi.fn(async (_e: string, _i: string, c: string) => (c === '111111' ? 'u1' : c === '222222' ? 'other' : null)),
+  verifyOwner: vi.fn(async (_e: string, _i: string, c: string) => (c === '111111' ? { uid: 'u1', deleteAccount } : c === '222222' ? { uid: 'other', deleteAccount } : null)),
 }
 
 beforeEach(async () => {
   vi.clearAllMocks()
   limited = ''
+  deletable = true
   vi.stubEnv('CLOUDBASE_ENV_ID', 'env')
   vi.stubEnv('CLOUDBASE_APIKEY', 'k')
   vi.stubEnv('ALLOWED_ORIGINS', ORIGIN)
@@ -62,15 +66,16 @@ describe('注销再验证', () => {
       expect(await call({ action: 'purge', ...proof, code })).toEqual({ status: 403, body: { error: 'code_invalid' } })
     }
     expect(purged()).toBe(false)
+    expect(deleteAccount).not.toHaveBeenCalled()
   })
 
   it('验证服务故障、限流：都不放行', async () => {
-    gateway.verifyCode.mockRejectedValueOnce(new Error('verify code: 500'))
+    gateway.verifyOwner.mockRejectedValueOnce(new Error('verify code: 500'))
     expect((await call({ action: 'purge', ...proof })).status).toBe(503)
     limited = 'acct-close:verify:u1'
-    gateway.verifyCode.mockClear()
+    gateway.verifyOwner.mockClear()
     expect((await call({ action: 'purge', ...proof })).status).toBe(429)
-    expect(gateway.verifyCode).not.toHaveBeenCalled()
+    expect(gateway.verifyOwner).not.toHaveBeenCalled()
     rpc.mockResolvedValueOnce({ data: null, error: 'down' })
     expect((await call({ action: 'purge', ...proof })).status).toBe(503)
     expect(purged()).toBe(false)
@@ -80,6 +85,28 @@ describe('注销再验证', () => {
     const r = await call({ action: 'purge', ...proof })
     expect(r).toMatchObject({ status: 200, body: { ok: true, dataDeleted: true } })
     expect(rpc).toHaveBeenCalledWith('purge_user_data', { p_uid: 'u1' })
+  })
+
+  it('清完数据才删登录账号；清数据失败就不删，让用户能重试', async () => {
+    expect((await call({ action: 'purge', ...proof })).body.accountPendingDeletion).toBe(false)
+    expect(deleteAccount).toHaveBeenCalledTimes(1)
+    const order = rpc.mock.invocationCallOrder[rpc.mock.calls.findIndex(([n]) => n === 'purge_user_data')]
+    expect(order).toBeLessThan(deleteAccount.mock.invocationCallOrder[0])
+    deleteAccount.mockClear()
+    const real = rpc.getMockImplementation()!
+    rpc.mockImplementation(async (n, a) => (n === 'purge_user_data' ? { data: null, error: 'down' } : real(n, a)))
+    expect((await call({ action: 'purge', ...proof })).status).toBe(503)
+    expect(deleteAccount).not.toHaveBeenCalled()
+    rpc.mockImplementation(real)
+  })
+
+  it('封禁中的不删登录账号；删除出错时注销仍算成功，标为待人工删除', async () => {
+    deletable = false
+    expect((await call({ action: 'purge', ...proof })).body).toMatchObject({ ok: true, accountPendingDeletion: true })
+    expect(deleteAccount).not.toHaveBeenCalled()
+    deletable = true
+    deleteAccount.mockRejectedValueOnce(new Error('sudo: 403'))
+    expect((await call({ action: 'purge', ...proof })).body).toMatchObject({ ok: true, dataDeleted: true, accountPendingDeletion: true })
   })
 
   it('备份分批清理：清到没有为止；清理失败不影响注销结果', async () => {

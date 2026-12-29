@@ -9,9 +9,10 @@
  *   2) list_user_image_paths → 删除该用户在对象存储中的全部上传图片
  *   3) purge_user_data → 删除 PG 内该用户的全部数据（幂等）
  *
- * 账号记录本身（CloudBase auth 账号）由运营方人工核验后删除：云函数只有
- * publishable 级 APIKEY，没有管理密钥，无法调用账号删除接口。因此返回结果里
- * 明确区分「数据已删」与「账号待人工删除」，前端据此提示用户。
+ *   4) 用注销验证码换来的本人临时授权，删除 CloudBase auth 登录账号（2026-12-29，不需要管理密钥）
+ *
+ * 第 4 步没成功不影响注销结果：数据已清空，账号留给运营方人工删除，返回 accountPendingDeletion=true，
+ * 并由 maintenance 唤起 admin-console 发邮件提醒。封禁中的账号一律走人工，防止注销后重新注册来解封。
  *
  * 注销前必须再验证一次是本人（2026-12-27）：只凭登录令牌就能清空数据的话，拿到没锁屏的设备或
  * 令牌的人一次请求即可删光。验证码发到账号邮箱，换回的 uid 必须等于令牌的 uid，因此邮箱由前端
@@ -103,7 +104,7 @@ async function handlePass(body, res, cors) {
 const str = (v, max) => (typeof v === 'string' && v.trim().length <= max ? v.trim() : '')
 
 /**
- * 核对注销验证码；通过返回 true，否则已写好响应并返回 false。限流 / 上游出错一律不放行。
+ * 核对注销验证码；通过返回本人（可删除自己的账号），否则已写好响应并返回 null。限流 / 上游出错一律不放行。
  */
 async function confirmOwner(body, uid, db, gateway, res, cors) {
   const email = str(body.email, 254)
@@ -111,22 +112,22 @@ async function confirmOwner(body, uid, db, gateway, res, cors) {
   const code = str(body.code, 12)
   if (!email || !id || !code) {
     sendJson(res, 403, { error: 'reauth_required' }, cors)
-    return false
+    return null
   }
-  if (!(await allow(db, `acct-close:verify:${uid}`, 10, 900, res, cors))) return false
+  if (!(await allow(db, `acct-close:verify:${uid}`, 10, 900, res, cors))) return null
   let owner
   try {
-    owner = await gateway.verifyCode(email, id, code)
+    owner = await gateway.verifyOwner(email, id, code)
   } catch (e) {
     console.error('[account] verify code failed:', e && e.message)
     sendJson(res, 503, { error: 'temporarily_unavailable' }, cors)
-    return false
+    return null
   }
-  if (owner !== uid) {
+  if (!owner || owner.uid !== uid) {
     sendJson(res, 403, { error: 'code_invalid' }, cors)
-    return false
+    return null
   }
-  return true
+  return owner
 }
 
 async function allow(db, key, limit, windowSecs, res, cors) {
@@ -215,7 +216,8 @@ const createServer = ({ verify = liveVerify, gateway = liveGateway, app: getAppF
     }
 
     // 再验证一次是本人，通过之前不碰任何数据
-    if (!(await confirmOwner(body, uid, db, gateway, res, cors))) return
+    const owner = await confirmOwner(body, uid, db, gateway, res, cors)
+    if (!owner) return
 
     // ② 先取图片路径（purge 会删掉 groups，路径就找不回来了）
     let imagePaths = []
@@ -240,7 +242,20 @@ const createServer = ({ verify = liveVerify, gateway = liveGateway, app: getAppF
       return
     }
 
-    // ④ 再删对象存储图片（best effort；失败只影响 imagesPending，不阻断注销）
+    // ④ 数据清空后删登录账号。必须在 ③ 之后：先删账号的话，清数据失败用户就没法重试了
+    let accountDeleted = false
+    try {
+      const r = await db.rpc('closed_account_deletable', { p_uid: uid })
+      if (r.error) throw r.error
+      if (r.data === true) {
+        await owner.deleteAccount()
+        accountDeleted = true
+      }
+    } catch (e) {
+      console.error('[account] delete auth account failed:', (e && e.message) || e)
+    }
+
+    // ⑤ 再删对象存储图片（best effort；失败只影响 imagesPending，不阻断注销）
     //    只留 15 秒：函数 30 秒超时，没删完的由每日 maintenance 补删（list_closed_account_images）。
     let imagesDeleted = 0
     if (imagePaths.length > 0) {
@@ -250,7 +265,7 @@ const createServer = ({ verify = liveVerify, gateway = liveGateway, app: getAppF
       if (r.error) console.error('[account] deleteFile failed:', r.error)
     }
 
-    // ⑤ 每日备份里的旧记录（best effort）：分批清，没清完的由每日 maintenance 接着清
+    // ⑥ 每日备份里的旧记录（best effort）：分批清，没清完的由每日 maintenance 接着清
     try {
       const until = Math.min(Date.now() + 8000, started + 25000)
       while (Date.now() < until) {
@@ -272,8 +287,8 @@ const createServer = ({ verify = liveVerify, gateway = liveGateway, app: getAppF
         imagesPending: Math.max(0, imagePaths.length - imagesDeleted),
         // false = 还有图片没删（或没查到清单），由每日任务补删，前端据此提示
         imagesComplete: imagesListed && imagesDeleted >= imagePaths.length,
-        // 账号本身由运营方人工核验后删除（云函数无管理密钥）
-        accountPendingDeletion: true,
+        // true = 登录账号没能当场删掉，留给运营方人工删除
+        accountPendingDeletion: !accountDeleted,
       },
       cors,
     )

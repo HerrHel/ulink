@@ -767,6 +767,20 @@ describe('CloudBase 邮箱登录', () => {
     expect(await auth.verifyCode('a@b.test', 'id', '1')).toBe('boss')
     expect(verifyToken).toHaveBeenCalledWith('Bearer at')
   })
+  it('删除本人账号：验证码凭证换临时授权，带本人令牌删除；任一步失败都抛出', async () => {
+    const start: [number, J][] = [[200, { verification_token: 'vt' }], [200, { access_token: 'at' }]]
+    const good = run([...start, [200, { sudo_token: 's/t' }], [200, {}]])
+    await (await good.auth.verifyOwner('a@b.test', 'id', '1'))!.deleteAccount()
+    const [sudo, del] = (good.f.mock.calls as unknown as [string, RequestInit][]).slice(2)
+    expect(sudo[0]).toMatch(/\/auth\/v1\/user\/sudo$/)
+    expect(sudo[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ verification_token: 'vt' }), headers: { Authorization: 'Bearer at' } })
+    expect(del[0]).toMatch(/\/auth\/v1\/user\/me\?sudo_token=s%2Ft$/)
+    expect(del[1]).toMatchObject({ method: 'DELETE', headers: { Authorization: 'Bearer at' } })
+    const noSudo = run([...start, [403, { error: 'permission_denied' }]])
+    await expect((await noSudo.auth.verifyOwner('a@b.test', 'id', '1'))!.deleteAccount()).rejects.toThrow('sudo: 403')
+    expect(noSudo.f).toHaveBeenCalledTimes(3)
+    await expect((await run([...start, [200, { sudo_token: 's' }], [500, {}]]).auth.verifyOwner('a@b.test', 'id', '1'))!.deleteAccount()).rejects.toThrow('delete account: 500')
+  })
   it('验证码错误返回 null，上游故障抛出', async () => {
     const bad = run([[400, { error: 'invalid' }]])
     expect(await bad.auth.verifyCode('a@b.test', 'id', '1')).toBeNull()

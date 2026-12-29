@@ -285,6 +285,30 @@ export async function sendBillingAlerts(ports: Pick<AdminPorts, 'rpc' | 'notify'
   return list.length
 }
 
+/**
+ * 注销时没能自动删掉登录记录的账号：马上提醒一次，之后每天一次，删完即停。
+ * 隐私政策写的是 3 个工作日；这里按 3 个自然日催，节假日调休也不会超期。邮件里不写用户邮箱。
+ */
+async function sendClosedAlert(ports: Pick<AdminPorts, 'rpc' | 'notify'>, origin: string): Promise<number> {
+  const rows = await ports.rpc('list_closed_alerts', {})
+  const list = (Array.isArray(rows) ? rows : []) as { key: string; at: string }[]
+  if (!list.length) return 0
+  const day = (ms: number) => new Date(ms).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' })
+  const first = Date.parse(list[0].at)
+  await ports.notify(`与链：有 ${list.length} 个已注销账号待删除`,
+    `有 ${list.length} 个账号已注销，书签等数据已清空，但登录记录没能自动删除（出错，或账号在封禁中），需要你手动删。\n\n最早注销：${day(first)}\n请在 ${day(first + 3 * DAY)} 前删除（隐私政策承诺 3 个工作日内移除）\n\n到 ${origin} 的用户页选「已注销」核对邮箱，再到云开发控制台的用户管理里删除。没删完之前，每天会再提醒一次。`)
+  await ports.rpc('mark_billing_alerts', { p_keys: list.map((a) => a.key) })
+  return 1
+}
+
+/** 定时任务唤起的全部提醒；一种失败不影响另一种，最后仍抛出，让任务记为失败 */
+export async function sendAlerts(ports: Pick<AdminPorts, 'rpc' | 'notify'>, origin: string): Promise<number> {
+  const done = await Promise.allSettled([sendBillingAlerts(ports, origin), sendClosedAlert(ports, origin)])
+  const bad = done.find((r) => r.status === 'rejected')
+  if (bad) throw bad.reason
+  return done.reduce((n, r) => n + (r.status === 'fulfilled' ? r.value : 0), 0)
+}
+
 // ── 用户诊断 ────────────────────────────────────────────
 
 /** admin_diag 的返回；events 里同类记录已按 10 分钟间隔合并 */

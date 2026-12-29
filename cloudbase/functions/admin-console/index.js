@@ -8,7 +8,7 @@
  * 部署与绑定步骤见 docs/ADMIN_CONSOLE.md。
  */
 const http = require('http')
-const { createAdminHandler, createGatewayAuth, readAdminConfig, sendBillingAlerts, verifyCbToken } = require('./admin-core.js')
+const { createAdminHandler, createGatewayAuth, readAdminConfig, sendAlerts, verifyCbToken } = require('./admin-core.js')
 const { INTERNAL_HEADER, verifyInternal } = require('./internal-call.js')
 const { SmtpSession, buildMime, withTimeout } = require('./smtp.js')
 
@@ -63,7 +63,7 @@ function createLiveHandler() {
   const notify = (subject, text) => sendNotice(config.email, subject, text)
   return {
     handler: createAdminHandler(config, { rpc, notify, ...createGatewayAuth({ envId: ENV_ID, verifyToken }) }),
-    billingAlerts: () => sendBillingAlerts({ rpc, notify }, config.origin),
+    billingAlerts: () => sendAlerts({ rpc, notify }, config.origin),
   }
 }
 

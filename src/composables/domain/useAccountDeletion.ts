@@ -7,8 +7,8 @@
  *   2) 本机数据（IndexedDB + localStorage）清空
  *   3) 登出并刷新页面
  *
- * 账号记录本身（CloudBase auth 账号）由运营方人工核验后删除——云函数只有
- * publishable 级 APIKEY，没有管理密钥，无法调用账号删除接口。法律文档已按此口径表述。
+ * 账号记录本身（CloudBase auth 账号）由云函数用本次验证码换来的本人授权当场删除；
+ * 没删成的（accountPendingDeletion）由运营方在 3 个工作日内人工删除，与法律文档口径一致。
  */
 import { getApiToken } from '../../lib/authDriver.js'
 import { edgeFnUrl } from '../../lib/cloudbase.js'
@@ -38,7 +38,7 @@ export interface AccountDeletionResult {
   dataDeleted?: boolean
   /** 图片是否已全部删除；false 时由每日维护任务补删 */
   imagesComplete?: boolean
-  /** 待人工删除的账号记录 */
+  /** 登录账号没能当场删掉，待人工删除 */
   accountPendingDeletion?: boolean
 }
 
