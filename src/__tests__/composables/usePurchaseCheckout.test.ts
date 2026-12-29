@@ -154,4 +154,13 @@ describe('usePurchaseCheckout', () => {
     expect(co.qrDataUrl.value).toBe('')
     expect(pay.startPolling).not.toHaveBeenCalled()
   })
+
+  it('可指定默认渠道（手机默认支付宝），不指定仍是微信', async () => {
+    const { pay } = makePay()
+    pay.create.mockResolvedValue(null)
+    const deps = { pay: pay as never, getPlanId: () => 'p', renderQr: async () => 'img' }
+    expect(usePurchaseCheckout(deps).selectedChannel.value).toBe('wechat')
+    await usePurchaseCheckout({ ...deps, defaultChannel: 'alipay' }).subscribe()
+    expect(pay.create).toHaveBeenCalledWith('p', 'alipay')
+  })
 })

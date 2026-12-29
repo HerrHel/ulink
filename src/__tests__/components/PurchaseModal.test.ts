@@ -176,6 +176,16 @@ describe('PurchaseModal.vue（图2新格局）', () => {
     wrapper.unmount()
   })
 
+  it('4b. 手机上默认用支付宝下单（微信扫码在同一部手机上付不了）', async () => {
+    const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile Safari/537.36')
+    const wrapper = mount(PurchaseModal, { props: { visible: true, currentPlanId: 'free' }, attachTo: document.body })
+    await nextTick()
+    await wrapper.find('[data-testid="plan-plus_yearly"] .pur-card-btn').trigger('click')
+    expect(mockCreate).toHaveBeenCalledWith('plus_yearly', 'alipay')
+    wrapper.unmount()
+    ua.mockRestore()
+  })
+
   it('5. 普通未购用户显示「升级」，已有 PRO 会员在任何 PRO 周期档位均显示「续费」', async () => {
     // A. 免费版用户：PRO 方案显示「升级」
     const freeWrapper = mount(PurchaseModal, {

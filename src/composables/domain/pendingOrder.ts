@@ -66,8 +66,45 @@ export async function lookupPendingOrder(): Promise<{ state: 'paid' | 'payable';
   return { state: 'payable', order }
 }
 
+/** 付完跳回后的查单间隔：渠道结果常晚几秒 */
+const RETURN_CHECK_DELAYS_MS = [0, 2000, 3000, 5000, 8000]
+let confirming = false
+
+/** 从支付宝付完跳回：网址只说明「回来了」，是否到账一律以查单为准 */
+async function confirmPaymentReturn(): Promise<void> {
+  history.replaceState(null, '', location.origin + location.pathname)
+  const uid = useAuthStore().user?.id || ''
+  if (!read(uid)) {
+    // 原来的页面已先确认到账，这里只把会员状态刷新一下
+    await useEntitlement().refresh().catch(() => {})
+    return
+  }
+  toast(t('purchase.pending.confirming'))
+  for (const ms of RETURN_CHECK_DELAYS_MS) {
+    if (ms) await new Promise((r) => setTimeout(r, ms))
+    const found = await lookupPendingOrder()
+    const rec = read(useAuthStore().user?.id || '')
+    if (found?.state === 'paid' || !rec) {
+      await useEntitlement().refresh().catch(() => {})
+      if (found?.state === 'paid') toast(t('purchase.pending.paidToast'))
+      return
+    }
+  }
+  toastWithAction(t('purchase.pending.unconfirmed'), t('purchase.pending.view'), () => useUIStore().openPurchase())
+}
+
 /** 应用启动 / 登录后调用：到账则提示并刷新会员；还能付则提示一次，点了打开收银台 */
 export async function checkPendingOrderOnStart(): Promise<void> {
+  if (confirming) return
+  if (location.hash.includes('payment_success')) {
+    confirming = true
+    try {
+      await confirmPaymentReturn()
+    } finally {
+      confirming = false
+    }
+    return
+  }
   const found = await lookupPendingOrder()
   if (!found) return
   if (found.state === 'paid') {
