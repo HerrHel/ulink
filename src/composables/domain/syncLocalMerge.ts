@@ -67,6 +67,28 @@ function _collectLiveDescendants(ds: DataStore, rootId: string): string[] {
   return ids
 }
 
+/**
+ * 记下此刻待推的条目与字段，返回的函数清掉之后新增的那些（他端删除的附带结果，如解除父级、从组里剔除），不回推。
+ * 要按字段清：条目原本就有别的待推修改时，只看条目会把附带改动的字段一起推上去，盖掉他端的修改。
+ * goneId＝已彻底删除的条目，它的标记全部清掉。
+ */
+function _markEcho(ds: DataStore): (goneId?: string) => void {
+  const dirtyBefore = new Set(ds._dirtyIds)
+  const fieldsBefore = new Map([...ds._changedFields].map(([id, fields]) => [id, new Set(fields)]))
+  return (goneId) => {
+    for (const id of ds._dirtyIds) if (!dirtyBefore.has(id) || id === goneId) ds._dirtyIds.delete(id)
+    for (const [id, fields] of ds._changedFields) {
+      const before = fieldsBefore.get(id)
+      if (!before || id === goneId) { ds._changedFields.delete(id); continue }
+      for (const f of fields) {
+        if (before.has(f)) continue
+        fields.delete(f)
+        if (fields.base) delete fields.base[f]
+      }
+    }
+  }
+}
+
 /** 远端 DELETE/软删合并触发的本机删除：清衍生 dirty，避免回声推送 */
 export function _deleteWithoutEcho(
   ds: DataStore,
@@ -77,8 +99,7 @@ export function _deleteWithoutEcho(
 ) {
   // bookmark 父被删前先记录存活后代，软删父后将后代解孤儿（与远端 permanentDelete 对齐）
   const descendantIds = type === 'bookmark' ? _collectLiveDescendants(ds, id) : []
-  const dirtyBefore = new Set(ds._dirtyIds)
-  const changedBefore = new Set(ds._changedFields.keys())
+  const clearEcho = _markEcho(ds)
   // 组名单里的剔除只是这次删除的附带结果，不是本机移出成员：记了基准，他端恢复后就并不回来
   withoutGroupBase(() => _deleteEntity(ds, type, id))
   // 解孤儿：软删父后存活后代 parentId 置 null 变顶层可见，updateBookmark 维护 _childrenIdx。
@@ -87,13 +108,8 @@ export function _deleteWithoutEcho(
     const cbm = ds._bmMap[cid]
     if (cbm && !cbm.deletedAt) ds.updateBookmark(cid, { parentId: null })
   }
-  // 回声清理：仅清「dirtyBefore / changedBefore 之外」的衍生 dirty（如子项从所属组
-  // bookmarkIds 剔除触发的 group dirty、解孤儿 updateBookmark 自身的 dirty），不回推远端。
-  // #24: 旧实现额外用 `|| affectedIds.has(...)` 把受影响集（含存活后代）里**原本就存在**
-  // 的 dirty/changedFields 一并清掉 —— 用户未推的后代编辑被静默丢弃。只按 Before 集合
-  // 判定，保留用户原本就有的未推编辑；衍生 dirty 仍被清（不在 Before 集合里）。
-  for (const did of ds._dirtyIds) if (!dirtyBefore.has(did)) ds._dirtyIds.delete(did)
-  for (const cid of ds._changedFields.keys()) if (!changedBefore.has(cid)) ds._changedFields.delete(cid)
+  // 用户原本就有的未推编辑要留着（#24）
+  clearEcho()
   ds._newIds.delete(id)
   const maps = { bookmark: ds._bmMap, group: ds._grpMap, category: ds._catMap, attribute: ds._attrMap }
   const item = maps[type][id] as { deletedAt?: number; updatedAt?: number } | undefined
@@ -114,15 +130,13 @@ export function _permanentDeleteWithoutEcho(
   type: EntityType,
   id: string,
 ) {
-  const dirtyBefore = new Set(ds._dirtyIds)
-  const changedBefore = new Set(ds._changedFields.keys())
+  const clearEcho = _markEcho(ds)
   const deletedBefore = new Set(ds._deletedIds.keys())
 
   withoutGroupBase(() => _permanentDeleteHandlers[type]?.(ds, id))
 
   // 只清被删这一条：活着的子书签（只是解除父级）自己没推的修改要留着，否则永远不上云
-  for (const did of ds._dirtyIds) if (!dirtyBefore.has(did) || did === id) ds._dirtyIds.delete(did)
-  for (const cid of ds._changedFields.keys()) if (!changedBefore.has(cid) || cid === id) ds._changedFields.delete(cid)
+  clearEcho(id)
   ds._newIds.delete(id)
   for (const did of ds._deletedIds.keys()) if (!deletedBefore.has(did) || did === id) ds._deletedIds.delete(did)
   try { useSyncStore().removeConflict(id, type) } catch { /* ignore */ }

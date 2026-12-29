@@ -364,6 +364,7 @@ const REASONS = {
   admin_code_not_pending: '这个兑换码已被使用、已作废或已过期',
   admin_refund_not_paid: '这笔订单不是已支付状态',
   admin_refund_invalid_refund_amount: '退款金额不对',
+  admin_refund_refund_pending: '这笔订单的原路退款还没确认结果，请先再点一次「原路退款」核对。确实要登记部分退款，请过 24 小时再操作',
   admin_refund_refund_exceeds_order: '累计退款超过了订单金额',
 }
 

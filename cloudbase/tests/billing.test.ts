@@ -34,6 +34,8 @@ describe('RPC 可达性', () => {
     `record_order_check('x', 'NOTPAY', true)`,
     `list_billing_alerts()`,
     `list_closed_alerts()`,
+    `list_refund_alerts()`,
+    `record_refund_failure('x', 'r', 'CLOSED', 1)`,
     `closed_account_deletable('${U}')`,
     `mark_billing_alerts('[]')`,
     `billing_job(true)`,

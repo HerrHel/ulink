@@ -435,6 +435,7 @@ var REASONS = {
   invalid_refund_amount: "\u9000\u6B3E\u91D1\u989D\u4E0D\u5BF9",
   refund_exceeds_order: "\u7D2F\u8BA1\u9000\u6B3E\u8D85\u8FC7\u4E86\u8BA2\u5355\u91D1\u989D",
   already_refunded: "\u8FD9\u7B14\u8BA2\u5355\u5DF2\u7ECF\u9000\u8FC7\u6B3E\u4E86",
+  refund_pending: "\u8FD9\u7B14\u8BA2\u5355\u7684\u539F\u8DEF\u9000\u6B3E\u8FD8\u6CA1\u786E\u8BA4\u7ED3\u679C\uFF0C\u8BF7\u5148\u518D\u70B9\u4E00\u6B21\u300C\u539F\u8DEF\u9000\u6B3E\u300D\u6838\u5BF9\u3002\u786E\u5B9E\u8981\u767B\u8BB0\u90E8\u5206\u9000\u6B3E\uFF0C\u8BF7\u8FC7 24 \u5C0F\u65F6\u518D\u64CD\u4F5C",
   refund_amount_changed: "\u8BA2\u5355\u7684\u53EF\u9000\u91D1\u989D\u5DF2\u7ECF\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5",
   refund_daily_count: "24 \u5C0F\u65F6\u5185\u6700\u591A\u539F\u8DEF\u9000\u6B3E 5 \u7B14\uFF0C\u8D85\u51FA\u7684\u8BF7\u5230\u5546\u6237\u540E\u53F0\u9000\u6B3E\u540E\u518D\u767B\u8BB0",
   refund_daily_amount: "24 \u5C0F\u65F6\u5185\u539F\u8DEF\u9000\u6B3E\u5408\u8BA1\u4E0D\u80FD\u8D85\u8FC7 300 \u5143\uFF0C\u8D85\u51FA\u7684\u8BF7\u5230\u5546\u6237\u540E\u53F0\u9000\u6B3E\u540E\u518D\u767B\u8BB0",
@@ -442,6 +443,7 @@ var REASONS = {
   not_unfulfilled: "\u8FD9\u7B14\u6536\u6B3E\u5DF2\u7ECF\u5904\u7406\u8FC7\u4E86",
   code_not_pending: "\u8FD9\u4E2A\u5151\u6362\u7801\u5DF2\u88AB\u4F7F\u7528\u3001\u5DF2\u4F5C\u5E9F\u6216\u5DF2\u8FC7\u671F"
 };
+var REFUND_MAIL_MS = 5e3;
 var PAY_REASONS = {
   user_gone: "\u4ED8\u6B3E\u65F6\u8D26\u53F7\u5DF2\u6CE8\u9500\uFF0C\u4F1A\u5458\u6CA1\u6CD5\u53D1\u653E\uFF0C\u9700\u8981\u9000\u6B3E",
   refunded: "\u8BA2\u5355\u9000\u6B3E\u540E\u53C8\u6536\u5230\u4E00\u7B14\u4ED8\u6B3E\uFF0C\u9700\u8981\u9000\u6B3E",
@@ -487,8 +489,25 @@ async function sendClosedAlert(ports, origin) {
   await ports.rpc("mark_billing_alerts", { p_keys: list.map((a) => a.key) });
   return 1;
 }
+async function sendRefundAlerts(ports, origin) {
+  const rows = await ports.rpc("list_refund_alerts", {});
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return 0;
+  const items = list.map((a, i) => [
+    `${i + 1}. ${a.kind === "failed" ? `\u5FAE\u4FE1\u53D7\u7406\u540E\u6CA1\u6709\u9000\u6210\uFF0C\u94B1\u6CA1\u5230\u7528\u6237\u624B\u91CC${a.registered ? "\uFF0C\u4F46\u4F1A\u5458\u5DF2\u6309\u9000\u6B3E\u5904\u7406" : ""}\u3002\u8BF7\u5230\u5FAE\u4FE1\u5546\u6237\u5E73\u53F0\u5904\u7406` : "\u539F\u8DEF\u9000\u6B3E\u8FD8\u6CA1\u786E\u8BA4\u7ED3\u679C\uFF0C\u53EF\u80FD\u5DF2\u9000\u4E5F\u53EF\u80FD\u6CA1\u9000\u3002\u8BF7\u5230\u540E\u53F0\u5BF9\u8FD9\u7B14\u8BA2\u5355\u518D\u70B9\u4E00\u6B21\u300C\u539F\u8DEF\u9000\u6B3E\u300D\u6838\u5BF9\uFF0C\u4E0D\u4F1A\u91CD\u590D\u9000\u94B1"}`,
+    `\u91D1\u989D\uFF1A${a.cents === null ? "\u672A\u77E5" : `${(a.cents / 100).toFixed(2)} \u5143`}\uFF08${a.channel === "wechat" ? "\u5FAE\u4FE1" : "\u652F\u4ED8\u5B9D"}\uFF09`,
+    `\u65F6\u95F4\uFF1A${new Date(a.at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}`,
+    `\u8BA2\u5355\u53F7\uFF1A${a.order_id}`,
+    `\u9000\u6B3E\u5355\u53F7\uFF1A${a.refund_no}`
+  ].join("\n"));
+  await ports.notify(`\u4E0E\u94FE\uFF1A\u6709 ${list.length} \u7B14\u9000\u6B3E\u9700\u8981\u5904\u7406`, `${items.join("\n\n")}
+
+\u540E\u53F0\u5730\u5740\uFF1A${origin}`);
+  await ports.rpc("mark_billing_alerts", { p_keys: list.map((a) => a.key) });
+  return list.length;
+}
 async function sendAlerts(ports, origin) {
-  const done = await Promise.allSettled([sendBillingAlerts(ports, origin), sendClosedAlert(ports, origin)]);
+  const done = await Promise.allSettled([sendBillingAlerts(ports, origin), sendClosedAlert(ports, origin), sendRefundAlerts(ports, origin)]);
   const bad = done.find((r) => r.status === "rejected");
   if (bad) throw bad.reason;
   return done.reduce((n, r) => n + (r.status === "fulfilled" ? r.value : 0), 0);
@@ -646,13 +665,13 @@ function createAdminHandler(c, ports, opts = {}) {
     if (!await allow(`totp-used:${step}`, 1, 300)) return fail(400, "\u8FD9\u4E2A\u9A8C\u8BC1\u7801\u5DF2\u7ECF\u7528\u8FC7\uFF0C\u8BF7\u7B49\u4E0B\u4E00\u4E2A");
     return null;
   }
-  async function notify(subject, what) {
+  async function notify(subject, what, limitMs) {
     const when = new Date(now()).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" });
     const body = `${what}
 \u65F6\u95F4\uFF1A${when}\uFF08\u5317\u4EAC\u65F6\u95F4\uFF09
 
 \u5982\u679C\u4E0D\u662F\u4F60\u672C\u4EBA\uFF0C\u8BF7\u7ACB\u5373\u5728\u7535\u8111\u4E0A\u91CD\u65B0\u751F\u6210\u5BC6\u94A5\uFF08docs/ADMIN_CONSOLE.md\u300C\u7D27\u6025\u505C\u7528\u300D\uFF09\u3002`;
-    await ports.notify(subject, body).catch((e) => console.error("[admin-console] notify:", e instanceof Error ? e.message : "error"));
+    await ports.notify(subject, body, limitMs).catch((e) => console.error("[admin-console] notify:", e instanceof Error ? e.message : "error"));
   }
   async function checkTotp(code) {
     const bad = await useTotp("totp", 5, code);
@@ -718,10 +737,10 @@ function createAdminHandler(c, ports, opts = {}) {
     const facts = [`\u91D1\u989D\uFF1A${(Number(args.cents) / 100).toFixed(2)} \u5143`, `\u8BA2\u5355\u53F7\uFF1A${args.orderId}`, `\u9000\u6B3E\u5355\u53F7\uFF1A${no}`, `\u539F\u56E0\uFF1A${args.note}`];
     if (!out.ok) {
       const error = out.error || "\u9000\u6B3E\u6CA1\u6709\u5B8C\u6210\uFF0C\u8BF7\u5230\u5546\u6237\u540E\u53F0\u6838\u5BF9";
-      await notify("\u4E0E\u94FE\u540E\u53F0\u64CD\u4F5C\uFF1A\u539F\u8DEF\u9000\u6B3E\u6CA1\u6709\u5B8C\u6210", [`\u540E\u53F0\u53D1\u8D77\u4E86\u300C\u539F\u8DEF\u9000\u6B3E\u300D\uFF0C\u4F46\u6CA1\u6709\u5B8C\u6210\u786E\u8BA4\uFF1A${error}`, ...facts].join("\n"));
+      await notify("\u4E0E\u94FE\u540E\u53F0\u64CD\u4F5C\uFF1A\u539F\u8DEF\u9000\u6B3E\u6CA1\u6709\u5B8C\u6210", [`\u540E\u53F0\u53D1\u8D77\u4E86\u300C\u539F\u8DEF\u9000\u6B3E\u300D\uFF0C\u4F46\u6CA1\u6709\u5B8C\u6210\u786E\u8BA4\uFF1A${error}`, ...facts].join("\n"), REFUND_MAIL_MS);
       return fail(409, error);
     }
-    await notify("\u4E0E\u94FE\u540E\u53F0\u64CD\u4F5C\uFF1A\u539F\u8DEF\u9000\u6B3E", ["\u540E\u53F0\u6267\u884C\u4E86\u300C\u539F\u8DEF\u9000\u6B3E\u300D\uFF0C\u6E20\u9053\u5DF2\u53D7\u7406\uFF0C\u6B3E\u9879\u9000\u56DE\u539F\u4ED8\u6B3E\u8D26\u6237\u3002", ...facts].join("\n"));
+    await notify("\u4E0E\u94FE\u540E\u53F0\u64CD\u4F5C\uFF1A\u539F\u8DEF\u9000\u6B3E", ["\u540E\u53F0\u6267\u884C\u4E86\u300C\u539F\u8DEF\u9000\u6B3E\u300D\uFF0C\u6E20\u9053\u5DF2\u53D7\u7406\uFF0C\u6B3E\u9879\u9000\u56DE\u539F\u4ED8\u6B3E\u8D26\u6237\u3002", ...facts].join("\n"), REFUND_MAIL_MS);
     return reply(200, { data: out.data });
   }
   async function read(view, b) {

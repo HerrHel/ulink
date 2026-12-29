@@ -68,6 +68,7 @@ export const en = {
     failed: 'Operation failed',
     networkOffline: 'Network offline, please check your connection',
     offlineCannotOpen: 'You’re offline, so this can’t open yet. Try again once you’re back online.',
+    loadFailedRetry: 'Couldn’t open this. Check your connection and try again, or refresh the page.',
   },
   cards: {
     bookmark: 'Bookmark',
