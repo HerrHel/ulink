@@ -135,7 +135,7 @@
  * 交易、公开分享统计等）只在此创建一次，经 settingsContext 注入（见该文件说明）。
  * 面板打开 / 切页 / 登录态变化时的数据刷新也集中在此。
  */
-import { computed, nextTick, ref, watch, defineAsyncComponent } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
@@ -150,6 +150,7 @@ import { fetchUserCategoryShares } from '../../composables/domain/useDataShare.j
 import { SHARE_BASE } from '../../config/urls.js'
 import { CATEGORY_SHARE_PATH, groupShareUrl, loadMyGroupShareKeys } from '../../composables/domain/syncShare.js'
 import { dbRpc } from '../../lib/dbApi.js'
+import { lazyModal } from '../../lib/offlineChunk.js'
 import { useEntitlement } from '../../composables/domain/useEntitlement.js'
 import { useTransactions } from '../../composables/domain/useTransactions.js'
 import { t } from '../../i18n/index.js'
@@ -164,7 +165,7 @@ import SettingsFeedbackModal from './settings/SettingsFeedbackModal.vue'
 import { provideSettingsContext, type SettingsTab, type PublicShareItem } from './settings/settingsContext.js'
 
 // 异步组件：常驻挂载语义不变，但代码在首屏渲染后再拉取，不进首屏包
-const PurchaseModal = defineAsyncComponent(() => import('../modals/PurchaseModal.vue'))
+const PurchaseModal = lazyModal(() => import('../modals/PurchaseModal.vue'), () => { showPurchase.value = false })
 
 
 const currentTab = ref<SettingsTab>('account')

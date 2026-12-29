@@ -402,4 +402,53 @@ describe('cbAuthGuard', () => {
       expect(bad.m.getStorage()?.refresh_token).toBe('rt2')
     })
   })
+
+  describe('另一个标签页换成别的账号：原账号的请求不能带新账号的令牌重发', () => {
+    const jwt = (sub: string, n = 1) => `h.${btoa(JSON.stringify({ sub, n }))}.s`
+    const credsOf = (sub: string, n = 1, freshMs = 7200_000): CbCredentialsLike => ({
+      access_token: jwt(sub, n), refresh_token: `rt-${sub}-${n}`, expires_in: 7200, expires_at: new Date(Date.now() + freshMs).toISOString(),
+    })
+    const unauthorized = { statusCode: 401, data: {} }
+
+    it.each([['A', 2, 2], ['B', 1, 1]])('数据库请求 401 期间存储变成 %s：重发与否看账号', async (sub, n, sends) => {
+      const m = createMockCbApp(credsOf('A'))
+      m.appFetch.mockImplementation(async () => { m.setStorageDirect(credsOf(sub, n)); return unauthorized })
+      installCbAuthGuard(m.app)
+      expect(await m.app.request!.fetch!({ url: 'https://x.test' })).toEqual(unauthorized)
+      expect(m.appFetch).toHaveBeenCalledTimes(sends)
+      expect(m.memorySyncs[m.memorySyncs.length - 1]?.access_token).toBe(jwt(sub, n))
+    })
+
+    it('数据库请求 401 后刷新，刷新途中换号：不重发', async () => {
+      const m = createMockCbApp(credsOf('A'))
+      m.appFetch.mockResolvedValue({ statusCode: 401, data: {} })
+      m.origInternalRefresh.mockImplementation(async () => {
+        m.setStorageDirect(credsOf('B'))
+        await m.oauth2client.localCredentials.setCredentials(credsOf('A', 2))
+        return credsOf('A', 2)
+      })
+      installCbAuthGuard(m.app)
+      expect(await m.app.request!.fetch!({ url: 'https://x.test' })).toEqual(unauthorized)
+      expect(m.appFetch).toHaveBeenCalledTimes(1)
+      expect(m.getStorage()?.refresh_token).toBe('rt-B-1')
+    })
+
+    it('用户接口未认证期间换号：抛原错误，不重发', async () => {
+      const m = createMockCbApp(credsOf('A'))
+      const send = m.oauth2client.request
+      send.mockImplementation(async () => { m.setStorageDirect(credsOf('B')); throw { error: 'unauthenticated' } })
+      installCbAuthGuard(m.app)
+      await expect(m.oauth2client.request('/me', { withCredentials: true })).rejects.toEqual({ error: 'unauthenticated' })
+      expect(send).toHaveBeenCalledTimes(1)
+    })
+
+    it('发请求前取令牌时发现已换号：中止请求；会话恢复则拿到新账号的凭证去切换', async () => {
+      const m = createMockCbApp(credsOf('B'))
+      installCbAuthGuard(m.app)
+      const old = credsOf('A', 1, -1000)
+      await expect(m.oauth2client._refreshToken(old)).rejects.toMatchObject({ error: 'aborted' })
+      await expect(m.oauth2client.refreshToken(old)).resolves.toMatchObject({ refresh_token: 'rt-B-1' })
+      expect(m.origInternalRefresh).not.toHaveBeenCalled()
+    })
+  })
 })

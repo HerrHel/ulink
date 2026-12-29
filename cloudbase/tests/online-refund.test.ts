@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createAdminHandler, seal, totpAt, type AdminConfig } from '../_shared/admin-core'
+import { createAdminHandler, seal, sendAlerts, totpAt, type AdminConfig } from '../_shared/admin-core'
 import { makeUser, openDb, rpc as call, su } from './harness'
 // @ts-expect-error 云函数为 CJS，无类型声明
 import { explainRefundError, runRefund } from '../functions/pay/lib/channel-refund.js'
@@ -245,6 +245,109 @@ describe('结果不确定', () => {
       new SyntaxError('Unexpected token <'), Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
     ]) expect(explainRefundError(e)).toContain('不确定是否已退')
     expect(explainRefundError(Object.assign(new Error('wxpay_api_error: 余额不足'), { status: 403, code: 'NOT_ENOUGH' }))).toContain('余额不足')
+  })
+})
+
+describe('支付宝没处理完 ≠ 拒绝', () => {
+  it.each([
+    [{ code: '20000', sub_code: 'isp.unknow-error', sub_msg: '服务暂不可用' }, '不确定是否已退'],
+    [{ code: '20000', sub_code: 'aop.unknow-error' }, '不确定是否已退'],
+    [{ code: '40004', sub_code: 'ACQ.SELLER_BALANCE_NOT_ENOUGH', sub_msg: '卖家余额不足', httpStatus: 502 }, '不确定是否已退'],
+    [{ code: '40004', sub_code: 'ACQ.SELLER_BALANCE_NOT_ENOUGH', sub_msg: '卖家余额不足' }, '接口拒绝：卖家余额不足'],
+  ])('%j → %s', async ({ httpStatus, ...node }: J, say) => {
+    await addOrder('ra', { channel: 'alipay' })
+    reply = () => ({ alipay_trade_refund_response: node, httpStatus })
+    expect((await refund('ra', { args: { orderId: 'ra', cents: 1500, note: 'x' } })).body.error).toContain(say)
+    expect((await order('ra')).status).toBe('paid')
+  })
+})
+
+describe('等待时间', () => {
+  it('最慢的支付宝退款也赶得上：渠道 < 后台等待，后台等待 + 发邮件 < 函数上限', async () => {
+    const spy = vi.spyOn(AbortSignal, 'timeout')
+    await addOrder('ra', { channel: 'alipay' })
+    reply = (biz) => biz.method === 'alipay.trade.refund'
+      ? { alipay_trade_refund_response: { code: '10000', fund_change: 'N' } }
+      : { alipay_trade_fastpay_refund_query_response: { code: '10000', refund_status: 'REFUND_SUCCESS' } }
+    expect((await refund('ra', { args: { orderId: 'ra', cents: 1500, note: 'x' } })).status).toBe(200)
+    const channel = spy.mock.calls.reduce((s, [ms]) => s + ms, 0)
+    expect(spy).toHaveBeenCalledTimes(2)
+    const wait = Number(/AbortSignal\.timeout\((\d+)\)/.exec(readFileSync(resolve('cloudbase/functions/admin-console/index.js'), 'utf8'))![1])
+    const limit = Number(/'admin-console': \{ timeout: (\d+)/.exec(readFileSync(resolve('scripts/deploy-cloudbase-fn.mjs'), 'utf8'))![1]) * 1000
+    const mail = Number((notify.mock.calls[0] as unknown[])[2])
+    expect(mail).toBeGreaterThan(0)
+    // 各留几秒给冷启动和数据库
+    expect(channel + 4000).toBeLessThanOrEqual(wait)
+    expect(wait + mail + 4000).toBeLessThanOrEqual(limit)
+  })
+})
+
+describe('退款遗留提醒', () => {
+  const alerts = () => rpc('list_refund_alerts') as Promise<J[]>
+  const send = () => sendAlerts({ rpc, notify }, ORIGIN)
+  const age = (t: string) => su(db, `UPDATE private.channel_refunds SET requested_at = now() - $1::interval`, [t])
+  beforeEach(() => su(db, `DELETE FROM private.billing_alerts_sent`))
+
+  it('半小时没确认才提醒，一次；重新发起后又卡住再提醒；确认后不再提醒', async () => {
+    reply = () => new Error('timeout')
+    await refund('rw')
+    expect(await alerts()).toEqual([])
+    await age('31 minutes')
+    expect((await rpc('billing_job')).alerts).toBe(1)
+    notify.mockClear()
+    expect(await send()).toBe(1)
+    expect(notify.mock.calls[0].join()).toMatch(/1 笔退款需要处理[^]*还没确认结果[^]*15\.00 元[^]*rw[^]*RF_rw/)
+    expect(await send()).toBe(0)
+
+    await refund('rw')
+    await su(db, `UPDATE private.billing_alerts_sent SET sent_at = now() - interval '2 hours'`)
+    await age('31 minutes')
+    expect(await alerts()).toHaveLength(1)
+    reply = wx('SUCCESS')
+    expect((await refund('rw')).status).toBe(200)
+    await age('31 minutes')
+    expect(await alerts()).toEqual([])
+  })
+
+  it('微信受理后又没退成：说明会员已扣，微信重复推送只提醒一次；别的订单号忽略', async () => {
+    reply = wx('PROCESSING')
+    expect((await refund('rw')).status).toBe(200)
+    const fail = (id: string) => rpc('record_refund_failure', { p_order_id: id, p_refund_no: 'RF_rw', p_status: 'ABNORMAL', p_cents: 1500 })
+    await fail('none')
+    expect(await alerts()).toEqual([])
+    await fail('rw')
+    notify.mockClear()
+    expect(await send()).toBe(1)
+    expect(notify.mock.calls[0].join()).toMatch(/钱没到用户手里，但会员已按退款处理[^]*15\.00 元（微信）[^]*RF_rw/)
+    await fail('rw')
+    expect(await send()).toBe(0)
+    // 退款留痕还在，会员不自动改
+    expect((await order('rw')).refund).toMatchObject({ out_refund_no: 'RF_rw' })
+    expect(await daysLeft()).toBe(30)
+  })
+})
+
+describe('待确认期间的人工登记', () => {
+  const register = (cents: number) => refund('rw', { op: 'refund', args: { orderId: 'rw', cents, note: '商户后台退的' } })
+  it('不许登记另一个金额，渠道退成后仍能登记上；全额登记和 24 小时后不拦', async () => {
+    reply = () => new Error('timeout')
+    await refund('rw')
+    const r = await register(500)
+    expect(r.status).toBe(409)
+    expect(r.body.error).toContain('还没确认结果')
+    expect((await order('rw')).refunded_cents ?? 0).toBe(0)
+    reply = wx('SUCCESS')
+    expect((await refund('rw')).status).toBe(200)
+
+    await addOrder('o2')
+    reply = () => new Error('timeout')
+    await refund('o2')
+    expect((await refund('o2', { op: 'refund', args: { orderId: 'o2', cents: 1500, note: 'x' } })).status).toBe(200)
+
+    await addOrder('o3')
+    await refund('o3')
+    await su(db, `UPDATE private.channel_refunds SET requested_at = now() - interval '25 hours' WHERE order_id = 'o3'`)
+    expect((await refund('o3', { op: 'refund', args: { orderId: 'o3', cents: 500, note: 'x' } })).status).toBe(200)
   })
 })
 

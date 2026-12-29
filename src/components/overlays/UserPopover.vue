@@ -193,11 +193,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, reactive, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
+import { computed, ref, reactive, watch, onMounted, onUnmounted } from 'vue'
 import { useEntitlement } from '../../composables/domain/useEntitlement.js'
+import { lazyModal } from '../../lib/offlineChunk.js'
 import { prefetchPurchasePlans } from '../../composables/domain/usePurchasePlans.js'
 // 异步组件：常驻挂载语义不变，但代码在首屏渲染后再拉取，不进首屏包
-const PurchaseModal = defineAsyncComponent(() => import('../modals/PurchaseModal.vue'))
+const PurchaseModal = lazyModal(() => import('../modals/PurchaseModal.vue'), () => { showPurchase.value = false })
 import { useUserPopoverStore } from '../../stores/overlay.js'
 import { useAuth } from '../../composables/domain/useAuth.js'
 import { useCloudSync } from '../../composables/domain/useCloudSync.js'

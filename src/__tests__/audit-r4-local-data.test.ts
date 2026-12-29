@@ -10,11 +10,11 @@ import { useDataStore, DAM_KEY } from '../stores/data.js'
 import { useE2EStore } from '../stores/e2e.js'
 import { useUIStore } from '../stores/ui.js'
 import { bmForm, closeBmModal, openBmModal, saveBm } from '../composables/domain/useBookmark.js'
-import { _deleteWithoutEcho, _permanentDeleteWithoutEcho } from '../composables/domain/syncLocalMerge.js'
+import { _deleteWithoutEcho, _permanentDeleteWithoutEcho, mergeGroupMembers } from '../composables/domain/syncLocalMerge.js'
 import { reloadFromOtherInstance } from '../composables/useAppLifecycle.js'
 import { __testMarkDataReady, __testResetDataReady } from '../lib/dataReady.js'
 import { decryptPasswordWithKey, encrypt } from '../crypto.js'
-import type { Bookmark, EncryptedPassword } from '../types.js'
+import type { Bookmark, EncryptedPassword, SiblingGroup } from '../types.js'
 import BookmarkModal from '../components/modals/BookmarkModal.vue'
 
 const persisted = vi.hoisted(() => ({ data: null as unknown }))
@@ -99,6 +99,35 @@ describe('② 父书签在他端被删', () => {
     expect(ds._newIds.has('fresh')).toBe(true)
     expect(ds._dirtyIds.has('idle')).toBe(false)
     if (remove === _permanentDeleteWithoutEcho) expect(ds._dirtyIds.has('p')).toBe(false)
+  })
+})
+
+describe('② 他端删除的附带改动不回推，哪怕条目自己有别的待推修改', () => {
+  const group = (id: string, bookmarkIds: string[]) => ({
+    id, name: id, categoryId: 'uncategorized', icon: '', order: 0, isExpanded: false, attributes: {}, bookmarkIds, notes: '',
+    updatedAt: 1, createdAt: 1, useCount: 0, isPublic: false,
+  }) as unknown as SiblingGroup
+
+  it.each([
+    ['彻底删除', _permanentDeleteWithoutEcho],
+    ['移入回收站', _deleteWithoutEcho],
+  ])('%s：只留用户改过的字段；他端同时往组里加的成员不丢', (_n, remove) => {
+    const ds = useDataStore()
+    ds.bookmarks = [bm('a'), bm('p'), bm('x'), bm('child', { parentId: 'p' }), bm('moved', { parentId: 'p' })]
+    ds.siblingGroups = [group('g', ['a', 'p'])]
+    ds._syncMaps()
+    ds.updateBookmark('child', { title: '新标题' })
+    ds.updateGroup('g', { name: '新组名' })
+    // 用户自己改过父级的，这个字段要照推
+    ds.updateBookmark('moved', { parentId: 'a' })
+    remove(ds, 'bookmark', 'p')
+
+    expect([...ds._changedFields.get('child')!]).toEqual(['title'])
+    expect(Object.keys(ds._changedFields.get('child')!.base!)).toEqual(['title'])
+    expect([...ds._changedFields.get('g')!]).toEqual(['name'])
+    expect([...ds._changedFields.get('moved')!]).toEqual(['parentId'])
+    mergeGroupMembers(ds, 'g', ['a', 'x'], '')
+    expect(ds.groupMap.g.bookmarkIds).toEqual(['a', 'x'])
   })
 })
 

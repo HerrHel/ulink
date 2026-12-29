@@ -6,7 +6,7 @@ import type { PGlite } from '@electric-sql/pglite'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import Module, { createRequire } from 'node:module'
-import { generateKeyPairSync } from 'node:crypto'
+import { createCipheriv, createSign, generateKeyPairSync } from 'node:crypto'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { makeUser, openDb, rpc, run, su } from './harness'
@@ -18,6 +18,7 @@ const ORIGINAL_ENV = { ...process.env }
 let db: PGlite
 let pay: Server
 let ai: Server
+let channelKey = ''
 /** 外部请求（支付宝网关 / 模型）的假返回 */
 let outside: () => unknown = () => ({})
 
@@ -69,7 +70,10 @@ beforeAll(async () => {
     publicKeyEncoding: { type: 'spki', format: 'pem' },
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
   })
+  channelKey = keys.privateKey
   Object.assign(process.env, {
+    WXPAY_APPID: 'app', WXPAY_MCHID: 'm1', WXPAY_SERIAL_NO: 'S', WXPAY_PRIVATE_KEY: keys.privateKey, WXPAY_APIV3_KEY: 'k'.repeat(32),
+    WXPAY_PUBLIC_KEY: keys.publicKey, WXPAY_PUBLIC_KEY_ID: 'PUB_KEY_ID_1', WXPAY_NOTIFY_URL: 'https://example.test/n',
     CLOUDBASE_ENV_ID: 'test-env', CLOUDBASE_APIKEY: 'test', LLM_API_KEY: 'test', ALLOWED_ORIGINS: 'http://localhost:5173',
     ALIPAY_APP_ID: 'app', ALIPAY_PRIVATE_KEY: keys.privateKey, ALIPAY_PUBLIC_KEY: keys.publicKey,
   })
@@ -113,6 +117,43 @@ describe('账单与封禁', () => {
                   ON CONFLICT (user_id) DO UPDATE SET banned_until = EXCLUDED.banned_until`)
     expect(await post(pay, '/', 'ban-pay', { action: 'create', planId: 'plus_monthly', channel: 'alipay' }))
       .toEqual({ status: 403, body: { error: 'account_banned' } })
+  })
+})
+
+describe('微信退款结果回调', () => {
+  async function push(event: string, over: J = {}, forge = false) {
+    const c = createCipheriv('aes-256-gcm', 'k'.repeat(32), 'nonce1234567')
+    const plain = JSON.stringify({ mchid: 'm1', out_trade_no: 'wr1', out_refund_no: 'RF_wr1', refund_status: event.slice(7), amount: { refund: 1500 }, ...over })
+    const ciphertext = Buffer.concat([c.update(plain, 'utf8'), c.final(), c.getAuthTag()]).toString('base64')
+    const body = JSON.stringify({ event_type: event, resource: { ciphertext, nonce: 'nonce1234567' } })
+    const ts = String(Math.floor(Date.now() / 1000))
+    const signature = createSign('RSA-SHA256').update(`${ts}\nn\n${forge ? 'x' : body}\n`).sign(channelKey, 'base64')
+    const r = await realFetch(`http://127.0.0.1:${(pay.address() as AddressInfo).port}/notify/wechat`, { method: 'POST', body, headers: {
+      'wechatpay-timestamp': ts, 'wechatpay-nonce': 'n', 'wechatpay-serial': 'PUB_KEY_ID_1', 'wechatpay-signature': signature,
+    } })
+    return r.status
+  }
+  const saved = async () => (await su<{ f: J | null }>(db, `SELECT raw_callback->'refund_failed' AS f FROM orders WHERE id = 'wr1'`))[0].f
+
+  it('退款成功、伪造、别的商户都不记；异常要记下；没记上就让微信重推', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await makeUser(db, 'wr-user')
+    await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, paid_at, refunded_cents)
+      VALUES ('wr1', 'wr-user', 'plus_monthly', 1500, 'wechat', 'refunded', 'wr1', now(), 1500)`)
+    expect(await push('REFUND.SUCCESS')).toBe(200)
+    expect(await push('REFUND.ABNORMAL', {}, true)).toBe(400)
+    expect(await push('REFUND.ABNORMAL', { mchid: 'other' })).toBe(400)
+    expect(await saved()).toBeNull()
+
+    const down = vi.spyOn(rdb, 'rpc').mockResolvedValueOnce({ data: null, error: 'down' })
+    expect(await push('REFUND.ABNORMAL')).toBe(500)
+    expect(error.mock.calls.flat().join()).toContain('CRITICAL')
+    down.mockRestore()
+    expect(await push('REFUND.ABNORMAL')).toBe(200)
+    expect(await saved()).toMatchObject({ refund_no: 'RF_wr1', status: 'ABNORMAL', cents: 1500 })
+    vi.restoreAllMocks()
+    await su(db, `DELETE FROM orders WHERE id = 'wr1'`)
   })
 })
 

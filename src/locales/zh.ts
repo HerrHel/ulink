@@ -71,6 +71,7 @@ export const zh = {
     failed: '操作失败',
     networkOffline: '网络已断开，请检查网络连接',
     offlineCannotOpen: '当前离线，暂时打不开，联网后再试',
+    loadFailedRetry: '没能打开，请检查网络后再试。还是不行就刷新页面',
   },
   cards: {
     bookmark: '书签',
