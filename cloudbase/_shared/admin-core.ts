@@ -237,6 +237,7 @@ const REASONS: Record<string, string> = {
   daily_limit: '24 小时内的操作次数已达上限（30 次），急用请在电脑上操作',
   codes_daily_limit: '24 小时内最多创建 30 个兑换码',
   user_not_found: '找不到这个用户',
+  account_closed: '这个账号已注销，不能再操作',
   already_permanent: '该用户已是永久会员，无需延长',
   self_ban: '不能封禁自己的账号',
   not_banned: '该用户当前没有被封禁',

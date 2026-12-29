@@ -67,7 +67,10 @@ export async function prepareUnifiedMedia(
   userText: string,
   userId: string,
   opts: {
+    /** 用户停止后不再继续处理与上传，以中止错误结束 */
     signal?: AbortSignal
+    /** 已上传的音频（按附件 id）：同一轮重做时直接沿用，不再压缩上传一遍 */
+    uploadedAudio?: Map<string, LlmMediaPart>
     onProgress?: (text: string) => void
     /** 短视频也端侧拆解，不整段直传 */
     forceDecompose?: boolean
@@ -92,6 +95,7 @@ export async function prepareUnifiedMedia(
 
   for (const file of mediaFiles) {
     if (file.type === 'image') continue // 已在 images 中处理
+    opts.signal?.throwIfAborted()
     try {
       if (!userId) throw new Error('需要登录后才能发送媒体文件')
 
@@ -116,7 +120,7 @@ export async function prepareUnifiedMedia(
         }
 
         opts.onProgress?.(`正在对 ${file.name} 执行端侧音画拆解与抽帧…`)
-        const decomposed = await decomposeVideoForAi(rawFile, duration, userId, opts.onProgress)
+        const decomposed = await decomposeVideoForAi(rawFile, duration, userId, opts.onProgress, opts.signal)
 
         // 注入提取到的核心压缩音轨（16kHz 32kbps MP3）
         if (decomposed.audioUrl) {
@@ -151,6 +155,11 @@ export async function prepareUnifiedMedia(
       //   而 base64 有 4/3 膨胀系数——1MB 原文件就必然被网关拒收。
       //   MiMo 的 input_audio 又只认 base64（远程 URL 报「`data` is not set」），
       //   所以只能由服务端下载后转码，请求体始终只有几十字节。
+      const uploadedBefore = opts.uploadedAudio?.get(file.id)
+      if (uploadedBefore) {
+        mediaParts.push(uploadedBefore)
+        continue
+      }
       const rawFile = getRawAttachedFile(file.id)
       if (!rawFile) throw new Error('原始文件不可用，请重新上传')
 
@@ -166,15 +175,18 @@ export async function prepareUnifiedMedia(
       opts.onProgress?.(`${targetFile.name} 上传中`)
       // 对象不删除：云函数在后续请求中会来拉取，交给 maintenance 按保留期清理
       const uploaded = await uploadDeepMediaFile(targetFile, userId)
-      mediaParts.push({
+      const part: LlmMediaPart = {
         type: 'input_audio',
         input_audio: { url: uploaded.url, format: audioFormatOf(targetFile) },
-      })
+      }
+      mediaParts.push(part)
+      opts.uploadedAudio?.set(file.id, part)
     } catch (e) {
       failures.push(`【${file.name}】媒体处理失败：${(e as Error)?.message || '未知错误'}`)
     }
   }
 
+  opts.signal?.throwIfAborted()
   if (failures.length > 0) {
     throw new Error(t('ai.mediaNotSent', { reason: failures.join('；') }))
   }

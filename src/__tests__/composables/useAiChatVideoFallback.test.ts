@@ -107,6 +107,29 @@ describe('useAiChat — 整段直传视频被拒后降级', () => {
     expect(ai.chatTurns.value.find((c) => c.role === 'user')?.promptContent).toContain('拆解说明')
   })
 
+  it('拆解期间停止并开始新一轮：收到中止信号，不改新一轮的提示，也不重发', async () => {
+    streamMock.mockRejectedValueOnce(rejected(400))
+    let finish!: () => void
+    vi.mocked(prepareUnifiedMedia)
+      .mockResolvedValueOnce({ images: [], mediaParts: [], extraPrompt: '', directVideo: true })
+      .mockImplementationOnce(() => new Promise((r) => { finish = () => r({ images: [], mediaParts: [], extraPrompt: '' }) }))
+    mockState.aiAttachedFiles = [{ id: 'f1', name: 'a.mp4', type: 'video', size: 1, mimeType: 'video/mp4' }]
+    const ai = useAiChat()
+    ai.aiQuery.value = '有哪些网站'
+    const old = ai.handleAiSubmit()
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+    const opts = vi.mocked(prepareUnifiedMedia).mock.calls[1][3]!
+    expect(opts.uploadedAudio).toBe(vi.mocked(prepareUnifiedMedia).mock.calls[0][3]!.uploadedAudio)
+
+    ai.handleStopGenerating()
+    expect(opts.signal!.aborted).toBe(true)
+    ai.loadingTextKey.value = 'ai.extracting'
+    finish()
+    await old
+    expect(ai.loadingTextKey.value).toBe('ai.extracting')
+    expect(streamMock).toHaveBeenCalledTimes(1)
+  })
+
   it('其他错误不重发', async () => {
     streamMock.mockRejectedValueOnce(rejected(500))
     await submitVideo()

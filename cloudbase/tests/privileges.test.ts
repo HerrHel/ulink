@@ -49,6 +49,7 @@ const AUTH_EXEC = [
   'queue_group_image_delete(p_group_id text)',
   'record_share_fork(p_kind text, p_share_id text)',
   'revoke_my_api_token(p_id uuid)',
+  'sync_delta_v1(p_since timestamp with time zone, p_known text)',
   'set_my_timezone(p_tz text, p_initial boolean)',
   'upsert_public_category_share(p_category_id text)',
   'vault_clear(p_epoch uuid)',

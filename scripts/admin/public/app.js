@@ -250,7 +250,7 @@ const pages = {
     const { data, more } = await api('users', { params: { q: state.q, filter: state.filter, offset: state.offset } })
     return h('div', {}, table([
       ['用户', (r) => r.email || `无邮箱（${r.uid}）`, 'main'],
-      ['状态', (r) => [r.internal && tag('muted', '内部'), r.closed_at ? tag('muted', '已注销') : (r.banned_until ? tag('bad', '封禁中') : r.pro ? tag('good', planName(r.plan_id)) : tag('muted', r.expires_at ? '会员已到期' : '免费'))]],
+      ['状态', (r) => [r.internal && tag('muted', '内部'), r.closed_at && tag('muted', '已注销'), r.banned_until ? tag('bad', '封禁中') : !r.closed_at && (r.pro ? tag('good', planName(r.plan_id)) : tag('muted', r.expires_at ? '会员已到期' : '免费'))]],
       ['会员到期', (r) => (r.pro && !r.expires_at ? '永久' : day(r.expires_at)), 'extra'],
       ['书签', (r) => num(r.bookmarks), 'num'],
       ['最近同步', (r) => ago(r.last_sync)],
@@ -488,7 +488,7 @@ function renderUser(entry, close) {
     : e.pro ? `${planName(e.plan_id)}，${e.expires_at ? `${time(e.expires_at)} 到期` : '永久'}（${sourceName(e.source)}）` : `已失效，${time(e.expires_at)} 到期`
   const waiting = () => (error ? h('div', {}, errorBox(error), h('button', { type: 'button', onclick: () => showUser(u.uid, u.email) }, '重新分析')) : h('p', { class: 'muted' }, '正在分析…'))
   const tabs = {
-    info: ['概况', () => [u.closed_at ? h('p', { class: 'muted' }, `这个账号已于 ${time(u.closed_at)} 注销，书签等数据已清空，只剩登录记录。核对后到云开发控制台的用户管理里删除。`) : diag ? diagView(diag) : waiting(), h('h3', {}, '账号资料'), h('dl', {},
+    info: ['概况', () => [u.closed_at ? h('div', {}, h('p', { class: 'muted' }, `这个账号已于 ${time(u.closed_at)} 注销，书签等数据已清空，只剩登录记录。核对后到云开发控制台的用户管理里删除。`), u.banned_until && h('p', { class: 'bad' }, '注意：账号还在封禁中，删除后对方可以用同一邮箱重新注册，等于提前解封。')) : diag ? diagView(diag) : waiting(), h('h3', {}, '账号资料'), h('dl', {},
       fact('注册时间', time(u.created_at)), fact('会员', member),
       fact('分组 / 公开分享', `${num(u.groups)} / ${num(u.public_groups)}`),
       fact('本月用量', u.usage.length ? u.usage.map((x) => `${metricName(x.metric)} ${num(x.amount)}`).join('，') : '无'),

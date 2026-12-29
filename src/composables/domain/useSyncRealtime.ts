@@ -1,9 +1,9 @@
 /**
- * useSyncRealtime — 远端变更「准实时」拉取（CloudBase 60s 轮询）
+ * useSyncRealtime — 远端变更「准实时」拉取（CloudBase 20s 轮询）
  * 依赖：通过 onPullChanges 回调与主同步模块解耦
  *
  * CloudBase PG 没有 postgres_changes 推送，这里以定时 pullChanges 代替：
- * 页面可见时每 60s 跑一轮回调，后台停表省流量。切回前台的立即同步由 useCloudSync 的
+ * 页面可见时每 20s 跑一轮回调，后台停表省流量。切回前台的立即同步由 useCloudSync 的
  * visibilitychange 处理负责，这里只重新计时——两边都拉会让每次切回前台重复请求一遍，
  * 还会绕开熔断、抢走恢复探活。
  * 合并走 syncMergeCore 既有幂等路径（与 pull 共用同一决策）。
@@ -21,7 +21,7 @@ import { withLock } from '../../lib/withLock.js'
 let _pollTimer: ReturnType<typeof setTimeout> | null = null
 let _visibilityHandler: (() => void) | null = null
 let _lastPullChangesCallback: (() => Promise<boolean>) | null = null
-const POLL_INTERVAL_MS = 60_000
+const POLL_INTERVAL_MS = 20_000
 
 export function subscribeRealtime(onPullChanges?: () => Promise<boolean>) {
   const syncStore = useSyncStore()
@@ -41,7 +41,7 @@ export function subscribeRealtime(onPullChanges?: () => Promise<boolean>) {
   let pending = false
   const startTimer = () => {
     if (_pollTimer) clearTimeout(_pollTimer)
-    // 每次可见时随机选取首轮相位；之后维持一分钟间隔，不改变用户主动同步。
+    // 每次可见时随机选取首轮相位；之后大批量或失败时延长至一分钟，不改变用户主动同步。
     let timer: ReturnType<typeof setTimeout>
     const tick = () => {
       if (_pollTimer !== timer) return
@@ -51,9 +51,15 @@ export function subscribeRealtime(onPullChanges?: () => Promise<boolean>) {
       void withLock('linkvault-sync', async () => {
         if (_pollTimer !== timer || userId !== _getUserId() || globalThis.navigator?.onLine === false) return false
         return effectivePull()
-      }).catch(() => {}).finally(() => { pending = false })
+      }).catch(() => false).then(ok => {
+        pending = false
+        if (ok === false && _pollTimer === timer) {
+          clearTimeout(timer)
+          _pollTimer = timer = setTimeout(tick, 60_000)
+        }
+      })
     }
-    _pollTimer = timer = setTimeout(tick, POLL_INTERVAL_MS - Math.floor(Math.random() * 15000))
+    _pollTimer = timer = setTimeout(tick, POLL_INTERVAL_MS - Math.floor(Math.random() * 5000))
   }
   const stopTimer = () => {
     if (_pollTimer) {

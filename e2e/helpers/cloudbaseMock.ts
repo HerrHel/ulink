@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 /**
  * CloudBase 网关内存后端（E2E 专用，仅生产构建 / CloudBase 形态）。
  *
@@ -376,6 +377,19 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
       const auth = req.headers()['authorization'] || ''
       const caller = backend.users.find((x) => auth.endsWith(`e2e-at.${x.sub}`)) ?? backend.user
       const callerUid = caller.sub
+      if (fn === 'sync_delta_v1') {
+        const { p_since, p_known } = req.postDataJSON()
+        const since = p_since === '-infinity' ? 0 : Date.parse(p_since)
+        backend.requests.push({ device, method: 'POST', table: fn, query: since ? 'updated_at=gt.' + p_since : '' })
+        const batch: Record<string, unknown> = { owner: callerUid }
+        for (const table of ['categories', 'bookmarks', 'sibling_groups', 'custom_attributes']) {
+          const rows = [...(backend.tables.get(table)?.values() ?? [])]
+            .filter(row => row.user_id === callerUid && Date.parse(String(row.updated_at)) > since)
+          batch[table] = rows.length > 64 || Buffer.byteLength(JSON.stringify(rows)) > 65536 ? null : rows
+        }
+        const tag = createHash('sha256').update(JSON.stringify(batch)).digest('hex')
+        return reply(route, 200, tag === p_known ? { owner: callerUid, unchanged: tag } : { ...batch, tag })
+      }
       if (fn.startsWith('vault_')) {
         const params = req.postDataJSON()
         const store = backend.tables.get('vault_items') ?? new Map<string, Row>()

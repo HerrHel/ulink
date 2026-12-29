@@ -324,7 +324,7 @@ test.describe('CloudBase 同步（仅 prod 构建）', () => {
     await expect(card(a.page, '离线前标题')).toBeVisible({ timeout: 15000 })
 
     // 首次同步的最后一步是核对云端 id；等它发出，之后的内容请求才都是增量
-    const reads = (from = 0) => backend.requests.slice(from).filter((r) => r.method === 'GET' && r.table === 'bookmarks')
+    const reads = (from = 0) => backend.requests.slice(from).filter((r) => (r.method === 'GET' && r.table === 'bookmarks') || r.table === 'sync_delta_v1')
     await expect.poll(() => reads().some((r) => r.query.includes('select=id&')), { timeout: 15000 }).toBe(true)
 
     // 他端此刻才上传：编辑时间是 3 小时前，写入时间由云端盖章

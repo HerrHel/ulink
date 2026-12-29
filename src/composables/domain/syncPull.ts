@@ -49,12 +49,16 @@ export async function pullChanges(full = false): Promise<boolean> {
     const freshFrom = syncStore.freshSince(unlocked)
     const port = getSyncRemotePort()
 
+    // 空账号没有可用增量游标，继续按原频率检查，避免每 20 秒全表读取。
+    if (!since && port.selectDelta) port.slowPoll = true
     const inlineDeletes = port.inlineSoftDeletes || (full && port.versionedIds)
     // 各批查询并行发出。软删批次与（full 时的）全量 ID 对账必须在 _mergeIntoLocal
     // 之前拿到：对账守卫需要「云端该类型是否曾有过数据」的判据（allIds + softDeleted
     // 双路），否则首次注册用户（云端空库）的本地整库会被对账删光。
     const [sinceResults, softDelResults, reconcileQueries] = await Promise.all([
-      Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectSince(entityTypeToTable[type], userId, since))),
+      since > 0 && port.selectDelta
+        ? port.selectDelta(SYNC_ENTITY_ORDER.map(type => entityTypeToTable[type]), userId, since)
+        : Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectSince(entityTypeToTable[type], userId, since))),
       inlineDeletes
         ? Promise.resolve(SYNC_ENTITY_ORDER.map(() => ({ data: [], error: null })))
         : Promise.all(SYNC_ENTITY_ORDER.map(type => port.selectSoftDeleted(entityTypeToTable[type], userId, since))),
