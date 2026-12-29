@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net'
 import Module, { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { INTERNAL_HEADER, signInternal } from '../_shared/internal-call'
 import { makeUser, openDb, run, su } from './harness'
 
 const FN_DIR = resolve('cloudbase/functions/pay')
@@ -120,5 +121,22 @@ describe('pay 下单', () => {
     const r = await call('p-exp', { action: 'status', orderId: a.body.orderId })
     expect(r.status).toBe(200)
     expect(r.body.order.status).toBe('failed')
+  })
+})
+
+describe('原路退款内部入口', () => {
+  const send = async (refundNo: unknown, sig?: string) => {
+    const { port } = server.address() as AddressInfo
+    const r = await fetch(`http://127.0.0.1:${port}/pay/internal/refund`, { method: 'POST', body: JSON.stringify({ refundNo }), headers: sig ? { [INTERNAL_HEADER]: sig } : {} })
+    return { status: r.status, body: await r.json() }
+  }
+  it('没有签名、别的用途、别的单号一律 403', async () => {
+    for (const sig of [undefined, signInternal('test', 'reconcile'), signInternal('test', 'refund:RF_b'), signInternal('other', 'refund:RF_a')]) {
+      expect((await send('RF_a', sig)).status).toBe(403)
+    }
+    expect((await send(undefined, signInternal('test', 'refund:undefined'))).status).toBe(403)
+  })
+  it('签名正确但没有已确认的记录：不退款', async () => {
+    expect(await send('RF_a', signInternal('test', 'refund:RF_a'))).toMatchObject({ status: 200, body: { ok: false, error: expect.stringContaining('已过期') } })
   })
 })

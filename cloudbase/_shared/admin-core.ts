@@ -36,6 +36,8 @@ export interface AdminPorts {
   rpc(name: string, args: Record<string, unknown>): Promise<unknown>
   /** 登录或写操作后给管理员发提醒邮件；发不出去只记日志，不影响结果 */
   notify(subject: string, text: string): Promise<void>
+  /** 请 pay 按已确认的退款单号原路退款并登记；等不到回复时抛出（可能已退） */
+  refund(refundNo: string): Promise<{ ok: boolean; error?: string; data?: unknown }>
 }
 
 export interface AdminRequest {
@@ -227,6 +229,8 @@ const OPS = new Map<string, { title: string; parse(a: Args): Args }>([
   ['mark_internal', { title: '标为内部账号', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID') }) }],
   ['unmark_internal', { title: '取消内部账号标记', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID') }) }],
   ['refund', { title: '登记退款', parse: (a) => ({ orderId: text(a.orderId, ID, '订单号'), cents: int(a.cents, 1, 100_000_000, '退款金额（分）') }) }],
+  // cents 是页面上确认过的金额，只用来核对；实际退多少由订单算（admin_refund_begin）
+  ['channel_refund', { title: '原路退款', parse: (a) => ({ orderId: text(a.orderId, ID, '订单号'), cents: int(a.cents, 1, 100_000_000, '退款金额（分）') }) }],
   ['codes', { title: '创建兑换码', parse: (a) => ({ plan: text(a.plan, ID, '套餐'), days: int(a.days, 1, 365, '有效期'), codes: newCodes(int(a.count, 1, 10, '数量')) }) }],
   ['resolve', { title: '标记异常收款已处理', parse: (a) => ({ orderId: text(a.orderId, ID, '订单号') }) }],
   ['void', { title: '作废兑换码', parse: (a) => ({ orderId: text(a.orderId, ID, '兑换码编号') }) }],
@@ -247,6 +251,10 @@ const REASONS: Record<string, string> = {
   not_paid: '这笔订单不是已支付状态',
   invalid_refund_amount: '退款金额不对',
   refund_exceeds_order: '累计退款超过了订单金额',
+  already_refunded: '这笔订单已经退过款了',
+  refund_amount_changed: '订单的可退金额已经变化，请刷新后重试',
+  refund_daily_count: '24 小时内最多原路退款 5 笔，超出的请到商户后台退款后再登记',
+  refund_daily_amount: '24 小时内原路退款合计不能超过 300 元，超出的请到商户后台退款后再登记',
   plan_inactive: '这个套餐已停用',
   not_unfulfilled: '这笔收款已经处理过了',
   code_not_pending: '这个兑换码已被使用、已作废或已过期',
@@ -531,6 +539,7 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     if (!b.passkey && (typeof b.code !== 'string' || !/^\d{6}$/.test(b.code))) return fail(400, '请输入 6 位动态码')
     const bad = b.passkey ? await usePasskey(b.passkey, writeBind(b)) : await useTotp('op', 10, b.code as string)
     if (bad) return bad
+    if (b.op === 'channel_refund') return channelRefund(b.opId, args)
     const r = await rpc('admin_write', { p_actor: c.uid, p_op_id: b.opId, p_op: b.op, p_args: args }) as Args | null
     if (r?.ok !== true) {
       const reason = REASONS[String(r?.reason)]
@@ -552,6 +561,32 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     return reply(200, { data: r })
   }
 
+  /**
+   * 原路退款：先在数据库留下记录（同时查上限），再请 pay 退款；pay 退成后就地登记。
+   * 没办成一律回 409 并说明原因：页面留在原处，重新确认即可重试，同一退款单号不会重复退钱。
+   */
+  async function channelRefund(opId: string, args: Args): Promise<AdminResponse> {
+    const begun = await rpc('admin_refund_begin', { p_op_id: opId, p_order_id: args.orderId, p_cents: args.cents, p_note: args.note }) as Args | null
+    if (begun?.ok !== true) {
+      const reason = REASONS[String(begun?.reason)]
+      if (!reason) throw new Error(`admin_refund_begin: ${String(begun?.reason)}`)
+      return fail(409, reason)
+    }
+    const no = String(begun.refund_no)
+    const out = await ports.refund(no).catch((e) => {
+      console.error('[admin-console] refund:', no, e instanceof Error ? e.message : 'error')
+      return { ok: false, error: '还没有收到退款结果，可能已经退了。请过半分钟再确认一次来核对，不会重复退钱', data: null }
+    })
+    const facts = [`金额：${(Number(args.cents) / 100).toFixed(2)} 元`, `订单号：${args.orderId}`, `退款单号：${no}`, `原因：${args.note}`]
+    if (!out.ok) {
+      const error = out.error || '退款没有完成，请到商户后台核对'
+      await notify('与链后台操作：原路退款没有完成', [`后台发起了「原路退款」，但没有完成确认：${error}`, ...facts].join('\n'))
+      return fail(409, error)
+    }
+    await notify('与链后台操作：原路退款', ['后台执行了「原路退款」，渠道已受理，款项退回原付款账户。', ...facts].join('\n'))
+    return reply(200, { data: out.data })
+  }
+
   async function read(view: string, b: Record<string, unknown>): Promise<AdminResponse> {
     const offset = b.offset === undefined ? 0 : b.offset
     const q = b.q === undefined ? '' : b.q
@@ -571,6 +606,11 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
       // 设备单独取：取不到时诊断照常显示
       const devices = summarizeDevices(await rpc('admin_devices', { p_uid: q }).catch(() => null))
       return reply(200, { data: { ...data, alerts: diagnose(data as unknown as Diag, now()), devices } })
+    }
+    // 没确认结果的退款单独取：取不到时详情照常显示
+    if (view === 'user') {
+      const refunds = await rpc('admin_refund_pending', { p_uid: q }).catch(() => null)
+      return reply(200, { data: { ...data, refunds: Array.isArray(refunds) ? refunds : [] }, more: false })
     }
     // 转化统计单独取：取不到（如迁移还没应用）时概览照常显示
     if (view === 'overview') {

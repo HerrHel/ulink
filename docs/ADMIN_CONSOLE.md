@@ -13,9 +13,9 @@
 | 登录、会话、取数与写操作逻辑（真源） | `cloudbase/_shared/admin-core.ts` |
 | 接口（云函数） | `cloudbase/functions/admin-console/` |
 | 页面与转发 / 构建 | `admin-web/` / `scripts/admin/build-web.mjs` → `admin-web/dist` |
-| 数据库函数 | `cloudbase/migrations/20261222000001_admin_read.sql`（取数）、`20261222000002_admin_write.sql`（写操作、兑换码列表）、`20261222000003_admin_passkeys.sql`（指纹设备）、`20261225000003_admin_diag.sql`（用户诊断） |
+| 数据库函数 | `cloudbase/migrations/20261222000001_admin_read.sql`（取数）、`20261222000002_admin_write.sql`（写操作、兑换码列表）、`20261222000003_admin_passkeys.sql`（指纹设备）、`20261225000003_admin_diag.sql`（用户诊断）、`20261229000030_channel_refunds.sql`（原路退款） |
 | 绑定脚本 / 本地演示 | `scripts/admin/setup-online.mjs` / `scripts/admin/online-demo.mjs` |
-| 测试 | `cloudbase/tests/admin-online.test.ts` |
+| 测试 | `cloudbase/tests/admin-online.test.ts`、`cloudbase/tests/online-refund.test.ts` |
 
 ## 能做的操作
 
@@ -27,12 +27,28 @@
 | 封禁 / 解封 | 用户详情 | 不能封管理员自己；封禁后不能用 AI、购买、兑换、新开分享 |
 | 标为 / 取消内部账号 | 用户详情 | 只影响后台统计，不影响账号本身 |
 | 标记异常收款已处理 | 概览的提醒，或订单页「待处理的收款」 | 只做标记，不退款，不动订单状态与会员 |
+| 原路退款 | 用户详情的订单里 | **真退钱**：退回该订单剩余全部金额并自动登记；24 小时最多 5 笔、合计 300 元，见下节 |
 | 登记退款 | 用户详情的订单里 | 只记账不打款；累计不超过订单金额，全额会扣掉这笔订单的天数，扣完没有剩余则终止会员 |
 
 - 每次都要填原因或用途，并按一次指纹 / 刷脸，或输入一个没用过的动态码（登录刚用过的码也不行）。
 - 全部操作合计 24 小时最多 30 次；动态码 15 分钟最多试 10 次、每天 40 次。上限写在 `admin_write` 里，要更多请用电脑。
 - 业务改动与 `audit_log` 同一事务提交，按操作编号去重：没收到结果时直接再点一次，不会重复执行。
 - 每次操作成功后发提醒邮件。完整的兑换码只在创建时显示一次，列表只有后四位，审计与邮件里都没有明文。
+
+## 原路退款（2026-12-29）
+
+顺序是「先留记录 → 再退钱 → 渠道确认后才登记并扣会员」：
+
+1. `admin-console` 验过指纹或动态码后调 `admin_refund_begin`：查订单与上限，写入 `private.channel_refunds`（状态 `pending`）。
+2. 带签名请 `pay` 的 `/pay/internal/refund` 退款。签名绑定退款单号，请求里没有金额；`pay` 只退 15 分钟内确认过的记录，金额从数据库取。商户密钥只在 `pay`，后台函数没有。
+3. 渠道确认（微信 `SUCCESS` / `PROCESSING`，支付宝退款成功）后，`pay` 调 `admin_refund_finish`，在同一事务里登记退款、扣天数、写审计，状态改为 `done`。
+
+- **不会重复退钱**：退款单号 `RF_<订单号>[_<已退金额分>]` 与本机管理页相同，渠道按它去重；重试或手机、电脑各点一次都只退一次。
+- **没收到结果**：订单保持已支付、会员不变，用户详情会提示「还没有确认结果」；再点一次「原路退款」即可核对。
+- **上限写在数据库里**：没确认结果的、被渠道拒绝的也占名额；重试同一笔不重复占。超出的去商户后台退，再「登记退款」。
+- 不支持部分退款。每次发起都会发邮件，写明金额、订单号和结果。
+- 微信受理后又变成「退款异常」不会自动通知，以商户平台为准。
+- 剩余风险：拿到后台权限的人能在上限内乱退，但钱只会回到原付款人，转不到别处。
 
 ## 用户诊断（2026-12-25）
 
@@ -64,7 +80,7 @@
 - **两步登录（首次与备用）**：邮箱验证码（只发给 `ADMIN_EMAIL`，换回的账号 uid 必须等于 `ADMIN_UID`）→ 手机验证器动态码。
 - **限次**：邮件每小时 5 封；邮箱验证码 15 分钟 10 次；动态码 15 分钟 5 次、每天 40 次，每个码只能用一次。
 - **留痕**：新设备验证与登录写 `audit_log`（`admin_device` / `admin_login`），每次登录发提醒邮件。
-- **固定入口**：函数只调用 `admin_read`、`admin_diag`、`admin_devices`、`admin_funnel`、`admin_codes`、`admin_write`、`admin_op_result`、`admin_passkey`、`consume_rate_limit`、`fn_audit_write`，不能执行任意 SQL。`admin_read` 标为 STABLE，数据库会拒绝其中的写入；不返回书签 / 笔记正文、密码、兑换码明文。
+- **固定入口**：函数只调用 `admin_read`、`admin_diag`、`admin_devices`、`admin_funnel`、`admin_codes`、`admin_write`、`admin_op_result`、`admin_passkey`、`admin_refund_begin`、`admin_refund_pending`、`consume_rate_limit`、`fn_audit_write`，不能执行任意 SQL。`admin_read` 标为 STABLE，数据库会拒绝其中的写入；不返回书签 / 笔记正文、密码、兑换码明文。
 - **内部入口**：带 `x-ulink-internal` 签名的请求（来自 `maintenance`）只会触发提醒邮件（异常收款、已注销账号待删除），不返回业务数据；邮件不含用户邮箱。它另外只调用 `list_billing_alerts`、`mark_billing_alerts`。
 
 ### 与主站的隔离
@@ -89,10 +105,10 @@
 
 ## 部署步骤
 
-1. 应用迁移 `20261222000001`～`20261222000003`、`20261224000001`（转化统计）、`20261225000003`（用户诊断）、`20261225000004`（按注册周看存下自己书签的人数）、`20261225000005`（AI 结果采纳统计）、`20261229000010`（导入书签文件统计）、`20261229000020`～`20261229000022`（内部与已注销账号，在其他迁移之后应用）、`20261229000023`（注销提醒）、`20261229000024`（已注销账号不能再延长会员或标为内部）、`20261226000001`（登录过的设备）与 `20261226000016`～`20261226000018`（异常收款）（先迁移，后部署函数）。
+1. 应用迁移 `20261222000001`～`20261222000003`、`20261224000001`（转化统计）、`20261225000003`（用户诊断）、`20261225000004`（按注册周看存下自己书签的人数）、`20261225000005`（AI 结果采纳统计）、`20261229000010`（导入书签文件统计）、`20261229000020`～`20261229000022`（内部与已注销账号，在其他迁移之后应用）、`20261229000023`（注销提醒）、`20261229000024`（已注销账号不能再延长会员或标为内部）、`20261226000001`（登录过的设备）、`20261226000016`～`20261226000018`（异常收款）与 `20261229000030`（原路退款）（先迁移，后部署函数）。
 2. 首次：生成密钥并扫码（二维码等同密码，在自己的终端里运行）：`node scripts/admin/setup-online.mjs <管理员邮箱>`
 3. 部署页面：`node scripts/admin/build-web.mjs`，再**进入 `admin-web/dist/` 目录**执行 `npx edgeone makers deploy . -n ulink-admin`（先 `npx edgeone login --site china`）。首次还要绑定自定义域名 `admin.ulink.ren`：加归属验证 TXT → 等平台分配 CNAME 目标 → 改解析 `admin CNAME admin.ulink.ren.pages.dnsoe5.com.` → **最后**才申请免费证书（目标分配前申请会丢失目标）。测试域名上登录会报「来源不对」，属正常。
-4. 部署接口：`node scripts/deploy-cloudbase-fn.mjs admin-console`。若在更新环境变量时断网失败，加 `--env-only` 重跑。
+4. 部署接口：`node scripts/deploy-cloudbase-fn.mjs admin-console`。改动涉及原路退款时，先部署 `pay`，再部署 `admin-console`，最后部署页面。若在更新环境变量时断网失败，加 `--env-only` 重跑。
 5. 验收：用动态码登录一次，绑定指纹，刷新后用指纹登录；建一个兑换码再作废；确认提醒邮件都收到。
 
 换域名时在 `.env.local` 设 `ADMIN_ORIGIN`（默认 `https://admin.ulink.ren`）后重新部署接口；通行密钥要重新绑定。

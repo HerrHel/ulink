@@ -414,6 +414,8 @@ var OPS = /* @__PURE__ */ new Map([
   ["mark_internal", { title: "\u6807\u4E3A\u5185\u90E8\u8D26\u53F7", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID") }) }],
   ["unmark_internal", { title: "\u53D6\u6D88\u5185\u90E8\u8D26\u53F7\u6807\u8BB0", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID") }) }],
   ["refund", { title: "\u767B\u8BB0\u9000\u6B3E", parse: (a) => ({ orderId: text(a.orderId, ID, "\u8BA2\u5355\u53F7"), cents: int(a.cents, 1, 1e8, "\u9000\u6B3E\u91D1\u989D\uFF08\u5206\uFF09") }) }],
+  // cents 是页面上确认过的金额，只用来核对；实际退多少由订单算（admin_refund_begin）
+  ["channel_refund", { title: "\u539F\u8DEF\u9000\u6B3E", parse: (a) => ({ orderId: text(a.orderId, ID, "\u8BA2\u5355\u53F7"), cents: int(a.cents, 1, 1e8, "\u9000\u6B3E\u91D1\u989D\uFF08\u5206\uFF09") }) }],
   ["codes", { title: "\u521B\u5EFA\u5151\u6362\u7801", parse: (a) => ({ plan: text(a.plan, ID, "\u5957\u9910"), days: int(a.days, 1, 365, "\u6709\u6548\u671F"), codes: newCodes(int(a.count, 1, 10, "\u6570\u91CF")) }) }],
   ["resolve", { title: "\u6807\u8BB0\u5F02\u5E38\u6536\u6B3E\u5DF2\u5904\u7406", parse: (a) => ({ orderId: text(a.orderId, ID, "\u8BA2\u5355\u53F7") }) }],
   ["void", { title: "\u4F5C\u5E9F\u5151\u6362\u7801", parse: (a) => ({ orderId: text(a.orderId, ID, "\u5151\u6362\u7801\u7F16\u53F7") }) }]
@@ -432,6 +434,10 @@ var REASONS = {
   not_paid: "\u8FD9\u7B14\u8BA2\u5355\u4E0D\u662F\u5DF2\u652F\u4ED8\u72B6\u6001",
   invalid_refund_amount: "\u9000\u6B3E\u91D1\u989D\u4E0D\u5BF9",
   refund_exceeds_order: "\u7D2F\u8BA1\u9000\u6B3E\u8D85\u8FC7\u4E86\u8BA2\u5355\u91D1\u989D",
+  already_refunded: "\u8FD9\u7B14\u8BA2\u5355\u5DF2\u7ECF\u9000\u8FC7\u6B3E\u4E86",
+  refund_amount_changed: "\u8BA2\u5355\u7684\u53EF\u9000\u91D1\u989D\u5DF2\u7ECF\u53D8\u5316\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5",
+  refund_daily_count: "24 \u5C0F\u65F6\u5185\u6700\u591A\u539F\u8DEF\u9000\u6B3E 5 \u7B14\uFF0C\u8D85\u51FA\u7684\u8BF7\u5230\u5546\u6237\u540E\u53F0\u9000\u6B3E\u540E\u518D\u767B\u8BB0",
+  refund_daily_amount: "24 \u5C0F\u65F6\u5185\u539F\u8DEF\u9000\u6B3E\u5408\u8BA1\u4E0D\u80FD\u8D85\u8FC7 300 \u5143\uFF0C\u8D85\u51FA\u7684\u8BF7\u5230\u5546\u6237\u540E\u53F0\u9000\u6B3E\u540E\u518D\u767B\u8BB0",
   plan_inactive: "\u8FD9\u4E2A\u5957\u9910\u5DF2\u505C\u7528",
   not_unfulfilled: "\u8FD9\u7B14\u6536\u6B3E\u5DF2\u7ECF\u5904\u7406\u8FC7\u4E86",
   code_not_pending: "\u8FD9\u4E2A\u5151\u6362\u7801\u5DF2\u88AB\u4F7F\u7528\u3001\u5DF2\u4F5C\u5E9F\u6216\u5DF2\u8FC7\u671F"
@@ -677,6 +683,7 @@ function createAdminHandler(c, ports, opts = {}) {
     if (!b.passkey && (typeof b.code !== "string" || !/^\d{6}$/.test(b.code))) return fail(400, "\u8BF7\u8F93\u5165 6 \u4F4D\u52A8\u6001\u7801");
     const bad = b.passkey ? await usePasskey(b.passkey, writeBind(b)) : await useTotp("op", 10, b.code);
     if (bad) return bad;
+    if (b.op === "channel_refund") return channelRefund(b.opId, args);
     const r = await rpc("admin_write", { p_actor: c.uid, p_op_id: b.opId, p_op: b.op, p_args: args });
     if (r?.ok !== true) {
       const reason = REASONS[String(r?.reason)];
@@ -696,6 +703,27 @@ function createAdminHandler(c, ports, opts = {}) {
     await notify(`\u4E0E\u94FE\u540E\u53F0\u64CD\u4F5C\uFF1A${spec.title}`, [`\u540E\u53F0\u6267\u884C\u4E86\u300C${spec.title}\u300D\u3002`, ...facts].join("\n"));
     return reply(200, { data: r });
   }
+  async function channelRefund(opId, args) {
+    const begun = await rpc("admin_refund_begin", { p_op_id: opId, p_order_id: args.orderId, p_cents: args.cents, p_note: args.note });
+    if (begun?.ok !== true) {
+      const reason = REASONS[String(begun?.reason)];
+      if (!reason) throw new Error(`admin_refund_begin: ${String(begun?.reason)}`);
+      return fail(409, reason);
+    }
+    const no = String(begun.refund_no);
+    const out = await ports.refund(no).catch((e) => {
+      console.error("[admin-console] refund:", no, e instanceof Error ? e.message : "error");
+      return { ok: false, error: "\u8FD8\u6CA1\u6709\u6536\u5230\u9000\u6B3E\u7ED3\u679C\uFF0C\u53EF\u80FD\u5DF2\u7ECF\u9000\u4E86\u3002\u8BF7\u8FC7\u534A\u5206\u949F\u518D\u786E\u8BA4\u4E00\u6B21\u6765\u6838\u5BF9\uFF0C\u4E0D\u4F1A\u91CD\u590D\u9000\u94B1", data: null };
+    });
+    const facts = [`\u91D1\u989D\uFF1A${(Number(args.cents) / 100).toFixed(2)} \u5143`, `\u8BA2\u5355\u53F7\uFF1A${args.orderId}`, `\u9000\u6B3E\u5355\u53F7\uFF1A${no}`, `\u539F\u56E0\uFF1A${args.note}`];
+    if (!out.ok) {
+      const error = out.error || "\u9000\u6B3E\u6CA1\u6709\u5B8C\u6210\uFF0C\u8BF7\u5230\u5546\u6237\u540E\u53F0\u6838\u5BF9";
+      await notify("\u4E0E\u94FE\u540E\u53F0\u64CD\u4F5C\uFF1A\u539F\u8DEF\u9000\u6B3E\u6CA1\u6709\u5B8C\u6210", [`\u540E\u53F0\u53D1\u8D77\u4E86\u300C\u539F\u8DEF\u9000\u6B3E\u300D\uFF0C\u4F46\u6CA1\u6709\u5B8C\u6210\u786E\u8BA4\uFF1A${error}`, ...facts].join("\n"));
+      return fail(409, error);
+    }
+    await notify("\u4E0E\u94FE\u540E\u53F0\u64CD\u4F5C\uFF1A\u539F\u8DEF\u9000\u6B3E", ["\u540E\u53F0\u6267\u884C\u4E86\u300C\u539F\u8DEF\u9000\u6B3E\u300D\uFF0C\u6E20\u9053\u5DF2\u53D7\u7406\uFF0C\u6B3E\u9879\u9000\u56DE\u539F\u4ED8\u6B3E\u8D26\u6237\u3002", ...facts].join("\n"));
+    return reply(200, { data: out.data });
+  }
   async function read(view, b) {
     const offset = b.offset === void 0 ? 0 : b.offset;
     const q = b.q === void 0 ? "" : b.q;
@@ -709,6 +737,10 @@ function createAdminHandler(c, ports, opts = {}) {
     if (view === "diag") {
       const devices = summarizeDevices(await rpc("admin_devices", { p_uid: q }).catch(() => null));
       return reply(200, { data: { ...data, alerts: diagnose(data, now()), devices } });
+    }
+    if (view === "user") {
+      const refunds = await rpc("admin_refund_pending", { p_uid: q }).catch(() => null);
+      return reply(200, { data: { ...data, refunds: Array.isArray(refunds) ? refunds : [] }, more: false });
     }
     if (view === "overview") {
       const funnel = await rpc("admin_funnel", {}).catch(() => null);

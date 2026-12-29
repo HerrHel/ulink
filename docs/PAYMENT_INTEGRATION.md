@@ -180,7 +180,7 @@ POST https://ulink.ren/pay
 
 ## 7. 未实现（已决策）
 
-- **退款 API 调用**：2026-10-31 决策「不做渠道退款 API」；**2026-12-27 调整**为：渠道退款 API 只在**本机管理页**（`npm run admin`）里实现——`scripts/admin/channel-refund.mjs` 调 `lib/wxpay.js` 的 `createRefund` / `lib/alipay.js` 的 `refundOrder`，成功后自动 `mark_order_refunded`（详见 `BILLING_OPS.md` §6.5）。不下发到云函数 `pay` 或手机在线后台，避免新增对外退款入口；原先「商户平台人工退款 → 登记留痕」流程和 `mark_order_refunded` 仍保留。政策见 `docs/legal/refund-policy.md`。
+- **退款 API 调用**：2026-10-31 决策「不做渠道退款 API」；**2026-12-27 调整**为：渠道退款 API 只在**本机管理页**（`npm run admin`）里实现——`scripts/admin/channel-refund.mjs` 调 `lib/wxpay.js` 的 `createRefund` / `lib/alipay.js` 的 `refundOrder`，成功后自动 `mark_order_refunded`（详见 `BILLING_OPS.md` §6.5）。不下发到云函数 `pay` 或手机在线后台，避免新增对外退款入口；原先「商户平台人工退款 → 登记留痕」流程和 `mark_order_refunded` 仍保留。政策见 `docs/legal/refund-policy.md`。 **2026-12-29 起**手机在线后台也能退：渠道调用抽到 `cloudbase/functions/pay/lib/channel-refund.js` 两边共用，`pay` 新增只认签名的 `/internal/refund`，用户端仍没有退款接口（见 `ADMIN_CONSOLE.md`「原路退款」）。
 - **对账（决策：保持人工）**：继续用商户后台导出对账；如订单量上升再考虑每日拉账单与 `orders` 比对告警。
 - **自动续费**：当前是一次性订阅（到期不自动扣款），符合"不自动续费"的合规取向。
 
