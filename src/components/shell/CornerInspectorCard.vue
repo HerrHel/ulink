@@ -808,8 +808,7 @@ defineExpose({
   font-size: 11.5px !important;
   line-height: 1.4 !important;
   margin-top: 3px !important;
-  padding: 4px 8px !important;
-  border-radius: 6px !important;
+  padding: 4px 0 !important;
 }
 
 .corner-inspector-body :deep(.card-tags) {
@@ -1160,7 +1159,7 @@ defineExpose({
   .corner-inspector-body :deep(.card-notes) {
     font-size: 12px !important;
     line-height: 1.45 !important;
-    padding: 6px 10px !important;
+    padding: 6px 0 !important;
   }
 
   .corner-inspector-body :deep(.btn-xs) {

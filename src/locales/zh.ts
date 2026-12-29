@@ -446,7 +446,6 @@ export const zh = {
     aiCloudWipeDone: '已清空云端对话与自定义偏好',
     aiCloudWipeFailed: '清空云端记录失败，请稍后重试',
     aiHabitsShow: '偏好设置（{n}）',
-    aiHabitsHide: '收起',
     aiHabitsEmpty: '暂无记录。你对生成结果的修改，以及你写的笔记和分类名，会逐渐整理到这里。',
     aiHabitsAuto: '自动',
     aiHabitsClear: '清除学习记录',

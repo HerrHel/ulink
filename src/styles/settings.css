@@ -1151,7 +1151,6 @@
 
   /* 法务链接与备案信息在窄屏换行排布 */
   .sp-legal-box{gap:4px 12px;padding:12px 14px;}
-  .sp-beian{padding:10px 0 0;gap:8px 12px}
 }
 
 /* 极窄屏（iPhone SE / 小屏安卓）再收紧一档 */
@@ -1163,9 +1162,14 @@
 .sp-beian{
   display:flex;
   flex-wrap:wrap;
-  gap:12px;
-  padding:8px 12px 2px;
+  gap:4px 12px;
+  padding:12px 16px; /* 左右与 .sp-card-row 一致 */
+  border-top:1px solid var(--border-light);
   font-size:var(--fs-2xs);
+}
+@media (max-width: 768px) {
+  /* 链接自带 44px 触控高度，上下不再留白 */
+  .sp-beian{padding:0 14px}
 }
 .sp-beian a{
   color:var(--text-tertiary,#8b8b8b);
@@ -1300,3 +1304,22 @@
 
 /* 死链检测视角下拉（2026-12-01）：不撑满整行 */
 .sp-perspective-select{width:auto;min-width:150px;max-width:220px}
+@media (max-width: 768px) {
+  /* 手机上说明与下拉上下排，否则说明被挤成 5 行 */
+  .sp-card-row:has(.sp-perspective-select){flex-direction:column;align-items:stretch;gap:8px}
+  .sp-perspective-select{width:100%;max-width:none}
+}
+
+/* AI「偏好设置」展开行：文字与其他行标题对齐，右侧箭头同 .sp-caret */
+.sp-habits-toggle{
+  display:flex;align-items:center;justify-content:space-between;width:100%;
+  font-size:var(--fs-base);font-weight:600;line-height:1.35;color:var(--text);text-align:left;
+}
+.sp-habits-toggle::after{
+  content:'›' / '';font-size:var(--fs-base);line-height:1;color:var(--text-muted);
+  transform:rotate(90deg);transition:transform 0.15s ease;
+}
+.sp-habits-toggle[aria-expanded="true"]::after{transform:rotate(-90deg)}
+@media (max-width: 768px) {
+  .sp-habits-toggle{font-size:var(--fs-sm);min-height:24px}
+}

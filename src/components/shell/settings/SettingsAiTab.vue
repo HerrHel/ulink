@@ -55,8 +55,8 @@
       <!-- AI 学到了什么：三段——你告诉 AI 的（可增删改，始终生效）/ AI 自己学到的（修正可删、归纳只读） -->
       <div class="sp-card-row sp-habits-row" data-testid="lv-ai-habits">
         <div class="sp-row-meta" style="width: 100%;">
-          <button type="button" class="btn btn-ghost btn-sm" data-testid="lv-ai-habits-toggle" @click="habitsOpen = !habitsOpen">
-            {{ habitsOpen ? t('settings.aiHabitsHide') : t('settings.aiHabitsShow', { n: totalCount }) }}
+          <button type="button" class="sp-habits-toggle" :aria-expanded="habitsOpen" data-testid="lv-ai-habits-toggle" @click="habitsOpen = !habitsOpen">
+            {{ t('settings.aiHabitsShow', { n: totalCount }) }}
           </button>
           <div v-if="habitsOpen" class="sp-habits-list">
             <div class="sp-habit-section-title">{{ t('settings.aiHabitsManualTitle') }}</div>

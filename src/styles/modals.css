@@ -654,7 +654,14 @@
 .share-disabled-section {
   margin-top: 14px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: 8px;
+}
+/* 放不下完整提示时（手机）输入框独占一行，按钮换到下一行 */
+.share-password-initial {
+  flex: 1 1 240px;
+  min-width: 0;
 }
 
 

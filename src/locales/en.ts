@@ -454,7 +454,6 @@ export const en = {
     aiCloudWipeDone: 'Cloud conversations and preferences cleared',
     aiCloudWipeFailed: 'Could not clear cloud copies, please try again',
     aiHabitsShow: 'Preferences ({n})',
-    aiHabitsHide: 'Hide',
     aiHabitsEmpty: 'Nothing here yet. Your edits to generated results, plus your notes and category names, will gradually appear here.',
     aiHabitsAuto: 'Auto',
     aiHabitsClear: 'Clear learned data',
