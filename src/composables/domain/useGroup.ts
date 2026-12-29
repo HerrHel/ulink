@@ -54,7 +54,7 @@ export function saveGroupBody(gid: string) {
   if (!sg) return;
   if (sg.notes && isThreePartCipher(sg.notes)) return;
   const editorHTML = EditorManager.getContentHTML(gid);
-  if (editorHTML !== null) {
+  if (editorHTML !== null && editorHTML !== sg.notes) {
     ds.updateGroup(gid, { notes: editorHTML })
   }
 }

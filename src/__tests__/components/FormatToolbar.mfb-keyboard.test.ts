@@ -62,7 +62,7 @@ const vvStub = Object.assign(new EventTarget(), { height: 768, offsetTop: 0 })
 
 /** rAF 同步立即执行回调（jsdom 真 rAF 异步与 useFakeTimers 不配） */
 function stubRafSync() {
-  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 0 })
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return null })
   vi.stubGlobal('cancelAnimationFrame', () => {})
 }
 
@@ -117,6 +117,29 @@ describe('FormatToolbar .mfb × 虚拟键盘开合', () => {
     vi.unstubAllGlobals()
     vi.useRealTimers()
     document.body.innerHTML = ''
+  })
+
+  it('同一帧多次滚动和缩放只处理最后的视口，卸载取消排队回调', async () => {
+    const frames: FrameRequestCallback[] = []
+    const cancel = vi.fn()
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb))
+    vi.stubGlobal('cancelAnimationFrame', cancel)
+    wrapper = await mountToolbar()
+    const mfb = await openBar()
+    for (let i = 0; i < 20; i++) {
+      setKeyboard(true)
+      vvStub.dispatchEvent(new Event('scroll'))
+    }
+    expect(frames).toHaveLength(1)
+    frames[0](0)
+    setKeyboard(false)
+    expect(frames).toHaveLength(2)
+    frames[1](1)
+    expect(mfb.open).toBe(false)
+    vvStub.dispatchEvent(new Event('scroll'))
+    wrapper.unmount()
+    wrapper = null
+    expect(cancel).toHaveBeenCalledWith(3)
   })
 
   it('1. 键盘收起 → mfb 必收（编辑器仍持焦点、无 blur 的 Android 返回键 / iOS「完成」场景）', async () => {

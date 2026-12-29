@@ -38,6 +38,7 @@ import { PAYLOAD_KEY } from '../../config/constants.js'
 import { pushUndo } from '../../composables/domain/useUndo.js'
 import { isImageFile, uploadAndInsertImages } from '../../composables/domain/useImageUpload.js'
 // 自定义图片扩展：不可选中（打字不误删）+ hover 手柄拖拽改大小，行为对齐 Word 嵌入型
+import { createNoteWriter } from './noteHtml.js'
 import { UploadedImage } from '../../lib/imageExtension.js'
 
 // 内联卡片 DOM 属性名（TipTap 节点 attrs 键 + HTML 属性）
@@ -164,6 +165,7 @@ function extractDocBmIds(ed: Editor): string[] {
   return ids
 }
 
+const writeNote = createNoteWriter()
 let localNotes: string | undefined
 function syncToStore(ed: Editor) {
   const cur = ds.groupMap[props.groupId]
@@ -187,7 +189,12 @@ function syncToStore(ed: Editor) {
   }
 
   const mergedIds = [...currentDocIds, ...preservedUnembedded]
-  localNotes = ed.getHTML()
+  localNotes = writeNote(ed)
+  if (localNotes === sg.notes && mergedIds.length === sg.bookmarkIds?.length &&
+    mergedIds.every((id, i) => id === sg.bookmarkIds[i])) {
+    localNotes = undefined
+    return
+  }
   ds.updateGroup(props.groupId, { notes: localNotes, bookmarkIds: mergedIds })
   debouncedSaveAppDataNotes(1200)
 }

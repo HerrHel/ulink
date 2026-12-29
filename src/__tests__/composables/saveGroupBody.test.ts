@@ -188,7 +188,7 @@ describe('saveGroupBody — 保存组笔记 body（notes）持久化唯一承载
     expect(mockData.updateGroup).not.toHaveBeenCalled()
   })
 
-  it('G. 连续两次 saveGroupBody(同 gid) 无缓存短路：每次都重查 sg+调 getContentHTML+调 updateGroup（HTML 态）', () => {
+  it('G. 每次都读最新正文，相同 HTML 不重复写入，后续修改仍保存', () => {
     const sg = makeGroup({ id: 'g1' })
     mockData.groupMap = { g1: sg }
     ;(EditorManager.getContentHTML as any).mockReturnValue('<p>a</p>')
@@ -197,10 +197,14 @@ describe('saveGroupBody — 保存组笔记 body（notes）持久化唯一承载
     saveGroupBody('g1')
 
     expect(EditorManager.getContentHTML).toHaveBeenCalledTimes(2)
+    expect(mockData.updateGroup).toHaveBeenCalledTimes(1)
+    expect(mockData.updateGroup).toHaveBeenLastCalledWith('g1', { notes: '<p>a</p>' })
+    vi.mocked(EditorManager.getContentHTML).mockReturnValue('<p>b</p>')
+    saveGroupBody('g1')
+    expect(EditorManager.getContentHTML).toHaveBeenCalledTimes(3)
     expect(mockData.updateGroup).toHaveBeenCalledTimes(2)
-    // 两次 updateGroup 都带 notes
-    expect((mockData.updateGroup as any).mock.calls[0]).toEqual(['g1', { notes: '<p>a</p>' }])
-    expect((mockData.updateGroup as any).mock.calls[1]).toEqual(['g1', { notes: '<p>a</p>' }])
+    expect(mockData.updateGroup).toHaveBeenLastCalledWith('g1', { notes: '<p>b</p>' })
+    expect(sg.notes).toBe('<p>b</p>')
   })
 
   it('H. 不同 gid 各自独立：saveGroupBody(g1) 只 updateGroup(g1) 不误写 g2', () => {
