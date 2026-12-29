@@ -3,6 +3,11 @@ import type { DataPatch } from './types.js'
 // 只保存一份可丢弃的数字倒排表，绝不写入原文、拼音或 RAG 切片。
 // 相邻槽位存差值。限制缓存大小，避免挤占主数据的存储配额。
 const MAX_BYTES = 48 * 1024 * 1024
+/**
+ * 索引算法版本。改了分词、入库字段或升级 pinyin-pro 后必须加一，否则旧缓存照样命中、静默漏搜。
+ * postingCache.test.ts 用固定样本核对倒排结果，算法变了没加版本会红。
+ */
+export const POSTINGS_VERSION = 1
 export function pack(postings: Map<number, number[]>): Uint8Array<ArrayBuffer> {
   let bytes = new Uint8Array(65536)
   let n = 0
@@ -87,7 +92,7 @@ function access(save?: Stored, current?: () => boolean): Promise<Stored | undefi
 }
 
 export async function openPostings(owner: string, patch: DataPatch, docs: number) {
-  const encoded = new TextEncoder().encode(JSON.stringify([location.pathname, owner, patch]))
+  const encoded = new TextEncoder().encode(JSON.stringify([POSTINGS_VERSION, location.pathname, owner, patch]))
   const additionalData = await crypto.subtle.digest('SHA-256', encoded)
   const stamp = Array.from(new Uint8Array(additionalData)).join('.')
   async function save(postings: Map<number, number[]>, current: () => boolean) {

@@ -390,7 +390,8 @@ export function useDeadLinkChecker() {
     toCheck: Bookmark[],
     representativeMap: Map<string, { representative: Bookmark; others: Bookmark[] }>,
     intervalMs: number,
-    mode: 'manual' | 'auto' = 'manual',
+    mode: 'manual' | 'auto',
+    signal: AbortSignal,
   ): Promise<number> {
     /** 「没测通」类原因：重试很可能给出确定结论 */
     const RETRYABLE: ReadonlySet<string> = new Set([
@@ -423,10 +424,10 @@ export function useDeadLinkChecker() {
       // 稍等再测：给瞬时抖动留恢复窗口（2s 足够覆盖常见的 DNS/连接重试周期）
       await new Promise((r) => setTimeout(r, RETRY_DELAY_MS))
       for (let i = 0; i < capped.length; i += RETRY_CONCURRENCY) {
-        if (_abort?.signal.aborted) break
+        if (signal.aborted) break
         const batch = capped.slice(i, i + RETRY_CONCURRENCY)
         const settled = await Promise.allSettled(batch.map((bm) => checkUrl(bm.url, bm.id, mode)))
-        if (hist !== _getHistCache()) break
+        if (signal.aborted || hist !== _getHistCache()) break
         for (let j = 0; j < batch.length; j++) {
           const res = settled[j]
           if (res.status !== 'fulfilled') continue
@@ -468,6 +469,8 @@ export function useDeadLinkChecker() {
     if (mode === 'auto' && inPrivateSpace()) return
     // 未登录不跑全量检测：服务端只服务登录用户，跑下去每条都是「未确认」（入口另有登录引导）
     if (!(await getApiToken().catch(() => null))) return
+    // 等令牌期间可能已有另一次检测开始
+    if (checking.value) return
     const ds = useDataStore()
     // RE-11：排除软删与 ignored，避免污染回收站项
     // 内网书签不参与检测；顺手清掉旧逻辑误落的死链/被墙标（P-1 存量修复）
@@ -485,7 +488,11 @@ export function useDeadLinkChecker() {
 
     checking.value = true
     progress.value = { done: 0, total: bookmarks.length, truncated }
-    _abort = new AbortController()
+    // 每次检测各用各的中止信号：停止后马上再开时，旧任务不能误读新任务的信号而继续跑
+    const run = new AbortController()
+    _abort = run
+    /** 已被后开的检测取代：不再写结果，也不动检测中状态 */
+    const superseded = () => _abort !== run
 
     Object.keys(results).forEach(k => delete results[k])
 
@@ -540,14 +547,14 @@ export function useDeadLinkChecker() {
     const processedRepCount = (count: number) => Math.min(count, toCheck.length)
 
     for (let i = 0; i < toCheck.length; i += batchSize) {
-      if (_abort.signal.aborted) break
+      if (run.signal.aborted) break
 
       const batch = toCheck.slice(i, i + batchSize)
       const batchResults = await Promise.allSettled(
         batch.map(b => checkUrl(b.url, b.id, mode))
       )
       // 检测途中换了空间：这批结果属于另一边，不记
-      if (hist !== _getHistCache()) break
+      if (superseded() || hist !== _getHistCache()) break
 
       for (let j = 0; j < batch.length; j++) {
         const result = batchResults[j]
@@ -580,6 +587,7 @@ export function useDeadLinkChecker() {
       }
     }
 
+    if (superseded()) return
     if (hist !== _getHistCache()) {
       _flushDeadLinkHistory()
       checking.value = false
@@ -587,7 +595,8 @@ export function useDeadLinkChecker() {
     }
 
     // 失败项复核：把「瞬时抖动」与「真的没了」区分开
-    await _retryTransientFailures(toCheck, representativeMap, intervalMs, mode)
+    await _retryTransientFailures(toCheck, representativeMap, intervalMs, mode, run.signal)
+    if (superseded()) return
 
     _flushDeadLinkHistory()
     checking.value = false

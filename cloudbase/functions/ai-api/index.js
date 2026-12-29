@@ -17,7 +17,9 @@ const { verifyCbToken } = require('./cb-auth.js')
 // 身份分层 + 分池全局桶（真源 cloudbase/_shared/tier-gate.ts，派生件勿手改）
 const { resolveIdentity, consumeBuckets, globalKey, rpcConsume } = require('./tier-gate.js')
 // 全局日预算（真源 cloudbase/_shared/daily-budget.ts，派生件勿手改）
-const { readDailyBudget, consumeDailyBudget, BUDGET_EXHAUSTED_BODY } = require('./daily-budget.js')
+const { readDailyBudget, consumeDailyBudget, shanghaiDay, BUDGET_EXHAUSTED_BODY } = require('./daily-budget.js')
+// 封禁 / 已注销账号拦截（真源 cloudbase/_shared/ban-check.ts，派生件勿手改）
+const { checkNotBanned } = require('./ban-check.js')
 /** 全局日预算（两个 action 合计）：触顶当天 503，0 = 关闭 */
 const DAILY_BUDGET = readDailyBudget(process.env.AIAPI_DAILY_BUDGET, 5000)
 
@@ -36,6 +38,8 @@ function getDb() {
 
 /** 每身份 60s 窗口内的调用上限；DB 计数跨实例共享。匿名个人桶是共享键（无可信身份可分） */
 const AIAPI_LIMIT_AUTHED = 30
+/** 每账号每天的调用上限（两个 action 合计）：免得一个账号就把全站当天的预算耗光。0 = 关闭 */
+const AIAPI_USER_DAILY = readDailyBudget(process.env.AIAPI_USER_DAILY, 1000)
 // 2026-11-30 P-2：全局桶按身份分池且挪到验签之后。原先固定桶在 requireAuth 之前扣减，
 // 匿名/伪造令牌刷满后登录用户也一起 429；且个人桶由**未验签**的 Bearer 派生，
 // 随机 token 会无限新建计数行。现在：离线验签通过才进登录池、按 uid 计；
@@ -44,7 +48,7 @@ const AIAPI_LIMIT_GLOBAL = parseInt(process.env.AIAPI_GLOBAL_PER_MIN || '600', 1
 const AIAPI_LIMIT_UNVERIFIED = parseInt(process.env.AIAPI_UNVERIFIED_PER_MIN || '120', 10)
 
 /**
- * 准入：解析身份 + 扣分池全局桶与个人桶。返回 { ok, uid } 或 { ok:false, status, error }。
+ * 准入：解析身份 + 扣分池全局桶与个人桶 + 拦封禁账号。返回 { ok, uid } 或 { ok:false, status, error }。
  * 2026-12-01 决策（D-3）：ai-api 只对登录用户开放——匿名 401 login_required，无效令牌 401 invalid_token
  * （包括不调模型的 extract noAi：它同样是代用户外呼的抓取器）。
  */
@@ -72,14 +76,25 @@ async function admit(req, action) {
     if (gate.status === 503) console.error('[ai-api] rate limit rpc failed (fail-closed)')
     return gate
   }
-  // 全局日预算：与身份无关的最后一道闸
-  const budget = await consumeDailyBudget(getDb(), 'ai-api', DAILY_BUDGET)
-  if (budget !== 'ok') return { ok: false, status: 503, error: budget === 'exhausted' ? 'budget_exhausted' : 'quota_unavailable' }
+  // 不调模型的 extract noAi 不经过 checkAiAccess，封禁必须在这里查
+  const ban = await checkNotBanned(getDb(), uid)
+  if (!ban.ok) return ban
   return { ok: true, uid }
 }
 
+/** 请求本身合法之后才扣：先扣个人当日次数，再扣全局日预算（与身份无关的最后一道闸） */
+async function spendDaily(uid) {
+  const own = await consumeBuckets(rpcConsume(getDb()), [
+    { key: `ai-api:daily:uid:${uid}:${shanghaiDay()}`, limit: AIAPI_USER_DAILY, windowSecs: 90000 },
+  ])
+  if (!own.ok) return own
+  const budget = await consumeDailyBudget(getDb(), 'ai-api', DAILY_BUDGET)
+  if (budget !== 'ok') return { ok: false, status: 503, error: budget === 'exhausted' ? 'budget_exhausted' : 'quota_unavailable' }
+  return { ok: true }
+}
+
 // AI 访问权判断与退还：见 ./ai-access.js（独立成模块以便单测）
-const { checkAiAccess, refundAiAccess, extractSkipsAi } = require('./ai-access.js')
+const { checkAiAccess, refundAiAccess, extractSkipsAi, requestProblem } = require('./ai-access.js')
 
 // 派生产物（esbuild 从 functions/api/*.ts 生成，请勿手改）
 const candidates = require('./ai-candidates.js')
@@ -234,6 +249,17 @@ const server = http.createServer(async (req, res) => {
     }
     uid = quota.uid
     db = getDb()
+    // 方法 / 请求体 / 网址不合法的直接退回，不占当天预算
+    const problem = requestProblem(action, req.method, bodyBuffer, url.searchParams.get('url'))
+    if (problem) {
+      sendJson(res, problem.status, { success: false, error: problem.error }, req)
+      return
+    }
+    const daily = await spendDaily(uid)
+    if (!daily.ok) {
+      sendJson(res, daily.status, { success: false, error: daily.error }, req)
+      return
+    }
     // 只读网页（noAi）不查也不扣 AI 次数；aiGate 为 null，前端不会误报「试用用完」
     access = extractSkipsAi(action, bodyBuffer)
       ? { allowed: false, consumed: null, reason: null }

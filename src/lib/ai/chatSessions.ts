@@ -257,7 +257,7 @@ export function saveSessions(sessions: AiChatSession[], scope: Scope = scopeNow(
     // #34 落盘脱敏如实清单（注释与实际处理一一对应，不再宣称「全部文本字段」却漏字段）：
     //  - 会话级：title 脱敏；
     //  - turn 文本：content / reasoning / preToolContent / steps[].text /
-    //    toolCalls[].arguments 字符串值 / suggestedReplies / promptContent /
+    //    toolCalls[].arguments（含嵌套对象 / 数组） / suggestedReplies / promptContent /
     //    toolResults[].resultText 脱敏；
     //  - 结构化对象：sendSummary / candidates / attachedCards / actionCard（含 payload、
     //    title、buttonText、desc、selectedCandidateUrls 等全部字符串）统一递归脱敏；
@@ -279,14 +279,9 @@ export function saveSessions(sessions: AiChatSession[], scope: Scope = scopeNow(
       }
       return value
     }
-    // toolCalls.arguments 是对象：仅对其中字符串值脱敏，其余类型原样保留
-    const redactArgs = (args: Record<string, unknown> | undefined): Record<string, unknown> | undefined => {
-      if (!args) return args
-      const out: Record<string, unknown> = {}
-      for (const [k, v] of Object.entries(args)) out[k] = typeof v === 'string' ? redactSensitivePatterns(v) : v
-      return out
-    }
-    const trimmed = sessions.slice(0, MAX_SESSIONS).map((s) => ({
+    // 私密会话绝不明文落盘：写主页时一律剔除，不依赖调用方先过滤
+    const own = scope === 'main' ? sessions.filter((s) => s.space !== 'vault') : sessions
+    const trimmed = own.slice(0, MAX_SESSIONS).map((s) => ({
       ...s,
       title: redactSensitivePatterns(s.title),
       turns: (s.turns || []).slice(-MAX_TURNS_PER_SESSION).map((t) => ({
@@ -297,7 +292,7 @@ export function saveSessions(sessions: AiChatSession[], scope: Scope = scopeNow(
         reasoning: redactText(t.reasoning)?.slice(0, 8000),
         preToolContent: redactText(t.preToolContent)?.slice(0, 8000),
         steps: t.steps?.map((step) => ({ ...step, text: redactSensitivePatterns(step.text).slice(0, 2000) })),
-        toolCalls: t.toolCalls?.map((c) => ({ ...c, arguments: redactArgs(c.arguments) })),
+        toolCalls: t.toolCalls?.map((c) => ({ ...c, arguments: redactDeep(c.arguments) })),
         suggestedReplies: t.suggestedReplies?.map((r) => redactSensitivePatterns(r)),
         // #34：actionCard 整体递归脱敏（payload/title/buttonText/desc/selectedCandidateUrls）
         actionCard: t.actionCard ? redactDeep(t.actionCard) : t.actionCard,

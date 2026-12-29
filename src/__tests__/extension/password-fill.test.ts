@@ -47,6 +47,26 @@ describe('扩展代填', () => {
     expect(passwordFillInTab(request, credential)).toBe(false)
   })
 
+  it.each([
+    ['formaction', 'https://elsewhere.example/'],
+    ['formmethod', 'get'],
+    ['formtarget', '_blank'],
+  ])('图片按钮带 %s 时拒绝（form.elements 不含图片按钮）', (name, value) => {
+    const inside = Object.assign(document.createElement('input'), { type: 'image' })
+    password.form!.append(inside)
+    expect(passwordFillInTab(request, null)).toBe(true)
+    inside.setAttribute(name, value)
+    expect(passwordFillInTab(request, null)).toBe(false)
+    // 写在表单外、用 form 属性关联的同样算
+    password.form!.id = 'login'
+    inside.setAttribute('form', 'login')
+    document.body.append(inside)
+    expect(passwordFillInTab(request, null)).toBe(false)
+    // 属于别的表单就不相干
+    inside.setAttribute('form', 'other')
+    expect(passwordFillInTab(request, null)).toBe(true)
+  })
+
   it('网页在账号事件里改动提交目标或换掉密码框时，不写入密码', () => {
     expect(passwordFillInTab(request, null)).toBe(true)
     username.addEventListener('input', () => password.form!.setAttribute('action', 'https://elsewhere.example/'), { once: true })

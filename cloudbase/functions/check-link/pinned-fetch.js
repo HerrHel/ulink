@@ -66,10 +66,16 @@ function fetchPinned(urlObj, options = {}) {
         done(resolve, { status: res.statusCode || 0, headers: headersObj })
       },
     )
-    req.on('timeout', () => req.destroy(new Error('upstream timeout')))
+    req.on('timeout', () => req.destroy(Object.assign(new Error('upstream timeout'), { code: 'UPSTREAM_TIMEOUT' })))
     req.on('error', (e) => done(reject, e))
     req.end()
   })
 }
 
-module.exports = { fetchPinned }
+/** 请求超时（本模块的超时或系统的连接超时）/ 被中断 */
+function isAbortError(error) {
+  const e = error
+  return e?.name === 'AbortError' || e?.code === 'UPSTREAM_TIMEOUT' || e?.code === 'ETIMEDOUT' || !!e?.message?.includes('abort')
+}
+
+module.exports = { fetchPinned, isAbortError }

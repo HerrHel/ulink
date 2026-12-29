@@ -119,6 +119,10 @@ export async function fetchUrlMetadataAsync(
     })
     // 服务端只对登录用户开放（2026-12-01）：未登录如实标记 login_required，手动触发 AI 时据此提示登录
     if (apiRes.status === 401) aiGate = 'login_required'
+    if (apiRes.status === 403) {
+      const denied = (await apiRes.json().catch(() => null)) as { error?: string } | null
+      if (denied?.error === 'account_banned') aiGate = 'account_banned'
+    }
     if (apiRes.ok) {
       const data = (await apiRes.json()) as { success?: boolean; title?: string; description?: string; categoryId?: string; suggestedAttrIds?: string[]; ai?: SmartIntakeResult['ai']; aiGate?: string | null }
       if (data) {

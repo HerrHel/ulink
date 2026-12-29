@@ -60,7 +60,8 @@ export function passwordFillInTab(request, credential) {
       if (url.origin !== location.origin || url.username || url.password) return null
       action = `${method} ${url.href}`
     }
-    const controls = Array.from(form ? form.elements : document.querySelectorAll('input, button'))
+    // 不用 form.elements：它不含图片按钮（input type=image），而图片按钮同样能用 formaction 把表单提交到别处。
+    const controls = Array.from(document.querySelectorAll('input, button')).filter(el => !form || el.form === form)
     if (controls.filter(el => el instanceof HTMLInputElement && el.type === 'password' && usable(el)).length !== 1 ||
         controls.some(el => el.hasAttribute('formaction') || el.hasAttribute('formtarget') || el.hasAttribute('formmethod'))) return null
     // 账号框优先看 autocomplete，否则取密码框前面最近的一个；验证码一般在密码框后面。

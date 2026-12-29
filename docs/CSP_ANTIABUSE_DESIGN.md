@@ -431,6 +431,7 @@ P0 的三项互不依赖、风险最低，建议立即排期；P1→P5 严格顺
 | check-link | `OVERSEAS_SHADOW_PROBE_URL` / `OVERSEAS_SHADOW_RATE` | 空 / 0 | 影子测量开关 |
 | ai-api | `AIAPI_GLOBAL_PER_MIN` | 600 | **登录池**全局上限（按 action） |
 | ai-api | `AIAPI_ANON_GLOBAL_PER_MIN` | 120 | 匿名池全局上限（按 action） |
+| ai-api | `AIAPI_USER_DAILY` | 1000 | 每账号每天合计上限（2026-12-29 起；先于全局日预算扣） |
 | ai-api | `AIAPI_UNVERIFIED_PER_MIN` | 120 | 离线验签失败的 Bearer 池 |
 
 **部署与回滚**：`node scripts/deploy-cloudbase-fn.mjs check-link` / `ai-api`（cb-auth 节流随其他函数下次部署生效，无需专门发）；前端 ① 随 CI 发版。回滚 = 函数回滚上一版本 / revert 前端提交。部署后复测：伪造 XFF + 无 token 刷 check-link 到匿名池上限，同时带合法 token 的请求仍 200。

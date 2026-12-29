@@ -414,6 +414,8 @@ export async function healDeadlink(
   if (!bm || bm.deletedAt) {
     return { success: false, message: t('aiCmd.healNotFound') }
   }
+  const cleanUrl = fixUrl(replacement.url)
+  if (!cleanUrl) return { success: false, message: t('msg.unsafeUrlBlocked') }
 
   const confirmed = await askConfirm(
     buildHealConfirmMessage(displayText(bm.title), displayText(replacement.title || replacement.url)),
@@ -435,7 +437,6 @@ export async function healDeadlink(
   delete newAttributes['dead-link']
   newAttributes['dead-link-healed'] = true
 
-  const cleanUrl = fixUrl(replacement.url) || replacement.url
   ds.updateBookmark(deadBmId, {
     title: replacement.title ? displayText(replacement.title) : bm.title,
     url: cleanUrl,

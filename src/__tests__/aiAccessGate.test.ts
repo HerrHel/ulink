@@ -9,8 +9,12 @@ import { describe, it, expect, vi } from 'vitest'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
-const { checkAiAccess, refundAiAccess, extractSkipsAi } = require('../../cloudbase/functions/ai-api/ai-access.js') as {
+const { checkNotBanned } = require('../../cloudbase/functions/ai-api/ban-check.js') as {
+  checkNotBanned: (db: unknown, uid: string) => Promise<{ ok: boolean; status?: number; error?: string }>
+}
+const { checkAiAccess, refundAiAccess, extractSkipsAi, requestProblem } = require('../../cloudbase/functions/ai-api/ai-access.js') as {
   extractSkipsAi: (action: string, body: Buffer | undefined) => boolean
+  requestProblem: (action: string, method: string, body: Buffer | undefined, queryUrl: string | null) => { status: number; error: string } | null
   checkAiAccess: (db: unknown, uid: string | null) => Promise<{
     allowed: boolean; consumed: 'trial' | 'daily' | null; reason: string | null; quotaDay?: string; quotaMonth?: string
   }>
@@ -137,5 +141,40 @@ describe('extractSkipsAi（只读网页不扣 AI 次数）', () => {
     expect(extractSkipsAi('candidates', body({ noAi: true }))).toBe(false)
     expect(extractSkipsAi('extract', undefined)).toBe(false)
     expect(extractSkipsAi('extract', Buffer.from('{oops'))).toBe(false)
+  })
+})
+
+describe('checkNotBanned（封禁 / 已注销账号）', () => {
+  it('正常放行；封禁 403；查不了按不放行处理', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const db = fakeDb({ fn_assert_not_banned: { data: null, error: null } })
+    expect(await checkNotBanned(db, 'u1')).toEqual({ ok: true })
+    expect(db.calls).toEqual([{ fn: 'fn_assert_not_banned', args: { p_uid: 'u1' } }])
+    expect(await checkNotBanned(fakeDb({ fn_assert_not_banned: { error: { message: 'account_banned' } } }), 'u1'))
+      .toEqual({ ok: false, status: 403, error: 'account_banned' })
+    expect(await checkNotBanned(fakeDb({ fn_assert_not_banned: { error: { message: 'timeout' } } }), 'u1')).toMatchObject({ ok: false, status: 503 })
+    expect(await checkNotBanned(fakeDb({ fn_assert_not_banned: () => { throw new Error('network') } }), 'u1')).toMatchObject({ ok: false, status: 503 })
+  })
+})
+
+describe('requestProblem（不合法的请求不占当天预算）', () => {
+  const body = (o: unknown) => Buffer.from(JSON.stringify(o))
+  it.each([
+    ['candidates', 'GET', undefined, null, 405],
+    ['extract', 'DELETE', undefined, 'https://a.example', 405],
+    ['extract', 'POST', undefined, null, 400],
+    ['extract', 'POST', Buffer.from('{oops'), null, 400],
+    ['extract', 'POST', body(null), null, 400],
+    ['extract', 'POST', body({ url: 1 }), null, 400],
+    ['extract', 'POST', body({ url: 'ftp://a.example' }), null, 400],
+    ['extract', 'POST', body({ url: 'https://' }), null, 400],
+    ['extract', 'GET', undefined, null, 400],
+  ])('%s %s 不合法', (action, method, raw, query, status) => {
+    expect(requestProblem(action, method, raw, query)?.status).toBe(status)
+  })
+  it('合法请求放行', () => {
+    expect(requestProblem('extract', 'POST', body({ url: ' https://a.example/x ' }), null)).toBeNull()
+    expect(requestProblem('extract', 'GET', undefined, 'https://a.example')).toBeNull()
+    expect(requestProblem('candidates', 'POST', body({ query: '找网站' }), null)).toBeNull()
   })
 })
