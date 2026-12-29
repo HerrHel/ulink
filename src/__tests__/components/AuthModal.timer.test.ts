@@ -1,21 +1,8 @@
 /**
- * 真 bug 复现：AuthModal onVerify 成功后 setTimeout(800ms) 回调未清理 ——
- * 用户在 800ms 内手动关闭弹窗后回调仍触发 checkE2EStatus + initialSync
+ * AuthModal 登录成功后的收尾（800ms 后关弹窗、核对数据归属、首次同步）。
  *
- * 触发链：onVerify 验证成功 → verified=true + setTimeout(800) 回调做三件事：
- *   auth.authModalOpen=false（自然关）+ await e2e.checkE2EStatus() + sync.initialSync()。
- * 用户在 800ms 窗口内手动点 X / 遮罩 / 取消 / 按 Esc → onClose → auth.authModalOpen=false
- * → 弹窗已关。但旧代码 timer id 没存、onClose/watch/卸载都不 clear —— 800ms 到点回调仍跑，
- * 在用户已主动取消登录流程后系统仍自作主张触发 checkE2EStatus（一次网络查询）+ initialSync
- * （全量云端同步）。错误行为：违背用户明确意图的副作用。
- *
- * 修复：存 syncTimer ref 存 setTimeout id；watch(authModalOpen → false) 时 clear（覆盖所有关闭
- * 路径，都置 authModalOpen=false）；onBeforeUnmount 兜底 clear；回调头 syncTimer.value=null
- * 防自然关闭路径 watch→false 对已消费 timer 重复 clear。
- *
- * 此测锁定复现：验证成功 → 800ms 内手动关弹窗 → 等待 1000ms 让旧 timer 到点 →
- * 断言 checkE2EStatus / initialSync 均未被调用（修复后）。
- * 同时断言正常登录路径（不提前关）仍然触发 checkE2EStatus + initialSync（无行为回归）。
+ * 2026-12-27 前：成功提示期间手动关掉弹窗会取消收尾。但此时账号已经登录，
+ * 结果是登录着新账号、看着上一个账号的本机数据且不同步，直到刷新页面。现在关弹窗不影响收尾。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -94,21 +81,18 @@ async function openAndVerify(wrapper: ReturnType<typeof mount>) {
 }
 
 describe('AuthModal setTimeout 清理', () => {
-  it('800ms 内手动关闭弹窗 → 旧 timer 被清，checkE2EStatus/initialSync 不应被触发', async () => {
+  it('成功提示期间手动关闭弹窗 → 仍核对归属并首次同步，只跑一次', async () => {
     vi.useFakeTimers()
     const wrapper = mount(AuthModal)
     await openAndVerify(wrapper)
-    // 验证已成功，verified=true，timer 已排入
-    expect(verifyOtpMock).toHaveBeenCalledWith('a@b.com', '123456')
-    // 800ms 内手动关闭弹窗（模拟点 X / 取消）
     authState.authModalOpen = false
     await nextTick()
-    // 让假时钟跨过 1000ms —— 旧 timer 若未清应在此期间到点跑回调
+    // SDK 登录事件可以晚于关闭弹窗
+    authState.user = { id: 'ready' }
     vi.advanceTimersByTime(1000)
     await flushPromises()
-    // 修复后：回调不应跑
-    expect(checkE2EStatusMock).not.toHaveBeenCalled()
-    expect(initialSyncMock).not.toHaveBeenCalled()
+    expect(checkE2EStatusMock).toHaveBeenCalledTimes(1)
+    expect(initialSyncMock).toHaveBeenCalledTimes(1)
     vi.useRealTimers()
   })
 

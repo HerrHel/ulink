@@ -123,9 +123,8 @@ describe('useCloudSync online/visibility 核心契约护栏', () => {
   }
 
   it('destroyOnlineListener 移除两监听（防卸载后内存泄漏 + 收事件污染已卸载 store）', () => {
-    const { initOnlineListener, destroyOnlineListener } = useCloudSync()
-    initOnlineListener()
-    destroyOnlineListener()
+    useCloudSync().initOnlineListener()
+    useCloudSync().destroyOnlineListener()
     expect(_winRmSpy).toHaveBeenCalledWith('online', _winHandlers['online'])
     expect(_docRmSpy).toHaveBeenCalledWith('visibilitychange', _docHandlers['visibilitychange'])
   })
@@ -192,6 +191,28 @@ describe('useCloudSync online/visibility 核心契约护栏', () => {
     await vi.runAllTimersAsync()
     expect(order).toContain('enqueue')
     expect(order.indexOf('pull')).toBeLessThan(order.indexOf('push'))
+  })
+
+  it('连续唤醒只保留一轮尾随同步，联网优先于普通前台事件', async () => {
+    syncStore.setAutoSync(false)
+    _pull.pullChangesSpy.mockResolvedValue(true)
+    initAndDispatch('visibilitychange', true)
+    _winHandlers.online(new Event('online'))
+    for (let i = 0; i < 100; i++) _docHandlers.visibilitychange(new Event('visibilitychange'))
+    await vi.runAllTimersAsync()
+    expect(_pull.pullChangesSpy).toHaveBeenCalledTimes(2)
+    expect(_push.pushFromQueueSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('销毁后丢弃等待锁的任务和尾随同步', async () => {
+    const sync = useCloudSync()
+    sync.initOnlineListener()
+    _winHandlers.online(new Event('online'))
+    _winHandlers.online(new Event('online'))
+    sync.destroyOnlineListener()
+    await vi.runAllTimersAsync()
+    expect(_pull.pullChangesSpy).not.toHaveBeenCalled()
+    expect(_push.pushFromQueueSpy).not.toHaveBeenCalled()
   })
 
   it('online 门控响应式重判：false 态 no-op，切 true 再派走完整编排（非 setup 快照）', async () => {

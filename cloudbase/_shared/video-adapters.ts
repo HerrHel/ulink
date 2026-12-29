@@ -1,7 +1,7 @@
 /**
  * video-adapters.ts — 视频平台适配器纯逻辑（无 Deno / 无网络依赖，可被 vitest 单测）。
  *
- * 被 scripts/build-fn-assets.mjs 派生到 extract-video / jina-proxy，真源唯一，勿在 index.ts 内联镜像
+ * 被 scripts/build-fn-assets.mjs 派生到 extract-video / read-page，真源唯一，勿在 index.ts 内联镜像
  * （与 check-link/ssrf-guard.ts 同一可测性约定：本文件不 import 任何 Deno 或 fetch API，
  * 真源经 src/__tests__/lib/videoExtractAdapters.test.ts 覆盖）。
  *
@@ -22,14 +22,14 @@ export interface VideoExtractPayload {
   description: string
   subtitles: string
   comments: string[]
-  /** 仅 generic 路径填充：Jina 抓取的完整 Markdown 正文 */
+  /** 仅 generic 路径填充：网页兜底读到的正文 */
   markdown?: string
   /** 是否走了通用降级路径（平台 API 不可用/风控时如实标注） */
   degraded: boolean
 }
 
 // ── URL 校验（轻量版）──
-// 本函数从不直接 fetch 用户 URL（只直连固定 API 主机 + r.jina.ai），
+// 本函数从不直接 fetch 用户 URL（只直连固定 API 主机，网页读取兜底走 page-fetch（逐跳校验）），
 // 故不做 check-link 级 DNS 校验；但拒绝内网字面地址，防滥用第三方抓取服务探测内网。
 
 const PRIVATE_LITERAL_HOSTS = new Set([

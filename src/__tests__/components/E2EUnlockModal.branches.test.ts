@@ -120,8 +120,8 @@ describe('E2EUnlockModal 三态模板渲染分支', () => {
     expect(resetBtn.attributes('disabled')).toBeDefined()
     // 填齐三字段 → canReset true → 按钮启用
     w.vm.recoveryKey = 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX'
-    w.vm.newPw = 'newpw1234'
-    w.vm.newPw2 = 'newpw1234'
+    w.vm.newPw = 'k7#mQ2vx9'
+    w.vm.newPw2 = 'k7#mQ2vx9'
     await nextTick()
     expect(w.vm.canReset).toBe(true)
     expect(resetBtn.attributes('disabled')).toBeFalsy()
@@ -145,8 +145,8 @@ describe('E2EUnlockModal 三态模板渲染分支', () => {
     expect(w2.find('[data-testid="lv-e2e-changepw-old"]').exists()).toBe(false)
     expect(w2.vm.alreadyUnlocked).toBe(true)
     // alreadyUnlocked + 新密码达下界 + 一致 → canChangePw true（旧密码空可）
-    w2.vm.newPw = 'newpw1234'
-    w2.vm.newPw2 = 'newpw1234'
+    w2.vm.newPw = 'k7#mQ2vx9'
+    w2.vm.newPw2 = 'k7#mQ2vx9'
     await nextTick()
     expect(w2.vm.canChangePw).toBe(true)
     w2.unmount()
@@ -226,8 +226,8 @@ describe('E2EUnlockModal onReset 成功/失败路径', () => {
     const w = mountComp('reset', true)
     await flush()
     w.vm.recoveryKey = 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX'
-    w.vm.newPw = 'newpw1234'
-    w.vm.newPw2 = 'newpw1234'
+    w.vm.newPw = 'k7#mQ2vx9'
+    w.vm.newPw2 = 'k7#mQ2vx9'
     await nextTick()
     resetWithRecoveryKeyMock.mockResolvedValueOnce(true)
     const resetBtn = w.findAll('button').find((b) => /重置主密码/.test(b.text()))!
@@ -244,8 +244,8 @@ describe('E2EUnlockModal onReset 成功/失败路径', () => {
     const w = mountComp('reset', true)
     await flush()
     w.vm.recoveryKey = 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX'
-    w.vm.newPw = 'newpw1234'
-    w.vm.newPw2 = 'newpw1234'
+    w.vm.newPw = 'k7#mQ2vx9'
+    w.vm.newPw2 = 'k7#mQ2vx9'
     await nextTick()
     resetWithRecoveryKeyMock.mockResolvedValueOnce(false)
     const resetBtn = w.findAll('button').find((b) => /重置主密码/.test(b.text()))!
@@ -260,8 +260,8 @@ describe('E2EUnlockModal onReset 成功/失败路径', () => {
     const w = mountComp('reset', true)
     await flush()
     // 只填新密码不填 rk；按钮因 canReset=false 而 disabled，trigger 不触发 onReset，直接调绕过
-    w.vm.newPw = 'newpw1234'
-    w.vm.newPw2 = 'newpw1234'
+    w.vm.newPw = 'k7#mQ2vx9'
+    w.vm.newPw2 = 'k7#mQ2vx9'
     await nextTick()
     w.vm.onReset()
     await nextTick()
@@ -274,8 +274,8 @@ describe('E2EUnlockModal onReset 成功/失败路径', () => {
     const w = mountComp('reset', true)
     await flush()
     w.vm.recoveryKey = 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX'
-    w.vm.newPw = 'newpw1234'
-    w.vm.newPw2 = 'newpw1234'
+    w.vm.newPw = 'k7#mQ2vx9'
+    w.vm.newPw2 = 'k7#mQ2vx9'
     await nextTick()
     const { p, resolve } = controllable()
     resetWithRecoveryKeyMock.mockReturnValueOnce(p)
@@ -302,15 +302,15 @@ describe('E2EUnlockModal onChangePw 路径分支', () => {
     isUnlockedRef.value = true // alreadyUnlocked 跳 oldPw
     const w = mountComp('changePw', true)
     await flush()
-    w.vm.newPw = 'newpw1234'
-    w.vm.newPw2 = 'newpw1234'
+    w.vm.newPw = 'k7#mQ2vx9'
+    w.vm.newPw2 = 'k7#mQ2vx9'
     await nextTick()
     changeMasterPasswordMock.mockResolvedValueOnce(true)
     const btn = w.findAll('button').find((b) => /修改主密码/.test(b.text()))!
     await btn.trigger('click')
     await flush()
     // alreadyUnlocked → 传 '' 作旧密码
-    expect(changeMasterPasswordMock).toHaveBeenCalledWith('', 'newpw1234')
+    expect(changeMasterPasswordMock).toHaveBeenCalledWith('', 'k7#mQ2vx9')
     expect(showConfirmMock, 'cloudCanaryStale=false 不弹 showConfirm').not.toHaveBeenCalled()
     expect(w.emitted('unlocked')).toBeTruthy()
     expect(w.emitted('close')).toBeTruthy()
@@ -322,8 +322,8 @@ describe('E2EUnlockModal onChangePw 路径分支', () => {
     cloudCanaryStaleRef.value = true
     const w = mountComp('changePw', true)
     await flush()
-    w.vm.newPw = 'newpw1234'
-    w.vm.newPw2 = 'newpw1234'
+    w.vm.newPw = 'k7#mQ2vx9'
+    w.vm.newPw2 = 'k7#mQ2vx9'
     await nextTick()
     changeMasterPasswordMock.mockResolvedValueOnce(true)
     showConfirmMock.mockResolvedValueOnce(true)
@@ -340,8 +340,8 @@ describe('E2EUnlockModal onChangePw 路径分支', () => {
     isUnlockedRef.value = true
     const w = mountComp('changePw', true)
     await flush()
-    w.vm.newPw = 'newpw1234'
-    w.vm.newPw2 = 'newpw1234'
+    w.vm.newPw = 'k7#mQ2vx9'
+    w.vm.newPw2 = 'k7#mQ2vx9'
     await nextTick()
     changeMasterPasswordMock.mockResolvedValueOnce(false)
     const btn = w.findAll('button').find((b) => /修改主密码/.test(b.text()))!
@@ -358,8 +358,8 @@ describe('E2EUnlockModal onChangePw 路径分支', () => {
     const w = mountComp('changePw', true)
     await flush()
     w.vm.oldPw = ''
-    w.vm.newPw = 'newpw1234'
-    w.vm.newPw2 = 'newpw1234'
+    w.vm.newPw = 'k7#mQ2vx9'
+    w.vm.newPw2 = 'k7#mQ2vx9'
     await nextTick()
     // canChangePw 要 alreadyUnlocked || oldPw>0——oldPw 空 + 未解锁 → 按钮禁用，需直接调 onChangePw
     w.vm.onChangePw()
@@ -387,7 +387,7 @@ describe('E2EUnlockModal onChangePw 路径分支', () => {
     isUnlockedRef.value = true
     const w = mountComp('changePw', true)
     await flush()
-    w.vm.newPw = 'newpw1234'
+    w.vm.newPw = 'k7#mQ2vx9'
     w.vm.newPw2 = 'newpw9999'
     await nextTick()
     w.vm.onChangePw()
@@ -400,8 +400,8 @@ describe('E2EUnlockModal onChangePw 路径分支', () => {
     isUnlockedRef.value = true
     const w = mountComp('changePw', true)
     await flush()
-    w.vm.newPw = 'newpw1234'
-    w.vm.newPw2 = 'newpw1234'
+    w.vm.newPw = 'k7#mQ2vx9'
+    w.vm.newPw2 = 'k7#mQ2vx9'
     await nextTick()
     const { p, resolve } = controllable()
     changeMasterPasswordMock.mockReturnValueOnce(p)
@@ -617,8 +617,8 @@ describe('E2EUnlockModal watch 正负向分支', () => {
     await flush()
     w.vm.masterPw = 'x'
     w.vm.recoveryKey = 'y'
-    w.vm.newPw = 'newpw1234'
-    w.vm.newPw2 = 'newpw1234'
+    w.vm.newPw = 'k7#mQ2vx9'
+    w.vm.newPw2 = 'k7#mQ2vx9'
     w.vm.oldPw = 'o'
     w.vm.showPw = true
     w.vm.showPw2 = true

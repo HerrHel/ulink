@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { extractDeepLinksFromText, extractBookmarksFromVideo } from '../../lib/ai/cloudAiClient.js'
-import { fetchPageContentViaJina } from '../../lib/ai/jinaReader.js'
+import { fetchPageContent } from '../../lib/ai/pageReader.js'
 import { fetchVideoExtractServer, generateVideoSummary } from '../../lib/ai/videoExtract.js'
 import type { Category, CustomAttribute } from '../../types.js'
 
-vi.mock('../../lib/ai/jinaReader.js', () => ({
-  fetchPageContentViaJina: vi.fn(),
+vi.mock('../../lib/ai/pageReader.js', () => ({
+  fetchPageContent: vi.fn(),
 }))
 
 vi.mock('../../lib/ai/videoExtract.js', () => ({
@@ -13,7 +13,7 @@ vi.mock('../../lib/ai/videoExtract.js', () => ({
   generateVideoSummary: vi.fn(async () => null),
 }))
 
-const mockFetch = vi.mocked(fetchPageContentViaJina)
+const mockFetch = vi.mocked(fetchPageContent)
 const mockServerExtract = vi.mocked(fetchVideoExtractServer)
 const mockSummary = vi.mocked(generateVideoSummary)
 
@@ -212,7 +212,7 @@ describe('视频深度提取 — 简介/字幕/评论区链接抓取', () => {
     expect(res.videoTitle).toBe('5 个设计神器分享')
   })
 
-  it('服务端降级（degraded=true）：summary 与 groupNotes 必须披露「已降级为 r.jina.ai 网页正文」', async () => {
+  it('服务端降级（degraded=true）：summary 与 groupNotes 必须披露「已降级为网页正文」', async () => {
     mockServerExtract.mockResolvedValue({
       source: 'generic',
       url: 'https://www.bilibili.com/video/BV1xx411c7mD',
@@ -236,8 +236,8 @@ describe('视频深度提取 — 简介/字幕/评论区链接抓取', () => {
     // 服务端已给出 markdown（服务端侧 jina 兜底），本地不再重复抓取
     expect(mockFetch).not.toHaveBeenCalled()
     // 降级披露必须同时进入速览与组笔记，不能只字不提
-    expect(res.summary).toContain('r.jina.ai')
-    expect(res.groupNotes).toContain('r.jina.ai')
+    expect(res.summary).toContain('已降级为网页正文')
+    expect(res.groupNotes).toContain('已降级为网页正文')
     // 降级不影响可用内容的链接提取（不因披露而丢结果）
     expect(res.bookmarks.map(b => b.url)).toContain('https://excalidraw.com')
   })

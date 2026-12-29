@@ -3,10 +3,10 @@
  *
  * 从 supabase/functions/extract-video/index.ts 迁移而来。业务逻辑**原样搬**：
  * 短链逐跳解析（每跳 SSRF 校验）、B站适配器（view/热评/CC 字幕/AI 语音小结）、
- * YouTube Data API（无 key 则降级）、r.jina.ai 通用降级（degraded 如实标注）、
+ * YouTube Data API（无 key 则降级）、直接抓网页的通用降级（degraded 如实标注）、
  * CORS fail-closed、客户端断连取消。平台解析真源 video-adapters.ts（build-fn-assets 派生）。
  *
- * 迁移差异（与 jina-proxy/check-link 同口径）：
+ * 迁移差异（与 read-page/check-link 同口径）：
  * 1) 鉴权：Supabase getUser → IP 哈希限流（consume_rate_limit fail-closed），20/min/IP。
  * 2) DNS：Deno.resolveDns → dns.promises（DnsResolver 契约不变）。
  * 3) 断连：req.signal → res 'close' 事件。
@@ -33,6 +33,7 @@ const {
 } = require('./video-adapters.js')
 const { isOriginAllowed, buildCorsHeaders, SsrfRejectError } = require('./ssrf-guard.js')
 const { verifyCbToken } = require('./cb-auth.js')
+const { readPageText, READER_DEFAULT_TIMEOUT_MS } = require('./reader-fallback.js')
 // 客户端 IP 弱信号（真源 cloudbase/_shared/weak-ip.ts，派生件勿手改；可伪造，只作产品限额与日志）
 const { weakClientIp } = require('./weak-ip.js')
 // 全局日预算（真源 cloudbase/_shared/daily-budget.ts，派生件勿手改）
@@ -68,6 +69,7 @@ const FREE_DAILY_FALLBACK = parseInt(process.env.EXTRACT_VIDEO_FREE_DAILY || '1'
 const ANON_DAILY_LIMIT = parseInt(process.env.EXTRACT_VIDEO_ANON_DAILY_LIMIT || '1', 10)
 // 充值/权益过期时回落免费额度，而不是沿用过期 PRO 额度
 const QUOTA_ENFORCE = (process.env.EXTRACT_VIDEO_QUOTA_ENFORCE || 'true') !== 'false'
+const READER_TIMEOUT_MS = parseInt(process.env.EXTRACT_VIDEO_READER_TIMEOUT_MS || '', 10) || READER_DEFAULT_TIMEOUT_MS
 const GENERIC_MAX_CHARS = 30000
 const MAX_SHORT_LINK_HOPS = 5
 const IP_HASH_SALT = process.env.IP_HASH_SALT || 'ulink-extract-video'
@@ -329,7 +331,7 @@ const server = http.createServer(async (req, res) => {
   }
   // CORS fail-closed（2026-12-08 入口层审计）：本函数开放匿名通道，原先只在预检时看 Origin——
   // 任意站点用 text/plain 简单请求跳过预检即可借访客浏览器消耗匿名全局桶 / 匿名日额度并触发外呼
-  //（check-link / jina-proxy 早已在此拦截，本函数漏了）。
+  //（check-link / read-page 早已在此拦截，本函数漏了）。
   if (origin && !isOriginAllowed(origin, ALLOWED_ORIGINS)) {
     sendJson(res, 403, { error: 'Origin not allowed' }, cors)
     return
@@ -588,37 +590,26 @@ const server = http.createServer(async (req, res) => {
 
     // 保持已发布客户端识别的回退原因。
     const fallbackReason = adapterAttempted ? 'adapter_empty' : 'worker_unavailable'
-    try {
-      const up = await fetch('https://r.jina.ai/' + resolved.href, {
-        headers: { Accept: 'text/markdown, text/plain, */*', 'X-No-Cache': 'true' },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
-      })
-      if (up.ok) {
-        const text = await up.text()
-        if (text && text.trim()) {
-          const titleMatch = text.match(/^Title:\s*(.+)$/im) || text.match(/^#\s+(.+)$/m)
-          const descMatch = text.match(/^Description:\s*(.+)$/im)
-          sendJson(res, 200, {
-            source: 'generic',
-            provider: 'jina',
-            url: resolved.href,
-            title: titleMatch ? titleMatch[1].trim() : '',
-            description: descMatch ? descMatch[1].trim() : '',
-            subtitles: '',
-            comments: [],
-            markdown: text.slice(0, GENERIC_MAX_CHARS),
-            degraded: true,
-            fallback_reason: fallbackReason,
-          }, cors)
-          return
-        }
-      }
+    const page = await readPageText(resolved.href, { signal, timeoutMs: READER_TIMEOUT_MS })
+    if (!page.ok) {
       await refundSyncOnce(getDb())
-      sendJson(res, 502, { error: '页面读取失败 (HTTP ' + up.status + ')' }, cors)
-    } catch (e) {
-      await refundSyncOnce(getDb())
-      if (!res.headersSent) sendJson(res, 502, { error: '页面读取超时或网络异常' }, cors)
+      if (!res.headersSent) sendJson(res, 502, { error: page.error }, cors)
+      return
     }
+    const titleMatch = page.text.match(/^Title:\s*(.+)$/im) || page.text.match(/^#\s+(.+)$/m)
+    const descMatch = page.text.match(/^Description:\s*(.+)$/im)
+    sendJson(res, 200, {
+      source: 'generic',
+      provider: 'reader',
+      url: resolved.href,
+      title: titleMatch ? titleMatch[1].trim() : '',
+      description: descMatch ? descMatch[1].trim() : '',
+      subtitles: '',
+      comments: [],
+      markdown: page.text.slice(0, GENERIC_MAX_CHARS),
+      degraded: true,
+      fallback_reason: fallbackReason,
+    }, cors)
   } catch (error) {
     // 入口 / 短链逐跳的 DNS/私网拒绝：对外统一 400，不落到「Internal server error」
     if (error instanceof SsrfRejectError) {

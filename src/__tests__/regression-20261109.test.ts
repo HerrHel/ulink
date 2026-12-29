@@ -76,7 +76,7 @@ describe('2026-11-09 回归护栏', () => {
   })
 
   it('5xx 不再无条件重试（服务端已预扣，重试会放大计费）', () => {
-    expect(read('src/lib/ai/mimoStream.ts')).toContain("x-ulink-retry-safe")
+    expect(read('src/lib/ai/llmStream.ts')).toContain("x-ulink-retry-safe")
   })
 
   it('CSP 副本同步放行 WASM，但绝不引入 unsafe-eval', () => {

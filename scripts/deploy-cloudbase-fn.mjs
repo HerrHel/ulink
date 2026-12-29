@@ -57,7 +57,22 @@ function escapeRe(s) {
  *   KEY="-----BEGIN ...<真换行>...-----END ..."  引号内跨行真换行
  * 值内转义序列（含 \n、\"）原样保留、不在此 unescape，避免破坏既有字面量 \n 兼容。
  */
+/** 改过名的变量（2026-12-27 去掉供应商名）：本机 .env.local 里还是旧名时照样认 */
+const RENAMED_ENV = [
+  [/^LLM_/, 'MIMO_'],
+  [/^AI_CHAT_/, 'MIMO_CHAT_'],
+  [/^READ_PAGE_/, 'JINA_PROXY_'],
+  [/^EXTRACT_VIDEO_READER_/, 'EXTRACT_VIDEO_JINA_'],
+]
+
 function readEnvLocal(key) {
+  const value = readEnvKey(key)
+  if (value !== undefined) return value
+  const rule = RENAMED_ENV.find(([re]) => re.test(key))
+  return rule ? readEnvKey(key.replace(rule[0], rule[1])) : undefined
+}
+
+function readEnvKey(key) {
   let raw
   try {
     raw = readFileSync(resolve('.env.local'), 'utf8').replace(/\r\n/g, '\n')
@@ -311,8 +326,8 @@ const FN_DAILY_BUDGET_KEYS = {
   'check-link': 'CHECK_LINK_DAILY_BUDGET',
   'extract-video': 'EXTRACT_VIDEO_DAILY_BUDGET',
   'ai-api': 'AIAPI_DAILY_BUDGET',
-  'mimo-chat': 'MIMO_CHAT_DAILY_BUDGET',
-  'jina-proxy': 'JINA_PROXY_DAILY_BUDGET',
+  'ai-chat': 'AI_CHAT_DAILY_BUDGET',
+  'read-page': 'READ_PAGE_DAILY_BUDGET',
 }
 
 const FN_EXTRA_ENV = {
@@ -380,24 +395,24 @@ const FN_EXTRA_ENV = {
     if (origins) out.ALLOWED_ORIGINS = origins
     return out
   },
-  'jina-proxy': () => {
+  'read-page': () => {
     const out = {
-      IP_HASH_SALT: readEnvLocal('JINA_PROXY_IP_HASH_SALT') || 'ulink-jina-proxy',
+      IP_HASH_SALT: readEnvLocal('READ_PAGE_IP_HASH_SALT') || 'ulink-read-page',
     }
     const origins = readEnvLocal('ALLOWED_ORIGINS')
     if (origins) out.ALLOWED_ORIGINS = origins
-    const rl = readEnvLocal('JINA_PROXY_RATE_LIMIT_PER_MIN')
-    if (rl) out.JINA_PROXY_RATE_LIMIT_PER_MIN = rl
-    const to = readEnvLocal('JINA_PROXY_TIMEOUT_MS')
-    if (to) out.JINA_PROXY_TIMEOUT_MS = to
+    const rl = readEnvLocal('READ_PAGE_RATE_LIMIT_PER_MIN')
+    if (rl) out.READ_PAGE_RATE_LIMIT_PER_MIN = rl
+    const to = readEnvLocal('READ_PAGE_TIMEOUT_MS')
+    if (to) out.READ_PAGE_TIMEOUT_MS = to
     return out
   },
   // 2026-11-09：AI 候选 / 元数据提取从 CF Pages 迁入（复用同一份 handler），
-  // 需要与 mimo-chat 同一把 MIMO_API_KEY；缺失时函数自身 503，不部署假 key。
+  // 需要与 ai-chat 同一把 LLM_API_KEY；缺失时函数自身 503，不部署假 key。
   'ai-api': () => {
     const out = {}
-    const key = readEnvLocal('MIMO_API_KEY')
-    if (key) out.MIMO_API_KEY = key
+    const key = readEnvLocal('LLM_API_KEY')
+    if (key) out.LLM_API_KEY = key
     // 分池全局桶（P-2）：未配置用代码默认值
     for (const k of ['AIAPI_GLOBAL_PER_MIN', 'AIAPI_UNVERIFIED_PER_MIN']) {
       const v = readEnvLocal(k)
@@ -405,23 +420,23 @@ const FN_EXTRA_ENV = {
     }
     return out
   },
-  'mimo-chat': () => {
+  'ai-chat': () => {
     const out = {
-      IP_HASH_SALT: readEnvLocal('MIMO_CHAT_IP_HASH_SALT') || 'ulink-mimo-chat',
+      IP_HASH_SALT: readEnvLocal('AI_CHAT_IP_HASH_SALT') || 'ulink-ai-chat',
       // 额度拦截开关：shadow=只计量；enforce=超额 429（.env.local 控制，部署时注入）
       BILLING_MODE: readEnvLocal('BILLING_MODE') || 'shadow',
     }
-    // MIMO_API_KEY 缺失时函数自身 503（不部署假 key）
-    const key = readEnvLocal('MIMO_API_KEY')
-    if (key) out.MIMO_API_KEY = key
+    // LLM_API_KEY 缺失时函数自身 503（不部署假 key）
+    const key = readEnvLocal('LLM_API_KEY')
+    if (key) out.LLM_API_KEY = key
     const origins = readEnvLocal('ALLOWED_ORIGINS')
     if (origins) out.ALLOWED_ORIGINS = origins
-    const model = readEnvLocal('MIMO_MODEL')
-    if (model) out.MIMO_MODEL = model
+    const model = readEnvLocal('LLM_MODEL')
+    if (model) out.LLM_MODEL = model
     // 上游流式超时：AbortSignal 覆盖整个 body，超时会把正在输出的回答掐断。
     // 不注入时函数内默认 115s，与下面 FN_PROFILE 的 120s 上限留 5s 余量补发中断帧
-    const chatTimeout = readEnvLocal('MIMO_CHAT_TIMEOUT_MS')
-    if (chatTimeout) out.MIMO_CHAT_TIMEOUT_MS = chatTimeout
+    const chatTimeout = readEnvLocal('AI_CHAT_TIMEOUT_MS')
+    if (chatTimeout) out.AI_CHAT_TIMEOUT_MS = chatTimeout
     return out
   },
   'extract-video': () => {
@@ -435,6 +450,8 @@ const FN_EXTRA_ENV = {
     }
     const origins = readEnvLocal('ALLOWED_ORIGINS')
     if (origins) out.ALLOWED_ORIGINS = origins
+    const pageTimeout = readEnvLocal('EXTRACT_VIDEO_READER_TIMEOUT_MS')
+    if (pageTimeout) out.EXTRACT_VIDEO_READER_TIMEOUT_MS = pageTimeout
     const yt = readEnvLocal('YOUTUBE_API_KEY')
     if (yt) out.YOUTUBE_API_KEY = yt
     // 视频日配额：默认免费 1/日、匿名 1/日/IP；本地可覆盖或临时关闭（EXTRACT_VIDEO_QUOTA_ENFORCE=false）
@@ -530,21 +547,21 @@ const FN_EXTRA_ENV = {
  *
  * timeout：过短会**直接杀掉**正在进行的请求。原先全局硬编码 20s，
  *   而 AI 流式回答经常超过 20s → 用户看到回答被截断（且代码里的
- *   MIMO_CHAT_TIMEOUT_MS 默认 60s 与之矛盾）。
+ *   AI_CHAT_TIMEOUT_MS 默认 60s 与之矛盾）。
  *
  * memorySize：直接决定资源点消耗。计费公式
  *   资源点 = 0.11108 点/GBs，其中 1 GBs = 1GB 内存运行 1 秒
- *   → 内存减半，资源点也减半。mimo-chat 只是流式转发（不缓冲整个响应），
+ *   → 内存减半，资源点也减半。ai-chat 只是流式转发（不缓冲整个响应），
  *     128MB 足够。
  */
 const FN_PROFILE = {
   'admin-console': { timeout: 30, memorySize: 128 },
   // timeout 120：音频多模态要「下载 → base64 → 上游解析」，8.5MB mp3 实测上游耗时 44s，
   // 90s 会把长音频的流式中途掐断。timeout 只是上限，不改变按实际时长计费。
-  'mimo-chat': { timeout: 120, memorySize: 128 },
+  'ai-chat': { timeout: 120, memorySize: 128 },
   'check-link': { timeout: 40, memorySize: 128 },
   'extract-video': { timeout: 60, memorySize: 256 },
-  'jina-proxy': { timeout: 40, memorySize: 128 },
+  'read-page': { timeout: 40, memorySize: 128 },
   'share-ssr': { timeout: 20, memorySize: 128 },
   'share-admin': { timeout: 20, memorySize: 128 },
   'account': { timeout: 30, memorySize: 128 },
@@ -554,7 +571,7 @@ const FN_PROFILE = {
   'send-feedback': { timeout: 20, memorySize: 128 },
   'edge-headers': { timeout: 15, memorySize: 128 },
   'maintenance': { timeout: 60, memorySize: 128 },
-  // extract-metadata 要「抓网页 + Jina 兜底 + MIMO 提炼」串行，最坏 30s 级
+  // extract-metadata 要「抓网页 + Jina 兜底 + LLM 提炼」串行，最坏 30s 级
   'ai-api': { timeout: 60, memorySize: 256 },
   // kb-api：内存索引（searchCore，去拼音去 RAG）单用户 ≤ 5000 条；128MB 下建索引峰值 RSS 会超限，
   // 见 docs/MCP_OPEN_API_DESIGN.md §6.1。scf_bootstrap 同时收紧 V8 堆。

@@ -517,6 +517,7 @@
 .sp-storage-bar{
   height:100%;border-radius:var(--radius-xs);transition:width 0.3s ease;
 }
+.sp-range{accent-color:var(--accent)}
 .sp-range-ctrl{
   display:flex;align-items:center;gap:10px;width:180px;
 }

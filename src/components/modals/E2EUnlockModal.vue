@@ -64,6 +64,7 @@
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>
           <div v-else-if="newPw.length > 0 && newPw.length < 8" class="e2e-error" style="background:transparent;padding:4px 8px;font-size:0.75rem">{{ t('e2e.pwRemaining', { n: 8 - newPw.length }) }}</div>
+          <div v-else-if="isWeakPassword(newPw)" class="e2e-error" data-testid="lv-master-pw-weak">{{ t('e2e.pwTooWeak') }}</div>
           <div class="e2e-link" @click="enterUnlock">← {{ t('e2e.backToUnlock') }}</div>
         </template>
 
@@ -114,6 +115,7 @@
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>
           <div v-else-if="newPw.length > 0 && newPw.length < 8" class="e2e-error" style="background:transparent;padding:4px 8px;font-size:0.75rem">{{ t('e2e.pwRemaining', { n: 8 - newPw.length }) }}</div>
+          <div v-else-if="isWeakPassword(newPw)" class="e2e-error" data-testid="lv-master-pw-weak">{{ t('e2e.pwTooWeak') }}</div>
           <div class="e2e-link" @click="enterUnlock">← {{ t('e2e.backToUnlock') }}</div>
         </template>
       </div>
@@ -145,6 +147,7 @@ import { useE2E, clearCanaryQueryError } from '../../composables/domain/useE2E.j
 import { showConfirm, toast, toastWithAction } from '../../lib/toast.js'
 import { recoveryKeyEmptyError, newPasswordLengthError, newPasswordMismatchError, oldPasswordEmptyError } from './validatePwResetInput.js'
 import { t } from '../../i18n/index.js'
+import { isUsablePassword, isWeakPassword } from '../../lib/passwordStrength.js'
 import { useE2EStore } from '../../stores/e2e.js'
 import { useUIStore, type E2EUnlockInitialMode } from '../../stores/ui.js'
 import { safeGetItem, safeSetItem } from '../../lib/storageSafe.js'
@@ -196,13 +199,13 @@ const alreadyUnlocked = computed(() => !!e2e.isUnlocked.value)
 
 const canReset = computed(() =>
   recoveryKey.value.trim().length > 0 &&
-  newPw.value.length >= 8 &&
+  isUsablePassword(newPw.value) &&
   newPw.value === newPw2.value
 )
 
 const canChangePw = computed(() =>
   (alreadyUnlocked.value || oldPw.value.length > 0) &&
-  newPw.value.length >= 8 &&
+  isUsablePassword(newPw.value) &&
   newPw.value === newPw2.value
 )
 
@@ -284,7 +287,7 @@ async function onReset() {
   error.value = ''
   const rkErr = recoveryKeyEmptyError(recoveryKey.value)
   if (rkErr) { error.value = rkErr; return }
-  const pwLenErr = newPasswordLengthError(newPw.value)
+  const pwLenErr = newPasswordLengthError(newPw.value) || (isWeakPassword(newPw.value) ? t('e2e.pwTooWeak') : null)
   if (pwLenErr) { error.value = pwLenErr; return }
   const pwMismatchErr = newPasswordMismatchError(newPw.value, newPw2.value)
   if (pwMismatchErr) { error.value = pwMismatchErr; return }
@@ -326,7 +329,7 @@ async function onChangePw() {
     const oldErr = oldPasswordEmptyError(oldPw.value)
     if (oldErr) { error.value = oldErr; return }
   }
-  const pwLenErr = newPasswordLengthError(newPw.value)
+  const pwLenErr = newPasswordLengthError(newPw.value) || (isWeakPassword(newPw.value) ? t('e2e.pwTooWeak') : null)
   if (pwLenErr) { error.value = pwLenErr; return }
   const pwMismatchErr = newPasswordMismatchError(newPw.value, newPw2.value)
   if (pwMismatchErr) { error.value = pwMismatchErr; return }

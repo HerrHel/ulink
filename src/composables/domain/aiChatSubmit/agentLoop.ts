@@ -2,12 +2,13 @@
  * aiChatSubmit/agentLoop.ts — Agent 工具执行与多步续轮（自 useAiChatSubmit.ts 拆出，行为不变）
  */
 import type { Ref, ComputedRef } from 'vue'
-import { askMiMoStream, sanitizeToolResult, type MiMoChatMessage } from '../../../lib/ai/mimoClient.js'
-import { replyDisplayContent } from '../../../lib/ai/mimoReply.js'
+import { askLlmStream, sanitizeToolResult, type LlmChatMessage } from '../../../lib/ai/llmClient.js'
+import { replyDisplayContent } from '../../../lib/ai/llmReply.js'
+import { pickImageUrls } from '../../../lib/ai/imageParts.js'
 import { updateSession, type AiChatSession, type ChatTurn } from '../../../lib/ai/chatSessions.js'
 import { inferToolExecStatus, formatToolResultForModel, allResultsHitlGated } from '../../../lib/ai/toolResult.js'
 import type { AiChatEnv, AiChatUiHooks } from '../aiChatContract.js'
-import type { AgentToolRunner, AskMiMoContext, BranchOutcome, MiMoToolCall, SubmitRun, ToolResultRecord } from './types.js'
+import type { AgentToolRunner, AskLlmContext, BranchOutcome, LlmToolCall, SubmitRun, ToolResultRecord } from './types.js'
 
 /**
  * 执行单个工具调用并推断语义状态（首轮与续轮共用；原先两处逐字复制）。
@@ -18,7 +19,7 @@ export async function executeToolCall(
   assistantTurn: ChatTurn,
   controller: AbortController,
   runner: AgentToolRunner,
-  call: MiMoToolCall,
+  call: LlmToolCall,
 ): Promise<ToolResultRecord> {
   const steps = (assistantTurn.steps ||= [])
   steps.push({ text: t('ai.toolCallStep', { name: call.name }), done: true })
@@ -51,13 +52,11 @@ export async function executeToolCall(
 }
 
 /**
- * 首轮 user 消息由 askMiMoStream 组装成「文本 + image_url + mediaParts」多模态 content；
+ * 首轮 user 消息由 askLlmStream 组装成「文本 + image_url + mediaParts」多模态 content；
  * 续轮若只补回纯文本，模型从第 2 次 LLM 调用起就看不到图片/音视频。这里按首轮同口径重构。
  */
-export function buildMultimodalUserContent(run: SubmitRun): MiMoChatMessage['content'] {
-  const roundImageUrls = (run.unifiedMedia.images || [])
-    .filter((url) => typeof url === 'string' && /^data:image\//i.test(url))
-    .slice(0, 4)
+export function buildMultimodalUserContent(run: SubmitRun): LlmChatMessage['content'] {
+  const roundImageUrls = pickImageUrls(run.unifiedMedia.images)
   const roundMediaParts = Array.isArray(run.unifiedMedia.mediaParts) ? run.unifiedMedia.mediaParts : []
   const imageParts: Array<Record<string, unknown>> = roundImageUrls.map((url) => ({
     type: 'image_url',
@@ -82,10 +81,10 @@ export function createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessi
    */
   async function runAgentFollowUps(
     run: SubmitRun,
-    first: { calls: MiMoToolCall[]; results: ToolResultRecord[]; reply: string },
+    first: { calls: LlmToolCall[]; results: ToolResultRecord[]; reply: string },
     shared: {
-      history: MiMoChatMessage[]
-      contextSlice: AskMiMoContext['contextSlice']
+      history: LlmChatMessage[]
+      contextSlice: AskLlmContext['contextSlice']
       profilePrompt: string
       requestTraceId: string
       runner: AgentToolRunner
@@ -93,7 +92,7 @@ export function createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessi
   ): Promise<BranchOutcome> {
     const { assistantTurn, controller, onStreamStall } = run
     const MAX_AGENT_ROUNDS = 4
-    const roundHistory: MiMoChatMessage[] = [
+    const roundHistory: LlmChatMessage[] = [
       ...shared.history,
       { role: 'user', content: buildMultimodalUserContent(run) },
     ]
@@ -131,7 +130,7 @@ export function createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessi
       // 最后一轮强制收束为纯文本结论，保证必有最终答复
       const isLastRound = round === MAX_AGENT_ROUNDS - 1
       try {
-        const followUpRes = await askMiMoStream(
+        const followUpRes = await askLlmStream(
           '',
           {
             categories: ds.categories,
@@ -174,6 +173,8 @@ export function createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessi
         pendingReply = followUpRes.reply || ''
         pendingResults = []
         for (const call of followUpRes.toolCalls) {
+          // 「停止生成」后不再执行后续工具副作用（与首轮一致；已执行的照常持久化）
+          if (controller.signal.aborted) break
           const result = await executeToolCall(t, assistantTurn, controller, shared.runner, call)
           pendingResults.push(result)
           // 多轮工具链累积持久化：多轮对话回放 assistant→tool 协议链不失忆
@@ -188,6 +189,10 @@ export function createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessi
           }
         }
         sessions.value = updateSession(currentSessionId.value, chatTurns.value)
+        if (controller.signal.aborted) {
+          assistantTurn.loading = false
+          return 'stop'
+        }
       } catch (followUpErr: unknown) {
         // 续轮失败不覆盖前面已执行的真实结果，仅记录并收束
         console.warn('[ulink AI] tool result follow-up failed:', followUpErr)

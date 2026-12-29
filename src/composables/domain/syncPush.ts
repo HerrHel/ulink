@@ -24,6 +24,7 @@ import { _markPendingSync, _clearPendingSync, rememberDeadDelete, forgetDeadDele
 // 死信修改记录放在 syncPending（首屏共享包）：合并与冲突模块要用，直接引本文件会把整条推送链拉进首屏
 export { rememberDeadUpsert, forgetDeadUpsert, isDeadUpsert, clearAllDeadUpserts, __resetDeadUpserts, type DeadUpsertEntry } from './syncPending.js'
 import { recordSyncFailure, recordSyncSuccess, classifySyncError } from './syncCircuit.js'
+import { isBusy } from './syncBusy.js'
 import { canPushCipher, flushPendingCanary } from './masterCanary.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { isSyncAllowedFor } from '../../lib/dataOwner.js'
@@ -44,7 +45,7 @@ export const MAX_PUSH_RETRIES = 3
 export const PUSH_CONCURRENCY = 8
 
 /** 批量推送单批最大行数（同一张表且全量 upsert 的条目打包批量发送，显著减少网络 RTT 与并发压力） */
-export const UPSERT_BATCH_SIZE = 5
+export const UPSERT_BATCH_SIZE = 20
 const BATCH_BYTES = 256 * 1024
 
 // _mergeOps 已按实体合并。同一小窗口内只让无依赖的书签越过组，
@@ -133,6 +134,11 @@ export function _redactOpData(op: SyncOp): Record<string, unknown> | null {
 export function _isNetworkOutage(results: Array<{ op: SyncOp; result: SyncPortResult }>): boolean {
   if (!results.length) return false
   return results.every(r => !!r.result.error && classifySyncError(r.result.error.message || '') === 'network')
+}
+
+// 仅识别明确的临时过载，413 等载荷错误仍需拆批定位。
+function overloaded({ error }: SyncPortResult): boolean {
+  return isBusy(error)
 }
 
 export function _mergeOps(ops: SyncOp[]): SyncOp[] {
@@ -360,8 +366,9 @@ export async function reenqueueDeadDeletes(force = false): Promise<number> {
     return 0
   }
   // 墓碑已被成功删除清除的，同步清理本地去重集合
-  for (const key of Array.from(_deadDeletesQueued)) {
-    if (!list.some((d) => `${d.table}:${d.itemId}` === key)) _deadDeletesQueued.delete(key)
+  const retained = new Set(list.map(opKey))
+  for (const key of _deadDeletesQueued) {
+    if (!retained.has(key)) _deadDeletesQueued.delete(key)
   }
   const due = list.filter((d) => force || !_deadDeletesQueued.has(opKey(d)) || Date.now() - d.ts >= DEAD_RETRY_COOLDOWN_MS)
   if (!due.length) return 0
@@ -401,6 +408,10 @@ export async function pushFromQueue(): Promise<boolean> {
 
   const e2eGuard = useE2ECipher()
   const isLocked = e2eGuard.isE2EEnabled.value && !e2eGuard.isUnlocked.value
+  const initialKey = e2eGuard.getKey()
+  const initialEnabled = e2eGuard.isE2EEnabled.value
+  const preparationValid = () => stillCurrent() && e2eGuard.getKey() === initialKey &&
+    e2eGuard.isE2EEnabled.value === initialEnabled
 
   if (e2eGuard.isE2EEnabled.value) await flushPendingCanary()
   const rawOps = await drainSyncOps()
@@ -425,8 +436,18 @@ export async function pushFromQueue(): Promise<boolean> {
 
   try {
     const ds = useDataStore()
+    // 大队列的字段合并、版本历史、序列化均可能连续占满主线程。仅在超出时间片时让出。
+    let yieldAt = performance.now() + 16
+    let prepared = 0
+    const shouldYield = () => ++prepared % 128 === 0 && performance.now() >= yieldAt
+    const resume = async () => {
+      await new Promise<void>(resolve => setTimeout(resolve, 0))
+      yieldAt = performance.now() + 16
+      return preparationValid()
+    }
     // 组成员与笔记里的卡片取推送这一刻的：入队后可能已并入他端的增减，旧快照会把它们撤销
     for (const op of ops) {
+      if (shouldYield() && !await resume()) return false
       if (op.action !== 'upsert' || !op.data) continue
       // 并入过他端的修改后，修改时间不能退回入队时的：旧版客户端按它判断新旧
       if (op.data._changedFields && !op.data._isNew) {
@@ -465,18 +486,20 @@ export async function pushFromQueue(): Promise<boolean> {
     }
     const historyItems: Array<{ id: string; type: string; data: Record<string, unknown> }> = []
     const histE2e = useE2ECipher()
+    const deadByKey = new Map(listDeadUpserts().map(d => [opKey(d), d]))
     const existingByType: Record<'bookmark' | 'group', (id: string) => unknown> = {
       bookmark: (id) => ds.bookmarkMap[id],
       group: (id) => ds.groupMap[id],
     }
     for (const op of ops) {
+      if (shouldYield() && !await resume()) return false
       if (op.action === 'upsert') {
         const type = tableToEntityType[op.table as TableName]
         if (type !== 'bookmark' && type !== 'group') continue
         const itemKey = `${op.table}:${op.itemId}`
         if (lockedItemKeys.has(itemKey)) continue
         // 死信补推且之后没有新编辑：首次推送时已记过这一版，重复记会挤掉真正的历史版本
-        const dead = listDeadUpserts().find(d => opKey(d) === itemKey)
+        const dead = deadByKey.get(itemKey)
         const existing = existingByType[type](op.itemId) as { updatedAt?: number } | undefined
         if (dead && existing?.updatedAt === dead.updatedAt) continue
         if (existing) {
@@ -501,12 +524,14 @@ export async function pushFromQueue(): Promise<boolean> {
         }
       }
     }
-    if (!stillCurrent()) return false
+    if (!preparationValid()) return false
     _saveHistory(userId, historyItems).catch(() => {})
 
     // 收集的是「任务工厂」而非已启动的 Promise：每个工厂返回一组 op 结果。
     // 同一张表且是全量 upsert 的条目打包成批（最高 UPSERT_BATCH_SIZE 行），减少并发与 HTTP 往返。
-    const taskFactories: Array<() => Promise<Array<{ op: SyncOp; result: SyncPortResult }>>> = []
+    type RowResult = { op: SyncOp; result: SyncPortResult }
+    type BatchResult = RowResult[] & { retryRows?: (probe?: boolean) => Promise<RowResult[]> }
+    const taskFactories: Array<() => Promise<BatchResult>> = []
     const succeededIds: number[] = []
     // encFailedOps 保留对应 merged op 引用：retry 决策需用 merged.retries（即 _mergeOps 算的
     // maxRetries），而非末条 raw.retries（与 _mergeOps 不对称会致死信计数漂移，见 cleanup 段）。
@@ -516,13 +541,16 @@ export async function pushFromQueue(): Promise<boolean> {
 
     let pendingUpsertBatch: Array<{ op: SyncOp; row: Record<string, unknown> }> = []
     let batchBytes = 2
+    let queryBytes = 0
     const encoder = new TextEncoder()
 
+    let paused = false
     const flushUpsertBatch = () => {
       if (!pendingUpsertBatch.length) return
       const batch = pendingUpsertBatch
       pendingUpsertBatch = []
       batchBytes = 2
+      queryBytes = 0
       if (batch.length === 1) {
         const item = batch[0]
         taskFactories.push(() => port.upsert(item.op.table, item.row)
@@ -540,20 +568,43 @@ export async function pushFromQueue(): Promise<boolean> {
           if (!batchRes.error && (batchRes.count == null || batchRes.count === rows.length)) {
             return batch.map(b => ({ op: b.op, result: batchRes }))
           }
-          // 批量失败时降级逐条重试，隔离错误单项，避免一损俱损
+          // 每批只占一个并发位，避免批量失败时 8 个请求扩张成 160 个。
+          if (overloaded(batchRes)) {
+            paused = true
+            return batch.map(b => ({ op: b.op, result: batchRes }))
+          }
+          const retryRows = async (probe = false) => {
+            const confirmed = new Set(batchRes.error ? [] : batchRes.confirmedIds)
+            const results: RowResult[] = []
+            for (const b of batch) {
+              if (confirmed.has(b.op.itemId)) {
+                results.push({ op: b.op, result: { data: null, error: null, count: 1 } })
+                continue
+              }
+              if (paused || !stillCurrent()) break
+              const result = await port.upsert(b.op.table, b.row)
+                .catch(e => ({ data: null, error: { message: String(e?.message || e) } }))
+              results.push({ op: b.op, result })
+              if (overloaded(result)) paused = true
+              // 单条坏数据也可能表现为网络异常，用第二行交叉验证。
+              if (probe && results.length === 2 && _isNetworkOutage(results)) {
+                return batch.map(item => ({ op: item.op, result: batchRes }))
+              }
+            }
+            return results
+          }
           if (!stillCurrent()) return []
-          return Promise.all(
-            batch.map(b =>
-              port.upsert(b.op.table, b.row)
-                .then(r => ({ op: b.op, result: r }))
-                .catch(e => ({ op: b.op, result: { data: null, error: { message: String(e?.message || e) } } }))
-            )
-          )
+          // 网络类错误先看同一并发窗口的结果。业务错误和部分命中仍逐行确认。
+          if (batchRes.error && classifySyncError(batchRes.error.message || '') === 'network') {
+            return Object.assign(batch.map(b => ({ op: b.op, result: batchRes })), { retryRows })
+          }
+          return retryRows()
         })
       }
     }
 
     for (const op of groupWrites(ops)) {
+      if (shouldYield() && !await resume()) return false
       if (op.action === 'delete') {
         flushUpsertBatch()
         taskFactories.push(() => port.delete(op.table, op.itemId, userId)
@@ -592,9 +643,12 @@ export async function pushFromQueue(): Promise<boolean> {
         // 单行超限仍按原路径单发，不截断笔记。序列化异常也隔离到单行。
         let bytes = BATCH_BYTES
         try { bytes = encoder.encode(JSON.stringify(row)).length + 1 } catch { /* 单发 */ }
-        if (pendingUpsertBatch.length && (pendingUpsertBatch[0].op.table !== op.table || batchBytes + bytes > BATCH_BYTES)) {
+        // 写后回查走 GET，给过滤条件和编码预留空间。
+        const idBytes = encoder.encode(op.itemId).length * 3 + 4
+        if (pendingUpsertBatch.length && (queryBytes + idBytes > 4096 || pendingUpsertBatch[0].op.table !== op.table || batchBytes + bytes > BATCH_BYTES)) {
           flushUpsertBatch()
         }
+        queryBytes += idBytes
         batchBytes += bytes
         pendingUpsertBatch.push({ op, row })
         if (pendingUpsertBatch.length >= UPSERT_BATCH_SIZE) {
@@ -644,15 +698,28 @@ export async function pushFromQueue(): Promise<boolean> {
     // 不带 CORS 头被浏览器报成 Failed to fetch）照常累计到死信，不会永远卡在队里。
     const outageKeys = new Set<string>()
     for (let i = 0; i < taskFactories.length; i += PUSH_CONCURRENCY) {
-      if (!stillCurrent()) return false
+      if (!preparationValid()) return false
       const chunk = taskFactories.slice(i, i + PUSH_CONCURRENCY)
       const chunkResults = await Promise.all(chunk.map(f => f()))
       if (!stillCurrent()) return false
+      const deferred = chunkResults.map((list, index) => ({ index, retry: list.retryRows })).filter(d => d.retry)
+      if (chunkResults.some(list => list.some(r => overloaded(r.result)))) paused = true
+      if (!paused && deferred.length) {
+        // 整块像断网时只拆第一批探测，排除网关拒绝批量载荷。确实离线则其余保留原错误，留队不扣重试。
+        if (chunkResults.every(_isNetworkOutage)) {
+          const probe = deferred.shift()!
+          chunkResults[probe.index] = await probe.retry!(true)
+          if (!stillCurrent()) return false
+          if (_isNetworkOutage(chunkResults[probe.index])) deferred.length = 0
+        }
+        await Promise.all(deferred.map(async ({ index, retry }) => { chunkResults[index] = await retry!() }))
+        if (!stillCurrent()) return false
+      }
       const flat: Array<{ op: SyncOp; result: SyncPortResult }> = []
       for (const list of chunkResults) {
         for (const r of list) { results.push(r); flat.push(r) }
       }
-      if (_isNetworkOutage(flat)) {
+      if (paused || _isNetworkOutage(flat)) {
         for (const r of flat) outageKeys.add(`${r.op.table}:${r.op.itemId}`)
         break
       }
@@ -768,10 +835,14 @@ export async function pushFromQueue(): Promise<boolean> {
     }
 
     if (failedOps.length) {
-      for (const f of failedOps) {
+      for (const f of failedOps.slice(0, 5)) {
         console.warn(`[sync] push 失败 table=${f.table} id=${f.itemId} error=${f.error}`)
       }
       const first = failedOps[0]
+      // 页面一直开着、账号在别处注销了：服务端拒绝写入，核对后退出登录
+      if (failedOps.some(f => f.error?.includes('account_closed'))) {
+        void import('./useAccountDeletion.js').then(m => m.checkClosedAccount(userId, true)).catch(() => {})
+      }
       if (first?.op?.data) console.warn(`[sync] 首条失败 op 原始 data:`, _redactOpData(first.op))
       syncStore.setSyncStatus('error')
       syncStore.setSyncError(`${failedOps.length} 项推送失败：${failedOps[0].error}`)

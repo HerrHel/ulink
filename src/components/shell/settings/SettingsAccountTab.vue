@@ -256,26 +256,7 @@
     <SettingsExtCredentialsCard />
     <SettingsExtWebAssistCard />
 
-    <div v-if="auth.isLoggedIn" class="sp-card sp-danger-card">
-      <div class="sp-card-head text-danger">{{ t('settings.danger') }}</div>
-      <div class="sp-card-row">
-        <div class="sp-row-meta">
-          <span class="sp-row-title text-danger">{{ t('settings.deleteAccount') }}</span>
-          <span class="sp-row-desc">{{ t('settings.deleteAccountDesc') }}</span>
-        </div>
-        <div class="sp-row-ctrl">
-          <button
-            type="button"
-            class="btn btn-danger btn-sm"
-            data-testid="lv-delete-account"
-            :disabled="deletingAccount"
-            @click.stop="onDeleteAccount"
-          >
-            {{ deletingAccount ? t('settings.deleteAccountDoing') : t('settings.deleteAccount') }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <SettingsDeleteAccountCard v-if="auth.isLoggedIn" />
   </div>
 
   <!-- Tab 2: 外观与视图 -->
@@ -284,22 +265,19 @@
 <script setup lang="ts">
 import SettingsExtCredentialsCard from './SettingsExtCredentialsCard.vue'
 import SettingsExtWebAssistCard from './SettingsExtWebAssistCard.vue'
+import SettingsDeleteAccountCard from './SettingsDeleteAccountCard.vue'
 /** 设置面板 ·「账号与安全（登录 / 同步状态 / 资料编辑 / 端到端加密 / 注销）」标签页。共享实例经 settingsContext 注入，见该文件说明。 */
 import { computed, ref, reactive } from 'vue'
 import { useUIStore, type E2EUnlockInitialMode } from '../../../stores/ui.js'
 import { I } from '../../../config/icons.js'
-import { toast, showConfirm } from '../../../lib/toast.js'
-import { purgeAccount } from '../../../composables/domain/useAccountDeletion.js'
+import { toast } from '../../../lib/toast.js'
 import { PRESET_AVATAR_EMOJIS } from '../../../lib/avatar.js'
-import { useEntitlement } from '../../../composables/domain/useEntitlement.js'
-import { daysUntilExpiry } from '../../../lib/renewal.js'
 import { t } from '../../../i18n/index.js'
 import { useSettingsContext } from './settingsContext.js'
 
 const { sync, auth, e2e, userDisplay, userInitial, syncState } = useSettingsContext()
 
 const uiStore = useUIStore()
-const { isPaid, expiresAt, refresh } = useEntitlement()
 
 const isResyncing = ref(false)
 
@@ -408,34 +386,6 @@ const syncErrorDetail = computed(() => {
 const isEditingProfile = ref(false)
 
 const savingProfile = ref(false)
-
-// 账号注销
-const deletingAccount = ref(false)
-
-async function onDeleteAccount() {
-  if (deletingAccount.value) return
-  // 会员会随账号一起清掉：先取最新权益，仍在有效期内就在确认框里写明（取不到用已有状态）
-  await refresh().catch(() => {})
-  const left = daysUntilExpiry(expiresAt.value)
-  const notice = !isPaid.value ? ''
-    : left === null ? t('settings.deleteAccountProForever')
-      : t('settings.deleteAccountPro', { n: left, date: new Date(expiresAt.value!).toLocaleDateString() })
-  const ok = await showConfirm([notice, t('settings.deleteAccountConfirm')].filter(Boolean).join('\n\n'))
-  if (!ok) return
-  deletingAccount.value = true
-  try {
-    const r = await purgeAccount()
-    if (r.ok) {
-      toast(t('settings.deleteAccountDone'))
-      // 重新加载，确保内存里的 store 也被清空
-      setTimeout(() => location.reload(), 1200)
-    } else {
-      toast(t('settings.deleteAccountFailed'), false)
-    }
-  } finally {
-    deletingAccount.value = false
-  }
-}
 
 const profileForm = reactive({
   nickname: '',

@@ -27,6 +27,45 @@ describe('chatStreamParser', () => {
       expect(html).toContain('<code class="chat-flow-code">code</code>')
     })
 
+    it('被说明文字隔开的有序列表接着原来的序号', () => {
+      const html = formatLightMarkdown('1. A\n\n说明\n\n2. B\n\n3) C')
+      expect(html).toContain('<ol class="chat-flow-list chat-flow-ol"><li>A</li></ol>')
+      expect(html).toContain('start="2"><li>B</li>')
+      expect(html).toContain('start="3"><li>C</li>')
+    })
+
+    it('多层列表按缩进嵌套，任务列表显示勾选框', () => {
+      const html = formatLightMarkdown('1. A\n   - x\n   - y\n2. B\n\n- [ ] 待办\n- [x] 完成')
+      expect(html).toContain('<ol class="chat-flow-list chat-flow-ol"><li>A<ul class="chat-flow-list"><li>x</li><li>y</li></ul></li><li>B</li></ol>')
+      expect(html).toContain('<li>☐ 待办</li><li>☑ 完成</li>')
+      expect(formatLightMarkdown('匹配 *.js、*.ts 文件')).toContain('*.js、*.ts')
+    })
+
+    it('四级标题、引用、分隔线、斜体、删除线都排版，不露出原始符号', () => {
+      const html = formatLightMarkdown('#### 小节\n> 引用\n> 第二行\n\n---\n\n这是*斜体*和~~删掉~~，2*3*4 不变')
+      expect(html).toContain('<h4 class="chat-flow-heading">小节</h4>')
+      expect(html).toContain('<blockquote class="chat-flow-quote">引用<br>第二行</blockquote>')
+      expect(html).toContain('<hr')
+      expect(html).toContain('<em>斜体</em>')
+      expect(html).toContain('<del>删掉</del>')
+      expect(html).toContain('2*3*4')
+    })
+
+    it('行内代码里的符号原样保留，未闭合的代码块不参与排版', () => {
+      expect(formatLightMarkdown('`**x**`')).toContain('<code class="chat-flow-code">**x**</code>')
+      expect(formatLightMarkdown('```js\nconst a = **b**')).toContain('const a = **b**')
+    })
+
+    it('链接：带括号和中文的地址完整，裸网址不吞掉后面的符号，引号不能撑破属性', () => {
+      expect(formatLightMarkdown('[百科](https://zh.wikipedia.org/wiki/A_(B))')).toContain('href="https://zh.wikipedia.org/wiki/A_(B)"')
+      expect(formatLightMarkdown('[x](https://a.com/中文)')).toContain('>x</a>')
+      expect(formatLightMarkdown('**https://a.com**：好')).toContain('<strong><a href="https://a.com"')
+      expect(formatLightMarkdown('<https://a.com/x>')).toContain('href="https://a.com/x"')
+      const evil = document.createElement('div')
+      evil.innerHTML = formatLightMarkdown('[x](https://a.com/"onmouseover="alert(1))')
+      expect(evil.querySelector('a')?.hasAttribute('onmouseover')).toBe(false)
+    })
+
     it('正确将列表项包裹在 ul/li 中', () => {
       const md = `- 优势一
 - 优势二`

@@ -36,9 +36,12 @@ function makePort(over: Partial<KbPort> = {}) {
     stats: vi.fn(async () => ({ bookmarks: state.size, groups: 1, version: state.version })),
     corpus: vi.fn(async () => { state.corpusCalls++; return corpus(state.size) }),
     keywordSearch: vi.fn(async () => ({ bookmarks: [corpus().bookmarks[0]], groups: [] })),
+    categories: vi.fn(async () => ({ categories: [{ id: 'c1', name: '开发', bookmarks: 2, groups: 1 }] })),
     get: vi.fn(async (_u: string, kind: 'bookmark' | 'group', id: string) => {
       const c = corpus()
-      return (kind === 'bookmark' ? c.bookmarks.find((b) => b.id === id) : c.groups.find((g) => g.id === id)) ?? null
+      const row = (kind === 'bookmark' ? c.bookmarks : c.groups).find(r => r.id === id)
+      if (!row) return null
+      return { ...row, categoryName: '开发', ...(kind === 'group' ? { bookmarks: [c.bookmarks[0]] } : {}) }
     }),
     ...over,
   }
@@ -194,12 +197,26 @@ describe('kb-core：索引缓存与大库降级', () => {
   let state: ReturnType<typeof makePort>['state']
   beforeEach(() => { ({ port, state } = makePort()) })
 
-  const categories: KbRequest = { method: 'GET', path: '/v1/categories', headers: auth() }
+  const search: KbRequest = { method: 'GET', path: '/v1/search', query: { q: 'React' }, headers: auth() }
+
+  it('详情和分类只读取目标数据，大库也不需要加载索引', async () => {
+    state.size = 50000
+    const h = createKbHandler({ port })
+    const read = (path: string) => h.handle({ method: 'GET', path, headers: auth() })
+    expect((await read('/v1/bookmarks/b1')).body).toMatchObject({ item: { category: '开发' } })
+    expect((await read('/v1/groups/g1')).body).toMatchObject({ item: { bookmarks: [{ id: 'b1' }] } })
+    expect((await read('/v1/categories')).body).toMatchObject({ categories: [{ name: '开发', bookmarks: 2 }] })
+    expect(port.stats).not.toHaveBeenCalled()
+    expect(port.corpus).not.toHaveBeenCalled()
+    expect(port.get).toHaveBeenCalledTimes(2)
+    expect(port.categories).toHaveBeenCalledOnce()
+    expect(state.consumeCalls).toBe(3)
+  })
 
   it('REST 与 MCP 并发冷读只建一次索引，每次独立鉴权、计次和查版本', async () => {
     const h = createKbHandler({ port })
     const results = await Promise.all(Array.from({ length: 20 }, (_, i) =>
-      h.handle(i % 2 ? categories : call('search', { query: 'React' }))))
+      h.handle(i % 2 ? search : call('search', { query: 'React' }))))
     results.forEach((r, i) => {
       expect(r.status).toBe(200)
       expect(JSON.stringify(r.body)).toContain(i % 2 ? '开发' : 'React')
@@ -215,24 +232,24 @@ describe('kb-core：索引缓存与大库降级', () => {
     const slow = new Promise<Corpus>(resolve => { finish = resolve })
     vi.mocked(port.corpus).mockReturnValueOnce(slow)
     const h = createKbHandler({ port })
-    const first = h.handle(categories)
+    const first = h.handle(search)
     await vi.waitFor(() => expect(port.corpus).toHaveBeenCalledOnce())
-    const other = await h.handle({ ...categories, headers: auth(TOKEN_B) })
+    const other = await h.handle({ ...search, headers: auth(TOKEN_B) })
     expect(other.status).toBe(200)
     state.version++
-    expect((await h.handle(categories)).status).toBe(200)
+    expect((await h.handle(search)).status).toBe(200)
     finish(corpus())
     expect((await first).status).toBe(200)
-    await h.handle(categories)
+    await h.handle(search)
     expect(port.corpus).toHaveBeenCalledTimes(3)
   })
 
   it('并发读取失败后释放任务，下次可以重试', async () => {
     vi.mocked(port.corpus).mockRejectedValueOnce(new Error('unavailable'))
     const h = createKbHandler({ port })
-    const results = await Promise.all([h.handle(categories), h.handle(categories)])
+    const results = await Promise.all([h.handle(search), h.handle(search)])
     expect(results.map(r => r.status)).toEqual([500, 500])
-    expect((await h.handle(categories)).status).toBe(200)
+    expect((await h.handle(search)).status).toBe(200)
     expect(port.corpus).toHaveBeenCalledTimes(2)
   })
 
@@ -261,6 +278,40 @@ describe('kb-core：索引缓存与大库降级', () => {
     await h.handle(call('search', { query: 'React' }))
     await h.handle({ ...call('search', { query: 'React' }), headers: auth(TOKEN_B) })
     expect(h._cache.size()).toBe(1)
+  })
+
+  it('清空库后不读语料，进行中的旧构建也不会写回', async () => {
+    let finish!: (data: Corpus) => void
+    vi.mocked(port.corpus).mockReturnValueOnce(new Promise<Corpus>(resolve => { finish = resolve }))
+    const h = createKbHandler({ port })
+    const first = h.handle(search)
+    await vi.waitFor(() => expect(port.corpus).toHaveBeenCalledOnce())
+    vi.mocked(port.stats).mockResolvedValue({ bookmarks: 0, groups: 0, version: 'empty' })
+    expect((await h.handle(search)).body).toMatchObject({ mode: 'index', results: [] })
+    finish(corpus())
+    await first
+    expect(h._cache.size()).toBe(0)
+    expect(port.corpus).toHaveBeenCalledOnce()
+  })
+
+  it('同毫秒的命中更新淘汰顺序，超预算单库不挤出已有缓存', async () => {
+    const h = createKbHandler({ port, cacheDocBudget: 8 })
+    const read = (uid: string) => {
+      vi.mocked(port.resolveToken).mockResolvedValueOnce({ ok: true, uid, token_id: 'test', scopes: ['kb:read'] })
+      return h.handle(search)
+    }
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    try {
+      for (const uid of ['a', 'b', 'a', 'c']) await read(uid)
+      expect(h._cache.get('b', 1)).toBeNull()
+      expect(h._cache.get('a', 1)).toBeTruthy()
+      state.size = 10
+      expect((await read('large')).status).toBe(200)
+      expect(h._cache.get('large', 1)).toBeNull()
+      expect(h._cache.size()).toBe(2)
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it('工具定义与实现一一对应', () => {

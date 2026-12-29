@@ -54,6 +54,20 @@ describe('每日 / 每月功能额度：扣在哪天就退回哪天', () => {
   const BEFORE = '2026-12-31T15:59:59.5Z'
   const AFTER = '2026-12-31T16:00:01Z'
 
+  it('扣减和默认退还只读取一次日期，月份不会取自另一次时钟读取', async () => {
+    await pro('single-date')
+    await setClock(BEFORE)
+    const [{ def }] = await su<{ def: string }>(db,
+      "SELECT pg_get_functiondef('public._quota_month(text)'::regprocedure) AS def")
+    try {
+      await su(db, "CREATE OR REPLACE FUNCTION public._quota_month(p_uid text) RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path=public AS $test$ SELECT '2027-01'::text $test$")
+      expect(await svc("consume_daily_feature_quota('single-date','ai.requests.daily','x')"))
+        .toMatchObject({ ok:true, day:'2026-12-31', month:'2026-12' })
+      expect(await svc("refund_daily_feature_quota('single-date','ai.requests.daily')")).toBe(true)
+      expect(await counter('feature:ai.requests.monthly:single-date:2026-12')).toBe(0)
+    } finally { await su(db,def) }
+  })
+
   it('consume 返回扣减所用的 day / month', async () => {
     await pro('b1')
     await setClock(BEFORE)
@@ -149,7 +163,7 @@ describe('settle_quota：冲正永远记到预扣行的账期', () => {
     const r = await svc(`reserve_quota('s1', 'ai.tokens.monthly', 2048, NULL, 's1-r')`)
     expect(r.period).toBe('2026-11')
     await setClock('2026-11-30T16:00:01Z') // 北京 12-01 00:00:01
-    // 调用方（旧版 mimo-chat）按结算时刻算出 '2026-12' 传进来，也必须记回 2026-11
+    // 调用方（旧版 ai-chat）按结算时刻算出 '2026-12' 传进来，也必须记回 2026-11
     await svc(`settle_quota('s1-r', 300, '2026-12')`)
     const rows = await su<{ period: string; s: string }>(db, `
       SELECT period, sum(amount)::text AS s FROM usage_ledger WHERE user_id = 's1' GROUP BY period ORDER BY period`)

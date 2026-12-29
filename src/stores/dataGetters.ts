@@ -72,7 +72,16 @@ export const dataGetters = {
       // → ref 永远 !== _bmBaseRef → 每个键击重建 Fuse + 与 SearchSuggest 互踩缓存基准。
       // 审计 R8：删去显式 forceRebuild=true，仅依赖 version 不匹配触发重建（CRUD 时 _searchIndexDirty=true 递增 version）。
       const matchIds = searchBookmarkIds(state.bookmarks, q, state.customAttributes, state._searchVersion, false, ui.semanticSearchEnabled && isProUser())
-      if (matchIds) bm = bm.filter(b => matchIds.has(b.id))
+      if (matchIds) {
+        // 子书签没有自己的卡片：命中时把上级卡片带出来，否则下拉有结果、列表却显示「无匹配」
+        const parents = new Set<string>()
+        for (const b of state.bookmarks) {
+          if (!b.parentId || b.deletedAt || !matchIds.has(b.id)) continue
+          let pid: string | undefined = b.parentId
+          while (pid && !parents.has(pid)) { parents.add(pid); pid = state._bmMap[pid]?.parentId || undefined }
+        }
+        bm = bm.filter(b => matchIds.has(b.id) || parents.has(b.id))
+      }
     }
     bm = _filterAttrs(bm, ui)
     // 与 filteredGroups / useCombinedList 统一用 updatedAt：同一「新→旧」排序

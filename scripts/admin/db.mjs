@@ -104,6 +104,8 @@ export async function openDemo() {
     INSERT INTO entitlements (user_id, plan_id, source, expires_at) VALUES
       ('100001','plus_yearly','order', now() + interval '200 days'), ('100002','plus_monthly','order', now() + interval '3 days'),
       ('100003','plus_monthly','redeem', now() - interval '9 days');
+    INSERT INTO private.internal_accounts (uid) VALUES ('100002');
+    INSERT INTO private.closed_accounts (uid_hash) VALUES (private.uid_hash('100006'));
     INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, paid_at) VALUES
       ('demo-order-1','100001','plus_yearly',10800,'wechat','paid','k1', now()),
       ('demo-order-2','100002','plus_monthly',1500,'alipay','paid','k2', now()),
@@ -115,7 +117,8 @@ export async function openDemo() {
       ('demo-order-5','100005','plus_yearly',10800,'alipay','paid','k5', now(), jsonb_build_object('unfulfilled', jsonb_build_object('reason','already_permanent','channel_order_id','DEMO-T5','paid_cents',10800,'at',now())));
     INSERT INTO private.funnel_daily SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date - d, e, n FROM generate_series(0, 20) d,
       (VALUES ('visit', 40), ('first_save', 9), ('login_prompt', 6), ('auth_open', 4), ('purchase_open', 2),
-      ('organize_plan', 5), ('organize_apply', 3), ('enrich_plan', 4), ('enrich_apply', 3), ('enrich_undo', 1)) v(e, n);
+      ('organize_plan', 5), ('organize_apply', 3), ('enrich_plan', 4), ('enrich_apply', 3), ('enrich_undo', 1),
+      ('import_file', 3), ('import_nested', 2), ('import_nested_tags', 1)) v(e, n);
     INSERT INTO usage_ledger (user_id, metric, amount, period, kind) VALUES ('100001','ai.tokens.monthly',52340,'demo','settle');
     INSERT INTO usage_ledger (user_id, metric, amount, period, kind) SELECT '100001','ai.chars',3000,'demo' || i,'reserve' FROM generate_series(1, 5) i;
     CREATE TABLE IF NOT EXISTS auth.token (user_id text, user_agent text, created_at timestamptz DEFAULT now());
@@ -132,6 +135,7 @@ export async function openDemo() {
              CASE WHEN i % 3 > 0 THEN '{"a":true}' ELSE '{}' END::jsonb, now() - interval '5 days', now() - make_interval(hours => i % 40) FROM generate_series(1, 120) i;
     INSERT INTO deleted_item_graveyard (user_id, table_name, item_id, deleted_at)
       SELECT '100002', 'bookmarks', 'd2-' || i, now() - interval '3 hours' FROM generate_series(1, 12) i;
+    INSERT INTO ai_trial_usage (user_id, used, limit_floor) VALUES ('100003', 30, 30), ('100004', 10, 0);
     INSERT INTO private.ai_turn_charges (uid, turn_id, tier, created_at) VALUES ('100001', 'demo-turn', 'trial', now() - interval '3 minutes'), ('100001', 'demo-turn', 'trial', now() - interval '2 minutes');
     INSERT INTO error_logs (user_id, message, component, created_at) VALUES ('100001', 'TypeError: Cannot read properties of undefined (reading ''length'') at importBookmarks', 'import', now() - interval '26 hours');
     INSERT INTO error_logs (message, component) VALUES ('TypeError: x is undefined','editor'), ('TypeError: x is undefined','editor');`)

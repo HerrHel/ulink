@@ -94,6 +94,7 @@ export const programmaticEn = {
     groupRefMoved: 'Note reference moved',
     joinedGroup: 'Added to note',
     movedOutOfGroup: 'Moved out of note',
+    reorderNeedsCustomSort: 'To rearrange by dragging, set Sort to Custom in Settings',
     onlySameLevelReorder: 'Can only reorder bookmarks at the same level',
     movedToCategory: 'Moved to category: {name}',
     imageNeedFocus: 'Focus a note before inserting images',

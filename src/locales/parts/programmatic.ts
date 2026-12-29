@@ -82,6 +82,7 @@ export const programmaticZh = {
     groupRefMoved: '已移动笔记引用',
     joinedGroup: '已加入笔记',
     movedOutOfGroup: '已移出笔记',
+    reorderNeedsCustomSort: '当前不是自定义排序，在「设置 → 排序」选「自定义」后才能拖动换位',
     onlySameLevelReorder: '只能在同级书签间拖拽排序',
     movedToCategory: '已移动到分类: {name}',
     imageNeedFocus: '请先聚焦一个笔记再插入图片',

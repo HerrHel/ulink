@@ -44,7 +44,7 @@ export const AI_PROVIDERS: readonly AiProviderInfo[] = [
     product: '网页正文读取服务',
     website: 'https://jina.ai',
     contact: 'herr@ulink.ren（与链接口人，可转达服务商）',
-    filing: '境外公开网页读取服务；当网页标题/描述抓取失败或平台接口降级时，将待读取网页公开 URL 提交该服务以读取正文',
+    filing: '境外公开网页读取服务；当网页标题/描述抓取失败时，将待读取网页公开 URL 提交该服务以读取正文',
   },
   {
     id: 'favicon-xinac',

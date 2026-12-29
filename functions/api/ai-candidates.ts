@@ -10,7 +10,7 @@
 import { cfCorsHeaders, guardCfRequest, cfPreflightResponse } from '../_lib/cf-guard.js'
 
 interface Env {
-  MIMO_API_KEY?: string
+  LLM_API_KEY?: string
 }
 
 /** 用户 query 注入长度上限：防超长粘贴把 prompt / 请求体撑爆 */
@@ -83,9 +83,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       return jsonResponse({ success: false, error: 'invalid_type' }, 400)
     }
 
-    const mimoKey = context.env.MIMO_API_KEY || ''
-    if (!mimoKey) {
-      return jsonResponse({ success: false, error: 'mimo_key_not_configured' }, 503)
+    const llmKey = context.env.LLM_API_KEY || ''
+    if (!llmKey) {
+      return jsonResponse({ success: false, error: 'llm_key_not_configured' }, 503)
     }
 
     let prompt = ''
@@ -141,11 +141,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 直接输出 JSON，不要任何 Markdown 标记或多余文字。`
     }
 
-    const mimoRes = await fetch('https://api.xiaomimimo.com/v1/chat/completions', {
+    const llmRes = await fetch('https://api.xiaomimimo.com/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${mimoKey}`,
+        Authorization: `Bearer ${llmKey}`,
       },
       body: JSON.stringify({
         model: 'mimo-v2.6-flash',
@@ -156,11 +156,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       signal: AbortSignal.timeout(15000),
     })
 
-    if (!mimoRes.ok) {
+    if (!llmRes.ok) {
       return jsonResponse({ success: false, error: 'upstream_failed' }, 502)
     }
 
-    const mData = (await mimoRes.json()) as any
+    const mData = (await llmRes.json()) as any
     const mRaw = mData.choices?.[0]?.message?.content?.trim() || ''
     const mJson = mRaw.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim()
     const items = JSON.parse(mJson)

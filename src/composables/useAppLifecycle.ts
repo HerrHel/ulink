@@ -153,6 +153,7 @@ export function useAppLifecycle() {
       const current = await prepareSession(auth, sync, 'restore')
       if (!current?.()) return
       void useEntitlement().refresh().catch(() => {})
+      void auth.refreshProfile().catch(() => {})
       // 首次拉取要先于实时订阅启动，离线时页面仍可使用。
       sync.initialSync()
         .then(() => { if (current()) return promptAmbiguousStashes() })
@@ -250,6 +251,8 @@ export interface AuthRecoverListenerDeps {
     /** 登录组件没下载到：登录态未知，需要定时重试 */
     readonly sdkUnavailable?: boolean
     ensureFreshSession?: () => Promise<boolean>
+    /** 取其他设备改过的昵称 / 头像（自带间隔限制） */
+    refreshProfile?: () => Promise<void>
   }
   ui: {
     readonly shareMode: unknown
@@ -275,6 +278,8 @@ export function registerAuthRecoverListeners(deps: AuthRecoverListenerDeps): () 
     retryTimer = auth.sdkUnavailable ? setTimeout(onAuthRecoverTrigger, SDK_RETRY_MS) : null
   }
   let disposed = false
+  // 两个窗口并排时切换不触发 visibilitychange，另听 focus
+  const onFocus = () => { void auth.refreshProfile?.().catch(() => {}) }
   const onAuthRecoverTrigger = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return
@@ -283,6 +288,7 @@ export function registerAuthRecoverListeners(deps: AuthRecoverListenerDeps): () 
     const wasLoggedIn = auth.isLoggedIn
     recoverBootstrapping = true
     void auth.ensureFreshSession().then(async (recovered) => {
+      if (!disposed) onFocus()
       if (
         recovered &&
         !wasLoggedIn &&
@@ -302,11 +308,13 @@ export function registerAuthRecoverListeners(deps: AuthRecoverListenerDeps): () 
   }
   scheduleRetry()
   window.addEventListener('online', onAuthRecoverTrigger)
+  window.addEventListener('focus', onFocus)
   document.addEventListener('visibilitychange', onAuthRecoverTrigger)
   return () => {
     if (retryTimer) clearTimeout(retryTimer)
     disposed = true
     window.removeEventListener('online', onAuthRecoverTrigger)
+    window.removeEventListener('focus', onFocus)
     document.removeEventListener('visibilitychange', onAuthRecoverTrigger)
   }
 }

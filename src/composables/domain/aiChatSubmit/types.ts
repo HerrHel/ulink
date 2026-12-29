@@ -1,14 +1,14 @@
 /**
  * aiChatSubmit/types.ts — 一次 AI 提交在各分支间共享的类型（自 useAiChatSubmit.ts 拆出）
  */
-import type { askMiMoStream } from '../../../lib/ai/mimoClient.js'
+import type { askLlmStream } from '../../../lib/ai/llmClient.js'
 import type { ChatTurn } from '../../../lib/ai/chatSessions.js'
 import type { ResolvedCardContext } from '../../../lib/ai/cardReader.js'
 import type { ToolExecStatus } from '../../../lib/ai/toolResult.js'
 import type { createAiAgentToolRunner } from '../useAiChatAgent.js'
 
-export type AskMiMoContext = Parameters<typeof askMiMoStream>[1]
-export type MiMoToolCall = NonNullable<Awaited<ReturnType<typeof askMiMoStream>>['toolCalls']>[number]
+export type AskLlmContext = Parameters<typeof askLlmStream>[1]
+export type LlmToolCall = NonNullable<Awaited<ReturnType<typeof askLlmStream>>['toolCalls']>[number]
 export type AgentToolRunner = ReturnType<typeof createAiAgentToolRunner>
 
 /** 单次工具执行结果（首轮与续轮同形） */
@@ -24,6 +24,8 @@ export interface UnifiedMediaPayload {
   images: string[]
   mediaParts: Array<Record<string, unknown>>
   extraPrompt: string
+  /** 有视频是整段直传的 */
+  directVideo?: boolean
 }
 
 /**
@@ -38,6 +40,8 @@ export interface SubmitRun {
   /** 本次提问附加了文件 */
   hasFiles: boolean
   unifiedMedia: UnifiedMediaPayload
+  /** 整段直传的视频被上游拒收时：改为端侧拆解，返回新的媒体与提示词 */
+  degradeVideo?: () => Promise<{ unifiedMedia: UnifiedMediaPayload; promptWithCards: string }>
   assistantTurn: ChatTurn
   controller: AbortController
   failTurn: (err: unknown) => void

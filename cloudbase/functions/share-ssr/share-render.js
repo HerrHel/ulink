@@ -193,18 +193,18 @@ body, .share-bar, .group-hero, .cat-hero, .group-notes-card, .bm, .gcard, .bmcar
 
 /* LOGO \u989C\u8272\u54CD\u5E94\u4E3B\u9898\u5207\u6362 (\u4E0E\u4E3B\u7AD9 BrandLogo \u540C\u6B3E\u89C4\u8303\uFF0C\u6697\u8272\u4E3A\u7C89/\u7EFF\u649E\u8272) */
 .brand-logo-blue, .s-b {
-  stroke: var(--brand-logo-blue, #122E8A) !important;
-  transition: stroke 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  fill: var(--brand-logo-blue, #122E8A) !important;
+  transition: fill 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .brand-logo-green, .s-g {
-  stroke: var(--brand-logo-green, #10B981) !important;
-  transition: stroke 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  fill: var(--brand-logo-green, #10B981) !important;
+  transition: fill 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
-[data-theme="dark"] .brand-logo-blue, [data-theme="dark"] .s-b { stroke: #4A90F7 !important; }
-[data-theme="dark"] .brand-logo-green, [data-theme="dark"] .s-g { stroke: #E2E7BF !important; }
+[data-theme="dark"] .brand-logo-blue, [data-theme="dark"] .s-b { fill: #4A90F7 !important; }
+[data-theme="dark"] .brand-logo-green, [data-theme="dark"] .s-g { fill: #E2E7BF !important; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .brand-logo-blue, :root:not([data-theme="light"]) .s-b { stroke: #4A90F7 !important; }
-  :root:not([data-theme="light"]) .brand-logo-green, :root:not([data-theme="light"]) .s-g { stroke: #E2E7BF !important; }
+  :root:not([data-theme="light"]) .brand-logo-blue, :root:not([data-theme="light"]) .s-b { fill: #4A90F7 !important; }
+  :root:not([data-theme="light"]) .brand-logo-green, :root:not([data-theme="light"]) .s-g { fill: #E2E7BF !important; }
 }
 
 /* ==================== \u9876\u680F (\u5BF9\u9F50\u4E3B\u7AD9 AppHeader \u6781\u5FAE\u96D5\u8D28\u611F) ==================== */
@@ -2631,6 +2631,9 @@ function safeStyleValue(v) {
   }
   return out.join("; ");
 }
+function escAttrValue(s) {
+  return s.replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
 function sanitizeNotesHtml(html, bmMap) {
   let out = (html || "").replace(/<!--[\s\S]*?-->/g, "");
   for (const t of NOTES_BLOCKLIST) {
@@ -2673,9 +2676,9 @@ function sanitizeNotesHtml(html, bmMap) {
         if (!st) continue;
         attrs.push(`style="${st}"`);
       } else if (name === "href") {
-        attrs.push(`href="${unq.replace(/"/g, "&quot;")}"`, 'target="_blank"', 'rel="noopener noreferrer nofollow"');
+        attrs.push(`href="${escAttrValue(unq)}"`, 'target="_blank"', 'rel="noopener noreferrer nofollow"');
       } else {
-        attrs.push(`${name}="${unq.replace(/"/g, "&quot;")}"`);
+        attrs.push(`${name}="${escAttrValue(unq)}"`);
       }
     }
     if (tag === "span") {
@@ -2789,7 +2792,7 @@ function iconMarkup(imgSrc, letter, cls) {
   const fbCls = cls === "card-logo" ? "card-logo-fallback card-logo-fb" : `${cls}-fb`;
   return `${img}<span class="${fbCls}">${esc(letter)}</span>`;
 }
-var LOGO_SVG = `<svg viewBox="0 0 240 240" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><mask id="s-mb"><rect width="240" height="240" fill="white"/><line x1="173" y1="144" x2="211" y2="144" stroke="black" stroke-width="38" stroke-linecap="round"/></mask><mask id="s-mg"><rect width="240" height="240" fill="white"/><line x1="29" y1="96" x2="67" y2="96" stroke="black" stroke-width="38" stroke-linecap="round"/></mask></defs><path class="brand-logo-blue s-b" d="M 24 96 L 120 96 C 176 96 192 104 192 144 C 192 184 176 192 120 192 L 48 192" stroke="var(--brand-logo-blue, #122E8A)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" mask="url(#s-mb)"/><path class="brand-logo-green s-g" d="M 216 144 L 120 144 C 64 144 48 136 48 96 C 48 56 64 48 120 48 L 192 48" stroke="var(--brand-logo-green, #10B981)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" mask="url(#s-mg)"/></svg>`;
+var LOGO_SVG = `<svg viewBox="0 0 240 240" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path class="brand-logo-blue s-b" fill="var(--brand-logo-blue, #122E8A)" d="M 24 83 A 13 13 0 0 0 11 96 A 13 13 0 0 0 24 109 L 120 109 C 147.38 109 163.49 111.81 170.02 115.97 C 173.28 118.04 174.89 120 176.44 124.16 C 176.54 124.43 176.64 124.71 176.74 125 L 203.51 125 C 202.87 121.56 201.99 118.26 200.81 115.09 C 197.61 106.5 191.72 98.96 183.98 94.03 C 168.51 84.19 148.62 83 120 83 L 24 83 z M 176.74 163 C 176.64 163.29 176.54 163.57 176.44 163.84 C 174.89 168 173.28 169.96 170.02 172.03 C 163.49 176.19 147.38 179 120 179 L 48 179 A 13 13 0 0 0 35 192 A 13 13 0 0 0 48 205 L 120 205 C 148.62 205 168.51 203.81 183.98 193.97 C 191.72 189.04 197.61 181.5 200.81 172.91 C 201.99 169.74 202.87 166.44 203.51 163 L 176.74 163 z"/><path class="brand-logo-green s-g" fill="var(--brand-logo-green, #10B981)" d="M 120 35 C 91.38 35 71.49 36.19 56.02 46.03 C 48.28 50.96 42.39 58.5 39.19 67.09 C 38.01 70.26 37.13 73.56 36.49 77 L 63.26 77 C 63.36 76.71 63.46 76.43 63.56 76.16 C 65.11 72 66.72 70.04 69.98 67.97 C 76.51 63.81 92.62 61 120 61 L 192 61 A 13 13 0 0 0 205 48 A 13 13 0 0 0 192 35 L 120 35 z M 36.49 115 C 37.13 118.44 38.01 121.74 39.19 124.91 C 42.39 133.5 48.28 141.04 56.02 145.97 C 71.49 155.81 91.38 157 120 157 L 216 157 A 13 13 0 0 0 229 144 A 13 13 0 0 0 216 131 L 120 131 C 92.62 131 76.51 128.19 69.98 124.03 C 66.72 121.96 65.11 120 63.56 115.84 C 63.46 115.57 63.36 115.29 63.26 115 L 36.49 115 z"/></svg>`;
 var ARROW_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12L12 4"/><path d="M5.5 4H12v6.5"/></svg>`;
 var EXTERNAL_SVG = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`;
 var BACK_SVG = `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>`;

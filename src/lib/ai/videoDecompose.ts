@@ -212,7 +212,9 @@ export async function extractKeyframesFromVideo(
     return []
   }
 
-  const actualFrameCount = Math.min(frameCount, Math.max(4, Math.floor(durationSec / 5)))
+  // 约每 5 秒一帧；短视频每 2 秒一帧、最多 8 帧，免得一闪而过的网址被漏掉
+  const shortFloor = Math.min(8, Math.ceil(durationSec / 2))
+  const actualFrameCount = Math.min(frameCount, Math.max(4, shortFloor, Math.floor(durationSec / 5)))
   const frames: DecomposedFrame[] = []
   const url = URL.createObjectURL(videoFile)
   const video = document.createElement('video')
@@ -300,7 +302,7 @@ export async function extractKeyframesFromVideo(
 }
 
 /**
- * 核心调度：对中长视频执行完整的「边抽边传 + 流水线重叠」音画拆解
+ * 核心调度：对视频执行完整的「边抽边传 + 流水线重叠」音画拆解
  */
 export async function decomposeVideoForAi(
   videoFile: File,
@@ -320,6 +322,8 @@ export async function decomposeVideoForAi(
     }
     return null
   })()
+  // 抽帧还没做完时音轨就可能失败：先接住，避免未处理的拒绝；下面 Promise.all 仍会抛出
+  audioUploadPromise.catch(() => {})
 
   // 2. 关键帧提取与边抽边传流水线（流水线 2）
   const uploadedFrames: DecomposedFrame[] = []
@@ -374,10 +378,17 @@ export async function decomposeVideoForAi(
   const hasAudio = !!audioUploadResult?.url
   const lines: string[] = []
 
+  if (frameUploadCounter > 0 && uploadedFrames.length === 0) {
+    throw new Error('视频画面上传失败，请检查网络后重试')
+  }
+  if (!hasAudio && uploadedFrames.length === 0) {
+    throw new Error('没能从视频里读出画面和声音（可能是浏览器不支持的编码），请转成 H.264 的 mp4 再试')
+  }
+
   if (hasAudio) {
     lines.push(`【视频核心语音】：已完整提取并转换为高保真音频提供（请全面倾听讲话、讨论与台词内容）。`)
   } else {
-    lines.push(`【视频画面分析】：本视频为无声/未检测到人声音轨，已重点为您提取时序关键帧画面，请仔细对照画面视觉细节。`)
+    lines.push(`【视频画面分析】：没有从视频里读到声音（无声视频或音轨格式不支持），只能依据时序关键帧画面，请仔细对照画面视觉细节。`)
   }
 
   if (uploadedFrames.length > 0) {
@@ -386,6 +397,10 @@ export async function decomposeVideoForAi(
       lines.push(`- 画面 ${idx + 1} ${f.timestampFormatted}：对应视频该时刻展示的关键内容与状态`)
     })
     lines.push(`提示：回答关于特定时刻的具体操作、代码或图表时，请精准关联对应时间戳的视觉画面与讲话内容。`)
+  }
+
+  if (uploadedFrames.length === 0) {
+    lines.push('【注意】没有提取到任何画面，只能依据语音回答，不要描述或推测画面内容。')
   }
 
   return {

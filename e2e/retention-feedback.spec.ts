@@ -62,7 +62,7 @@ test.describe('浅层反馈与工作区留存提示', () => {
 
   test('访客首次打开即见导入引导；导入后点 AI 整理先登录、不直接发请求，取消后提示保留', async ({ page }) => {
     let aiCalls = 0
-    await page.route('**/mimo-chat*', (route) => { aiCalls++; return route.abort() })
+    await page.route('**/ai-chat*', (route) => { aiCalls++; return route.abort() })
 
     await page.goto('/app', { waitUntil: 'domcontentloaded' })
     const banner = page.getByTestId('lv-retention-banner')
@@ -137,7 +137,7 @@ test.describe('浅层反馈与工作区留存提示', () => {
     const cb = await installCloudBaseSession(page)
     let chatCalls = 0
     let classifyCalls = 0
-    await page.route((u) => /\/(functions\/v1\/)?mimo-chat$/.test(u.pathname), async (route) => {
+    await page.route((u) => /\/(functions\/v1\/)?ai-chat$/.test(u.pathname), async (route) => {
       const req = route.request()
       const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }
       if (req.method() !== 'POST') return route.fulfill({ status: 204, headers: cors })

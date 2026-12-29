@@ -9,15 +9,15 @@ const streamControl = vi.hoisted(() => ({
   resolve: undefined as ((res: { reply: string; cleanText: string; reasoning: string; candidates: [] }) => void) | undefined,
 }))
 
-vi.mock('../../lib/ai/mimoClient.js', () => ({
-  askMiMoStream: vi.fn((_prompt, _opts, callbacks) => {
+vi.mock('../../lib/ai/llmClient.js', () => ({
+  askLlmStream: vi.fn((_prompt, _opts, callbacks) => {
     streamControl.onReasoningDelta = callbacks?.onReasoningDelta
     streamControl.onContentDelta = callbacks?.onContentDelta
     return new Promise((resolve) => {
       streamControl.resolve = resolve
     })
   }),
-  getMiMoConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
+  getLlmConfig: vi.fn(() => ({ enabled: true, model: 'test-model', apiKey: '', baseUrl: '' })),
   sanitizeToolResult: (s: string) => s,
 }))
 

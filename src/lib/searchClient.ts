@@ -13,10 +13,12 @@
  * 发请求并返回 null（调用方用 includes 降级或上一版本的陈旧结果先顶上），Worker 回包写入缓存
  * 并递增 resultTick → 依赖它的 getter / computed 自动重算拿到正式结果。
  */
+import { inPrivateSpace } from './privateSpace.js'
+import { getInstanceOwner, isWriteAllowed } from './dataOwner.js'
 import { shallowRef } from 'vue'
 import type { Bookmark, SiblingGroup, Category, CustomAttribute } from '../types.js'
 import type { HybridSearchIndex } from './searchCore/hybridIndex.js'
-import type { RagCore } from './searchCore/ragIndex.js'
+import type { DeferredRag } from './searchCore/ragIndex.js'
 import { SlimDiffer, buildSlimContext, isEmptyPatch } from './searchCore/slim.js'
 import type { PinyinArrayFn } from './searchCore/text.js'
 import type {
@@ -51,7 +53,7 @@ class LargeScaleSearchClient {
   /** 本地引擎懒加载完成的 Promise（引擎代码不进首屏 data 分包） */
   private localReady: Promise<void> | null = null
   private worker: Worker | null = null
-  private local: { index: HybridSearchIndex; rag: RagCore } | null = null
+  private local: { index: HybridSearchIndex; rag: DeferredRag } | null = null
   private differ = new SlimDiffer()
   private epoch = 0
   private reqSeq = 0
@@ -69,6 +71,9 @@ class LargeScaleSearchClient {
   private grpVersion = Number.NaN
   private attrRef: CustomAttribute[] | null = null
   private categories: Category[] = []
+  private generation = 0
+  private building = false
+  private ragReady = false
   private liveIds = new Set<string>()
   private stats: EngineStats = { engine: 'none', epoch: 0, docs: 0, lastPatchMs: 0, lastSearchMs: 0, lastRagMs: 0 }
 
@@ -142,7 +147,12 @@ class LargeScaleSearchClient {
     this.cache.clear()
     this.inflight.clear()
     if (this.engine === 'worker' && this.worker) {
-      this.post({ type: 'patch', epoch: this.epoch, patch })
+      if (patch.reset) {
+        this.building = true
+        this.ragReady = false
+      }
+      const cacheOwner = patch.reset && !inPrivateSpace() && isWriteAllowed() ? getInstanceOwner() : undefined
+      this.post({ type: 'patch', epoch: this.epoch, patch, cacheOwner })
     } else if (this.local) {
       const t0 = performance.now()
       this.local.index.applyPatch(patch)
@@ -154,6 +164,16 @@ class LargeScaleSearchClient {
 
   /** 数据整体替换（导入 / 换仓 / clearSearchCache）：下次同步全量重发 */
   reset(): void {
+    this.generation++
+    this.epoch++
+    this.liveIds.clear()
+    this.ragReady = false
+    this.building = false
+    for (const [, p] of this.pending) { clearTimeout(p.timer); p.resolve(null) }
+    this.pending.clear()
+    if (this.worker) this.post({ type: 'patch', epoch: this.epoch, patch: { reset: true } })
+    this.local?.index.clear()
+    this.local?.rag.applyPatch({ reset: true })
     this.differ.reset()
     this.bmRef = null; this.grpRef = null; this.attrRef = null
     this.bmVersion = Number.NaN; this.grpVersion = Number.NaN
@@ -184,12 +204,13 @@ class LargeScaleSearchClient {
       return { hits, stale: false }
     }
     if (this.engine === 'worker' && this.worker && !this.inflight.has(key)) {
+      const generation = this.generation
       this.inflight.add(key)
       const epoch = this.epoch
       this.request<{ hits: SearchHit[]; epoch: number } | null>(reqId => ({ type: 'search', reqId, epoch, query, opts }))
         .then(res => {
           this.inflight.delete(key)
-          if (!res) return
+          if (!res || generation !== this.generation) return
           this.remember(`${res.epoch}|${okey}`, okey, res.hits)
           this.lastByShape.set(shape, res.hits)
           // 过期 epoch 的结果只进 lastGood，不触发重算以免覆盖更新的查询
@@ -204,14 +225,22 @@ class LargeScaleSearchClient {
     return stale ? { hits: stale, stale: true } : null
   }
 
+  /** 建议列表的这个词是否还没算完（此刻 query 给的是上一个词的过渡结果） */
+  isPending(q: string): boolean {
+    const head = `${this.epoch}|both|`
+    for (const key of this.inflight) if (key.startsWith(head) && key.endsWith(`|${q}`)) return true
+    return false
+  }
+
   /** 异步查询（AI 对话等可等待的场景） */
   async queryAsync(q: string, opts: SearchOptions): Promise<SearchHit[]> {
+    const generation = this.generation
     const now = this.query(q, opts)
     if (now && !now.stale) return now.hits
     if (this.engine !== 'worker' || !this.worker) return now?.hits || []
     const epoch = this.epoch
     const res = await this.request<{ hits: SearchHit[] } | null>(reqId => ({ type: 'search', reqId, epoch, query: q.trim(), opts }))
-    return res?.hits || now?.hits || []
+    return generation === this.generation ? res?.hits || now?.hits || [] : []
   }
 
   /** 端侧 RAG 召回（Worker 内 BM25 + 概念本体 + 图谱邻居） */
@@ -224,8 +253,9 @@ class LargeScaleSearchClient {
     }
     if (this.engine !== 'worker' || !this.worker) return null
     const epoch = this.epoch
+    const generation = this.generation
     const res = await this.request<{ chunks: RagChunk[] } | null>(reqId => ({ type: 'rag', reqId, epoch, query: q, maxChunks, neighbors }))
-    return res ? res.chunks : null
+    return res && generation === this.generation ? res.chunks : null
   }
 
   // ───────────── 引擎生命周期 ─────────────
@@ -237,14 +267,14 @@ class LargeScaleSearchClient {
         const w = new Worker(new URL('./searchCore/search.worker.js', import.meta.url), { type: 'module' })
         w.onmessage = (e: MessageEvent<WorkerResponse>) => this.onMessage(e.data)
         w.onerror = (e) => {
-          console.warn('[searchClient] worker failed, fallback to local engine:', e?.message || e)
+          console.warn('[searchClient]', e?.message || e)
           this.fallbackToLocal()
         }
         this.worker = w
         this.engine = 'worker'
         return
       } catch (e) {
-        console.warn('[searchClient] worker unavailable, using local engine:', e)
+        console.warn('[searchClient]', e)
       }
     }
     this.startLocal()
@@ -262,13 +292,13 @@ class LargeScaleSearchClient {
       import('./pinyin.js').catch(() => null),
     ]).then(([hi, ri, pyMod]) => {
       const index = new hi.HybridSearchIndex(pyMod ? (pyMod.pinyin as unknown as PinyinArrayFn) : null)
-      this.local = { index, rag: new ri.RagCore() }
+      this.local = { index, rag: new ri.DeferredRag(() => index.snapshot()) }
       this.engine = 'local'
       // 加载期间的补丁没有落地：下次 sync 全量重发
       this.reset()
       this.resultTick.value++
     }).catch((e) => {
-      console.warn('[searchClient] local engine load failed:', e)
+      console.warn('[searchClient]', e)
       this.engine = 'none'
       this.localReady = null
     })
@@ -277,8 +307,6 @@ class LargeScaleSearchClient {
   private fallbackToLocal(): void {
     try { this.worker?.terminate() } catch { /* 忽略 */ }
     this.worker = null
-    for (const [, p] of this.pending) { clearTimeout(p.timer); p.resolve(null) }
-    this.pending.clear()
     this.startLocal()
     // 本地引擎是空的：下次 sync 全量重发
     this.reset()
@@ -288,6 +316,8 @@ class LargeScaleSearchClient {
   private onMessage(msg: WorkerResponse): void {
     switch (msg.type) {
       case 'patched':
+        if (msg.epoch !== this.epoch) return
+        this.building = false
         this.stats.lastPatchMs = msg.ms
         this.stats.docs = msg.docs
         return
@@ -296,6 +326,7 @@ class LargeScaleSearchClient {
         this.settle(msg.reqId, { hits: msg.hits, epoch: msg.epoch })
         return
       case 'rag':
+        if (msg.epoch === this.epoch) this.ragReady = true
         this.stats.lastRagMs = msg.ms
         this.settle(msg.reqId, { chunks: msg.chunks })
         return
@@ -303,7 +334,7 @@ class LargeScaleSearchClient {
         this.settle(msg.reqId, msg.stats)
         return
       case 'error':
-        console.warn('[searchClient] worker error:', msg.message)
+        console.warn('[searchClient]', msg.message)
         if (msg.reqId !== undefined) this.settle(msg.reqId, null)
         return
       default:
@@ -313,12 +344,15 @@ class LargeScaleSearchClient {
   private request<T>(build: (reqId: number) => WorkerRequest): Promise<T> {
     const reqId = ++this.reqSeq
     return new Promise<T>(resolve => {
+      const request = build(reqId)
+      // 大库首次建索引可能超过平时的 4 秒，普通查询仍使用原超时。
+      const cold = this.building || (request.type === 'rag' && !this.ragReady)
       const timer = setTimeout(() => {
         this.pending.delete(reqId)
         resolve(null as T)
-      }, WORKER_TIMEOUT_MS)
+      }, cold ? 30000 : WORKER_TIMEOUT_MS)
       this.pending.set(reqId, { resolve: resolve as (v: unknown) => void, timer })
-      this.post(build(reqId))
+      this.post(request)
     })
   }
 
@@ -334,34 +368,30 @@ class LargeScaleSearchClient {
     try {
       this.worker?.postMessage(msg)
     } catch (e) {
-      console.warn('[searchClient] postMessage failed:', e)
+      console.warn('[searchClient]', e)
       this.fallbackToLocal()
     }
   }
 
   private remember(key: string, okey: string, hits: SearchHit[]): void {
-    if (this.cache.size >= CACHE_MAX) {
-      const oldest = this.cache.keys().next().value
-      if (oldest !== undefined) this.cache.delete(oldest)
+    const put = (map: Map<string, SearchHit[]>, k: string) => {
+      map.delete(k)
+      if (map.size >= CACHE_MAX) map.delete(map.keys().next().value!)
+      map.set(k, hits)
     }
-    this.cache.set(key, hits)
-    if (this.lastGood.size >= CACHE_MAX) {
-      const oldest = this.lastGood.keys().next().value
-      if (oldest !== undefined) this.lastGood.delete(oldest)
-    }
-    this.lastGood.delete(okey)
-    this.lastGood.set(okey, hits)
+    put(this.cache, key)
+    put(this.lastGood, okey)
   }
 
   /** 仅测试用：销毁引擎回到初始态 */
   _resetForTest(): void {
+    if (import.meta.env.PROD) return
     try { this.worker?.terminate() } catch { /* 忽略 */ }
     this.worker = null
     this.local = null
     this.engine = 'none'
     this.localReady = null
     this.epoch = 0
-    this.pending.clear()
     this.reset()
   }
 }

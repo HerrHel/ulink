@@ -156,6 +156,23 @@ afterEach(async () => {
 //   isLocalAlive.bookmark 闭包；group/category/attribute 三闭包全未触达。
 //   守则只锁现状：每类正常活跃项被正常软删、dirty/pending 项被守门保留。
 // ───────────────────────────────────────────────────────────────
+it('增量正文含墓碑时只读四张表，保留软删语义', async () => {
+  const ds = useDataStore()
+  ds.addGroup(makeGroup({ id: 'grp-inline' }) as any)
+  ds._dirtyIds.clear()
+  const port = createMemorySyncPort()
+  const selectSince = vi.fn(async (table: string) => ({
+    data: table === 'sibling_groups' ? [{ id:'grp-inline', name:'group', bookmark_ids:[], deleted_at:9999, updated_at_num:9999 }] : [],
+    error: null,
+  }))
+  const soft = vi.spyOn(port,'selectSoftDeleted')
+  setSyncRemotePort({ ...port, inlineSoftDeletes: true, selectSince })
+  expect(await useCloudSync().pullFromCloud(false)).toBe(true)
+  expect(selectSince).toHaveBeenCalledTimes(4)
+  expect(soft).not.toHaveBeenCalled()
+  expect(ds.groupMap['grp-inline']?.deletedAt).toBeTruthy()
+})
+
 describe('syncPull 远端软删批次 group/category/attribute 分流（isLocalAlive 三闭包）', () => {
   it('group 正常活跃项被远端软删批次正常软删（isLocalAlive.group 命中真侧）', async () => {
     const ds = useDataStore()

@@ -17,6 +17,7 @@
 
 const cloudbase = require('@cloudbase/node-sdk')
 const { INTERNAL_HEADER, signInternal } = require('./internal-call.js')
+const { deleteFiles } = require('./delete-files.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
@@ -50,7 +51,12 @@ async function backupDatabase(db) {
   if (r.error) {
     throw new Error('fn_create_db_backup: ' + String(r.error.message || r.error))
   }
-  return r.data
+  const backup = r.data
+  if (backup?.ok !== true || !(backup.bytes > 0) || !(backup.kept > 0)
+    || !['bookmarks', 'sibling_groups', 'categories', 'vault_sync', 'vault_items'].every(
+      table => Number.isSafeInteger(backup.row_counts?.[table]) && backup.row_counts[table] >= 0,
+    )) throw new Error('fn_create_db_backup: incomplete backup receipt')
+  return backup
 }
 
 /** 与 scripts/deploy-cloudbase-fn.mjs 里创建的触发器同名 */
@@ -67,7 +73,11 @@ async function runBilling() {
   const job = async (finished) => {
     const r = await db.rpc('billing_job', { p_finished: finished })
     if (r.error) throw new Error('billing_job: ' + String(r.error.message || r.error))
-    return r.data || {}
+    const state = r.data
+    if (![state?.orders, state?.alerts].every(n => Number.isSafeInteger(n) && n >= 0)) {
+      throw new Error('billing_job: invalid counters')
+    }
+    return state
   }
   const call = async (path, purpose) => {
     const res = await fetch(SITE + path, {
@@ -86,12 +96,14 @@ async function runBilling() {
   const step = async (name, run) => {
     try { result[name] = await run() } catch (e) { errors.push(String((e && e.message) || e)) }
   }
-  if ((await job(false)).orders > 0) await step('reconcile', () => call('/pay/internal/reconcile', 'reconcile'))
-  // 对账失败也要发提醒：两件事互不影响
-  if ((await job(false)).alerts > 0) await step('alerts', () => call('/admin-console', 'billing-alerts'))
+  const initial = await job(false)
+  if (initial.orders > 0) await step('reconcile', () => call('/pay/internal/reconcile', 'reconcile'))
+  // 只有对账可能改变本轮待提醒项。失败也要重查，部分订单可能已处理。
+  const current = initial.orders > 0 ? await job(false) : initial
+  if (current.alerts > 0) await step('alerts', () => call('/admin-console', 'billing-alerts'))
   if (errors.length) throw new Error(errors.join(' | '))
   await job(true)
-  return { ok: true, ...result }
+  return { ok: true, pendingOrders: initial.orders, pendingAlerts: current.alerts, ...result }
 }
 
 async function runCleanup() {
@@ -153,12 +165,12 @@ async function runCleanup() {
         .map((p) => `cloud://${ENV_ID}.${DEEP_MEDIA_BUCKET}/${p}`)
       if (fileList.length === 0) break
 
-      const del = await app.deleteFile({ fileList })
-      const results = (del && (del.fileList || (del.data && del.data.fileList))) || []
-      result.deepMediaDeleted += results.filter((f) => f && (f.code === 0 || f.code === '0' || f.status === 'ok')).length
+      const { deleted, error } = await deleteFiles(app, fileList)
+      result.deepMediaDeleted += deleted
+      if (error) throw new Error(error)
 
-      // 若当前批次小于 200，说明已全部扫清
-      if (listed.data.length < 200) break
+      // 若当前批次小于 200，说明已全部扫清；一个都没删掉就别原地重试
+      if (listed.data.length < 200 || !deleted) break
     }
   } catch (e) {
     const msg = `deep-media cleanup failed: ${(e && e.message) || e}`
@@ -166,22 +178,37 @@ async function runCleanup() {
     errors.push(msg)
   }
 
-  // 彻底删除超过 35 天的组笔记图片（客户端登记，见 queue_group_image_delete）
+  // 组笔记图片：彻底删除超过 35 天的（客户端登记，见 queue_group_image_delete），以及注销时没删完的
+  for (const [rpc, args] of [['list_deleted_group_images', { p_keep_days: 35 }], ['list_closed_account_images', {}]]) {
+    try {
+      for (let round = 0; round < 10; round++) {
+        const listed = await db.rpc(rpc, args)
+        if (listed.error) throw new Error(String(listed.error.message || listed.error))
+        const paths = Array.isArray(listed.data) ? listed.data.filter((p) => typeof p === 'string' && p) : []
+        if (!paths.length) break
+        const { deleted, error } = await deleteFiles(app, paths.map((p) => `cloud://${ENV_ID}.group-images/${p}`))
+        result.groupImagesDeleted += deleted
+        if (error) throw new Error(error)
+        // 一个都没删掉就别原地重试
+        if (paths.length < 200 || !deleted) break
+      }
+    } catch (e) {
+      const msg = `group image cleanup failed (${rpc}): ${(e && e.message) || e}`
+      console.error('[maintenance]', msg)
+      errors.push(msg)
+    }
+  }
+
+  // 注销账号在每日备份里的旧记录：注销时没清完的接着清，最多 15 秒，剩下的下次再来
   try {
-    for (let round = 0; round < 10; round++) {
-      const listed = await db.rpc('list_deleted_group_images', { p_keep_days: 35 })
-      if (listed.error) throw new Error(String(listed.error.message || listed.error))
-      const paths = Array.isArray(listed.data) ? listed.data.filter((p) => typeof p === 'string' && p) : []
-      if (!paths.length) break
-      const del = await app.deleteFile({ fileList: paths.map((p) => `cloud://${ENV_ID}.group-images/${p}`) })
-      const results = (del && (del.fileList || (del.data && del.data.fileList))) || []
-      const ok = results.filter((f) => f && (f.code === 0 || f.code === '0' || f.code === 'SUCCESS' || f.status === 'ok')).length
-      result.groupImagesDeleted += ok
-      // 一个都没删掉就别原地重试
-      if (paths.length < 200 || !ok) break
+    const until = Date.now() + 15000
+    while (Date.now() < until) {
+      const r = await db.rpc('purge_backup_step', {})
+      if (r.error) throw new Error(String(r.error.message || r.error))
+      if (!r.data || !r.data.more) break
     }
   } catch (e) {
-    const msg = `group image cleanup failed: ${(e && e.message) || e}`
+    const msg = `backup purge failed: ${(e && e.message) || e}`
     console.error('[maintenance]', msg)
     errors.push(msg)
   }
@@ -200,13 +227,19 @@ async function runCleanup() {
 
 // 定时触发器入口（导出名保持 main_handler 不变）
 exports.main_handler = async (event, context) => {
+  const started = Date.now()
+  const task = event?.TriggerName === BILLING_TRIGGER ? 'billing' : 'cleanup'
   try {
-    const result = event && event.TriggerName === BILLING_TRIGGER ? await runBilling() : await runCleanup()
-    console.log('[maintenance] done:', JSON.stringify(result))
+    const result = task === 'billing' ? await runBilling() : await runCleanup()
+    console.log('[maintenance] done:', JSON.stringify({
+      task, elapsedMs: Date.now() - started, pendingOrders: result.pendingOrders,
+      pendingAlerts: result.pendingAlerts, backupBytes: result.dbBackup?.bytes,
+      deepMediaDeleted: result.deepMediaDeleted, groupImagesDeleted: result.groupImagesDeleted,
+    }))
     return result
   } catch (e) {
     // 失败时记录 [ALERT] 并重新抛出，让定时触发器把本次执行判定为失败
-    console.error(`[ALERT] [maintenance] 执行失败：${(e && e.message) || e}`)
+    console.error(`[ALERT] [maintenance] task=${task} elapsedMs=${Date.now() - started} 执行失败：${(e && e.message) || e}`)
     throw e
   }
 }

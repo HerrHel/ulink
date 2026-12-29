@@ -224,6 +224,8 @@ const OPS = new Map<string, { title: string; parse(a: Args): Args }>([
   ['grant', { title: '延长会员', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID'), days: int(a.days, 1, 366, '天数') }) }],
   ['ban', { title: '封禁用户', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID'), days: a.days === null ? null : int(a.days, 1, 3650, '天数') }) }],
   ['unban', { title: '解除封禁', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID') }) }],
+  ['mark_internal', { title: '标为内部账号', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID') }) }],
+  ['unmark_internal', { title: '取消内部账号标记', parse: (a) => ({ uid: text(a.uid, ID, '用户 ID') }) }],
   ['refund', { title: '登记退款', parse: (a) => ({ orderId: text(a.orderId, ID, '订单号'), cents: int(a.cents, 1, 100_000_000, '退款金额（分）') }) }],
   ['codes', { title: '创建兑换码', parse: (a) => ({ plan: text(a.plan, ID, '套餐'), days: int(a.days, 1, 365, '有效期'), codes: newCodes(int(a.count, 1, 10, '数量')) }) }],
   ['resolve', { title: '标记异常收款已处理', parse: (a) => ({ orderId: text(a.orderId, ID, '订单号') }) }],
@@ -238,6 +240,8 @@ const REASONS: Record<string, string> = {
   already_permanent: '该用户已是永久会员，无需延长',
   self_ban: '不能封禁自己的账号',
   not_banned: '该用户当前没有被封禁',
+  already_internal: '这个账号已经是内部账号',
+  not_internal: '这个账号没有标为内部账号',
   order_not_found: '找不到这笔微信 / 支付宝订单',
   not_paid: '这笔订单不是已支付状态',
   invalid_refund_amount: '退款金额不对',
@@ -279,6 +283,30 @@ export async function sendBillingAlerts(ports: Pick<AdminPorts, 'rpc' | 'notify'
     `${items.join('\n\n')}\n\n系统不会自动退款。请在微信或支付宝商户后台处理，再到 ${origin} 的订单页标记。`)
   await ports.rpc('mark_billing_alerts', { p_keys: list.map((a) => a.key) })
   return list.length
+}
+
+/**
+ * 注销时没能自动删掉登录记录的账号：马上提醒一次，之后每天一次，删完即停。
+ * 隐私政策写的是 3 个工作日；这里按 3 个自然日催，节假日调休也不会超期。邮件里不写用户邮箱。
+ */
+async function sendClosedAlert(ports: Pick<AdminPorts, 'rpc' | 'notify'>, origin: string): Promise<number> {
+  const rows = await ports.rpc('list_closed_alerts', {})
+  const list = (Array.isArray(rows) ? rows : []) as { key: string; at: string }[]
+  if (!list.length) return 0
+  const day = (ms: number) => new Date(ms).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric' })
+  const first = Date.parse(list[0].at)
+  await ports.notify(`与链：有 ${list.length} 个已注销账号待删除`,
+    `有 ${list.length} 个账号已注销，书签等数据已清空，但登录记录没能自动删除（出错，或账号在封禁中），需要你手动删。\n\n最早注销：${day(first)}\n请在 ${day(first + 3 * DAY)} 前删除（隐私政策承诺 3 个工作日内移除）\n\n到 ${origin} 的用户页选「已注销」核对邮箱，再到云开发控制台的用户管理里删除。没删完之前，每天会再提醒一次。`)
+  await ports.rpc('mark_billing_alerts', { p_keys: list.map((a) => a.key) })
+  return 1
+}
+
+/** 定时任务唤起的全部提醒；一种失败不影响另一种，最后仍抛出，让任务记为失败 */
+export async function sendAlerts(ports: Pick<AdminPorts, 'rpc' | 'notify'>, origin: string): Promise<number> {
+  const done = await Promise.allSettled([sendBillingAlerts(ports, origin), sendClosedAlert(ports, origin)])
+  const bad = done.find((r) => r.status === 'rejected')
+  if (bad) throw bad.reason
+  return done.reduce((n, r) => n + (r.status === 'fulfilled' ? r.value : 0), 0)
 }
 
 // ── 用户诊断 ────────────────────────────────────────────
@@ -528,7 +556,7 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     const q = b.q === undefined ? '' : b.q
     const filter = b.filter === undefined ? 'all' : b.filter
     if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > 1_000_000
-      || typeof q !== 'string' || q.length > 120 || !['all', 'pro', 'banned', 'unfulfilled'].includes(String(filter))) {
+      || typeof q !== 'string' || q.length > 120 || !['all', 'pro', 'banned', 'internal', 'closed', 'unfulfilled'].includes(String(filter))) {
       return fail(400, '参数不对')
     }
     const data = view === 'codes'
@@ -592,46 +620,5 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
   }
 }
 
-// ── CloudBase 邮箱验证码登录 ─────────────────────────────
-
-export interface GatewayDeps {
-  envId: string
-  /** cb-auth 验签：令牌 → uid */
-  verifyToken(bearer: string): Promise<string | null>
-  fetch?: typeof fetch
-}
-
-/** 与 js-sdk 的 signInWithOtp / verifyOtp 走同一组接口 */
-export function createGatewayAuth(d: GatewayDeps): Pick<AdminPorts, 'sendCode' | 'verifyCode'> {
-  const base = `https://${d.envId}.api.tcloudbasegateway.com/auth/v1`
-  const post = async (path: string, body: Record<string, unknown>) => {
-    const res = await (d.fetch ?? fetch)(`${base}/${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client_id: d.envId, ...body }),
-      signal: AbortSignal.timeout(8000),
-    })
-    const json = await res.json().catch(() => ({})) as Record<string, unknown>
-    return { ok: res.ok, status: res.status, json }
-  }
-  return {
-    async sendCode(email) {
-      const r = await post('verification', { email, usage: 'email', target: 'USER' })
-      const id = r.json.verification_id
-      if (!r.ok || typeof id !== 'string' || !id) throw new Error(`send code: ${r.status} ${String(r.json.error || '')}`)
-      return id
-    },
-    async verifyCode(email, verificationId, code) {
-      const v = await post('verification/verify', { verification_id: verificationId, verification_code: code })
-      if (v.status >= 500) throw new Error(`verify code: ${v.status}`)
-      const token = v.json.verification_token
-      if (!v.ok || typeof token !== 'string') return null
-      const s = await post('signin', { username: email, verification_token: token })
-      const access = s.json.access_token
-      if (!s.ok || typeof access !== 'string') throw new Error(`signin: ${s.status} ${String(s.json.error || '')}`)
-      return d.verifyToken(`Bearer ${access}`)
-    },
-  }
-}
-
+export { createGatewayAuth } from './gateway-auth'
 export { verifyCbToken } from './cb-auth'

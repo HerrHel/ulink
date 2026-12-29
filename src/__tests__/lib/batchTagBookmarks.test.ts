@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { batchTagBookmarks } from '../../lib/ai/siteActions.js'
-import { buildUlinkSystemPrompt } from '../../lib/ai/mimoPrompt.js'
+import { buildUlinkSystemPrompt } from '../../lib/ai/llmPrompt.js'
 import { popUndoAction, clearUndoStack } from '../../lib/ai/siteUndoStack.js'
 import { createAiAgentToolRunner } from '../../composables/domain/useAiChatAgent.js'
 import { useAiActionCards } from '../../composables/domain/useAiActionCards.js'

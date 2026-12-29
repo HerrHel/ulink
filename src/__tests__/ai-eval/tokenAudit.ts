@@ -12,9 +12,9 @@
  *   （CJK ≈ 0.76 token/字，其余 ≈ 0.36 token/字符，6 段实测最小二乘，标定记录见 docs/AI_TOKEN_AUDIT.md）。
  */
 import type { Bookmark, Category, CustomAttribute, SiblingGroup } from '../../types.js'
-import { buildUlinkSystemPrompt, type DynamicContextSlice } from '../../lib/ai/mimoPrompt.js'
+import { buildUlinkSystemPrompt, type DynamicContextSlice } from '../../lib/ai/llmPrompt.js'
 import { ULINK_AGENT_TOOLS } from '../../lib/ai/tools.js'
-import { selectHistorySlice, type MiMoChatMessage } from '../../lib/ai/mimoStream.js'
+import { selectHistorySlice, type LlmChatMessage } from '../../lib/ai/llmStream.js'
 import { VaultKnowledgeEngine } from '../../lib/ai/localRAG.js'
 import { buildChatHabitPrompt } from '../../lib/ai/habitProfile.js'
 import { buildProfilePrompt, addManualEntry, clearProfile } from '../../lib/ai/aiProfile.js'
@@ -96,7 +96,7 @@ export function buildAuditLibrary(): AuditLibrary {
 }
 
 /** 一条两轮历史（含一次工具链），模拟用户聊了几句后的常见状态 */
-export function buildAuditHistory(): MiMoChatMessage[] {
+export function buildAuditHistory(): LlmChatMessage[] {
   return [
     { role: 'user', content: '帮我看看我的书签库有哪些问题' },
     { role: 'assistant', content: '', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'audit_vault', arguments: '{"reason":"用户想体检"}' } }] },

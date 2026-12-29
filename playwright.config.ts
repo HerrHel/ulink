@@ -9,7 +9,7 @@ const isProd = !!process.env.LV_E2E_PROD || process.env.npm_lifecycle_event === 
 
 // 生产模式 preview 用 5174，避开常驻 dev server 占用的 5173；
 // dev 模式仍走 5173（vite 默认端口）。
-const port = isProd ? 5174 : 5173
+const port = isProd ? (process.env.LV_SOAK_MINUTES ? 15174 : process.env.LV_BENCH_N ? 15175 : 5174) : 5173
 
 // process.env 的值类型是 string | undefined，而 Playwright 的 webServer.env 只接受
 // Record<string, string>（含 undefined 既过不了类型检查、运行时还可能注入 "undefined" 字符串）。

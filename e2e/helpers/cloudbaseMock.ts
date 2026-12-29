@@ -50,6 +50,10 @@ export interface CbBackend {
   requests: CbRequestLog[]
   /** 置 true 时所有 rdb 请求返回 503（模拟云端故障） */
   down: boolean
+  /** 账号资料（昵称 / 头像），按 sub 存；多台设备共享 */
+  profiles: Map<string, { name?: string; picture?: string }>
+  /** 已注销账号的 sub：云端不再接受它的写入（复刻 aa_reject_closed_account） */
+  closed: Set<string>
   /** 读某表某 id 的当前行（不存在返回 undefined） */
   row(table: string, id: string): Row | undefined
   /** 直接写入云端行（模拟「另一台设备早已同步上来的数据」） */
@@ -88,6 +92,8 @@ export function createCloudBaseBackend(user: CbUser = CB_USER, extraUsers: CbUse
     graveyard,
     requests: [],
     down: false,
+    profiles: new Map(),
+    closed: new Set(),
     row: (table, id) => t(table).get(key(user.sub, id)),
     seed(table, row) {
       t(table).set(key(row.user_id ?? user.sub, row.id), { user_id: user.sub, deleted_at: null, ...stamp(), ...row })
@@ -250,7 +256,7 @@ function handleRdb(backend: CbBackend, route: Route, table: string, url: URL, de
       }
       if (!SYNC_TABLES.has(table)) {
         // data_history 等附属表：只记录，不参与同步语义
-        store.set(`${store.size}`, { ...incoming })
+        store.set(`${store.size}`, { ...incoming, id: incoming.id ?? store.size + 1 })
         written.push(incoming)
         continue
       }
@@ -344,10 +350,18 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
       })
     }
     if (path.includes('/auth/v1/')) {
+      const auth = req.headers()['authorization'] || ''
+      const u = backend.users.find((x) => auth.endsWith(`e2e-at.${x.sub}`)) ?? backend.user
+      if (path.endsWith('/user/basic/edit')) {
+        const b = req.postDataJSON() as { nickname?: string; avatar_url?: string }
+        const p = { ...backend.profiles.get(u.sub) }
+        if (b.nickname !== undefined) p.name = b.nickname
+        if (b.avatar_url !== undefined) p.picture = b.avatar_url
+        backend.profiles.set(u.sub, p)
+        return reply(route, 200, {})
+      }
       if (path.includes('/user/me')) {
-        const auth = req.headers()['authorization'] || ''
-        const u = backend.users.find((x) => auth.endsWith(`e2e-at.${x.sub}`)) ?? backend.user
-        return reply(route, 200, { sub: u.sub, email: u.email, name: u.email.split('@')[0], groups: [], created_at: new Date().toISOString() })
+        return reply(route, 200, { sub: u.sub, email: u.email, name: u.email.split('@')[0], groups: [], created_at: new Date().toISOString(), ...backend.profiles.get(u.sub) })
       }
       return reply(route, 200, {})
     }
@@ -378,6 +392,23 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
           backend.tables.set('vault_sync', new Map([[epoch, { version: version + 1 }]]))
           return reply(route, 200, { version: version + 1 })
         }
+      }
+      // 旧历史补加密（20261229000001_seal_history.sql）
+      if (fn === 'my_plain_history' || fn === 'seal_my_history') {
+        const params = req.postDataJSON()
+        const plain = (v: unknown) => typeof v === 'string' && v && v.split('.').length !== 3 ? v : null
+        const mine = [...(backend.tables.get('data_history')?.values() ?? [])].filter((r) => r.user_id === callerUid && r.item_type === 'bookmark')
+        if (fn === 'my_plain_history') {
+          return reply(route, 200, mine.map((r) => {
+            const d = r.data as Row
+            return { id: Number(r.id), username: plain(d.username), password: plain(d.password) }
+          }).filter((r) => r.id > params.p_after && (r.username || r.password)).slice(0, params.p_limit))
+        }
+        for (const { id, ...fields } of params.p_items) {
+          const hit = mine.find((r) => r.id === id)
+          if (hit) hit.data = { ...(hit.data as Row), ...fields }
+        }
+        return reply(route, 200, params.p_items.length)
       }
       if (fn === 'ai_sync_pull' || fn === 'ai_sync_push' || fn === 'ai_sync_wipe') {
         const params = (req.postDataJSON() || {}) as Record<string, unknown>
@@ -488,17 +519,22 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
         return reply(route, 200, { plan_id: 'free', plan_name: '免费版', status: 'active', expires_at: null, features: {} })
       }
       if (fn === 'list_purchase_plans') return reply(route, 200, [])
+      if (fn === 'my_account_closed') return reply(route, 200, backend.closed.has(callerUid))
       return reply(route, 200, null)
     }
     if (target === 'deleted_item_graveyard') {
       const store = new Map(graveyardRows(backend).map((r) => [`${r.table_name}|${r.item_id}`, r]))
       backend.tables.set('deleted_item_graveyard', store)
     }
+    const bearer = req.headers()['authorization'] || ''
+    if (req.method() === 'POST' && [...backend.closed].some((sub) => bearer.endsWith(`e2e-at.${sub}`))) {
+      return reply(route, 403, { message: 'account_closed', code: '42501' })
+    }
     return handleRdb(backend, route, target, url, device)
   })
   // 同域 HTTP 云函数（元数据提取、favicon 等）：一律 404，保证零真实出站。
   // *.ulink.ren 覆盖 dev 形态的假基址 test.ulink.ren（playwright.config L1 注入的 VITE_CLOUDBASE_FN_BASE）。
-  // 需要具体响应的云函数（mimo-chat 等）由 spec 自己 page.route——page 级路由优先于 context 级。
+  // 需要具体响应的云函数（ai-chat 等）由 spec 自己 page.route——page 级路由优先于 context 级。
   await context.route((u) => (u.hostname === 'ulink.ren' || u.hostname.endsWith('.ulink.ren')) && !/\.(png|svg|ico|webp|jpg)$/.test(u.pathname), (route) =>
     route.request().method() === 'OPTIONS'
       ? route.fulfill({ status: 204, headers: CORS })

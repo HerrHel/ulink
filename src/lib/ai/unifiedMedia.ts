@@ -5,7 +5,7 @@
  * 由「用户的问题 + 文件类型」决定：
  *  - 图片 + 问“图里有什么/描述” → 压缩缩略图直接作为多模态消息发给模型；
  *  - 图片 + 问“网址/文字/OCR/识别” → 直接作为多模态图片给模型（v2.6-flash 视觉已足够）；
- *  - 视频 → 上传取公开 URL，作为 `video_url` 多模态块直传（实测 10 秒视频约 600 video tokens）；
+ *  - 视频 → 短视频作为 `video_url` 整段直传，上游拒收时改用端侧拆解重发；长视频直接拆成音轨（`input_audio`）和关键帧图片；
  *  - 音频 → 转 base64 作为 `input_audio` 块直传（MiMo 要求 data 字段，不支持远程 URL）。
  *
  * 2026-11-03 重构：不再经 video-worker 容器做「下载→ASR/OCR」。原因：
@@ -13,8 +13,9 @@
  *   2) 在线视频下载（yt-dlp）有版权风险（《著作权法》53 条(六)）且容器按运行时长计费。
  * 现在只处理**用户自己上传的文件**，不涉及第三方内容获取。
  *
- * 处理失败会写入明确的错误段落，不伪造结果；上传的临时对象处理完即删除。
+ * 任何一个附件处理失败就整体抛错：提问不发给 AI（不扣次），附件留在输入框里供用户处理后重发。
  */
+import { t } from '../../i18n/index.js'
 import type { AttachedMediaFile } from './attachmentHelper.js'
 import { getRawAttachedFile, MAX_DIRECT_VIDEO_DURATION_SEC } from './attachmentHelper.js'
 import { uploadDeepMediaFile } from './deepMediaUpload.js'
@@ -27,7 +28,7 @@ export interface MediaIntent {
 }
 
 /** 发往 MiMo 的多模态内容块（与 OpenAI content parts 同构） */
-export type MiMoMediaPart =
+export type LlmMediaPart =
   | { type: 'video_url'; video_url: { url: string } }
   /** 音频只传存储 URL：base64 由云函数物化（入站请求体上限约 512KB，传不得） */
   | { type: 'input_audio'; input_audio: { url: string; format: string } }
@@ -36,9 +37,11 @@ export interface UnifiedMediaResult {
   /** 直接发给模型的多模态图片（data URL） */
   images: string[]
   /** 直接发给模型的音视频多模态块 */
-  mediaParts: MiMoMediaPart[]
+  mediaParts: LlmMediaPart[]
   /** 注入 prompt 的解析文本（失败说明等） */
   extraPrompt: string
+  /** 有视频是整段直传的：上游拒收时可用 forceDecompose 重做 */
+  directVideo?: boolean
 }
 
 /** 轻量意图识别：只有明确要转写/OCR 才做耗时的深度处理 */
@@ -57,7 +60,7 @@ export function detectMediaIntent(text: string): MediaIntent {
  * 处理聊天附件中的媒体文件：
  * - 图片始终返回缩略图；只有用户要 OCR 时才上传原图做 OCR；
  * - 音频/视频必须登录后上传并解析，返回文本注入 prompt；
- * - 失败以 `【文件名：错误】` 写入 extraPrompt，模型会如实告知用户。
+ * - 失败抛出带文件名和原因的错误，由调用方提示用户。
  */
 export async function prepareUnifiedMedia(
   files: AttachedMediaFile[],
@@ -66,6 +69,8 @@ export async function prepareUnifiedMedia(
   opts: {
     signal?: AbortSignal
     onProgress?: (text: string) => void
+    /** 短视频也端侧拆解，不整段直传 */
+    forceDecompose?: boolean
   } = {},
 ): Promise<UnifiedMediaResult> {
   const mediaFiles = (files || []).filter((f) => f.type === 'image' || f.type === 'video' || f.type === 'audio')
@@ -77,9 +82,13 @@ export async function prepareUnifiedMedia(
     .map((f) => f.dataUrl as string)
     .slice(0, 4)
 
-  const mediaParts: MiMoMediaPart[] = []
-  const errors: string[] = []
+  const mediaParts: LlmMediaPart[] = []
+  const notes: string[] = []
+  const failures = mediaFiles
+    .filter((f) => f.type === 'image' && !f.dataUrl)
+    .map((f) => `【${f.name}】图片读取失败，请换成 jpg / png`)
   let videoUsed = false
+  let directVideo = false
 
   for (const file of mediaFiles) {
     if (file.type === 'image') continue // 已在 images 中处理
@@ -95,17 +104,17 @@ export async function prepareUnifiedMedia(
         if (!rawFile) throw new Error('原始文件不可用，请重新上传')
 
         const duration = file.durationSec || 0
-        // 短视频（≤30s）：直接走原生 video_url 直传（全画质全声效，模型几秒完成）
-        if (duration > 0 && duration <= MAX_DIRECT_VIDEO_DURATION_SEC) {
+        // 短视频（≤30s）整段直传（画面连续）。已知声音比画面短几秒时上游回 400，由调用方降级重发
+        if (!opts.forceDecompose && duration > 0 && duration <= MAX_DIRECT_VIDEO_DURATION_SEC) {
           opts.onProgress?.(`${file.name} 上传中`)
           const uploaded = await uploadDeepMediaFile(rawFile, userId)
           mediaParts.push({ type: 'video_url', video_url: { url: uploaded.url } })
           videoUsed = true
+          directVideo = true
           opts.onProgress?.(`${file.name} 已就绪`)
           continue
         }
 
-        // 中长视频（>30s 或未探明时长的视频）：自动启动端侧智能「音画拆解」
         opts.onProgress?.(`正在对 ${file.name} 执行端侧音画拆解与抽帧…`)
         const decomposed = await decomposeVideoForAi(rawFile, duration, userId, opts.onProgress)
 
@@ -127,7 +136,7 @@ export async function prepareUnifiedMedia(
         }
 
         if (decomposed.timeIndexPrompt) {
-          errors.push(decomposed.timeIndexPrompt)
+          notes.push(decomposed.timeIndexPrompt)
         }
 
         videoUsed = true
@@ -162,14 +171,19 @@ export async function prepareUnifiedMedia(
         input_audio: { url: uploaded.url, format: audioFormatOf(targetFile) },
       })
     } catch (e) {
-      errors.push(`【${file.name}】媒体处理失败：${(e as Error)?.message || '未知错误'}`)
+      failures.push(`【${file.name}】媒体处理失败：${(e as Error)?.message || '未知错误'}`)
     }
+  }
+
+  if (failures.length > 0) {
+    throw new Error(t('ai.mediaNotSent', { reason: failures.join('；') }))
   }
 
   return {
     images,
     mediaParts,
-    extraPrompt: errors.length > 0 ? `【用户上传的媒体处理说明】\n${errors.join('\n')}` : '',
+    directVideo,
+    extraPrompt: notes.length > 0 ? `【用户上传的媒体处理说明】\n${notes.join('\n')}` : '',
   }
 }
 
@@ -181,7 +195,7 @@ const VIDEO_ACCEPTED = /mp4|quicktime|webm|video\//i
  *
  * 依据（均为实测，不是估算）：
  *   · MiMo 侧能处理 8.53MB mp3（11.9M 字符 base64，44 秒出结果）
- *   · 云函数侧下载上限 10MB（MIMO_CHAT_MAX_AUDIO_BYTES），base64 后在 128MB 内存内
+ *   · 云函数侧下载上限 10MB（AI_CHAT_MAX_AUDIO_BYTES），base64 后在 128MB 内存内
  *   · 128kbps mp3 约 1MB/分钟，故 ≈10 分钟；纯语音用 32kbps 可达 40 分钟
  *
  * 超过则请用户截短——不做服务端切片（切片需要 ffmpeg 容器，成本与收益不划算）。

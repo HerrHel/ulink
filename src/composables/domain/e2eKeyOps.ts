@@ -16,6 +16,7 @@ import { subscribeRealtime, unsubscribeRealtime } from './useSyncRealtime.js'
 import { _getUserId } from './useSyncHistory.js'
 import { withLock } from '../../lib/withLock.js'
 import { flushSaveAppData } from '../../stores/app.js'
+import { sealCloudHistory, sealLocalHistory } from './historySeal.js'
 import { notifyLocked } from '../../lib/crossInstance.js'
 import { safeGetItem, safeSetItem, safeRemoveItem } from '../../lib/storageSafe.js'
 import { openRecoveryKey, newRecovery, bindRecovery, rebindRecovery, openWithRecovery, carryRecovery } from '../../lib/masterRecovery.js'
@@ -114,6 +115,18 @@ export function createKeyOps(ctx: KeyOpsContext) {
   }
   const namesDone = () => safeRemoveItem(K_RESEND)
 
+  /** 开启加密前的历史版本补上加密；失败不影响使用，下次解锁再来 */
+  async function sealHistory(key: CryptoKey): Promise<void> {
+    const uid = _getUserId()
+    const current = () => getKey() === key && _getUserId() === uid
+    try {
+      await sealLocalHistory(key, current)
+      if (uid) await sealCloudHistory(key, current)
+    } catch (e) {
+      console.warn('[e2e] 历史版本补加密未完成，下次解锁再试:', e)
+    }
+  }
+
   /** 解锁后：拉取 → 把还用旧钥匙锁着的密码换成当前钥匙 → 推送 */
   async function refreshAfterUnlock(key: CryptoKey, usernames = false): Promise<void> {
     try {
@@ -133,6 +146,7 @@ export function createKeyOps(ctx: KeyOpsContext) {
     } catch (e) {
       console.warn('[e2e] 解锁后同步未完成，待下次同步重试:', e)
     }
+    await sealHistory(key)
   }
 
   /** 设置主密码（首次）。云端已有或查不到时不设置：覆盖后其他设备的密码就再也打不开了 */
@@ -173,6 +187,7 @@ export function createKeyOps(ctx: KeyOpsContext) {
       syncStore.setSyncStatus('error')
       syncStore.setSyncError('E2E 启用后存量数据重加密待重试')
     }
+    void sealHistory(key)
     return true
   }
 

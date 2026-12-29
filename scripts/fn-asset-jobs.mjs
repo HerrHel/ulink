@@ -31,15 +31,15 @@ export const JOBS = [
     from: 'cloudbase/_shared/ssrf-guard.ts',
     to: 'cloudbase/functions/check-link/ssrf-guard.js',
   },
-  // jina-proxy 复用 ssrf-guard 的 CORS + video-adapters 的 URL/DNS 校验（真源同上）
+  // read-page 复用 ssrf-guard 的 CORS 与 URL/内网校验（真源同上）
   {
     from: 'cloudbase/_shared/ssrf-guard.ts',
-    to: 'cloudbase/functions/jina-proxy/ssrf-guard.js',
+    to: 'cloudbase/functions/read-page/ssrf-guard.js',
   },
-  // jina-proxy 必须鉴权（转发第三方抓取服务，匿名开放会沦为免费代理）
+  // read-page 必须鉴权（代用户抓网页，匿名开放会沦为免费代理）
   {
     from: 'cloudbase/_shared/cb-auth.ts',
-    to: 'cloudbase/functions/jina-proxy/cb-auth.js',
+    to: 'cloudbase/functions/read-page/cb-auth.js',
   },
   {
     from: 'cloudbase/_shared/ssrf-guard.ts',
@@ -49,33 +49,29 @@ export const JOBS = [
     from: 'cloudbase/_shared/video-adapters.ts',
     to: 'cloudbase/functions/extract-video/video-adapters.js',
   },
-  {
-    from: 'cloudbase/_shared/video-adapters.ts',
-    to: 'cloudbase/functions/jina-proxy/video-adapters.js',
-  },
-  // extract-video 日配额需要识别调用者 uid（与 mimo-chat/share-admin 同一鉴权真源）
+  // extract-video 日配额需要识别调用者 uid（与 ai-chat/share-admin 同一鉴权真源）
   {
     from: 'cloudbase/_shared/cb-auth.ts',
     to: 'cloudbase/functions/extract-video/cb-auth.js',
   },
   {
-    from: 'cloudbase/_shared/mimo-guard.ts',
-    to: 'cloudbase/functions/mimo-chat/mimo-guard.js',
+    from: 'cloudbase/_shared/chat-guard.ts',
+    to: 'cloudbase/functions/ai-chat/chat-guard.js',
   },
   // 按一次提问计次（同一 X-Ulink-Turn-Id 的改写 / 主对话 / 续轮只扣一次）
   {
     from: 'cloudbase/_shared/turn-billing.ts',
-    to: 'cloudbase/functions/mimo-chat/turn-billing.js',
+    to: 'cloudbase/functions/ai-chat/turn-billing.js',
   },
   // 输出计量：真实 token 数 + 用户断开时要不要退次数
   {
     from: 'cloudbase/_shared/chat-meter.ts',
-    to: 'cloudbase/functions/mimo-chat/chat-meter.js',
+    to: 'cloudbase/functions/ai-chat/chat-meter.js',
   },
   // CloudBase 令牌校验（云函数侧换 uid）——真源一份，派生到每个需要鉴权的函数
   {
     from: 'cloudbase/_shared/cb-auth.ts',
-    to: 'cloudbase/functions/mimo-chat/cb-auth.js',
+    to: 'cloudbase/functions/ai-chat/cb-auth.js',
   },
   // check-link：海外复核的探针签名（真源 functions/_lib/probe-sign.ts，与 CF Pages 探针共用）
   {
@@ -111,6 +107,11 @@ export const JOBS = [
     from: 'cloudbase/_shared/cb-auth.ts',
     to: 'cloudbase/functions/account/cb-auth.js',
   },
+  // 注销前用邮箱验证码再确认一次是本人
+  {
+    from: 'cloudbase/_shared/gateway-auth.ts',
+    to: 'cloudbase/functions/account/gateway-auth.js',
+  },
   // redeem（兑换码核销）同样需要验签
   {
     from: 'cloudbase/_shared/cb-auth.ts',
@@ -142,6 +143,11 @@ export const JOBS = [
   ...['account', 'redeem', 'share-admin', 'pay'].map((fn) => ({
     from: 'cloudbase/_shared/http-kit.ts',
     to: `cloudbase/functions/${fn}/http-kit.js`,
+  })),
+  // 分批删除云存储文件（单次上限 50）
+  ...['account', 'maintenance'].map((fn) => ({
+    from: 'cloudbase/_shared/delete-files.ts',
+    to: `cloudbase/functions/${fn}/delete-files.js`,
   })),
   // 2026-11-30：身份分层 + 分池全局桶（P-2，abuse-guard 雏形，见 docs/CSP_ANTIABUSE_DESIGN.md）
   ...['check-link', 'ai-api'].map((fn) => ({
@@ -191,11 +197,11 @@ export const JOBS = [
   },
   {
     from: 'cloudbase/_shared/daily-budget.ts',
-    to: 'cloudbase/functions/mimo-chat/daily-budget.js',
+    to: 'cloudbase/functions/ai-chat/daily-budget.js',
   },
   {
     from: 'cloudbase/_shared/daily-budget.ts',
-    to: 'cloudbase/functions/jina-proxy/daily-budget.js',
+    to: 'cloudbase/functions/read-page/daily-budget.js',
   },
   {
     from: 'cloudbase/_shared/weak-ip.ts',

@@ -18,7 +18,7 @@ import { createDedupDraftDiff } from '../../lib/ai/draftDiff.js'
 import { findDuplicateCandidates } from '../../lib/ai/localClustering.js'
 import { preparePasswordCompare } from '../../lib/ai/mergeBookmarks.js'
 import { buildDagPlanActionCard, buildDraftDiffActionCard } from '../../lib/ai/siteHitl.js'
-import { fetchPageContentViaJina } from '../../lib/ai/jinaReader.js'
+import { fetchPageContent } from '../../lib/ai/pageReader.js'
 import {
   fetchVideoExtractServer,
   isVideoPlatformUrl,
@@ -26,8 +26,9 @@ import {
   videoSourceLabel,
 } from '../../lib/ai/videoExtract.js'
 import { isPrivateUrl } from '../../lib/ai/urlGuard.js'
+import { isKnownUrl } from '../../lib/ai/urlProvenance.js'
 // 硬编码失败文案统一取自 toolResult 登记常量，与状态判定兜底同源，保证失败不报成功
-import { HARDCODED_NOT_EXECUTED_TEXTS, DYNAMIC_NOT_EXECUTED_PREFIX } from '../../lib/ai/toolResult.js'
+import { HARDCODED_NOT_EXECUTED_TEXTS, DYNAMIC_NOT_EXECUTED_PREFIX, HITL_GATED_MARK } from '../../lib/ai/toolResult.js'
 
 
 import type { useI18n } from '../../i18n/index.js'
@@ -35,6 +36,7 @@ import type { useDataStore } from '../../stores/data.js'
 import type { useUIStore } from '../../stores/ui.js'
 import { useAppStore } from '../../stores/app.js'
 import type { ChatTurn } from '../../lib/ai/chatSessions.js'
+import { openTabVideo } from '../../lib/ai/openTabVideo.js'
 
 /**
  * 模型产出的工具参数 → 执行器参数类型（信任边界上唯一的一处断言）。
@@ -132,6 +134,8 @@ export interface AiAgentToolContext {
   turnId?: string
   /** 用户这句话的原文：核对模型给的参数有没有擅自缩小范围 */
   userText?: string
+  /** 本会话里用户发过的内容（含附件与关联卡片的网址）：判断要读的网址是不是用户给的 */
+  userTexts?: readonly string[]
 }
 
 function resolveAppStore() {
@@ -346,6 +350,22 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
         resultText = HARDCODED_NOT_EXECUTED_TEXTS.readInvalidUrl
       } else if (isPrivateUrl(url.trim())) {
         resultText = HARDCODED_NOT_EXECUTED_TEXTS.readPrivateBlocked
+      } else if (
+        !isKnownUrl(url.trim(), [context.userText ?? '', ...(context.userTexts ?? [])], (ds.bookmarks ?? []).map((b) => b.url)) &&
+        !DESTRUCTIVE_CONFIRMED.delete(destructiveToolSignature(call))
+      ) {
+        // 网页正文 / 笔记里的注入指令能让模型把书签内容拼进网址再「读取」，请求一发出数据就泄露了。
+        // 不是用户给的、书签里也没有的网址，先把完整网址摆给用户看。
+        const shown = url.trim()
+        assistantTurn.actionCard = {
+          type: 'custom',
+          actionName: 'confirm_destructive_tool',
+          title: t('ai.readUrlConfirmTitle'),
+          desc: t('ai.readUrlConfirmDesc', { url: shown.length > 500 ? `${shown.slice(0, 500)}…（${shown.length}）` : shown }),
+          buttonText: t('ai.readUrlConfirmButton'),
+          payload: { toolCall: { name: call.name, arguments: call.arguments } },
+        }
+        resultText = `${DYNAMIC_NOT_EXECUTED_PREFIX}该网址不是用户提供的，读取前${HITL_GATED_MARK}，已生成待确认卡片），没有访问该网址。`
       } else {
         const targetUrl = url.trim()
         if (!assistantTurn.steps) assistantTurn.steps = []
@@ -356,7 +376,7 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
         })
         // 普通网页抓取兜底（视频平台解析失败时才走，仍如实回报失败原因）
         const readPlainPage = async (): Promise<string> => {
-          const pageData = await fetchPageContentViaJina(targetUrl, { signal: controller.signal, timeoutMs: 9000, maxChars: 25000 })
+          const pageData = await fetchPageContent(targetUrl, { signal: controller.signal, timeoutMs: 9000, maxChars: 25000 })
           if (!pageData.success || !pageData.markdown) {
             return HARDCODED_NOT_EXECUTED_TEXTS.readFailed(pageData.error || '未能成功获取该网页正文内容')
           }
@@ -365,20 +385,23 @@ export function createAiAgentToolRunner(context: AiAgentToolContext) {
         try {
           if (isVideo) {
             // 视频/图文平台：优先走 extract-video（服务端平台适配器 + yt-dlp 微服务），
-            // 避免抖音这类强风控站点在 r.jina.ai 上直接 502
+            // 避免抖音这类强风控站点在网页读取上直接 502
             const video = await fetchVideoExtractServer(targetUrl, { signal: controller.signal })
             if (video?.quotaExceeded) {
               // 今日额度用完：不再降级抓取（否则等于绕过配额），如实告知用户
               resultText = t('ai.videoQuotaExceeded', video.quotaLimit != null ? { limit: video.quotaLimit } : {})
             } else {
               const videoText = video ? buildVideoContentText(video) : ''
-              // 来源展示中文标签（不回显内部枚举）；degraded 必须披露「已降级为 r.jina.ai 网页正文」
+              // 来源展示中文标签（不回显内部枚举）；degraded 必须披露「已降级为网页正文」
               const degradedHint = video?.degraded ? `\n\n${t('ai.videoDegradedNotice')}` : ''
               // 轻量解析完成后引导用户改用「上传媒体解析」做深度处理（不再依赖平台反爬/扩展）
               const uploadGuide = videoText ? `\n\n${t('ai.deepUploadGuide')}` : ''
+              const openTab = videoText ? null : openTabVideo(targetUrl)
               resultText = videoText
                 ? `视频内容解析（来源：${videoSourceLabel(video!.source)}）\n\n${videoText.slice(0, 3200)}${degradedHint}${uploadGuide}`
-                : await readPlainPage()
+                : openTab
+                  ? `${t('ai.videoFromOpenTab', { title: openTab.title })}\n\n标题：${openTab.title}\n简介：${openTab.description}`
+                  : await readPlainPage()
             }
           } else {
             resultText = await readPlainPage()

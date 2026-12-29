@@ -5,7 +5,8 @@
 import { shallowRef } from 'vue'
 import type { ImportPreview } from '../composables/domain/importPreview.js'
 
-export type FolderMode = 'folders' | 'flat'
+/** folders：按文件夹分类，子文件夹转成标签；merged：子文件夹并入上一层分类；flat：都放进未分类 */
+export type FolderMode = 'folders' | 'merged' | 'flat'
 export interface RestoreRef { table: 'bookmarks' | 'sibling_groups' | 'categories' | 'custom_attributes'; id: string }
 
 export interface PreviewRequest {
@@ -13,6 +14,8 @@ export interface PreviewRequest {
   title: string
   /** 来源文件带文件夹时，让用户在预览里选怎么分类 */
   folders?: string[]
+  /** 第一层以下的子文件夹名；有才给「转成标签」的选项 */
+  subfolders?: string[]
   note?: string
   /** 上次确认时数据已经变了 */
   changed?: boolean

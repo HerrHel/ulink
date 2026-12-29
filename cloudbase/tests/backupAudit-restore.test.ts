@@ -133,6 +133,7 @@ describe('恢复演练（扩展）', () => {
     const missing = rows.filter((x) => !dumped.has(x.t) && !extraKeys.has(x.t)).map((x) => x.s + '.' + x.t).sort()
     console.log('[未备份的表]', missing.join(', '))
     expect(missing).toContain('public.db_backup')
-    expect(missing.filter((t) => t.startsWith('private.'))).toEqual(['private.ai_turn_charges', 'private.billing_alerts_sent', 'private.billing_job', 'private.deep_quota_refunds', 'private.order_checks', 'private.rate_limit_counters'])
+    // 备份节点心跳必须由当前任务重新产生，恢复旧时间戳会误报健康。
+    expect(missing.filter((t) => t.startsWith('private.'))).toEqual(['private.ai_turn_charges', 'private.backup_node_health', 'private.backup_purge_queue', 'private.billing_alerts_sent', 'private.billing_job', 'private.deep_quota_refunds', 'private.internal_accounts', 'private.order_checks', 'private.rate_limit_counters'])
   })
 })

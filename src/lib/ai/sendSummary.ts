@@ -4,14 +4,14 @@
  * 工作台/多选切片条数与截断情况、关联卡片数、全库检索注入量、历史上下文轮数与字符规模。
  * 供 ChatStream 用户气泡下的可展开摘要条展示（放心 / 隐私透明）。
  *
- * 「披露的即所发」：历史裁剪复用 mimoStream.selectHistorySlice，系统提示词按
+ * 「披露的即所发」：历史裁剪复用 llmStream.selectHistorySlice，系统提示词按
  * buildUlinkSystemPrompt 真实组装口径统计，避免摘要与实际请求脱节。
  * 2026-11-07 修正：补上历史实现漏统计的 tools schema、媒体块、按关键词触发的
  * 隐式情境注入（未打标/回收站书签）、心智模型画像，以及分类/标签截断后的真实条数。
  */
 import type { Category, CustomAttribute } from '../../types.js'
-import { buildUlinkSystemPrompt, fitSystemPromptBudget, MAX_CATEGORY_NAMES, MAX_ATTR_NAMES, type DynamicContextSlice } from './mimoPrompt.js'
-import { selectHistorySlice, type MiMoChatMessage } from './mimoStream.js'
+import { buildUlinkSystemPrompt, fitSystemPromptBudget, MAX_CATEGORY_NAMES, MAX_ATTR_NAMES, type DynamicContextSlice } from './llmPrompt.js'
+import { selectHistorySlice, type LlmChatMessage } from './llmStream.js'
 import { ULINK_AGENT_TOOLS } from './tools.js'
 
 export interface AiSendSummary {
@@ -72,7 +72,7 @@ export interface AiSendSummaryInput {
   /** 多选书签总数（截断前）；缺省按注入条数视为未截断 */
   selectedTotal?: number
   /** 未裁剪的历史消息 */
-  history: MiMoChatMessage[]
+  history: LlmChatMessage[]
   /** 本轮实际发送的用户消息（含附件展开） */
   userPrompt: string
   /** 注入系统提示词的个人记忆小节（aiProfile.buildProfilePrompt 产物，与请求同源） */
@@ -101,9 +101,9 @@ export function buildSendSummary(input: AiSendSummaryInput): AiSendSummary {
     profilePrompt,
   })
   const historySlice = selectHistorySlice(input.history || [])
-  // mimoStream 已修过同类问题：content 可能是多模态数组，.length 只数元素个数
+  // llmStream 已修过同类问题：content 可能是多模态数组，.length 只数元素个数
   // （4 张 data URL 实为约 25 万字符），摘要与预算都会严重偏低。
-  const contentChars = (c: MiMoChatMessage['content']): number =>
+  const contentChars = (c: LlmChatMessage['content']): number =>
     typeof c === 'string' ? c.length : c == null ? 0 : JSON.stringify(c).length
   const historyChars = historySlice.reduce((n, m) => n + contentChars(m.content), 0)
   const vaultKnowledgeChars = slice.retrievedVaultKnowledge?.length || 0

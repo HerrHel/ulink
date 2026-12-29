@@ -1,0 +1,51 @@
+name: production-performance
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: node --test scripts/monitor-production.check.mjs
+      - run: node scripts/monitor-production.mjs
+
+  backup-node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Check backup node receipts
+        env:
+          CLOUDBASE_APIKEY: ${{ secrets.CLOUDBASE_APIKEY }}
+          ENV_ID: ulink-d1g5srvjo54b1886a
+        run: |
+          set -euo pipefail
+          cli=(npx --yes -p @cloudbase/cli tcb)
+          sql=$(node --input-type=module -e "import {statusSql} from './scripts/backup-node.mjs';console.log(statusSql)")
+          for attempt in 1 2 3; do
+            if "${cli[@]}" login --cloudbase-api-key "$CLOUDBASE_APIKEY" -e "$ENV_ID" >/dev/null &&
+              "${cli[@]}" db execute --json -e "$ENV_ID" --sql "$sql" > "$RUNNER_TEMP/node.json"; then
+              node -e "const raw=require('fs').readFileSync(process.argv[1],'utf8');const r=JSON.parse(raw.slice(raw.indexOf('{'))).data.Rows[0];process.exit((typeof r==='string'?JSON.parse(r):r)[0]==='NODE_OK'?0:1)" "$RUNNER_TEMP/node.json" && exit 0
+              echo "::error::备份节点超过 60 分钟未更新、基线过旧或恢复演练超过 8 天，请核实任务与日志"
+              exit 1
+            fi
+            sleep 15
+          done
+          exit 1

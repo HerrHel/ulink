@@ -32,6 +32,7 @@ __export(admin_core_exports, {
   readAdminConfig: () => readAdminConfig,
   readPasskey: () => readPasskey,
   seal: () => seal,
+  sendAlerts: () => sendAlerts,
   sendBillingAlerts: () => sendBillingAlerts,
   summarizeDevices: () => summarizeDevices,
   totpAt: () => totpAt,
@@ -41,6 +42,53 @@ __export(admin_core_exports, {
 });
 module.exports = __toCommonJS(admin_core_exports);
 var import_node_crypto2 = require("node:crypto");
+
+// cloudbase/_shared/gateway-auth.ts
+function createGatewayAuth(d) {
+  const base = `https://${d.envId}.api.tcloudbasegateway.com/auth/v1`;
+  const send = async (method, path, body, access, timeoutMs = 8e3) => {
+    const res = await (d.fetch ?? fetch)(`${base}/${path}`, {
+      method,
+      headers: { "Content-Type": "application/json", ...access ? { Authorization: `Bearer ${access}` } : {} },
+      ...body ? { body: JSON.stringify(body) } : {},
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    const json = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, json };
+  };
+  const post = (path, body) => send("POST", path, { client_id: d.envId, ...body });
+  const verifyOwner = async (email, verificationId, code) => {
+    const v = await post("verification/verify", { verification_id: verificationId, verification_code: code });
+    if (v.status >= 500) throw new Error(`verify code: ${v.status}`);
+    const token = v.json.verification_token;
+    if (!v.ok || typeof token !== "string") return null;
+    const s = await post("signin", { username: email, verification_token: token });
+    const access = s.json.access_token;
+    if (!s.ok || typeof access !== "string") throw new Error(`signin: ${s.status} ${String(s.json.error || "")}`);
+    const uid = await d.verifyToken(`Bearer ${access}`);
+    if (!uid) return null;
+    return {
+      uid,
+      async deleteAccount() {
+        const g = await send("POST", "user/sudo", { verification_token: token }, access, 4e3);
+        const sudo = g.json.sudo_token;
+        if (!g.ok || typeof sudo !== "string" || !sudo) throw new Error(`sudo: ${g.status} ${String(g.json.error || "")}`);
+        const r = await send("DELETE", `user/me?sudo_token=${encodeURIComponent(sudo)}`, void 0, access, 6e3);
+        if (!r.ok) throw new Error(`delete account: ${r.status} ${String(r.json.error || "")}`);
+      }
+    };
+  };
+  return {
+    async sendCode(email) {
+      const r = await post("verification", { email, usage: "email", target: "USER" });
+      const id = r.json.verification_id;
+      if (!r.ok || typeof id !== "string" || !id) throw new Error(`send code: ${r.status} ${String(r.json.error || "")}`);
+      return id;
+    },
+    verifyOwner,
+    verifyCode: async (email, verificationId, code) => (await verifyOwner(email, verificationId, code))?.uid ?? null
+  };
+}
 
 // cloudbase/_shared/cb-auth.ts
 var import_node_crypto = require("node:crypto");
@@ -363,6 +411,8 @@ var OPS = /* @__PURE__ */ new Map([
   ["grant", { title: "\u5EF6\u957F\u4F1A\u5458", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID"), days: int(a.days, 1, 366, "\u5929\u6570") }) }],
   ["ban", { title: "\u5C01\u7981\u7528\u6237", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID"), days: a.days === null ? null : int(a.days, 1, 3650, "\u5929\u6570") }) }],
   ["unban", { title: "\u89E3\u9664\u5C01\u7981", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID") }) }],
+  ["mark_internal", { title: "\u6807\u4E3A\u5185\u90E8\u8D26\u53F7", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID") }) }],
+  ["unmark_internal", { title: "\u53D6\u6D88\u5185\u90E8\u8D26\u53F7\u6807\u8BB0", parse: (a) => ({ uid: text(a.uid, ID, "\u7528\u6237 ID") }) }],
   ["refund", { title: "\u767B\u8BB0\u9000\u6B3E", parse: (a) => ({ orderId: text(a.orderId, ID, "\u8BA2\u5355\u53F7"), cents: int(a.cents, 1, 1e8, "\u9000\u6B3E\u91D1\u989D\uFF08\u5206\uFF09") }) }],
   ["codes", { title: "\u521B\u5EFA\u5151\u6362\u7801", parse: (a) => ({ plan: text(a.plan, ID, "\u5957\u9910"), days: int(a.days, 1, 365, "\u6709\u6548\u671F"), codes: newCodes(int(a.count, 1, 10, "\u6570\u91CF")) }) }],
   ["resolve", { title: "\u6807\u8BB0\u5F02\u5E38\u6536\u6B3E\u5DF2\u5904\u7406", parse: (a) => ({ orderId: text(a.orderId, ID, "\u8BA2\u5355\u53F7") }) }],
@@ -375,6 +425,8 @@ var REASONS = {
   already_permanent: "\u8BE5\u7528\u6237\u5DF2\u662F\u6C38\u4E45\u4F1A\u5458\uFF0C\u65E0\u9700\u5EF6\u957F",
   self_ban: "\u4E0D\u80FD\u5C01\u7981\u81EA\u5DF1\u7684\u8D26\u53F7",
   not_banned: "\u8BE5\u7528\u6237\u5F53\u524D\u6CA1\u6709\u88AB\u5C01\u7981",
+  already_internal: "\u8FD9\u4E2A\u8D26\u53F7\u5DF2\u7ECF\u662F\u5185\u90E8\u8D26\u53F7",
+  not_internal: "\u8FD9\u4E2A\u8D26\u53F7\u6CA1\u6709\u6807\u4E3A\u5185\u90E8\u8D26\u53F7",
   order_not_found: "\u627E\u4E0D\u5230\u8FD9\u7B14\u5FAE\u4FE1 / \u652F\u4ED8\u5B9D\u8BA2\u5355",
   not_paid: "\u8FD9\u7B14\u8BA2\u5355\u4E0D\u662F\u5DF2\u652F\u4ED8\u72B6\u6001",
   invalid_refund_amount: "\u9000\u6B3E\u91D1\u989D\u4E0D\u5BF9",
@@ -409,6 +461,30 @@ async function sendBillingAlerts(ports, origin) {
   );
   await ports.rpc("mark_billing_alerts", { p_keys: list.map((a) => a.key) });
   return list.length;
+}
+async function sendClosedAlert(ports, origin) {
+  const rows = await ports.rpc("list_closed_alerts", {});
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return 0;
+  const day = (ms) => new Date(ms).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai", month: "long", day: "numeric" });
+  const first = Date.parse(list[0].at);
+  await ports.notify(
+    `\u4E0E\u94FE\uFF1A\u6709 ${list.length} \u4E2A\u5DF2\u6CE8\u9500\u8D26\u53F7\u5F85\u5220\u9664`,
+    `\u6709 ${list.length} \u4E2A\u8D26\u53F7\u5DF2\u6CE8\u9500\uFF0C\u4E66\u7B7E\u7B49\u6570\u636E\u5DF2\u6E05\u7A7A\uFF0C\u4F46\u767B\u5F55\u8BB0\u5F55\u6CA1\u80FD\u81EA\u52A8\u5220\u9664\uFF08\u51FA\u9519\uFF0C\u6216\u8D26\u53F7\u5728\u5C01\u7981\u4E2D\uFF09\uFF0C\u9700\u8981\u4F60\u624B\u52A8\u5220\u3002
+
+\u6700\u65E9\u6CE8\u9500\uFF1A${day(first)}
+\u8BF7\u5728 ${day(first + 3 * DAY)} \u524D\u5220\u9664\uFF08\u9690\u79C1\u653F\u7B56\u627F\u8BFA 3 \u4E2A\u5DE5\u4F5C\u65E5\u5185\u79FB\u9664\uFF09
+
+\u5230 ${origin} \u7684\u7528\u6237\u9875\u9009\u300C\u5DF2\u6CE8\u9500\u300D\u6838\u5BF9\u90AE\u7BB1\uFF0C\u518D\u5230\u4E91\u5F00\u53D1\u63A7\u5236\u53F0\u7684\u7528\u6237\u7BA1\u7406\u91CC\u5220\u9664\u3002\u6CA1\u5220\u5B8C\u4E4B\u524D\uFF0C\u6BCF\u5929\u4F1A\u518D\u63D0\u9192\u4E00\u6B21\u3002`
+  );
+  await ports.rpc("mark_billing_alerts", { p_keys: list.map((a) => a.key) });
+  return 1;
+}
+async function sendAlerts(ports, origin) {
+  const done = await Promise.allSettled([sendBillingAlerts(ports, origin), sendClosedAlert(ports, origin)]);
+  const bad = done.find((r) => r.status === "rejected");
+  if (bad) throw bad.reason;
+  return done.reduce((n, r) => n + (r.status === "fulfilled" ? r.value : 0), 0);
 }
 var DAY = 864e5;
 var MASS = 50;
@@ -623,7 +699,7 @@ function createAdminHandler(c, ports, opts = {}) {
     const offset = b.offset === void 0 ? 0 : b.offset;
     const q = b.q === void 0 ? "" : b.q;
     const filter = b.filter === void 0 ? "all" : b.filter;
-    if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > 1e6 || typeof q !== "string" || q.length > 120 || !["all", "pro", "banned", "unfulfilled"].includes(String(filter))) {
+    if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > 1e6 || typeof q !== "string" || q.length > 120 || !["all", "pro", "banned", "internal", "closed", "unfulfilled"].includes(String(filter))) {
       return fail(400, "\u53C2\u6570\u4E0D\u5BF9");
     }
     const data = view === "codes" ? await rpc("admin_codes", { p_offset: offset }) : view === "diag" ? await rpc("admin_diag", { p_uid: q }) : await rpc("admin_read", { p_view: view, p_q: q, p_filter: filter, p_offset: offset });
@@ -678,37 +754,6 @@ function createAdminHandler(c, ports, opts = {}) {
     }
   };
 }
-function createGatewayAuth(d) {
-  const base = `https://${d.envId}.api.tcloudbasegateway.com/auth/v1`;
-  const post = async (path, body) => {
-    const res = await (d.fetch ?? fetch)(`${base}/${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_id: d.envId, ...body }),
-      signal: AbortSignal.timeout(8e3)
-    });
-    const json = await res.json().catch(() => ({}));
-    return { ok: res.ok, status: res.status, json };
-  };
-  return {
-    async sendCode(email) {
-      const r = await post("verification", { email, usage: "email", target: "USER" });
-      const id = r.json.verification_id;
-      if (!r.ok || typeof id !== "string" || !id) throw new Error(`send code: ${r.status} ${String(r.json.error || "")}`);
-      return id;
-    },
-    async verifyCode(email, verificationId, code) {
-      const v = await post("verification/verify", { verification_id: verificationId, verification_code: code });
-      if (v.status >= 500) throw new Error(`verify code: ${v.status}`);
-      const token = v.json.verification_token;
-      if (!v.ok || typeof token !== "string") return null;
-      const s = await post("signin", { username: email, verification_token: token });
-      const access = s.json.access_token;
-      if (!s.ok || typeof access !== "string") throw new Error(`signin: ${s.status} ${String(s.json.error || "")}`);
-      return d.verifyToken(`Bearer ${access}`);
-    }
-  };
-}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   InputError,
@@ -722,6 +767,7 @@ function createGatewayAuth(d) {
   readAdminConfig,
   readPasskey,
   seal,
+  sendAlerts,
   sendBillingAlerts,
   summarizeDevices,
   totpAt,

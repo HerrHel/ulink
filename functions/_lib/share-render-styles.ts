@@ -159,18 +159,18 @@ body, .share-bar, .group-hero, .cat-hero, .group-notes-card, .bm, .gcard, .bmcar
 
 /* LOGO 颜色响应主题切换 (与主站 BrandLogo 同款规范，暗色为粉/绿撞色) */
 .brand-logo-blue, .s-b {
-  stroke: var(--brand-logo-blue, #122E8A) !important;
-  transition: stroke 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  fill: var(--brand-logo-blue, #122E8A) !important;
+  transition: fill 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .brand-logo-green, .s-g {
-  stroke: var(--brand-logo-green, #10B981) !important;
-  transition: stroke 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  fill: var(--brand-logo-green, #10B981) !important;
+  transition: fill 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
-[data-theme="dark"] .brand-logo-blue, [data-theme="dark"] .s-b { stroke: #4A90F7 !important; }
-[data-theme="dark"] .brand-logo-green, [data-theme="dark"] .s-g { stroke: #E2E7BF !important; }
+[data-theme="dark"] .brand-logo-blue, [data-theme="dark"] .s-b { fill: #4A90F7 !important; }
+[data-theme="dark"] .brand-logo-green, [data-theme="dark"] .s-g { fill: #E2E7BF !important; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .brand-logo-blue, :root:not([data-theme="light"]) .s-b { stroke: #4A90F7 !important; }
-  :root:not([data-theme="light"]) .brand-logo-green, :root:not([data-theme="light"]) .s-g { stroke: #E2E7BF !important; }
+  :root:not([data-theme="light"]) .brand-logo-blue, :root:not([data-theme="light"]) .s-b { fill: #4A90F7 !important; }
+  :root:not([data-theme="light"]) .brand-logo-green, :root:not([data-theme="light"]) .s-g { fill: #E2E7BF !important; }
 }
 
 /* ==================== 顶栏 (对齐主站 AppHeader 极微雕质感) ==================== */

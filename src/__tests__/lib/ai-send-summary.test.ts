@@ -5,8 +5,8 @@
  */
 import { describe, it, expect } from 'vitest'
 import { buildSendSummary } from '../../lib/ai/sendSummary.js'
-import { buildMiMoChatRequestBody, selectHistorySlice, type MiMoChatMessage } from '../../lib/ai/mimoStream.js'
-import { validateChatBody } from '../../../cloudbase/_shared/mimo-guard.js'
+import { buildLlmChatRequestBody, selectHistorySlice, type LlmChatMessage } from '../../lib/ai/llmStream.js'
+import { validateChatBody } from '../../../cloudbase/_shared/chat-guard.js'
 import type { Category, CustomAttribute } from '../../types.js'
 
 const CATEGORIES: Category[] = [
@@ -21,7 +21,7 @@ const ATTRIBUTES: CustomAttribute[] = [
   { id: 'a2', name: '免费', type: 'boolean' },
 ]
 
-function msg(role: MiMoChatMessage['role'], content: string): MiMoChatMessage {
+function msg(role: LlmChatMessage['role'], content: string): LlmChatMessage {
   return { role, content }
 }
 
@@ -46,7 +46,7 @@ describe('selectHistorySlice — 历史裁剪单一真源', () => {
 
   it('切片边界不得落在 tool 链中间：起点回退到链头，绝不以 tool 开头', () => {
     // 6 条：user1 → assistant(tool_calls) → tool → assistant结论 → user2 → assistant2
-    const history: MiMoChatMessage[] = [
+    const history: LlmChatMessage[] = [
       msg('user', 'q1'),
       { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'audit_vault', arguments: '{}' } }] },
       { role: 'tool', content: '体检结果', tool_call_id: 'c1' },
@@ -65,7 +65,7 @@ describe('selectHistorySlice — 历史裁剪单一真源', () => {
 
   it('字符预算超限时丢弃更旧消息，且新起点不得落在 tool 链中间', () => {
     const big = (n: number) => 'x'.repeat(n)
-    const history: MiMoChatMessage[] = [
+    const history: LlmChatMessage[] = [
       msg('user', big(40000)),
       { role: 'assistant', content: big(40000), tool_calls: [{ id: 'c1', type: 'function', function: { name: 'audit_vault', arguments: '{}' } }] },
       { role: 'tool', content: big(40000), tool_call_id: 'c1' },
@@ -81,7 +81,7 @@ describe('selectHistorySlice — Agent 续轮始终带上本轮提问', () => {
   const OLD = [msg('user', '旧问题'), msg('assistant', '旧回答')]
 
   /** 一轮工具步骤：assistant(tool_calls) + 对应条数的 tool 结果 */
-  function step(round: number, calls = 1, resultChars = 10): MiMoChatMessage[] {
+  function step(round: number, calls = 1, resultChars = 10): LlmChatMessage[] {
     const ids = Array.from({ length: calls }, (_, k) => `r${round}c${k}`)
     return [
       {
@@ -89,14 +89,14 @@ describe('selectHistorySlice — Agent 续轮始终带上本轮提问', () => {
         content: '',
         tool_calls: ids.map((id) => ({ id, type: 'function', function: { name: 'audit_vault', arguments: '{}' } })),
       },
-      ...ids.map((id): MiMoChatMessage => ({ role: 'tool', content: '结'.repeat(resultChars), tool_call_id: id })),
+      ...ids.map((id): LlmChatMessage => ({ role: 'tool', content: '结'.repeat(resultChars), tool_call_id: id })),
     ]
   }
   const steps = (n: number, calls = 1, resultChars = 10) =>
     Array.from({ length: n }, (_, r) => step(r + 1, calls, resultChars)).flat()
 
   /** 每个 tool_calls 都有且仅有对应的结果，且紧随其后 */
-  function expectChainIntact(slice: MiMoChatMessage[]) {
+  function expectChainIntact(slice: LlmChatMessage[]) {
     for (let i = 0; i < slice.length; i++) {
       if (slice[i].role === 'tool') continue
       const results: string[] = []
@@ -107,8 +107,8 @@ describe('selectHistorySlice — Agent 续轮始终带上本轮提问', () => {
   }
 
   /** 按生产口径组装续轮请求并过一遍服务端守卫 */
-  function guard(history: MiMoChatMessage[]) {
-    const body = buildMiMoChatRequestBody('', { categories: CATEGORIES, customAttributes: ATTRIBUTES, history }, 'm')
+  function guard(history: LlmChatMessage[]) {
+    const body = buildLlmChatRequestBody('', { categories: CATEGORIES, customAttributes: ATTRIBUTES, history }, 'm')
     return { body, result: validateChatBody(body, { defaultModel: 'm', allowedModels: [] }) }
   }
 
@@ -171,7 +171,7 @@ describe('selectHistorySlice — Agent 续轮始终带上本轮提问', () => {
       })),
       { type: 'video_url', video_url: { url: 'https://example.com/a.mp4' } },
     ]
-    const current: MiMoChatMessage[] = [{ role: 'user', content }, ...steps(4)]
+    const current: LlmChatMessage[] = [{ role: 'user', content }, ...steps(4)]
     const slice = selectHistorySlice([...OLD, ...current])
     expect(slice).toEqual(current)
     expect(guard([...OLD, ...current]).result.ok).toBe(true)
@@ -182,7 +182,7 @@ describe('selectHistorySlice — Agent 续轮始终带上本轮提问', () => {
       { type: 'text', text: '看图整理' },
       { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + 'A'.repeat(390000) } },
     ]
-    const history: MiMoChatMessage[] = [{ role: 'user', content }, ...steps(4, 3, 3500)]
+    const history: LlmChatMessage[] = [{ role: 'user', content }, ...steps(4, 3, 3500)]
     const slice = selectHistorySlice(history)
     expect(slice[0].content).toEqual(content)
     expect(slice.slice(-4)).toEqual(step(4, 3, 3500))
@@ -205,7 +205,7 @@ describe('buildSendSummary — 发送摘要组装', () => {
     categories: CATEGORIES,
     customAttributes: ATTRIBUTES,
     contextSlice: {},
-    history: [] as MiMoChatMessage[],
+    history: [] as LlmChatMessage[],
     userPrompt: '帮我推荐工具',
   }
 
@@ -287,7 +287,7 @@ describe('披露总字符数包含媒体与多模态历史', () => {
     categories: CATEGORIES,
     customAttributes: ATTRIBUTES,
     contextSlice: {},
-    history: [] as MiMoChatMessage[],
+    history: [] as LlmChatMessage[],
     userPrompt: 'PROMPT',
   }
 
@@ -304,7 +304,7 @@ describe('披露总字符数包含媒体与多模态历史', () => {
       { type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'A'.repeat(10_000) } },
       { type: 'text', text: '描述' },
     ]
-    const history: MiMoChatMessage[] = [{ role: 'user', content: parts as never }]
+    const history: LlmChatMessage[] = [{ role: 'user', content: parts as never }]
     const s = buildSendSummary({ ...baseInput, history })
     const expectedChars = JSON.stringify(parts).length
     expect(s.estimatedTotalChars).toBeGreaterThan(plainBaseline(baseInput) + expectedChars - 100)

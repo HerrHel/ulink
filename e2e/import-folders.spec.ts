@@ -32,8 +32,9 @@ async function pickFile(page: Page) {
   await expect(page.getByTestId('lv-retention-banner')).toHaveAttribute('data-kind', 'coldStartImport', { timeout: 15000 })
   await page.locator('#importFile').setInputFiles({ name: 'bookmarks.html', mimeType: 'text/html', buffer: Buffer.from(HTML) })
   const dialog = page.getByTestId('lv-import-preview')
-  await expect(dialog).toContainText('15 个书签 · 2 个分类', { timeout: 10000 })
+  await expect(dialog).toContainText('15 个书签 · 2 个分类 · 1 个标签', { timeout: 10000 })
   await expect(dialog).toContainText('菜谱收集、旅行计划')
+  await expect(dialog.getByRole('checkbox', { name: '子文件夹转成标签（1 个）' })).toBeChecked()
   // 电脑与手机宽度下都不横向溢出
   for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 720 })
@@ -44,9 +45,28 @@ async function pickFile(page: Page) {
   return dialog
 }
 
+test('子文件夹转成标签：导入后能按标签看到；取消勾选则不建标签', async ({ page }) => {
+  const dialog = await pickFile(page)
+  const box = page.getByTestId('lv-import-subtags')
+  await box.uncheck()
+  await expect(dialog).toContainText('子文件夹里的书签会并入上一层分类')
+  await expect(dialog).not.toContainText('1 个标签')
+  await box.check()
+  await expect(dialog).toContainText('15 个书签 · 2 个分类 · 1 个标签')
+  await page.getByTestId('lv-import-confirm').click()
+  await expect(dialog).toHaveCount(0)
+  const nav = page.getByRole('navigation', { name: '导航' })
+  await nav.getByRole('button', { name: '菜谱收集 9' }).click({ timeout: 10000 })
+  const card = (name: string) => page.getByTestId('lv-card-grid').getByRole('listitem', { name, exact: true })
+  await expect(card('bake0').getByText('烘焙', { exact: true })).toBeVisible()
+  await expect(card('cook0').getByText('烘焙', { exact: true })).toHaveCount(0)
+  if (process.env.LV_SHOT) await page.screenshot({ path: `${process.env.LV_SHOT}-done.png` })
+})
+
 test('导入带文件夹的书签文件：按文件夹分类，刷新后仍在，不再提示 AI 整理', async ({ page }) => {
   const dialog = await pickFile(page)
   await dialog.getByRole('radio', { name: '按文件夹分类' }).check()
+  await page.getByTestId('lv-import-subtags').uncheck()
   await page.getByTestId('lv-import-confirm').click()
   await expect(dialog).toHaveCount(0)
 

@@ -12,6 +12,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import { useDataStore } from '../../stores/data.js'
 import { useAppStore } from '../../stores/app.js'
 import { _swapAndMarkDirty } from '../../composables/interaction/useDragDrop.js'
+import { useCombinedList } from '../../composables/useCombinedList.js'
 import * as persist from '../../stores/persist.js'
 
 describe('PC 拖拽排序后落盘', () => {
@@ -113,5 +114,21 @@ describe('PC 拖拽排序后落盘', () => {
     expect(saveSpy).toHaveBeenCalledTimes(1)
     // _customCardOrder 已同步交换
     expect(ds._customCardOrder).toEqual([{ t: 'b', id: 'bm2' }, { t: 'b', id: 'bm1' }])
+  })
+
+  it('自定义序里没有的新书签：先按显示顺序补进去再交换，刷新后不还原', () => {
+    const ds = useDataStore()
+    const mk = (id: string, order: number) => ({ id, title: id, url: '', username: '', password: '', notes: '', icon: '',
+      categoryId: 'uncategorized', parentId: null, order, useCount: 0, attributes: {}, isExpanded: false, createdAt: 1, updatedAt: 1 })
+    ds.bookmarks = [mk('old1', 1), mk('old2', 2), mk('new1', 3), mk('new2', 4)]
+    ds._syncMaps()
+    ds._customCardOrder = [{ t: 'b', id: 'old1' }, { t: 'b', id: 'old2' }]
+    const { combinedList } = useCombinedList()
+    const shown = () => combinedList.value.map(i => i.data.id)
+    const before = shown()
+    expect(_swapAndMarkDirty(ds._bmMap['old1'], ds._bmMap['new1'])).toBe(true)
+    const swapped = before.map(id => id === 'old1' ? 'new1' : id === 'new1' ? 'old1' : id)
+    expect(shown()).toEqual(swapped)
+    expect(ds._customCardOrder!.map(e => e.id)).toEqual(swapped)
   })
 })

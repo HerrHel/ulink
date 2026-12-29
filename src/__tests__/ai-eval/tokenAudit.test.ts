@@ -9,10 +9,10 @@
 import { describe, it, expect } from 'vitest'
 import { writeFileSync } from 'node:fs'
 import { auditChat, auditIntake, auditInbox, auditIntakePrompt, buildAuditLibrary, buildChatContext, formatAudit } from './tokenAudit.js'
-import { buildUlinkSystemPrompt, fitSystemPromptBudget, MAX_SYSTEM_PROMPT_CHARS } from '../../lib/ai/mimoPrompt.js'
+import { buildUlinkSystemPrompt, fitSystemPromptBudget, MAX_SYSTEM_PROMPT_CHARS } from '../../lib/ai/llmPrompt.js'
 import { ULINK_AGENT_TOOLS } from '../../lib/ai/tools.js'
 import { buildLlmClassifyMessages } from '../../lib/ai/inboxLlmClassify.js'
-import { buildMiMoChatRequestBody } from '../../lib/ai/mimoStream.js'
+import { buildLlmChatRequestBody } from '../../lib/ai/llmStream.js'
 import type { Category, CustomAttribute } from '../../types.js'
 
 /** 设了 AI_AUDIT_OUT（文件路径）就把分段表写出去，供文档与前后对比 */
@@ -55,7 +55,7 @@ describe('瘦身预算守卫（防回退）', () => {
     expect(JSON.stringify(ULINK_AGENT_TOOLS)).not.toContain('"reason"')
   })
 
-  it('固定规则：中文 ≤ 1500、英文 ≤ 2700 字符（英文旧稿 4521 字，单独就超 mimo-guard 上限）', () => {
+  it('固定规则：中文 ≤ 1500、英文 ≤ 2700 字符（英文旧稿 4521 字，单独就超 chat-guard 上限）', () => {
     const zh = buildUlinkSystemPrompt({ categories: [], customAttributes: [], isZh: true })
     const en = buildUlinkSystemPrompt({ categories: [], customAttributes: [], isZh: false })
     expect(zh.length).toBeLessThanOrEqual(1500)
@@ -85,7 +85,7 @@ describe('瘦身预算守卫（防回退）', () => {
       // 先裁 RAG，用户亲自写下的偏好最后才动
       expect(fitted.trimmed[0]).toBe('vault_rag')
       // 请求组装层用的是压过预算的同一份
-      const body = buildMiMoChatRequestBody('你好', { ...opts }, 'mimo-v2.6-flash')
+      const body = buildLlmChatRequestBody('你好', { ...opts }, 'mimo-v2.6-flash')
       expect(String(body.messages[0].content).length).toBeLessThanOrEqual(MAX_SYSTEM_PROMPT_CHARS)
     }
   })

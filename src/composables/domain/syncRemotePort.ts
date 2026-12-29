@@ -66,6 +66,8 @@ export function createMemorySyncPort(opts?: {
   /** 032 墓园行：补推排除判据（_enqueueMissingToCloud） */
   graveyard?: Array<{ table_name: string; item_id: string }>
   graveyardError?: SyncPortError
+  /** 当前账号已注销 */
+  accountClosed?: boolean
 }): SyncRemotePort & {
   upserts: Array<{ table: SyncTable; row: Record<string, unknown> }>
   updates: Array<{ table: SyncTable; id: string; patch: Record<string, unknown> }>
@@ -118,6 +120,9 @@ export function createMemorySyncPort(opts?: {
       const err = opts?.allIdsError?.[table] ?? null
       if (err) return { data: null, error: err }
       return { data: opts?.allIds?.[table] ?? [], error: null }
+    },
+    async isAccountClosed() {
+      return { data: opts?.accountClosed ?? false, error: null }
     },
     async selectGraveyardIds() {
       if (opts?.graveyardError) return { data: null, error: opts.graveyardError }

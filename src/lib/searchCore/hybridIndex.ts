@@ -15,7 +15,7 @@
  * 4. 混合打分：关键词/拼音分 + 标签共现图谱分（tagGraph.ts）+ 使用频次先验。
  * 5. 组文档依赖成员书签标题：维护 书签 → 所属组 反向表，书签变更时只重建受影响组。
  */
-import { addFieldGrams, buildPinyinField, mergeRanges, queryGrams, type PinyinArrayFn, type PinyinField } from './text.js'
+import { buildPinyinField, htmlToPlainText, mergeRanges, queryGrams, type PinyinArrayFn, type PinyinField } from './text.js'
 import { TagCooccurrenceGraph } from './tagGraph.js'
 import type { DataPatch, HitKind, SearchHit, SearchOptions, SlimBookmark, SlimGroup } from './types.js'
 
@@ -42,7 +42,7 @@ const BM_FIELDS: FieldDef[] = [
   { label: 'title', weight: 0.9, pyOf: 0 },
 ]
 // 组字段布局：0 name, 1 attrNames, 2 childTitle, 3 childUrl, 4 namePy, 5 nameIni, 6 childTitlePy, 7 childTitleIni,
-//            8 nameCompact（去空白组名）
+//            8 nameCompact（去空白组名）, 9 notes（笔记正文纯文本）
 const GRP_FIELDS: FieldDef[] = [
   { label: 'name', weight: 1.0, pyOf: -1 },
   { label: 'attrNames', weight: 0.45, pyOf: -1 },
@@ -53,6 +53,7 @@ const GRP_FIELDS: FieldDef[] = [
   { label: 'childTitle', weight: 0.3, pyOf: 2 },
   { label: 'childTitle', weight: 0.25, pyOf: 2 },
   { label: 'name', weight: 0.9, pyOf: 0 },
+  { label: 'notes', weight: 0.3, pyOf: -1 },
 ]
 
 /** 笔记类长文本只取前 N 字算拼音（拼音是索引期最贵的一步；正文原文仍全量可搜） */
@@ -72,7 +73,6 @@ interface DocRec {
   raw: string[]
   /** 拼音回映射表（拼音字段下标 → 原文字符下标数组） */
   pyMaps: Array<number[] | null>
-  grams: string[]
   useCount: number
   title: string
   url?: string
@@ -93,7 +93,7 @@ const EMPTY: readonly number[] = []
 export class HybridSearchIndex {
   private slots: DocRec[] = []
   private byKey = new Map<string, number>()
-  private postings = new Map<string, number[]>()
+  private postings = new Map<number, number[]>()
   private dead = 0
   private alive = { bm: 0, grp: 0 }
   private py: PinyinArrayFn | null
@@ -119,6 +119,11 @@ export class HybridSearchIndex {
 
   get hasPinyin(): boolean { return !!this.py }
 
+  /** 首次 AI 检索时借用当前存活记录，避免长期保留历史补丁。 */
+  snapshot(): DataPatch {
+    return { reset: true, bookmarks: [...this.bmSrc.values()], groups: [...this.grpSrc.values()] }
+  }
+
   stats(): HybridIndexStats {
     let postings = 0
     for (const p of this.postings.values()) postings += p.length
@@ -133,6 +138,17 @@ export class HybridSearchIndex {
   }
 
   // ───────────────────────── 写入 ─────────────────────────
+
+  private restoring = false
+
+  /** 仅 Worker 的全量、已核对数据指纹的快照可复用倒排表。仍从当前数据生成原文和图谱。 */
+  restore(patch: DataPatch, postings: Map<number, number[]>): void {
+    this.restoring = true
+    try { this.applyPatch(patch); this.postings = postings }
+    finally { this.restoring = false }
+  }
+
+  get postingLists() { return this.postings }
 
   applyPatch(patch: DataPatch): void {
     if (patch.reset) this.clear()
@@ -226,21 +242,11 @@ export class HybridSearchIndex {
     const title = b.title || ''
     const notes = b.notes || ''
     const attrs = b.attrNames.join(' ')
-    const tPy = buildPinyinField(title, this.py)
-    const nPy = buildPinyinField(notes, this.py, NOTES_PINYIN_MAX)
-    const tCompact = compactField(title)
     const raw = [title, b.url || '', notes, b.username || '', attrs, '', '', '', '', '']
-    const fields = [
-      title.toLowerCase(), (b.url || '').toLowerCase(), notes.toLowerCase(),
-      (b.username || '').toLowerCase(), attrs.toLowerCase(),
-      tPy.full, tPy.ini, nPy.full, nPy.ini, tCompact.text,
-    ]
-    const pyMaps = pyMapsOf(10, [[5, tPy, 'full'], [6, tPy, 'ini'], [7, nPy, 'full'], [8, nPy, 'ini']])
-    pyMaps[9] = tCompact.map
     this.putDoc({
-      key: `b:${id}`, id, kind: 'bm', alive: true, fields, raw,
-      pyMaps,
-      grams: [], useCount: b.useCount || 0, title, url: b.url || '',
+      key: `b:${id}`, id, kind: 'bm', alive: true, fields: [], raw,
+      pyMaps: [],
+      useCount: b.useCount || 0, title, url: b.url || '',
     })
     this.setBookmarkConcepts(b)
   }
@@ -258,20 +264,11 @@ export class HybridSearchIndex {
     const ct = childTitles.join(' ')
     const cu = childUrls.join(' ')
     const attrs = g.attrNames.join(' ')
-    const nPy = buildPinyinField(name, this.py)
-    const cPy = buildPinyinField(ct, this.py, NOTES_PINYIN_MAX)
-    const nCompact = compactField(name)
-    const raw = [name, attrs, ct, cu, '', '', '', '', '']
-    const fields = [
-      name.toLowerCase(), attrs.toLowerCase(), ct.toLowerCase(), cu.toLowerCase(),
-      nPy.full, nPy.ini, cPy.full, cPy.ini, nCompact.text,
-    ]
-    const pyMaps = pyMapsOf(9, [[4, nPy, 'full'], [5, nPy, 'ini'], [6, cPy, 'full'], [7, cPy, 'ini']])
-    pyMaps[8] = nCompact.map
+    const raw = [name, attrs, ct, cu, '', '', '', '', '', htmlToPlainText(g.notes)]
     this.putDoc({
-      key: `g:${id}`, id, kind: 'grp', alive: true, fields, raw,
-      pyMaps,
-      grams: [], useCount: g.useCount || 0, title: name, bookmarkIds: g.bookmarkIds,
+      key: `g:${id}`, id, kind: 'grp', alive: true, fields: [], raw,
+      pyMaps: [],
+      useCount: g.useCount || 0, title: name, bookmarkIds: g.bookmarkIds,
     })
     const concepts: Array<{ key: string; label?: string }> = []
     for (const a of g.attrNames) if (a) concepts.push({ key: `a:${a.toLowerCase()}`, label: a })
@@ -280,20 +277,49 @@ export class HybridSearchIndex {
     this.graph.set(`g:${id}`, concepts)
   }
 
+  // 恢复时已有倒排表，直到候选需要精确匹配时才生成拼音与高亮映射。
+  private prepareFields(rec: DocRec): void {
+    if (rec.fields.length) return
+    const offset = rec.kind === 'bm' ? 5 : 4
+    const primary = buildPinyinField(rec.raw[0], this.py)
+    const secondary = buildPinyinField(rec.raw[2], this.py, NOTES_PINYIN_MAX)
+    const compact = compactField(rec.raw[0])
+    const f = rec.fields = rec.raw.map(text => text.toLowerCase())
+    f[offset] = primary.full
+    f[offset + 1] = primary.ini
+    f[offset + 2] = secondary.full
+    f[offset + 3] = secondary.ini
+    f[offset + 4] = compact.text
+    rec.pyMaps = pyMapsOf(10, [[offset, primary, 'full'], [offset + 1, primary, 'ini'],
+      [offset + 2, secondary, 'full'], [offset + 3, secondary, 'ini']])
+    rec.pyMaps[offset + 4] = compact.map
+  }
+
   private putDoc(rec: DocRec): void {
     this.removeDoc(rec.key, false)
-    const grams = new Set<string>()
-    for (const f of rec.fields) if (f) addFieldGrams(f, grams)
-    rec.grams = [...grams]
     const slot = this.slots.length
     this.slots.push(rec)
     this.byKey.set(rec.key, slot)
     this.alive[rec.kind]++
-    for (const g of rec.grams) {
-      const list = this.postings.get(g)
-      if (list) list.push(slot)
-      else this.postings.set(g, [slot])
+    if (this.restoring) return
+    this.prepareFields(rec)
+    // 同一文档连续写入，用倒排表末尾去重，无需为每条文档保留 gram 集合。
+    for (const field of rec.fields) {
+      let prev = -1
+      for (let i = 0; i < field.length; i++) {
+        const c = field.charCodeAt(i)
+        if (c === 32 || c === 10 || c === 9) { prev = -1; continue }
+        this.append(c, slot)
+        if (prev >= 0) this.append(pairKey(prev, c), slot)
+        prev = c
+      }
     }
+  }
+
+  private append(key: number, slot: number): void {
+    const list = this.postings.get(key)
+    if (!list) this.postings.set(key, [slot])
+    else if (list[list.length - 1] !== slot) list.push(slot)
   }
 
   private removeDoc(key: string, dropGraph = true): void {
@@ -320,19 +346,25 @@ export class HybridSearchIndex {
 
   /** 压实：丢弃墓碑，按旧槽位顺序重新编号并重建倒排表（无需重算拼音） */
   compact(): void {
-    const live = this.slots.filter(s => s.alive)
-    this.slots = live
-    this.byKey.clear()
-    this.postings.clear()
+    const remap = new Int32Array(this.slots.length).fill(-1)
+    let count = 0
+    for (let i = 0; i < this.slots.length; i++) {
+      const rec = this.slots[i]
+      if (!rec.alive) continue
+      this.byKey.set(rec.key, count)
+      remap[i] = count
+      this.slots[count++] = rec
+    }
+    this.slots.length = count
     this.dead = 0
-    for (let i = 0; i < live.length; i++) {
-      const rec = live[i]
-      this.byKey.set(rec.key, i)
-      for (const g of rec.grams) {
-        const list = this.postings.get(g)
-        if (list) list.push(i)
-        else this.postings.set(g, [i])
+    for (const [key, list] of this.postings) {
+      let n = 0
+      for (const old of list) {
+        const slot = remap[old]
+        if (slot >= 0) list[n++] = slot
       }
+      if (n) list.length = n
+      else this.postings.delete(key)
     }
   }
 
@@ -344,7 +376,7 @@ export class HybridSearchIndex {
     if (!grams.length) return EMPTY
     const lists: number[][] = []
     for (const g of grams) {
-      const l = this.postings.get(g)
+      const l = this.postings.get(gramKey(g))
       if (!l) return EMPTY
       lists.push(l)
     }
@@ -360,7 +392,7 @@ export class HybridSearchIndex {
     const need = Math.max(2, Math.ceil(grams.length * ratio))
     const counter = new Map<number, number>()
     for (const g of grams) {
-      for (const s of this.postings.get(g) || EMPTY) counter.set(s, (counter.get(s) || 0) + 1)
+      for (const s of this.postings.get(gramKey(g)) || EMPTY) counter.set(s, (counter.get(s) || 0) + 1)
     }
     const out = new Map<number, number>()
     for (const [s, c] of counter) if (c >= need) out.set(s, c / grams.length)
@@ -391,6 +423,7 @@ export class HybridSearchIndex {
       for (const slot of scan) {
         const rec = this.slots[slot]
         if (!kindOk(rec)) continue
+        this.prepareFields(rec)
         const fields = rec.kind === 'bm' ? BM_FIELDS : GRP_FIELDS
         let best = 0
         for (let f = 0; f < rec.fields.length; f++) {
@@ -579,4 +612,10 @@ function binaryHas(arr: readonly number[], x: number): boolean {
     else hi = mid - 1
   }
   return false
+}
+
+// 与 queryGrams 的 UTF-16 切片一致，单字和双字使用不相交的区间。
+function pairKey(a: number, b: number): number { return (a + 1) * 65536 + b }
+function gramKey(g: string): number {
+  return g.length === 1 ? g.charCodeAt(0) : pairKey(g.charCodeAt(0), g.charCodeAt(1))
 }

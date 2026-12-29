@@ -24,7 +24,7 @@
  *
  * 本模块不得 import persist / app 等上层 store（persist 依赖本模块做写入围栏）。
  */
-import { idbRead, idbSet, drainSyncOps, replaceAllSyncOps, type SyncOp } from '../stores/storage.js'
+import { idbRead, idbSet, idbKeysWithPrefix, drainSyncOps, replaceAllSyncOps, type SyncOp } from '../stores/storage.js'
 import { safeGetItem, safeSetItem, safeRemoveItem, safeJsonParse } from './storageSafe.js'
 
 export const K_DATA_OWNER = 'lv_data_owner'
@@ -70,7 +70,7 @@ export const ACCOUNT_SCOPED_KEYS: readonly string[] = [
   'lv_ai_ambient_v1', 'lv_ai_query_expand_v1', 'lv_ai_sessions_v1', 'lv_ai_cur_session_v1',
   'lv_ai_sync_state_v1',
   // 资料 / 权益缓存
-  'lv_user_nickname', 'lv_user_avatar', 'lv_entitlement_v1', 'ulink_entitlement_v1',
+  'lv_user_nickname', 'lv_user_avatar', 'lv_user_nickname_cloud', 'lv_user_avatar_cloud', 'lv_entitlement_v1', 'ulink_entitlement_v1',
   // 死链检测（针对该账号的书签）
   'lv_deadLinkBaseline', 'lv_deadLinkHistory', 'lv_deadLinkWhitelist',
   // 未完成的付款订单号
@@ -177,6 +177,16 @@ function _countItems(main: unknown): number {
 export async function readStash(owner: string): Promise<StashPayload | null> {
   const v = await idbRead(STASH_PREFIX + owner)
   return v && typeof v === 'object' && (v as StashPayload).v === 1 ? (v as StashPayload) : null
+}
+
+/** 删除某账号不在现场的本机数据：分仓、损坏数据原件、导入撤销快照（该账号已注销时） */
+export async function dropStash(owner: string): Promise<void> {
+  if (!owner) return
+  const corrupt = await idbKeysWithPrefix(`linkvault_corrupt:${owner}:`)
+  for (const k of [STASH_PREFIX + owner, `linkvault_preimport:${owner}`, ...corrupt]) await idbSet(k, null)
+  const idx = readStashIndex()
+  delete idx[owner]
+  _writeStashIndex(idx)
 }
 
 // ── 现场 ↔ 分仓 ──

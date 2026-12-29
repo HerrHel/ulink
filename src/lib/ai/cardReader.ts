@@ -1,6 +1,6 @@
 import type { Bookmark, SiblingGroup, Category, CustomAttribute } from '../../types.js'
 import { t } from '../../i18n/index.js'
-import { sanitizeForPrompt } from './mimoClient.js'
+import { sanitizeForPrompt } from './llmClient.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { redactSensitivePatterns } from './secretFilter.js'
 
@@ -15,7 +15,7 @@ const MAX_ATTACH_CHILDREN = 10
 const MAX_ATTACH_CHILD_TITLE = 60
 const MAX_ATTACH_CHILD_URL = 100
 const MAX_ATTACH_CHILD_DESC = 80
-/** 附件上下文块总量帽：mimo-guard 单条消息上限 4000 字（超限 413），需给用户提问留余量 */
+/** 附件上下文块总量帽：chat-guard 单条消息上限 4000 字（超限 413），需给用户提问留余量 */
 const MAX_ATTACH_TOTAL = 2800
 /** 附件卡片数量上限 */
 const MAX_ATTACH_CARDS = 8

@@ -29,7 +29,7 @@
 现有链路（P0 之前）只做「元数据 + 平台自带字幕」：
 
 ```
-客户端 → extract-video 云函数 → B站适配器 / YouTube Data API / yt-dlp worker → r.jina.ai 兜底
+客户端 → extract-video 云函数 → B站适配器 / YouTube Data API / yt-dlp worker → 直接抓网页兜底
 ```
 
 yt-dlp 本身**不做 ASR、不做 OCR**。本设计新增「深度解析」异步任务，补齐：
@@ -145,7 +145,7 @@ yt-dlp 本身**不做 ASR、不做 OCR**。本设计新增「深度解析」异�
   轮询间隔 2s、上限 240s（worker 单任务上限 300s，留余量），429/403 映射为结构化错误，不静默降级（避免绕过配额）。
 - AI 工具 `deep_read_video`（仅视频平台域名可用）：提交 → 轮询并在聊天 steps 展示阶段 →
   结果拼成文本（转写 + 画面网址）→ 走现有 LLM 提炼/候选卡片。
-- 现有同步解析的 `degraded` 必须被前端消费：降级时明确告知「已降级为 r.jina.ai 网页正文」，
+- 现有同步解析的 `degraded` 必须被前端消费：降级时明确告知「已降级为网页正文」，
   不再显示内部枚举 `来源：generic`。
 
 ## 5. 配额与隐私

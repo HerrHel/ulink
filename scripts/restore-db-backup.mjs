@@ -412,13 +412,73 @@ if (args.includes('--self-test')) {
   process.exit(0)
 }
 
+// 外键依赖顺序：被依赖（父表）在前、依赖方（子表）在后，供 INSERT 正序使用
+import { ORDER } from './backup-tables.mjs'
+// 后加进快照的表 → 首次出现在哪一天的备份（北京时间，fn_create_db_backup 按北京日期落 day）。
+// 早于该日的旧备份里缺这些表是正常的：恢复时不 DELETE 也不 INSERT，保持现状（试用计数 / 时区保持当前值，
+// 比清零更安全），并在输出里明确提示；该日及之后的备份缺表仍按 #16 一律拒绝。
+// 20261201000007 于 2026-12-02（北京时间）白天上线，当天 03:00 的备份已先跑完，故从 12-03 起才有。
+// group_share_keys（20261208000005）于 2026-12-15（北京时间）白天上线，当天 03:00 的备份已先跑完，故从 12-16 起才有。
+const LATE_TABLES = {
+  ai_trial_usage: '2026-12-03',
+  user_quota_tz: '2026-12-03',
+  group_share_keys: '2026-12-16',
+  ai_chat_sessions: '2026-12-17',
+  ai_user_profiles: '2026-12-17',
+}
+// 异地导入与整库恢复共用校验，避免残缺快照占用当天唯一的备份位置。
+function validateSnapshot(snapshot, backupDay, importing = false) {
+  const tables = snapshot.tables || {}
+  const known = new Set(ORDER)
+  const present = new Set(Object.keys(tables))
+  const rowCounts = snapshot.row_counts
+  const skipped = []
+  for (const t of Object.keys(tables)) {
+    if (!known.has(t)) { skipped.push(`未知表 ${t}`); continue }
+    if (!Array.isArray(tables[t])) { skipped.push(`非数组 ${t}`); continue }
+  }
+  // #16 核心：ORDER 每张表都必须在快照里出现，缺一即拒绝（LATE_TABLES 在其首次入快照之前的备份除外）
+  const keptCurrent = []
+  for (const t of ORDER) {
+    if (present.has(t)) continue
+    const since = LATE_TABLES[t]
+    if (since && String(backupDay) < since) { keptCurrent.push(t); continue }
+    skipped.push(`缺表 ${t}（ORDER 全集要求，快照缺失会导致跨时点不一致）`)
+  }
+  if (keptCurrent.length) {
+    console.warn(`⚠ 备份 ${backupDay} 早于以下表进入快照的日期，这些表不恢复、保持当前数据：${keptCurrent.join(', ')}`)
+  }
+  // 校验 snapshot.row_counts（若存在）与实际行数一致
+  if (rowCounts == null && !importing) {
+    console.warn('旧快照未提供行数清单，仅核对表结构')
+  } else if (!rowCounts || typeof rowCounts !== 'object' || Array.isArray(rowCounts)) {
+    skipped.push('缺少有效的 row_counts 行数清单')
+  } else {
+    for (const t of present) if (!Object.hasOwn(rowCounts, t)) skipped.push('未声明行数 ' + t)
+    for (const t of Object.keys(rowCounts)) {
+      const declared = rowCounts[t]
+      const actual = Array.isArray(tables[t]) ? tables[t].length : null
+      if (!Number.isSafeInteger(declared) || declared !== actual) {
+        skipped.push(`行数不符 ${t}: 声明 ${declared} 实际 ${actual ?? '(缺失)'}`)
+      }
+    }
+  }
+  if (skipped.length) {
+    console.error('✖ 快照校验失败，未生成/执行任何 SQL：')
+    for (const s of skipped) console.error('  - ' + s)
+    process.exit(1)
+  }
+
+  return present
+}
+
 // 导入本机异地备份（pull-offsite-backup --decrypt 的产物）：只往 db_backup 写一行，之后照常按 --day 恢复
 if (args.includes('--import')) {
   const file = args[args.indexOf('--import') + 1]
   const text = file && existsSync(file) ? readFileSync(file, 'utf8') : ''
   let payload = null
   try { payload = JSON.parse(text) } catch { /* 下面统一报错 */ }
-  if (!payload?.tables || !payload.exported_at) {
+  if (!payload?.tables || !Number.isFinite(Date.parse(payload.exported_at))) {
     console.error('✖ --import 后面要跟解密出的备份 JSON 文件')
     process.exit(1)
   }
@@ -428,6 +488,7 @@ if (args.includes('--import')) {
   }
   // 与 fn_create_db_backup 一致：按北京日期落 day
   const importDay = new Date(Date.parse(payload.exported_at) + 8 * 3600000).toISOString().slice(0, 10)
+  validateSnapshot(payload, importDay, true)
   if (String(scalarStrict(`SELECT count(*) FROM public.db_backup WHERE day = '${importDay}';`, '检查同日备份')) !== '0') {
     console.error(`✖ 库里已有 ${importDay} 的备份，不覆盖；直接用 --day ${importDay} 恢复`)
     process.exit(1)
@@ -454,34 +515,8 @@ const rec = Array.isArray(raw) ? JSON.parse(raw[0]) : typeof raw === 'string' ? 
 const snapshot = rec.payload || {}
 const backupDay = rec.day
 const tables = snapshot.tables || {}
+const present = validateSnapshot(snapshot, backupDay)
 
-// 外键依赖顺序：被依赖（父表）在前、依赖方（子表）在后，供 INSERT 正序使用
-const ORDER = [
-  'plans', 'categories', 'sibling_groups', 'bookmarks', 'custom_attributes',
-  'public_category_shares', 'user_security', 'entitlements', 'usage_ledger',
-  'orders', 'feedback_messages', 'error_logs', 'link_check_history',
-  'data_history', 'deleted_item_graveyard', 'legacy_identity_map', 'audit_log',
-  // 20261201000007（审计 F-05）起进快照；无外键，放最后
-  'ai_trial_usage', 'user_quota_tz',
-  // 20261208000005（F-02 残余）起进快照；无外键
-  'group_share_keys',
-  // user_security 删除会级联清除保险柜。旧备份缺表时必须拒绝恢复。
-  'vault_sync', 'vault_items',
-  // 20261215000002：AI 对话与个人记忆云同步（无外键）
-  'ai_chat_sessions', 'ai_user_profiles',
-]
-// 后加进快照的表 → 首次出现在哪一天的备份（北京时间，fn_create_db_backup 按北京日期落 day）。
-// 早于该日的旧备份里缺这些表是正常的：恢复时不 DELETE 也不 INSERT，保持现状（试用计数 / 时区保持当前值，
-// 比清零更安全），并在输出里明确提示；该日及之后的备份缺表仍按 #16 一律拒绝。
-// 20261201000007 于 2026-12-02（北京时间）白天上线，当天 03:00 的备份已先跑完，故从 12-03 起才有。
-// group_share_keys（20261208000005）于 2026-12-15（北京时间）白天上线，当天 03:00 的备份已先跑完，故从 12-16 起才有。
-const LATE_TABLES = {
-  ai_trial_usage: '2026-12-03',
-  user_quota_tz: '2026-12-03',
-  group_share_keys: '2026-12-16',
-  ai_chat_sessions: '2026-12-17',
-  ai_user_profiles: '2026-12-17',
-}
 // GENERATED ALWAYS AS IDENTITY：显式写 id 的 INSERT 必须带 OVERRIDING SYSTEM VALUE
 const IDENTITY_ALWAYS = new Set(['audit_log'])
 // BIGSERIAL / identity 表：补显式 id 后必须把序列推进到 max(id)，否则后续自增撞主键
@@ -517,49 +552,6 @@ const esc = (table, col, v) => {
   return sqlQuote(v)
 }
 
-// 快照校验（#16）：既要遍历快照里实有的表，也要反向核对 ORDER 全集。
-// 旧版只 for (const t of Object.keys(tables))，缺表会被下面 .filter(present.has) 静默跳过：
-// 那张表既没 DELETE 也没 INSERT，恢复后停留在「当前时点」，其余表却已回滚到备份时点，
-// 造成跨时点不一致，脚本仍打印「恢复执行完成」。因此缺表一律计入 skipped 并拒绝生成/执行。
-// 注：ORDER 是业务表全集；若某张表是后加的、旧备份早于它，则该备份同样被拒绝——
-// 宁可拒绝，也不能把「部分表当前、部分表历史」的混合库当成成功恢复。
-// 未知表/非数组/row_counts 行数不符一并计入 skipped，打印实际表数而非硬编码 ORDER.length。
-const known = new Set(ORDER)
-const present = new Set(Object.keys(tables))
-const rowCounts = snapshot.row_counts
-const skipped = []
-for (const t of Object.keys(tables)) {
-  if (!known.has(t)) { skipped.push(`未知表 ${t}`); continue }
-  if (!Array.isArray(tables[t])) { skipped.push(`非数组 ${t}`); continue }
-}
-// #16 核心：ORDER 每张表都必须在快照里出现，缺一即拒绝（LATE_TABLES 在其首次入快照之前的备份除外）
-const keptCurrent = []
-for (const t of ORDER) {
-  if (present.has(t)) continue
-  const since = LATE_TABLES[t]
-  if (since && String(backupDay) < since) { keptCurrent.push(t); continue }
-  skipped.push(`缺表 ${t}（ORDER 全集要求，快照缺失会导致跨时点不一致）`)
-}
-if (keptCurrent.length) {
-  console.warn(`⚠ 备份 ${backupDay} 早于以下表进入快照的日期，这些表不恢复、保持当前数据：${keptCurrent.join(', ')}`)
-}
-// 校验 snapshot.row_counts（若存在）与实际行数一致
-if (rowCounts && typeof rowCounts === 'object') {
-  for (const t of Object.keys(rowCounts)) {
-    const declared = Number(rowCounts[t])
-    const actual = Array.isArray(tables[t]) ? tables[t].length : null
-    if (actual === null || declared !== actual) {
-      skipped.push(`行数不符 ${t}: 声明 ${declared} 实际 ${actual ?? '(缺失)'}`)
-    }
-  }
-}
-if (skipped.length) {
-  console.error('✖ 快照校验失败，未生成/执行任何 SQL：')
-  for (const s of skipped) console.error('  - ' + s)
-  process.exit(1)
-}
-
-// DELETE 逆序（子表先删，避免违反外键）、INSERT 正序（父表先插）。
 // 上面的 #16 校验已保证 ORDER 全集都在快照里（LATE_TABLES 在其入快照前的备份除外，靠这里的 filter 跳过、保持现状），
 // 不会再静默跳过任何缺表；保留它是为了在校验被误改后仍不逐出多余表。
 const deleteOrder = ORDER.slice().reverse().filter((t) => present.has(t))

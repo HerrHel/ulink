@@ -46,7 +46,11 @@ function stallProbe() {
     max = Math.max(max, now - last - 5)
     last = now
   }, 5)
-  return () => { clearInterval(h); return Math.max(0, Math.round(max)) }
+  return () => {
+    clearInterval(h)
+    // 纯微任务长循环可能一次定时器都没让出，最后一段也要计入。
+    return Math.max(0, Math.round(Math.max(max, performance.now() - last - 5)))
+  }
 }
 async function measure<T>(label: string, fn: () => Promise<T>): Promise<T> {
   const stop = stallProbe()
@@ -132,6 +136,7 @@ describe(`Sync × E2E × IDB 万级压测（${N} 书签 + ${G} 笔记组）`, ()
     await measure('setupMasterPassword（未登录，仅 PBKDF2+canary）', () => e2e.setupMasterPassword('bench-password-1'))
     const legacyPw = useDataStore().bookmarks.filter(b => typeof b.password === 'string' && b.password !== '').length
     note('  开启后仍为 base64 明文串的密码条数', legacyPw)
+    expect(legacyPw).toBe(0)
 
     // 模拟「锁定期间从云端拉来的密文」：username 与 legacy notes 都是三段密文留在 store
     const key = useE2EStore().cryptoKey as CryptoKey
@@ -148,6 +153,7 @@ describe(`Sync × E2E × IDB 万级压测（${N} 书签 + ${G} 笔记组）`, ()
     await measure('unlock（PBKDF2 + decryptStoreItems 全库补解密）', () => e2e.unlock('bench-password-1'))
     const residual = ds.bookmarks.filter(b => /^[A-Za-z0-9+/=]{44}\./.test(String(b.username))).length
     note('  解锁后 username 仍为密文的条数', residual)
+    expect(residual).toBe(0)
 
     await measure('changeMasterPassword（未登录：重加密 + IDB 落盘）', () => e2e.changeMasterPassword('bench-password-1', 'bench-password-2'))
     const objPw = ds.bookmarks.filter(b => b.password && typeof b.password === 'object').length
@@ -198,6 +204,7 @@ describe(`Sync × E2E × IDB 万级压测（${N} 书签 + ${G} 笔记组）`, ()
       await measure(`第 ${round} 轮 pushFromQueue（第 1 轮 200 次请求后断网，之后全断）`, () => pushFromQueue())
       note(`  第 ${round} 轮请求数 / 剩余队列`, `${stats.calls} / ${await syncOpsCount()}`)
       expect(remote.upserts.length + await syncOpsCount()).toBe(total)
+      if (round > 1) expect(stats.calls).toBeLessThanOrEqual(10) // 8 个并发批次 + 至多 2 条单行探测
     }
     const dead = JSON.parse(localStorage.getItem('lv_sync_dead_upserts') || '[]').length
     note('  3 轮后仍在队列（未丢）', `${await syncOpsCount()} / ${total}`)
@@ -243,6 +250,9 @@ describe(`Sync × E2E × IDB 万级压测（${N} 书签 + ${G} 笔记组）`, ()
     const ds = useDataStore()
     note('  结果 / 本地条数', `${ok ? '成功' : useSyncStore().syncError} / ${ds.bookmarks.length} + ${ds.siblingGroups.length}`)
     note('  请求数', stats.calls)
+    expect(ok).toBe(true)
+    expect(ds.bookmarks).toHaveLength(N)
+    expect(ds.siblingGroups).toHaveLength(G)
     void e2e
     setSyncRemotePort(null)
   })

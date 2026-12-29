@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 /**
- * mimo-chat 按一次提问计次（cloudbase/_shared/turn-billing.ts，零依赖纯逻辑直测）。
+ * ai-chat 按一次提问计次（cloudbase/_shared/turn-billing.ts，零依赖纯逻辑直测）。
  */
 import { sanitizeTurnId, classifyTurnRequest, MAX_FOLLOWUPS_PER_TURN, MAX_HELPERS_PER_TURN } from '../../cloudbase/_shared/turn-billing.js'
 import { enrichPrompt, inboxPrompt, queryExpandPrompt } from '../contracts/aiHelperPrompts/index.js'
@@ -21,7 +21,7 @@ describe('sanitizeTurnId', () => {
 
 describe('一次扣费覆盖的请求数', () => {
   it('续轮与辅助任务的上限与迁移一致，且够客户端一次提问用', () => {
-    const sql = readFileSync(resolve('cloudbase/migrations/20261227000001_ai_turn_kinds.sql'), 'utf8')
+    const sql = readFileSync(resolve('cloudbase/migrations/20261227000001_ai_turn_kinds.sql'), 'utf8').replace(/\r\n/g, '\n')
     expect(sql).toContain(`followups < ${MAX_FOLLOWUPS_PER_TURN}\n`)
     expect(sql).toContain(`helpers < ${MAX_HELPERS_PER_TURN}\n`)
     const loop = readFileSync(resolve('src/composables/domain/aiChatSubmit/agentLoop.ts'), 'utf8')

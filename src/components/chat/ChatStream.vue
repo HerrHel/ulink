@@ -32,7 +32,7 @@
           role="log"
           aria-live="polite"
           aria-atomic="false"
-          aria-label="AI 对话记录"
+          :aria-label="t('ai.chatLogLabel')"
         >
           <div
             v-for="(turn, tIdx) in chatTurns"
@@ -498,13 +498,60 @@ function canShowSuggestedReplies(turn: ChatTurn, tIdx: number): boolean {
 }
 
 .chat-flow-text :deep(.chat-flow-list) {
-  margin: 4px 0 8px 16px;
-  padding: 0;
+  margin: 4px 0 8px;
+  padding-left: 1.6em;
+  /* 全局样式重置去掉了列表符号，这里要恢复 */
+  list-style: disc;
   line-height: 1.65;
+}
+
+.chat-flow-text :deep(.chat-flow-list .chat-flow-list) {
+  margin: 2px 0;
+}
+
+.chat-flow-text :deep(.chat-flow-ol) {
+  list-style: decimal;
+}
+
+.chat-flow-text :deep(.chat-flow-list li::marker) {
+  color: var(--text-muted);
+}
+
+/* 代码块：整块底色，长行横向滚动；里面的 code 不再套行内代码的小框 */
+.chat-flow-text :deep(.chat-flow-pre) {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-hover);
+}
+
+.chat-flow-text :deep(.chat-flow-pre .chat-flow-code) {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text);
+  line-height: 1.6;
 }
 
 .chat-flow-text :deep(.chat-flow-list li) {
   margin-bottom: 4px;
+}
+
+.chat-flow-text :deep(.chat-flow-quote) {
+  margin: 6px 0 10px;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--border);
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+
+.chat-flow-text :deep(.chat-flow-hr) {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
 }
 
 .chat-flow-text :deep(.chat-flow-link) {

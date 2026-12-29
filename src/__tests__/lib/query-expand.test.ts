@@ -5,9 +5,9 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const askMiMoRawMock = vi.fn()
-vi.mock('../../lib/ai/mimoClient.js', () => ({
-  askMiMoRaw: (...args: unknown[]) => askMiMoRawMock(...args),
+const askLlmRawMock = vi.fn()
+vi.mock('../../lib/ai/llmClient.js', () => ({
+  askLlmRaw: (...args: unknown[]) => askLlmRawMock(...args),
 }))
 
 const K_EXPAND_CACHE = 'lv_ai_query_expand_v1'
@@ -19,7 +19,7 @@ async function freshModule() {
 }
 
 beforeEach(() => {
-  askMiMoRawMock.mockReset()
+  askLlmRawMock.mockReset()
   localStorage.clear()
 })
 
@@ -62,12 +62,52 @@ describe('parseExpandReply 解析容错', () => {
 })
 
 describe('expandQueryTerms 请求与隐私', () => {
+  it('只有回收站内容时不请求模型扩展查询', async () => {
+    const { retrieveVaultKnowledge } = await import('../../composables/domain/aiChatSubmit/vaultRetrieval.js')
+    const ds = { bookmarks: [{ deletedAt: 123 }], siblingGroups: [] } as unknown as Parameters<typeof retrieveVaultKnowledge>[0]['ds']
+    expect(await retrieveVaultKnowledge({ ds, isZh: true }, '帮我找一下我的旅行攻略', new AbortController(), 'test-turn')).toBeUndefined()
+    expect(askLlmRawMock).not.toHaveBeenCalled()
+  })
+
+  it('切换语言不会复用另一语言的扩展词，取消后不命中缓存', async () => {
+    const { expandQueryTerms } = await freshModule()
+    askLlmRawMock.mockResolvedValueOnce('["地图"]').mockResolvedValueOnce('["maps"]')
+    expect(await expandQueryTerms('travel')).toEqual(['地图'])
+    expect(await expandQueryTerms('travel', { isZh: false })).toEqual(['maps'])
+    expect(await expandQueryTerms('travel', { signal: AbortSignal.abort() })).toEqual([])
+    expect(askLlmRawMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('私密请求离开空间后即使模型晚返回也不使用、不落盘', async () => {
+    const { expandQueryTerms } = await freshModule()
+    const space = await import('../../lib/privateSpace.js')
+    space.setPrivateSpace(true)
+    try {
+      expect(await expandQueryTerms('私密问题')).toEqual([])
+      expect(askLlmRawMock).not.toHaveBeenCalled()
+      space.allowPrivateAi()
+      askLlmRawMock.mockResolvedValue('["地图"]')
+      const late = expandQueryTerms('私密问题')
+      space.setPrivateSpace(false)
+      expect(await late).toEqual([])
+      expect(localStorage.getItem(K_EXPAND_CACHE)).toBeNull()
+    } finally { space.setPrivateSpace(false) }
+  })
+
+  it('账号变动时不写入旧请求的结果', async () => {
+    const { expandQueryTerms } = await freshModule()
+    askLlmRawMock.mockResolvedValue('["地图"]')
+    const late = expandQueryTerms('旅行攻略')
+    localStorage.setItem('lv_data_owner', 'another')
+    expect(await late).toEqual([])
+    expect(localStorage.getItem(K_EXPAND_CACHE)).toBeNull()
+  })
   it('外发 messages 仅含 query 与固定系统提示，不含书签库数据', async () => {
     const { expandQueryTerms } = await freshModule()
-    askMiMoRawMock.mockResolvedValue('["行程","地图"]')
+    askLlmRawMock.mockResolvedValue('["行程","地图"]')
     await expandQueryTerms('找个能做旅行攻略的地方', { isZh: true })
-    expect(askMiMoRawMock).toHaveBeenCalledTimes(1)
-    const messages = askMiMoRawMock.mock.calls[0][0] as Array<{ role: string; content: string }>
+    expect(askLlmRawMock).toHaveBeenCalledTimes(1)
+    const messages = askLlmRawMock.mock.calls[0][0] as Array<{ role: string; content: string }>
     expect(messages).toHaveLength(2)
     expect(messages[1]).toEqual({ role: 'user', content: '找个能做旅行攻略的地方' })
     expect(messages[0].role).toBe('system')
@@ -77,52 +117,52 @@ describe('expandQueryTerms 请求与隐私', () => {
 
   it('关掉思考并带上同一次提问的 turnId（服务端据此不重复扣次数）', async () => {
     const { expandQueryTerms } = await freshModule()
-    askMiMoRawMock.mockResolvedValue('["行程"]')
+    askLlmRawMock.mockResolvedValue('["行程"]')
     await expandQueryTerms('找个能做攻略的网站', { isZh: true, turnId: 'turn-uuid-1234' })
-    const opts = askMiMoRawMock.mock.calls[0][1] as { thinking?: boolean; turnId?: string }
+    const opts = askLlmRawMock.mock.calls[0][1] as { thinking?: boolean; turnId?: string }
     expect(opts.thinking).toBe(false)
     expect(opts.turnId).toBe('turn-uuid-1234')
   })
 
   it('缓存命中不重复请求（断言调用次数）', async () => {
     const { expandQueryTerms } = await freshModule()
-    askMiMoRawMock.mockResolvedValue('["行程","地图"]')
+    askLlmRawMock.mockResolvedValue('["行程","地图"]')
     const first = await expandQueryTerms('旅行攻略')
     const second = await expandQueryTerms('  旅行攻略 ')
     expect(first).toEqual(['行程', '地图'])
     expect(second).toEqual(['行程', '地图'])
-    expect(askMiMoRawMock).toHaveBeenCalledTimes(1)
+    expect(askLlmRawMock).toHaveBeenCalledTimes(1)
   })
 
   it('缓存持久化到 localStorage，重载模块后同 query 不再请求', async () => {
     {
       const { expandQueryTerms } = await freshModule()
-      askMiMoRawMock.mockResolvedValue('["行程","地图"]')
+      askLlmRawMock.mockResolvedValue('["行程","地图"]')
       await expandQueryTerms('旅行攻略')
     }
     expect(localStorage.getItem(K_EXPAND_CACHE)).toBeTruthy()
-    askMiMoRawMock.mockClear()
+    askLlmRawMock.mockClear()
     {
       const { expandQueryTerms } = await freshModule()
       const result = await expandQueryTerms('旅行攻略')
       expect(result).toEqual(['行程', '地图'])
-      expect(askMiMoRawMock).not.toHaveBeenCalled()
+      expect(askLlmRawMock).not.toHaveBeenCalled()
     }
   })
 
   it('请求失败 fail-open 返回 [] 且不缓存', async () => {
     const { expandQueryTerms } = await freshModule()
-    askMiMoRawMock.mockRejectedValue(new Error('network down'))
+    askLlmRawMock.mockRejectedValue(new Error('network down'))
     await expect(expandQueryTerms('旅行攻略')).resolves.toEqual([])
     // 失败结果不入缓存：同 query 再次发起仍会请求
     await expect(expandQueryTerms('旅行攻略')).resolves.toEqual([])
-    expect(askMiMoRawMock).toHaveBeenCalledTimes(2)
+    expect(askLlmRawMock).toHaveBeenCalledTimes(2)
   })
 
   it('超时 4s 自动中止并 fail-open 返回 []', async () => {
     const { expandQueryTerms } = await freshModule()
     vi.useFakeTimers()
-    askMiMoRawMock.mockImplementation(
+    askLlmRawMock.mockImplementation(
       (_messages: unknown, opts?: { signal?: AbortSignal }) =>
         new Promise((_resolve, reject) => {
           opts?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
@@ -131,7 +171,7 @@ describe('expandQueryTerms 请求与隐私', () => {
     const p = expandQueryTerms('旅行攻略')
     await vi.advanceTimersByTimeAsync(4100)
     await expect(p).resolves.toEqual([])
-    expect(askMiMoRawMock).toHaveBeenCalledTimes(1)
+    expect(askLlmRawMock).toHaveBeenCalledTimes(1)
   })
 
   it('外部信号已中止时不发起请求', async () => {
@@ -139,22 +179,22 @@ describe('expandQueryTerms 请求与隐私', () => {
     const controller = new AbortController()
     controller.abort()
     await expect(expandQueryTerms('旅行攻略', { signal: controller.signal })).resolves.toEqual([])
-    expect(askMiMoRawMock).not.toHaveBeenCalled()
+    expect(askLlmRawMock).not.toHaveBeenCalled()
   })
 
   it('空 query 直接返回 [] 不请求', async () => {
     const { expandQueryTerms } = await freshModule()
     await expect(expandQueryTerms('   ')).resolves.toEqual([])
-    expect(askMiMoRawMock).not.toHaveBeenCalled()
+    expect(askLlmRawMock).not.toHaveBeenCalled()
   })
 
   it('模型空回复返回 [] 且不缓存', async () => {
     const { expandQueryTerms } = await freshModule()
-    askMiMoRawMock.mockResolvedValue('')
+    askLlmRawMock.mockResolvedValue('')
     await expect(expandQueryTerms('旅行攻略')).resolves.toEqual([])
-    askMiMoRawMock.mockResolvedValue('["行程"]')
+    askLlmRawMock.mockResolvedValue('["行程"]')
     await expect(expandQueryTerms('旅行攻略')).resolves.toEqual(['行程'])
-    expect(askMiMoRawMock).toHaveBeenCalledTimes(2)
+    expect(askLlmRawMock).toHaveBeenCalledTimes(2)
   })
 })
 

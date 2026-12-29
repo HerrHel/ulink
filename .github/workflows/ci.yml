@@ -35,8 +35,15 @@ jobs:
         run: npm run typecheck
       # 数据库契约 / RLS 断言集：PGlite 进程内回放 cloudbase/migrations 全部迁移再逐条断言（约 5 秒，无需 Docker）。
       # 任何迁移回放失败、权限白名单漂移、越权回归都在这里红。见 cloudbase/tests/README.md、docs/DB_AUDIT_20261201.md。
+      - name: Production probe checks
+        run: node --test scripts/monitor-production.check.mjs
       - name: DB contract tests
         run: npm run test:db
+      # 固定数据量，只断言数据完整性、请求数和离线恢复，不依赖 runner 的绝对耗时。
+      - name: Sync outage and recovery
+        run: npm run bench:sync
+        env:
+          LV_BENCH_N: '1500'
       # 单测 + 覆盖率门槛已拆到 unit（3 分片并行）+ coverage（合并判门槛）两个 job，见下方。
       # F2-001：audit 必须 blocking；豁免请用正式 allowlist，禁止 || true 吞错。
       # 拆两步：原 --omit=dev --audit-level=high 放过整条 dev 工具链漏洞与 prod moderate，
@@ -88,7 +95,7 @@ jobs:
         with:
           name: dist-artifacts
           path: dist/
-          retention-days: 1
+          retention-days: 7
   # 单测（CloudBase 唯一后端；2026-11-29 Supabase 退役后不再有第二套形态，原 unit-legacy-supabase 已删除），3 分片并行。#54（审计 2026-11-14）的覆盖率门槛不在分片里判
   # （单片只跑 1/3，必然低于门槛）：VITEST_COVERAGE_SHARD=1 让分片只产出含覆盖率
   # 原始数据的 blob，由下方 coverage job 合并后按全量判门槛。
@@ -204,7 +211,7 @@ jobs:
       # e2e/cloudbase-account-switch.spec.ts（2026-11-29 补入）：跨账号隔离（会话异常后换号、双标签页），
       # 此前文档写有覆盖但从未进 CI 列表；Supabase 退役 P2 删 L1 后它是换号隔离的主护栏。
       - name: E2E Tests (prod build)
-        run: npx playwright test e2e/app.spec.ts e2e/landing.spec.ts e2e/prod-backend-shape.spec.ts e2e/purchase-flow.spec.ts e2e/cloudbase-sync.spec.ts e2e/cloudbase-security.spec.ts e2e/cloudbase-account-switch.spec.ts e2e/boot-shell.spec.ts e2e/locale-split.spec.ts e2e/lazy-sdk.spec.ts e2e/boot-retry.spec.ts --config playwright.config.ts
+        run: npx playwright test e2e/search-cold.spec.ts e2e/app.spec.ts e2e/landing.spec.ts e2e/prod-backend-shape.spec.ts e2e/purchase-flow.spec.ts e2e/cloudbase-sync.spec.ts e2e/cloudbase-security.spec.ts e2e/cloudbase-account-switch.spec.ts e2e/boot-shell.spec.ts e2e/locale-split.spec.ts e2e/lazy-sdk.spec.ts e2e/boot-retry.spec.ts --config playwright.config.ts
         env:
           CI: true
           LV_E2E_PROD: '1'
@@ -225,6 +232,9 @@ jobs:
   # 与手动 `tcb hosting deploy` 互斥：Git 部署每次 push 都会发布，
   # 再手动传一次会把线上覆盖成旧版本。统一走本 job。
   deploy:
+    permissions:
+      actions: read
+      contents: read
     needs: [lint-test, coverage, e2e]
     # push 与手动触发都可发布，但都限定 main（PR 与其它分支绝不发布）
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
@@ -257,6 +267,16 @@ jobs:
       # 网关不压缩响应，assets/ 由脚本预压成 Brotli 并设长期缓存后上传，再经线上网关核对
       # （压缩格式、缓存头、内容）。核对不过即失败，此时入口还没上传，线上保持旧版本。
       # 传完把 assets 移出 dist：否则下一步的 tcb hosting deploy 会用未压缩的原文件覆盖它们。
+      - name: Record current production release
+        id: baseline
+        run: |
+          node --test scripts/monitor-production.check.mjs
+          old=$(curl -fsS --max-time 12 "https://ulink.ren/version.json?before=$GITHUB_RUN_ID" | jq -er '.commit') || old=''
+          if [[ "$old" =~ ^[a-f0-9]{40}$ ]]; then echo "sha=$old" >> "$GITHUB_OUTPUT"; fi
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "::error::主线已更新或无法核实，停止旧版本发布"
+            exit 1
+          fi
       - name: Upload compressed assets
         env:
           CLOUDBASE_APIKEY: ${{ secrets.CLOUDBASE_APIKEY }}
@@ -277,9 +297,6 @@ jobs:
           # "could not determine executable to run"。
           CLI="npx --yes -p @cloudbase/cli tcb"
 
-          # ── 诊断（只输出长度与前缀，不泄露密钥本体）──
-          # JWT 固定以 eyJ 开头；轮换后长度会变，不再校验总长度，只查前缀与复制污染。
-          echo "::notice::API Key 长度=${#CLOUDBASE_APIKEY} 前缀=${CLOUDBASE_APIKEY:0:3}（预期前缀=eyJ）"
           case "$CLOUDBASE_APIKEY" in
             eyJ*) : ;;
             *) echo "::error::API Key 前缀异常，应以 eyJ 开头（JWT）；请重新完整复制"; exit 1 ;;
@@ -371,3 +388,29 @@ jobs:
 
           echo "::error::重传后线上 version.json commit 仍与本次提交不一致：期望 $EXPECTED_SHA，实际 ${DEPLOYED_SHA:-无}；请对上一个提交重跑 CI 回滚并核查 CDN/部署链路"
           exit 1
+
+      - name: Production smoke
+        id: smoke
+        run: node scripts/monitor-production.mjs
+      - name: Restore previous verified site on broken HTML
+        if: failure() && steps.smoke.outputs.broken == 'true' && steps.baseline.outputs.sha != '' && steps.baseline.outputs.sha != github.sha
+        env:
+          OLD: ${{ steps.baseline.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDBASE_APIKEY: ${{ secrets.CLOUDBASE_APIKEY }}
+        run: |
+          set -euo pipefail
+          run=$(gh run list -w ci.yml -b main --event push -s success --commit "$OLD" --json databaseId -q '.[0].databaseId')
+          [[ "$run" =~ ^[0-9]+$ ]]
+          gh run download "$run" -n dist-artifacts -D fallback
+          [[ "$(jq -er .commit fallback/version.json)" == "$OLD" ]]
+          test -d fallback/assets && test -f fallback/sw.js || exit 1
+          mv fallback/assets "$RUNNER_TEMP/previous-assets"
+          entry=$(cd fallback && { find . -name '*.html'; echo ./sw.js; echo ./version.json; } | sed 's#^\./##' | paste -sd, -)
+          live() { curl -fsS --max-time 15 "https://ulink.ren/version.json?t=$(date +%s%N)" | jq -er .commit; }
+          [[ "$(live)" == "$GITHUB_SHA" ]]
+          npx --yes -p @cloudbase/cli tcb hosting deploy ./fallback -e "$ENV_ID" --entry "$entry"
+          sleep 10
+          [[ "$(live)" == "$OLD" ]]
+          node scripts/monitor-production.mjs
+          echo "::warning::已回退网站至 $OLD，保留失败状态供排查"

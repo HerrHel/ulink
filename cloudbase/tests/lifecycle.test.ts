@@ -34,7 +34,7 @@ async function seedEverything(uid: string) {
   await ok(db, 'authenticated', uid, `INSERT INTO user_security (user_id, master_canary) VALUES ($1, '{}')`, [uid])
   await rpc(db, 'authenticated', uid, `upsert_public_category_share('c')`)
   await rpc(db, 'authenticated', uid, `set_my_timezone('Europe/Paris', true)`)
-  await rpc(db, 'authenticated', uid, `audit_log_event('test.event', NULL, NULL, NULL)`)
+  await rpc(db, 'authenticated', uid, `audit_log_event('login', NULL, NULL, NULL)`)
   await su(db, `INSERT INTO error_logs (user_id, message) VALUES ($1, 'e')`, [uid])
   await su(db, `INSERT INTO entitlements (user_id, plan_id, expires_at) VALUES ($1, 'plus_monthly', now() + interval '30 days')`, [uid])
   await svc(`record_usage($1, 'ai.chars', 10, 'r', '2099-01')`, [uid])
@@ -50,6 +50,8 @@ async function seedEverything(uid: string) {
   await svc(`consume_daily_feature_quota($1, 'linkcheck.daily', 'x')`, [uid])
   await su(db, `INSERT INTO private.deep_quota_refunds (job_id, uid) VALUES ('job-' || $1, $1)`, [uid])
   await su(db, `INSERT INTO legacy_identity_map (legacy_uuid, email, cb_sub) VALUES ('legacy-' || $1, $1 || '@x.test', $1)`, [uid])
+  await su(db, `INSERT INTO private.ai_turn_charges (uid, turn_id, tier) VALUES ($1, 't', 'pro')`, [uid])
+  await su(db, `INSERT INTO vault_sync (user_id, kid) VALUES ($1, 'k')`, [uid])
   const o = await svc(`create_payment_order($1, 'plus_monthly', 'wechat', 30)`, [uid])
   await svc(`attach_pay_payload($1, '{"qrCode":"weixin://x"}', NULL)`, [o.order_id])
 }
@@ -60,6 +62,8 @@ describe('注销 purge_user_data', () => {
     await seedEverything(UID)
     await seedEverything('keep-me')
     await svc(`purge_user_data($1)`, [UID])
+    // 备份分批清理完，队列里的账号标识也随之删除
+    expect(await svc(`purge_backup_step($1, 60000)`, [UID])).toEqual({ more: false })
   })
 
   it('订单保留但去标识化，且清掉支付载荷', async () => {
@@ -79,12 +83,16 @@ describe('注销 purge_user_data', () => {
     await su(db, `INSERT INTO ai_trial_usage (user_id, used, limit_floor) VALUES ('back-again', 11, 12)`)
     await svc(`purge_user_data('back-again')`)
     expect(await su(db, `SELECT 1 FROM ai_trial_usage WHERE user_id = 'back-again'`)).toEqual([])
-    // 展示与扣次都接着原来的 11 / 12
+    // 账号还处于已注销状态时不给用；运营撤销登记后，展示与扣次都接着原来的 11 / 12
+    expect(await svc(`consume_ai_access('back-again')`)).toMatchObject({ ok: false, reason: 'banned' })
+    const reopen = () => su(db, `DELETE FROM private.closed_accounts WHERE uid_hash = private.uid_hash('back-again')`)
+    await reopen()
     expect(await rpc(db, 'authenticated', 'back-again', `my_ai_access()`)).toMatchObject({ used: 11, limit: 12, remaining: 1 })
     expect(await svc(`consume_ai_access('back-again')`)).toMatchObject({ ok: true, used: 12 })
     expect(await svc(`consume_ai_access('back-again')`)).toMatchObject({ ok: false, reason: 'trial_exhausted' })
     // 再注销一次也不会变少
     await svc(`purge_user_data('back-again')`)
+    await reopen()
     expect(await svc(`consume_ai_access('back-again')`)).toMatchObject({ ok: false, reason: 'trial_exhausted' })
 
     await su(db, `UPDATE private.ai_trial_kept SET kept_at = now() - interval '366 days' WHERE used = 12`)
@@ -123,13 +131,117 @@ describe('注销 purge_user_data', () => {
     }
   })
 
-  it('备份快照里该用户的行同步抹掉', async () => {
+  it('备份快照里该用户的行分批抹掉：每批至少一份，记住进度，清完出队', async () => {
     await seedEverything('in-backup')
     await svc(`fn_create_db_backup(30)`)
+    await su(db, `INSERT INTO db_backup (day, bytes, row_counts, payload)
+      SELECT day - n, bytes, row_counts, payload FROM (SELECT * FROM db_backup ORDER BY day DESC LIMIT 1) b, generate_series(1, 2) n
+      ON CONFLICT (day) DO UPDATE SET payload = EXCLUDED.payload`)
+    const total = (await su(db, `SELECT 1 FROM db_backup`)).length
+    const holding = async () => (await su(db, `SELECT 1 FROM db_backup WHERE payload::text LIKE '%"in-backup"%'`)).length
+    const before = await su<{ p: Record<string, unknown[]> }>(db, `SELECT payload->'tables' AS p FROM db_backup ORDER BY day DESC LIMIT 1`)
+    expect(await holding()).toBeGreaterThanOrEqual(3)
+
     await svc(`purge_user_data('in-backup')`)
-    const [b] = await su<{ p: string }>(db, `SELECT payload::text AS p FROM db_backup ORDER BY day DESC LIMIT 1`)
-    expect(b.p).not.toContain('"in-backup"')
-    expect(b.p).toContain('"keep-me"')
+    expect((await holding())).toBeGreaterThanOrEqual(3) // 注销本身不碰备份
+    let steps = 1
+    while ((await svc(`purge_backup_step('in-backup', 0)`)).more) expect(++steps).toBeLessThan(50)
+    expect(steps).toBe(total + 1)
+    expect(await holding()).toBe(0)
+    expect(await su(db, `SELECT day FROM db_backup WHERE row_counts IS DISTINCT FROM payload->'row_counts'
+      OR bytes <> length(payload::text) OR EXISTS (
+        SELECT FROM jsonb_each(payload->'tables') a(k,v)
+        WHERE (row_counts->>k)::int IS DISTINCT FROM jsonb_array_length(v))`)).toEqual([])
+    expect(await su(db, `SELECT 1 FROM private.backup_purge_queue WHERE user_id = 'in-backup'`)).toEqual([])
+
+    // 别人的行一条不少、顺序不变
+    const after = await su<{ p: Record<string, unknown[]> }>(db, `SELECT payload->'tables' AS p FROM db_backup ORDER BY day DESC LIMIT 1`)
+    const mine = (r: unknown) => ['user_id', 'uid', 'cb_sub'].some((k) => (r as Record<string, unknown>)[k] === 'in-backup')
+    for (const [t, rows] of Object.entries(before[0].p)) expect(after[0].p[t], t).toEqual(rows.filter((r) => !mine(r)))
+  })
+
+  it('每日任务不指定账号时按排队先后清；普通用户不能调用', async () => {
+    while ((await svc(`purge_backup_step()`)).more);
+    expect(await su(db, `SELECT 1 FROM private.backup_purge_queue`)).toEqual([])
+    expect((await run(db, 'authenticated', 'keep-me', `SELECT purge_backup_step('x')`)).error).toBeTruthy()
+  })
+})
+
+describe('注销后的账号', () => {
+  const closed = (uid: string) => rpc(db, 'authenticated', uid, 'my_account_closed()')
+  const bookmark = (uid: string) => run(db, 'authenticated', uid, `INSERT INTO bookmarks (user_id, id, title, url) VALUES ($1, 'again', 't', 'u') ON CONFLICT (user_id, id) DO UPDATE SET title = 't'`, [uid])
+  const ban = async (uid: string) => (await su<{ b: boolean }>(db, `SELECT private.is_banned($1) AS b`, [uid]))[0].b
+
+  it('其他设备拿着旧登录态不能把数据传回来，别的账号不受影响', async () => {
+    await seedEverything('closed-1')
+    expect(await closed('closed-1')).toBe(false)
+    await svc(`purge_user_data('closed-1')`)
+    expect(await closed('closed-1')).toBe(true)
+    expect((await bookmark('closed-1')).error?.message).toContain('account_closed')
+    for (const [sql] of [
+      [`INSERT INTO sibling_groups (user_id, id, name) VALUES ('closed-1', 'g', 'n')`],
+      [`INSERT INTO categories (user_id, id, name) VALUES ('closed-1', 'c', 'n')`],
+      [`INSERT INTO custom_attributes (user_id, id, name) VALUES ('closed-1', 'a', 'n')`],
+      [`INSERT INTO data_history (user_id, item_id, item_type, data) VALUES ('closed-1', 'b', 'bookmark', '{}')`],
+      [`INSERT INTO user_security (user_id, master_canary) VALUES ('closed-1', '{}')`],
+      [`SELECT record_my_ext_consent('site_credentials', true, '1', '1')`],
+    ]) expect((await run(db, 'authenticated', 'closed-1', sql)).error?.message, sql).toContain('account_closed')
+    expect(await closed('keep-me')).toBe(false)
+    expect((await bookmark('keep-me')).error).toBeNull()
+  })
+
+  it('下单、兑换、AI 都不放行，兑换码不消耗，用量记录不会重新长出来', async () => {
+    await seedEverything('closed-2')
+    await svc(`purge_user_data('closed-2')`)
+    await svc(`purge_backup_step('closed-2', 60000)`)
+    await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key)
+                  VALUES ('rc-closed', 'unassigned', 'plus_monthly', 0, 'redeem', 'pending', 'CLOSED-01')`)
+    const order = await run(db, 'service_role', null, `SELECT create_payment_order('closed-2', 'plus_monthly', 'wechat', 30)`)
+    // 以 account_banned 开头：pay 云函数据此回 403，而不是「服务繁忙」
+    expect(order.error?.message).toContain('account_banned')
+    expect(await svc(`redeem_code('CLOSED-01', 'closed-2')`)).toMatchObject({ ok: false, reason: 'banned' })
+    expect(await su(db, `SELECT status FROM orders WHERE id = 'rc-closed'`)).toEqual([{ status: 'pending' }])
+    expect(await svc(`charge_ai_turn('closed-2', 't1', 'question', 'f')`)).toMatchObject({ ok: false, reason: 'banned' })
+    for (const { t, col } of await ownedTables()) {
+      expect(await su(db, `SELECT 1 FROM ${t} WHERE ${col} = 'closed-2' LIMIT 1`), t).toEqual([])
+    }
+    // 没注销的账号照常
+    expect((await run(db, 'service_role', null, `SELECT create_payment_order('keep-me', 'plus_monthly', 'wechat', 30)`)).error).toBeNull()
+  })
+
+  it('每张用户能写的归属表都装了拦截', async () => {
+    const rows = await su<{ t: string }>(db, `
+      SELECT DISTINCT table_name AS t FROM information_schema.columns c
+       WHERE table_schema = 'public' AND column_name = 'user_id'
+         AND has_table_privilege('authenticated', format('%I.%I', table_schema, table_name), 'INSERT')
+         AND NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgname = 'aa_reject_closed_account'
+                          AND g.tgrelid = format('%I.%I', table_schema, table_name)::regclass)`)
+    expect(rows.map((r) => r.t)).toEqual([])
+  })
+
+  it('注销不能用来解封：只留封禁截止时间，到期后清掉', async () => {
+    await seedEverything('banned-1')
+    await su(db, `UPDATE user_security SET banned_until = now() + interval '9 days' WHERE user_id = 'banned-1'`)
+    await svc(`purge_user_data('banned-1')`)
+    expect(await ban('banned-1')).toBe(true)
+    expect(await su(db, `SELECT master_canary, vault_canary FROM user_security WHERE user_id = 'banned-1'`)).toEqual([{ master_canary: null, vault_canary: null }])
+    expect(await su(db, `SELECT 1 FROM vault_sync WHERE user_id = 'banned-1'`)).toEqual([])
+    // 留下的那一行本人也改不了
+    expect((await run(db, 'authenticated', 'banned-1', `UPDATE user_security SET master_canary = '{}' WHERE user_id = 'banned-1'`)).error?.message).toContain('account_closed')
+    await svc(`cleanup_expired_data(365, 0)`)
+    expect(await ban('banned-1')).toBe(true)
+    await su(db, `UPDATE user_security SET banned_until = now() - interval '1 day' WHERE user_id = 'banned-1'`)
+    await svc(`cleanup_expired_data(365, 0)`)
+    expect(await su(db, `SELECT 1 FROM user_security WHERE user_id = 'banned-1'`)).toEqual([])
+    expect((await su(db, `SELECT 1 FROM user_security WHERE user_id = 'keep-me'`)).length).toBe(1)
+  })
+
+  it('登记只存哈希，满 1 年删除', async () => {
+    const rows = () => su<{ uid_hash: string }>(db, `SELECT uid_hash FROM private.closed_accounts WHERE uid_hash = private.uid_hash('closed-1')`)
+    expect((await rows())[0].uid_hash).toMatch(/^[0-9a-f]{64}$/)
+    await su(db, `UPDATE private.closed_accounts SET closed_at = now() - interval '366 days' WHERE uid_hash = private.uid_hash('closed-1')`)
+    await svc(`cleanup_expired_data(365, 0)`)
+    expect(await rows()).toEqual([])
   })
 })
 

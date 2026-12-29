@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import type { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { INTERNAL_HEADER, signInternal, verifyInternal } from '../_shared/internal-call'
-import { sendBillingAlerts } from '../_shared/admin-core'
+import { sendAlerts, sendBillingAlerts } from '../_shared/admin-core'
 import { makeUser, openDb, rpc as call, su } from './harness'
 // @ts-expect-error 云函数为 CJS，无类型声明
 import { reconcileOrders } from '../functions/pay/lib/reconcile.js'
@@ -147,6 +147,61 @@ describe('异常收款提醒', () => {
     await run(1, fail)
     expect(await rpc('list_billing_alerts')).toMatchObject([{ order_id: 'o1', reason: 'uncertain' }])
     expect((await rpc('admin_read', { p_view: 'overview' })).uncertain).toBe(1)
+  })
+})
+
+describe('已注销账号待删除提醒', () => {
+  const ports = (notify = vi.fn(async (_s: string, _t: string) => {})) => ({ rpc, notify })
+  const alerts = async () => (await rpc('billing_job')).alerts
+  beforeEach(async () => {
+    await su(db, 'DELETE FROM private.closed_accounts')
+    await su(db, `DELETE FROM auth.users WHERE sub LIKE 'gone%'`)
+  })
+  const close = async (uid: string, ago: string) => {
+    await makeUser(db, uid)
+    await su(db, `INSERT INTO private.closed_accounts (uid_hash, closed_at) VALUES (private.uid_hash($1), now() - $2::interval)`, [uid, ago])
+  }
+
+  it('刚注销 5 分钟内不提醒；之后提醒一次，隔 24 小时再提醒，删完即停；邮件不含邮箱', async () => {
+    await close('gone1', '1 minute')
+    expect(await alerts()).toBe(0)
+    await su(db, `UPDATE private.closed_accounts SET closed_at = '2026-12-31T10:00:00+08'::timestamptz - interval '10 days'`)
+    expect(await alerts()).toBe(1)
+    const p = ports()
+    expect(await sendAlerts(p, 'https://admin.example.test')).toBe(1)
+    expect(p.notify.mock.calls[0].join()).toMatch(/1 个已注销账号待删除[\s\S]*12月21日[\s\S]*12月24日 前删除[\s\S]*admin\.example\.test/)
+    expect(p.notify.mock.calls[0].join()).not.toMatch(/@|gone1/)
+    expect(await alerts()).toBe(0)
+    await su(db, `UPDATE private.billing_alerts_sent SET sent_at = now() - interval '25 hours'`)
+    expect(await sendAlerts(p, '')).toBe(1)
+    // 又有新的：不等 24 小时，一起列出
+    await close('gone2', '10 minutes')
+    expect(await alerts()).toBe(2)
+    await sendAlerts(p, '')
+    expect(p.notify.mock.calls[2][0]).toContain('有 2 个')
+    await su(db, `UPDATE private.billing_alerts_sent SET sent_at = now() - interval '8 days'`)
+    await su(db, `DELETE FROM auth.users WHERE sub LIKE 'gone%'`)
+    expect(await alerts()).toBe(0)
+    await rpc('billing_job', { p_finished: true })
+    expect(await su(db, 'SELECT * FROM private.billing_alerts_sent')).toEqual([])
+  })
+  it('一种提醒发不出去不影响另一种，但任务要记为失败', async () => {
+    await close('gone1', '1 hour')
+    await order('o1', { user: 'deleted:abc' })
+    await reconcile(() => paid())
+    const notify = vi.fn(async (s: string, _t: string) => { if (s.includes('收款')) throw new Error('smtp') })
+    await expect(sendAlerts(ports(notify), '')).rejects.toThrow('smtp')
+    expect(await rpc('list_closed_alerts')).toEqual([])
+    expect(await rpc('list_billing_alerts')).toHaveLength(1)
+  })
+  it('只有已注销且没被封禁的账号才能自动删登录记录', async () => {
+    const can = (uid: string) => rpc('closed_account_deletable', { p_uid: uid })
+    expect(await can(U)).toBe(false)
+    await close('gone1', '1 minute')
+    expect(await can('gone1')).toBe(true)
+    await su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ('gone1', now() + interval '1 day')`)
+    expect(await can('gone1')).toBe(false)
+    await su(db, `DELETE FROM user_security WHERE user_id = 'gone1'`)
   })
 })
 

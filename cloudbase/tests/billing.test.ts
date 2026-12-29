@@ -33,6 +33,8 @@ describe('RPC 可达性', () => {
     `list_reconcile_orders(1)`,
     `record_order_check('x', 'NOTPAY', true)`,
     `list_billing_alerts()`,
+    `list_closed_alerts()`,
+    `closed_account_deletable('${U}')`,
     `mark_billing_alerts('[]')`,
     `billing_job(true)`,
     `resolve_entitlement('${U}')`,

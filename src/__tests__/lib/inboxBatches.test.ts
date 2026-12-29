@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const ask = vi.hoisted(() => vi.fn())
-vi.mock('../../lib/ai/mimoClient.js', () => ({ askMiMoRaw: ask, getMiMoConfig: () => ({ enabled: true }) }))
+vi.mock('../../lib/ai/llmClient.js', () => ({ askLlmRaw: ask, getLlmConfig: () => ({ enabled: true }) }))
 
 import { classifyWithLlm, LLM_CLASSIFY_MAX_BATCHES, LLM_CLASSIFY_MAX_ITEMS } from '../../lib/ai/inboxLlmClassify.js'
 import { MAX_NEW_CATEGORIES } from '../../lib/ai/inboxNewCategory.js'

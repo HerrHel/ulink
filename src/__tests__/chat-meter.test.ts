@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-/** mimo-chat 输出计量（cloudbase/_shared/chat-meter.ts，零依赖纯逻辑直测） */
+/** ai-chat 输出计量（cloudbase/_shared/chat-meter.ts，零依赖纯逻辑直测） */
 import { createChatMeter, settledTokens, shouldReleaseCharge } from '../../cloudbase/_shared/chat-meter.js'
 
 const bytes = (s: string) => new TextEncoder().encode(s)

@@ -11,6 +11,7 @@ import type { searchSemanticBookmarks as SemanticFn } from './ai/semanticSearch.
 import { t } from '../i18n/index.js'
 import { largeScaleSearch } from './searchClient.js'
 import type { SearchHit } from './searchCore/types.js'
+import type * as FuseLib from './searchFuse.js'
 
 /**
  * E2E 锁定态遗留密文不进搜索索引 / 不参与匹配：encryptItem 加密整字段 → 整串三段
@@ -58,6 +59,7 @@ type FuseResult = {
 
 // ── 动态加载 fuse / pinyin ──
 let FuseClass: FuseCtor | null = null
+let _fuseLib: typeof FuseLib | null = null
 let pinyinFn: PinyinFn | null = null
 let matchFn: MatchFn | null = null
 let _libsLoading: Promise<void> | null = null
@@ -74,13 +76,14 @@ function ensureSearchLibs(): boolean {
   if (ready.value) return true
   if (!_libsLoading) {
     _libsLoading = Promise.all([
-      import('fuse.js'),
+      import('./searchFuse.js'),
       import('./pinyin.js'),
       // 语义检索加载失败不能连累主搜索
       import('./ai/semanticSearch.js').catch(() => null),
     ]).then(([fuseMod, pyMod, semMod]) => {
       _semanticFn = semMod?.searchSemanticBookmarks ?? null
-      FuseClass = fuseMod.default as unknown as FuseCtor
+      _fuseLib = fuseMod
+      FuseClass = fuseMod.FuseClass as unknown as FuseCtor
       pinyinFn = pyMod.pinyin as PinyinFn
       matchFn = pyMod.match as MatchFn
       ready.value = true
@@ -97,10 +100,14 @@ function ensureSearchLibs(): boolean {
  * 库未就绪时返回 null（调用方降级为不高亮），并顺带触发加载。
  * 搜索框聚焦时预拉，程序化查询也会触发加载。
  */
-export function pinyinMatch(text: string, query: string, opts?: { continuous?: boolean }): number[] | null {
+export function pinyinMatch(text: string, query: string): number[] | null {
   if (!text || !query) return null
   if (!matchFn) { ensureSearchLibs(); return null }
-  return matchFn(text, query, opts)
+  const run = matchFn(text, query, { continuous: true })
+  if (run?.length) return run
+  // 分散命中只对汉字有意义；纯字母会把「Getting Started」里零散的 g、i、t 都标出来
+  const loose = matchFn(text, query)
+  return loose?.some(i => /[\u3400-\u9fff]/.test(text[i])) ? loose : null
 }
 
 /** 测试/预热：等待 fuse/pinyin 动态 import 完成 */
@@ -300,6 +307,7 @@ let _grpBaseAttrs: CustomAttribute[] | null = null
 let _grpBaseMap: Record<string, Bookmark> | null = null
 let _grpFuse: FuseInstance<GroupSearchItem> | null = null
 let _grpVersion = -1
+let _grpLiteral: ((term: string) => GroupSearchItem[]) | undefined
 
 function _ensureBookmarkBase(bookmarks: Bookmark[], customAttributes: CustomAttribute[], version = -1, forceRebuild = false) {
   if (!ensureSearchLibs() || !FuseClass) {
@@ -308,7 +316,8 @@ function _ensureBookmarkBase(bookmarks: Bookmark[], customAttributes: CustomAttr
   }
   // forceRebuild 为 true 时忽略版本检查，直接重建（用于搜索时触发）
   if (forceRebuild || bookmarks !== _bmBaseRef || customAttributes !== _bmBaseAttrs || version !== _bmVersion) {
-    _bmBaseItems = _buildBookmarkSearchItems(bookmarks, customAttributes)
+    // 回收站里的条目不进索引：否则会先占满建议条数上限，再被调用方过滤掉，真正的结果反而出不来
+    _bmBaseItems = _buildBookmarkSearchItems(bookmarks.filter(b => !b.deletedAt), customAttributes)
     _bmFuse = new FuseClass(_bmBaseItems, { ...FUSE_OPTIONS, keys: BOOKMARK_KEYS })
     _bmBaseRef = bookmarks
     _bmBaseAttrs = customAttributes
@@ -323,7 +332,12 @@ function _ensureGroupBase(groups: SiblingGroup[], bookmarkMap: Record<string, Bo
     return false
   }
   if (forceRebuild || groups !== _grpBaseRef || bookmarkMap !== _grpBaseMap || customAttributes !== _grpBaseAttrs || version !== _grpVersion) {
-    _grpBaseItems = _buildGroupSearchItems(groups, bookmarkMap, customAttributes)
+    const live = groups.filter(g => !g.deletedAt)
+    _grpBaseItems = _buildGroupSearchItems(live, bookmarkMap, customAttributes)
+    // 笔记正文只做字面匹配，不进 Fuse：长文本做模糊匹配又慢又容易误中
+    const inBody = _fuseLib!.noteBodyMatcher(live)
+    const items = _grpBaseItems
+    _grpLiteral = term => { const ids = inBody(term); return ids.size ? items.filter(g => ids.has(g.id)) : [] }
     _grpFuse = new FuseClass(_grpBaseItems, { ...FUSE_OPTIONS, keys: GROUP_KEYS })
     _grpBaseRef = groups
     _grpBaseMap = bookmarkMap
@@ -382,8 +396,8 @@ export function _fallbackGrpIds(
 }
 
 /**
- * 大规模模式首次查询（Worker 尚无任何结果可沿用）时的降级：按空白切词、各词 includes 取交集，
- * 与增量引擎的「多词 AND」口径一致，回包时结果不跳变（整串 includes 会把「docker 部署」当一个词）。
+ * 库未就绪 / 大规模模式首次查询（Worker 尚无任何结果可沿用）时的降级：按空白切词、各词 includes 取交集，
+ * 与正式引擎的「多词 AND」口径一致，回包时结果不跳变（整串 includes 会把「docker 部署」当一个词）。
  */
 function _andOfTerms(q: string, match: (term: string) => Set<string>): Set<string> {
   const terms = [...new Set(q.toLowerCase().split(/\s+/).filter(Boolean))]
@@ -452,9 +466,9 @@ export function searchBookmarkIds(
       ? new Set(res.hits.map(h => h.id))
       : _andOfTerms(q, term => _fallbackBmIds(bookmarks, term, customAttributes))
   } else if (!_ensureBookmarkBase(bookmarks, customAttributes, version, needsRebuild) || !_bmFuse) {
-    matchedIds = _fallbackBmIds(bookmarks, q, customAttributes)
+    matchedIds = _andOfTerms(q, term => _fallbackBmIds(bookmarks, term, customAttributes))
   } else {
-    const results = _bmFuse.search(q)
+    const results = _fuseLib!.fuseSearch(_bmFuse, q)
     matchedIds = new Set(results.map(r => r.item.id))
   }
 
@@ -500,9 +514,9 @@ export function searchGroupIds(
       ? new Set(res.hits.map(h => h.id))
       : _andOfTerms(q, term => _fallbackGrpIds(groups, term, bookmarkMap, customAttributes))
   } else if (!_ensureGroupBase(groups, bookmarkMap, customAttributes, version, needsRebuild) || !_grpFuse) {
-    matchedIds = _fallbackGrpIds(groups, q, bookmarkMap, customAttributes)
+    matchedIds = _andOfTerms(q, term => _fallbackGrpIds(groups, term, bookmarkMap, customAttributes))
   } else {
-    const results = _grpFuse.search(q)
+    const results = _fuseLib!.fuseSearch(_grpFuse, q, undefined, _grpLiteral)
     matchedIds = new Set(results.map(r => r.item.id))
   }
 
@@ -549,6 +563,7 @@ export function _buildHighlightSegments(text: string, indices: ReadonlyArray<rea
 
 export function _extractHighlights(fuseResult: FuseResult, keyMap: Record<string, string>): Record<string, HighlightSegment[]> {
   const out: Record<string, HighlightSegment[]> = {}
+  const ranges: Record<string, ReadonlyArray<readonly [number, number]>> = {}
   for (const match of fuseResult.matches || []) {
     if (!match.key || !match.indices?.length) continue
     // M8 修复：拼音 key（titlePy/notesPy/namePy/childTitlePy 等）命中时，Fuse 的 match.value 是
@@ -558,7 +573,9 @@ export function _extractHighlights(fuseResult: FuseResult, keyMap: Record<string
     // 渲染层对无原文字段段时用 fallback 原文显示（SearchSuggest 已用 item.title/name 显示主标题）。
     if (match.key.endsWith('Py') || match.key.endsWith('PyInitial')) continue
     const label = keyMap[match.key] || match.key
-    out[label] = _buildHighlightSegments(match.value || '', match.indices)
+    // 多词检索时同一字段会有多条命中，合并后再切段，否则只剩最后一个词高亮
+    ranges[label] = ranges[label] && _fuseLib ? _fuseLib.mergeMatchRanges([...ranges[label], ...match.indices]) : match.indices
+    out[label] = _buildHighlightSegments(match.value || '', ranges[label])
   }
   return out
 }
@@ -647,26 +664,26 @@ export function searchWithHighlights(
   } else if (largeRes === null || !_ensureBookmarkBase(bookmarks, customAttributes, version, needsRebuildBm) || !_bmFuse) {
     // largeRes === null：大规模模式下 Worker 结果未到，直接 includes 降级（绝不在主线程建 Fuse）
     // 降级：无高亮
-    const bmIds = _fallbackBmIds(bookmarks, q, customAttributes)
-    bookmarkResults = bookmarks.filter(b => bmIds.has(b.id)).slice(0, maxResults).map(b => ({
+    const bmIds = _andOfTerms(q, term => _fallbackBmIds(bookmarks, term, customAttributes))
+    bookmarkResults = bookmarks.filter(b => !b.deletedAt && bmIds.has(b.id)).slice(0, maxResults).map(b => ({
       id: b.id, title: _plain(b.title || ''), url: _plain(b.url || ''), _highlights: {},
     }))
-    const grpIds = _fallbackGrpIds(groups, q, bookmarkMap, customAttributes)
-    groupResults = groups.filter(g => grpIds.has(g.id)).slice(0, GROUP_SUGGEST_LIMIT).map(g => ({
+    const grpIds = _andOfTerms(q, term => _fallbackGrpIds(groups, term, bookmarkMap, customAttributes))
+    groupResults = groups.filter(g => !g.deletedAt && grpIds.has(g.id)).slice(0, GROUP_SUGGEST_LIMIT).map(g => ({
       id: g.id, name: _plain(g.name || ''), _isGroup: true,
       _displayTitle: _plain(g.name || '') || t('cards.unnamedGroup'),
       bookmarkIds: g.bookmarkIds,
       _highlights: {},
     }))
   } else {
-    const bmResults = _bmFuse.search(q, { limit: maxResults })
+    const bmResults = _fuseLib!.fuseSearch(_bmFuse, q, maxResults)
     bookmarkResults = bmResults.map(r => {
       const highlights = _extractHighlights(r as unknown as FuseResult, BM_KEY_MAP)
       const bmItem = r.item as BookmarkSearchItem
       // 拼音/首字母命中时，若中文标题未被精确命中高亮，用 matchFn 补齐中文高亮段
       if (!highlights.title && matchFn && bmItem.title) {
         try {
-          const matchedIndices = matchFn(bmItem.title, q, { continuous: true }) || matchFn(bmItem.title, q)
+          const matchedIndices = pinyinMatch(bmItem.title, q)
           if (matchedIndices && matchedIndices.length) {
             highlights.title = _buildHighlightSegments(bmItem.title, _indicesToRanges(matchedIndices))
           }
@@ -682,13 +699,13 @@ export function searchWithHighlights(
 
     const needsRebuildGrp = forceRebuild || (!!_grpFuse && version !== _grpVersion)
     if (_ensureGroupBase(groups, bookmarkMap, customAttributes, version, needsRebuildGrp) && _grpFuse) {
-      const grpResults = _grpFuse.search(q, { limit: GROUP_SUGGEST_LIMIT })
+      const grpResults = _fuseLib!.fuseSearch(_grpFuse, q, GROUP_SUGGEST_LIMIT, _grpLiteral)
       groupResults = grpResults.map(r => {
         const highlights = _extractHighlights(r as unknown as FuseResult, GRP_KEY_MAP)
         const grpItem = r.item as GroupSearchItem
         if (!highlights.name && matchFn && grpItem.name) {
           try {
-            const matchedIndices = matchFn(grpItem.name, q, { continuous: true }) || matchFn(grpItem.name, q)
+            const matchedIndices = pinyinMatch(grpItem.name, q)
             if (matchedIndices && matchedIndices.length) {
               highlights.name = _buildHighlightSegments(grpItem.name, _indicesToRanges(matchedIndices))
             }
@@ -754,8 +771,12 @@ export function searchWithHighlights(
  */
 export function clearSearchCache(): void {
   largeScaleSearch.reset()
+  _fuseLib?.clearNoteTextCache()
   _pyCache.clear()
   _pyInitialCache.clear()
   _bmBaseRef = null; _bmBaseItems = []; _bmBaseAttrs = null; _bmFuse = null; _bmVersion = -1
-  _grpBaseRef = null; _grpBaseItems = []; _grpBaseMap = null; _grpBaseAttrs = null; _grpFuse = null; _grpVersion = -1
+  _grpBaseRef = null; _grpBaseItems = []; _grpBaseMap = null; _grpBaseAttrs = null; _grpFuse = null; _grpVersion = -1; _grpLiteral = undefined
 }
+
+/** 大库在后台线程检索：该词的结果没回来前，建议列表里还是上一个词的 */
+export const isSearchPending = (q: string): boolean => largeScaleSearch.isPending(q.trim())

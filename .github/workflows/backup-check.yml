@@ -5,7 +5,7 @@ name: backup-check
 # 静默失败时没有任何东西会通知人，所以每天查一次「今天（Asia/Shanghai）有没有备份」：
 # 没有就让 job 亮红 → GitHub 给仓库 owner 发失败邮件。
 #
-# 只读：仅执行一条 SELECT，不写库。
+# 只读：执行备份和引用完整性 SELECT，不写库。
 
 on:
   schedule:
@@ -23,6 +23,7 @@ jobs:
     env:
       ENV_ID: ulink-d1g5srvjo54b1886a
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: '20'
@@ -66,5 +67,13 @@ jobs:
             exit 1
           else
             echo "::error::无法解析备份查询结果"
+            exit 1
+          fi
+
+          HEALTH=$(node --input-type=module -e "import {healthSql} from './scripts/continuity.mjs'; console.log(healthSql)")
+          CHECK="WITH stats AS ($HEALTH) SELECT CASE WHEN (j::jsonb->>'parents')::bigint=0 AND (j::jsonb->>'members')::bigint=0 AND (j::jsonb->>'duplicates')::bigint=0 AND (j::jsonb->>'malformed')::bigint=0 AND (j::jsonb->>'categories')::bigint=0 THEN 'REFS_OK' ELSE 'REFS_INVALID' END AS result FROM stats"
+          $CLI db execute -e "$ENV_ID" --sql "$CHECK" --json > /tmp/refs.json
+          if ! node -e "const raw=require('fs').readFileSync('/tmp/refs.json','utf8');const row=JSON.parse(raw.slice(raw.indexOf('{'))).data.Rows[0];process.exit((typeof row==='string'?JSON.parse(row):row)[0]==='REFS_OK'?0:1)"; then
+            echo "::error::数据引用异常或查询结果无法辨认，请运行 --health 查看分类计数"
             exit 1
           fi

@@ -240,7 +240,8 @@ html:not([data-theme="dark"]) .share-theme-btn svg{
 .header-search{
   position:absolute;left:50%;transform:translateX(-50%);
   width:40%;min-width:200px;max-width:480px;
-  z-index:5;
+  /* 必须高过筛选栏：建议下拉的层级被关在这一层里，低了会整个压在筛选栏下面 */
+  z-index:calc(var(--z-bar) + 1);
 }
 .header-left{
   display:flex;align-items:center;gap:8px;
@@ -262,9 +263,18 @@ html:not([data-theme="dark"]) .share-theme-btn svg{
   width:16px;height:16px;color:var(--text-muted);pointer-events:none;
 }
 .search-box>span svg{display:block;width:16px;height:16px}
+.search-clear{
+  position:absolute;right:6px;top:50%;transform:translateY(-50%);
+  display:flex;align-items:center;justify-content:center;
+  width:24px;height:24px;padding:0;
+  border:none;border-radius:var(--radius-sm);
+  background:transparent;color:var(--text-muted);cursor:pointer;
+}
+.search-clear svg{width:14px;height:14px}
+.search-clear:hover{background:var(--surface-hover);color:var(--text)}
 .search-input{
   width:100%;height:36px;
-  padding:0 14px 0 36px;
+  padding:0 34px 0 36px;
   /* 浅底细边：不与页面内容抢焦点，聚焦时再抬起 */
   background:var(--surface);
   border:1px solid var(--border);

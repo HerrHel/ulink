@@ -27,6 +27,13 @@ const AUDIO_MIME = new Set([
 const VIDEO_MIME = new Set(['video/mp4', 'video/quicktime', 'video/webm'])
 const IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp'])
 
+/** 浏览器 / 系统给出的别名类型 → 存储桶白名单里的类型（迁移 20261101000001，不在名单里会被拒收） */
+const MIME_ALIAS: Record<string, string> = {
+  'audio/mp3': 'audio/mpeg',
+  'audio/x-m4a': 'audio/mp4',
+  'video/x-m4v': 'video/mp4',
+}
+
 export interface DeepUploadFile {
   kind: DeepUploadKind
   url: string
@@ -87,7 +94,11 @@ export async function uploadDeepMediaFile(file: File, userId: string): Promise<D
   if (!st || typeof st.upload !== 'function') throw new Error('上传存储不可用')
   const path = `${userId}/deep/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName(file.name)}`
   const fallbackMime = kind === 'audio' ? 'audio/mpeg' : kind === 'video' ? 'video/mp4' : 'image/jpeg'
-  const { error } = await st.upload(path, file, { contentType: file.type || fallbackMime, upsert: false })
+  const type = file.type.toLowerCase()
+  const mime = MIME_ALIAS[type] || type || fallbackMime
+  // 存储 SDK 可能读 File 自带的类型，改了类型名就换一个 File 再传
+  const body = mime === file.type ? file : new File([file], file.name, { type: mime })
+  const { error } = await st.upload(path, body, { contentType: mime, upsert: false })
   if (error) throw new Error((error as Error)?.message || '上传失败')
   // 两种存储 SDK 的返回字段大小写不同（publicUrl / publicURL），按最宽形态读取
   const pub = (await Promise.resolve(st.getPublicUrl?.(path))) as

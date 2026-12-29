@@ -2,21 +2,21 @@
   <!-- 反馈 / 建议 弹窗：直接填写内容提交到企业邮箱（保留复制 / mailto 兜底） -->
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="uiStore.overlays.feedback" class="modal-mask open" role="dialog" aria-modal="true" :aria-label="t('settings.feedback')" @mousedown="onFeedbackMaskMouseDown" @click="onFeedbackMaskClick">
+      <div v-if="uiStore.overlays.feedback" class="modal-mask open" role="dialog" aria-modal="true" :aria-label="title" @mousedown="onFeedbackMaskMouseDown" @click="onFeedbackMaskClick">
         <div class="modal modal-sm">
           <div class="modal-head">
-            <h2>{{ t('settings.feedback') }}</h2>
+            <h2>{{ title }}</h2>
             <button type="button" class="modal-close" :title="t('common.close')" :aria-label="t('common.close')" @click="uiStore.overlays.feedback = false" v-html="I.close"></button>
           </div>
           <div class="modal-body">
-            <p class="sp-feedback-hint">{{ t('settings.feedbackFormHint') }}</p>
+            <p class="sp-feedback-hint">{{ refundId ? t('settings.refundHint') : t('settings.feedbackFormHint') }}</p>
             <textarea
               ref="feedbackTextEl"
               class="form-textarea sp-feedback-text"
               rows="5"
               maxlength="2000"
               :placeholder="t('settings.feedbackPlaceholder')"
-              :aria-label="t('settings.feedback')"
+              :aria-label="title"
               v-model="feedbackText"
             ></textarea>
             <!-- 按钮被禁用时必须给出原因：只显示计数的话，用户不知道还差几个字 -->
@@ -69,7 +69,7 @@
               <button type="button" class="sp-feedback-copy" :title="t('settings.copyEmail')" :aria-label="t('settings.copyEmail')" @click="copyFeedbackEmail"><span aria-hidden="true" v-html="I.copy"></span></button>
             </div>
             <button class="btn btn-primary" :disabled="!canSendFeedback" @click="captcha.visible ? submitCaptchaAndRetry() : submitFeedback()">
-              {{ feedbackSending ? t('settings.feedbackSending') : t('settings.feedbackSend') }}
+              {{ feedbackSending ? t('settings.feedbackSending') : refundId ? t('settings.refundSend') : t('settings.feedbackSend') }}
             </button>
           </div>
         </div>
@@ -81,12 +81,14 @@
 <script setup lang="ts">
 /**
  * 设置面板 · 反馈 / 建议弹窗（入口在「关于与帮助」页）。
+ * 交易记录底部的「申请退款」也用它：uiStore.refundOrderId 非空时预填订单号与账号邮箱，审核与退款仍由人工处理。
  * 打开状态为 uiStore.overlays.feedback；每次打开自动重置表单并后台预解 PoW。
  * 人机验证：PoW 无感放行，失效时回落 CloudBase 图形验证码。
  */
 import { computed, nextTick, ref, reactive, watch } from 'vue'
 import { useMaskClose } from '../../../composables/ui/useMaskClose.js'
 import { useUIStore } from '../../../stores/ui.js'
+import { useAuthStore } from '../../../stores/auth.js'
 import { invokeCbFunction, getCbFnBase, getCbAuth, ensureCbReady } from '../../../lib/cloudbase.js'
 import { solvePow } from '../../../lib/pow.js'
 import { toast } from '../../../lib/toast.js'
@@ -95,6 +97,8 @@ import { I } from '../../../config/icons.js'
 import { t, useI18n } from '../../../i18n/index.js'
 
 const uiStore = useUIStore()
+const refundId = ref('')
+const title = computed(() => refundId.value ? t('settings.refundApply') : t('settings.feedback'))
 
 const { locale } = useI18n()
 
@@ -210,8 +214,10 @@ const feedbackTooShort = computed(() => {
 
 /** 弹窗每次打开：清空表单与验证状态，并后台预解 PoW（用户打字期间解完，提交零等待、零感知） */
 function resetFeedbackForm() {
-  feedbackText.value = ''
-  feedbackContact.value = ''
+  refundId.value = uiStore.refundOrderId
+  uiStore.refundOrderId = ''
+  feedbackText.value = refundId.value ? t('settings.refundDraft', { id: refundId.value }) : ''
+  feedbackContact.value = refundId.value ? useAuthStore().user?.email || '' : ''
   feedbackHoneypot.value = ''
   captcha.visible = false
   captcha.imageData = ''
@@ -311,7 +317,7 @@ async function copyFeedbackEmail() {
 }
 
 function openFeedbackMail() {
-  window.open('mailto:' + FEEDBACK_EMAIL + '?subject=' + encodeURIComponent(t('settings.feedbackSubject')), '_blank')
+  window.open('mailto:' + FEEDBACK_EMAIL + '?subject=' + encodeURIComponent(refundId.value ? t('settings.refundDraft', { id: refundId.value }).split('\n')[0] : t('settings.feedbackSubject')), '_blank')
 }
 
 async function submitFeedback() {
@@ -356,7 +362,7 @@ async function submitFeedback() {
       toast(t(FEEDBACK_ERROR_KEYS[errCode] || 'settings.feedbackFailed'), false)
       return
     }
-    toast(t('settings.feedbackSent'), true)
+    toast(refundId.value ? t('settings.refundSent') : t('settings.feedbackSent'), true)
     feedbackText.value = ''
     feedbackContact.value = ''
     uiStore.overlays.feedback = false

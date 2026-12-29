@@ -195,9 +195,7 @@ const verifying = ref(false)
 const verified = ref(false)
 const inputRef = ref<HTMLInputElement | null>(null)
 const codeInputRef = ref<HTMLInputElement | null>(null)
-// onVerify 成功后延迟关闭弹窗的 timer。需在弹窗提前关闭（手动 X / 遮罩 / 取消 / Esc�?
-// 时清掉，否则 800ms 到点回调仍会�?checkE2EStatus + initialSync —�?用户已明确取消登录流�?
-// 后系统不应再自作主张触发全量云端同步�?
+// 登录成功后延迟收尾（关弹窗、核对归属、首次同步）的 timer；组件卸载或重复登录时清掉
 const syncTimer = ref<number | null>(null)
 
 const isZh = computed(() => getLocale().toLowerCase().startsWith('zh'))
@@ -224,12 +222,8 @@ watch(() => auth.authModalOpen, (open) => {
   } else {
     password.value = ''
     code.value = ''
-    if (syncTimer.value !== null) {
-      // 弹窗关闭（含手动 X / 遮罩 / 取消 / Esc 任一路径，均会置 authModalOpen=false）时
-      // 取消 pending 的成功回�?timer，防 800ms 后仍触发 checkE2EStatus + initialSync�?
-      clearTimeout(syncTimer.value)
-      syncTimer.value = null
-    }
+    // 成功提示期间关掉弹窗不取消 syncTimer：账号已经登录，核对数据归属和首次同步不能省，
+    // 否则会登录着这个账号、却看着上一个账号的本机数据，直到刷新页面
   }
 })
 

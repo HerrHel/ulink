@@ -206,7 +206,8 @@ export function openBookmark(bm: Bookmark) {
     extPanel.readerBookmarkId = bm.id
     return
   }
-  window.open(safeUrl, '_blank')
+  // noopener：否则打开的网站能通过 window.opener 把与链这一页换成仿冒页面
+  window.open(safeUrl, '_blank', 'noopener')
 }
 
 export function visit(e: Event | null, id?: string) {

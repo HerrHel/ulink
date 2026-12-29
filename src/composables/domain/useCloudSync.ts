@@ -55,6 +55,8 @@ export { _mergeIntoLocal, _deleteWithoutEcho, _permanentDeleteWithoutEcho } from
 export { _opNeedsUnlock } from './syncPush.js'
 export { setGroupPublic, fetchPublicGroup } from './syncShare.js'
 
+let detachListeners: (() => void) | undefined
+let wakeGeneration = 0
 let _initialized: { uid: string } | null = null
 let _syncTimer: ReturnType<typeof setTimeout> | null = null
 /** 身份认领只试一次（模块级，跨 initialSync 复用同一会话） */
@@ -484,10 +486,14 @@ export function useCloudSync() {
   async function ensureLocalOwner(): Promise<boolean> {
     const userId = _getUserId()
     if (!userId) return true
+    // 账号可能已在其他设备注销。本机数据已归属它时服务端会拒绝写入，后台核对即可；
+    // 否则必须等结果：不能把游客数据并进一个已注销的账号，也不必为它换仓
+    const closed = import('./useAccountDeletion.js').then(m => m.checkClosedAccount(userId)).catch(() => false)
     if (getDataOwner() === userId && isSyncAllowedFor(userId)) {
       syncStore.ownerBlocked = false
       return true
     }
+    if (await closed || _getUserId() !== userId) return false
     // 换仓前把本实例未落盘的编辑写进「原归属账号」的现场，随后整体入仓
     let saved = false
     try { saved = await flushSaveAppData() } catch { /* 保护尚未落盘的旧账号编辑 */ }
@@ -601,61 +607,68 @@ export function useCloudSync() {
     await refreshPendingCount()
   }
 
-  function _onOnline() {
-    if (syncStore.ownerBlocked) return
-    if (!isLoggedIn.value) return
-    const enqueuePromise = enqueueDirtyAsOps()
-    if (syncStore.realtimeStatus !== 'connected') {
-      // 断线重连：subscribeRealtime 不传回调，避免 SUBSCRIBED 再触发一次 pullChanges。
-      // 显式 pullChanges 已做全面拉取，重连后靠 Realtime 增量事件即可。
-      unsubscribeRealtime()
-      subscribeRealtime()
-    }
-    // R-RESURRECT：先 pull 后 push。旧顺序先推后拉——离线期间积压的 op（op.data 是
-    // 入队时刻的存活快照）会把远端刚写入的软删墓碑盖掉（删除复活；且复活行携带旧
-    // updated_at_num，删除端的增量 pull 走 gt 过滤永远看不到，分叉无法自愈）。先
-    // pull 让 dirty/pending 项经 decideRemoteApply 转 conflict/soft-delete，再推剩余
-    // op；服务端 032 触发器对残留的旧快照复活做最终兜底。
-    void guardedBackgroundSync(() => withLock('linkvault-sync', async () => {
-      await enqueuePromise
-      await reenqueueDeadDeletes()
-      await reenqueueDeadUpserts()
-      if (await pullChanges()) await pushFromQueue()
-    }))
-    triggerAiSync(false)
-  }
-
-  function _onVisibilityChange() {
-    if (syncStore.ownerBlocked || document.visibilityState !== 'visible' || !isLoggedIn.value) return
-    if (syncStore.realtimeStatus !== 'connected' && syncStore.realtimeStatus !== 'connecting') {
-      unsubscribeRealtime()
-      subscribeRealtime()
-      void guardedBackgroundSync(() => withLock('linkvault-sync', async () => {
-        await reenqueueDeadDeletes()
-        if (syncStore.autoSync) await reenqueueDeadUpserts()
-        if ((await pullChanges()) && syncStore.autoSync) {
-          await enqueueDirtyAsOps()
-          await pushFromQueue()
-        }
-      }))
-      triggerAiSync(false)
+  // 等锁、慢拉取期间合并唤醒。只留一次尾随同步，联网事件优先，手动操作独立。
+  type Wake = 'online' | 'visible'
+  let active: { uid: string; generation: number; next?: Wake } | undefined
+  function wake(reason: Wake) {
+    const uid = _getUserId()
+    if (!uid || syncStore.ownerBlocked || !isLoggedIn.value) return
+    if (active?.uid === uid && active.generation === wakeGeneration) {
+      if (active.next !== 'online') active.next = reason
       return
     }
-    void guardedBackgroundSync(() => withLock('linkvault-sync', async () => {
-      await reenqueueDeadDeletes()
-      if (syncStore.autoSync) await reenqueueDeadUpserts()
-      if ((await pullChanges()) && syncStore.autoSync) {
-        // #11: 与上面的重连分支同口径，await 入队完成再 push，避免读空队列
-        await enqueueDirtyAsOps()
-        await pushFromQueue()
+    const job: NonNullable<typeof active> = { uid, generation: wakeGeneration }
+    active = job
+    const current = () => job.generation === wakeGeneration && isLoggedIn.value &&
+      !syncStore.ownerBlocked && uid === _getUserId()
+    const online = reason === 'online'
+    if (syncStore.realtimeStatus !== 'connected' && (online || syncStore.realtimeStatus !== 'connecting')) {
+      unsubscribeRealtime()
+      subscribeRealtime()
+    }
+    const run = async () => {
+      const saved = online ? Promise.resolve(enqueueDirtyAsOps()).then(() => true, () => false) : true
+      if (getSyncCircuitSnapshot().msUntilRetry > 0) {
+        await saved
+        return
       }
-    }))
+      // 离线积压的快照可能已在他端删除，必须先拉后推。拿到锁后再判熔断。
+      await withLock('linkvault-sync', async () => {
+        if (!await saved || !current()) return
+        await guardedBackgroundSync(async () => {
+          await reenqueueDeadDeletes()
+          if (!current()) return
+          if (online || syncStore.autoSync) await reenqueueDeadUpserts()
+          if (!current() || !await pullChanges() || !current()) return
+          if (!online && !syncStore.autoSync) return
+          if (!online) await enqueueDirtyAsOps()
+          if (current()) await pushFromQueue()
+        })
+      })
+    }
+    void run().catch(() => {}).finally(() => {
+      if (active !== job) return
+      active = undefined
+      if (job.next && current()) wake(job.next)
+    })
     triggerAiSync(false)
+  }
+  function _onOnline() { wake('online') }
+  function _onVisibilityChange() {
+    if (document.visibilityState === 'visible') wake('visible')
+  }
+
+  function detach() {
+    wakeGeneration++
+    active = undefined
+    window.removeEventListener('online', _onOnline)
+    document.removeEventListener('visibilitychange', _onVisibilityChange)
   }
 
   function initOnlineListener() {
-    window.removeEventListener('online', _onOnline)
-    document.removeEventListener('visibilitychange', _onVisibilityChange)
+    const removePrevious = detachListeners ?? detach
+    removePrevious()
+    detachListeners = detach
     window.addEventListener('online', _onOnline)
     document.addEventListener('visibilitychange', _onVisibilityChange)
     if (isLoggedIn.value && !syncStore.ownerBlocked) {
@@ -664,9 +677,10 @@ export function useCloudSync() {
   }
 
   function destroyOnlineListener() {
-    window.removeEventListener('online', _onOnline)
-    document.removeEventListener('visibilitychange', _onVisibilityChange)
-    unsubscribeRealtime()
+    // useAppLifecycle 卸载时会重新调用 useCloudSync，必须移除注册时的闭包。
+    detachListeners?.()
+    detachListeners = undefined
+    unsubscribeRealtime(true)
   }
 
   /**
@@ -686,6 +700,7 @@ export function useCloudSync() {
   }
 
   async function resetSyncState() {
+    wakeGeneration++
     _initialized = null
     _claimTried = false
     _lastClaim.value = null

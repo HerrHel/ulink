@@ -167,6 +167,25 @@ describe('createCloudBaseSyncPort — upsert', () => {
     ])
   })
 
+  it('回查出错不能当成写入确认', async () => {
+    const { client } = makeFakeDb(call => ({
+      data: null, error: call.op === 'select' ? { message: 'Failed to fetch' } : null,
+    }))
+    const result = await createCloudBaseSyncPort(client).upsert('bookmarks', { id: 'b1', user_id: 'u1' })
+    expect(result.error?.message).toBe('Failed to fetch')
+  })
+
+  it('部分命中须完全一致，旧值和其他账号的数据不能确认', async () => {
+    const rows = ['a', 'b', 'c', 'd'].map(id => ({ id, user_id: 'u', title: 'new' }))
+    const { client } = makeFakeDb(call => {
+      if (call.op === 'upsert') return { data: null, error: null }
+      if (call.selectOpts?.head) return { data: null, error: null, count: 3 }
+      return { data: [rows[0], { ...rows[1], title: 'old' }, { ...rows[2], user_id: 'other' }], error: null }
+    })
+    const result = await createCloudBaseSyncPort(client).upsert('bookmarks', rows)
+    expect(result.confirmedIds).toEqual(['a'])
+  })
+
   it('批量 upsert 回查按 in(ids) 命中 N 行 → count=N', async () => {
     const { client, calls } = makeFakeDb((call) => {
       if (call.op === 'upsert') return { data: null, error: null }
@@ -193,6 +212,31 @@ describe('createCloudBaseSyncPort — upsert', () => {
   })
 })
 
+it('独立清单不受排序影响，缺行、重复、同 ID 改写都可识别', async () => {
+  const { sameVersions } = await import('../../composables/domain/syncPortCore')
+  const a = { id: 'a', updated_at: '1' }
+  const b = { id: 'b', updated_at: null }
+  expect(sameVersions([a, b], [b, a])).toBe(true)
+  expect(sameVersions([a], [a, b])).toBe(false)
+  expect(sameVersions([a, a], [a, b])).toBe(false)
+  expect(sameVersions([a], [{ ...a, updated_at: '2' }])).toBe(false)
+  expect(sameVersions(null, [])).toBe(false)
+})
+
+describe('同步读取完整性', () => {
+  it.each([null, {}, [null], [{ id: '' }], [{ id: 'a', user_id: 'other' }]].map(data => ({ data })))('拒绝畸形或跨账号数据 %#', async ({ data }) => {
+    const { client } = makeFakeDb(() => ({ data, error: null }))
+    const port = createCloudBaseSyncPort(client)
+    for (const result of await Promise.all([
+      port.selectSince('bookmarks', 'u1', 0), port.selectSoftDeleted('bookmarks', 'u1', 0), port.selectAllIds('bookmarks', 'u1', true),
+    ])) {
+      expect(result.error?.message).toBe('Invalid sync page')
+      expect(result.data).toBeNull()
+    }
+    expect((await port.selectGraveyardIds('u1')).error).toBeTruthy()
+  })
+})
+
 describe('createCloudBaseSyncPort — update 的 count 契约', () => {
   it('原生不返回 count 时补 head count，且过滤条件为 id + user_id', async () => {
     const { client, calls } = makeFakeDb((call) => {
@@ -212,6 +256,14 @@ describe('createCloudBaseSyncPort — update 的 count 契约', () => {
       { method: 'eq', args: ['id', 'b1'] },
       { method: 'eq', args: ['user_id', 'u1'] },
     ])
+  })
+
+  it('更新后的回查错误保留限流信号', async () => {
+    const { client } = makeFakeDb(call => ({
+      data: null, error: call.op === 'select' ? { code: '429', message: 'too many requests' } : null,
+    }))
+    const result = await createCloudBaseSyncPort(client).update('bookmarks', 'b1', 'u1', { title: 'y' })
+    expect(result.error?.code).toBe('429')
   })
 
   it('无匹配行（count=0）如实返回 0，不被当成成功', async () => {

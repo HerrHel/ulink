@@ -69,14 +69,18 @@ export function manualChunks(id: string): string | undefined {
   // 知识表只留 domainSets（registrableDomain 首屏要用）；其余数据表的使用方自 2026-12-22 起
   // 全部懒加载，归进来反而会把它们拖回首屏。
   const norm = id.replace(/\\/g, '/')
+  // 搜索 Worker 不可用时两种索引同时加载，复用同一份依赖和压缩字典。
+  if (/\/src\/lib\/searchCore\/(?:hybridIndex|tagGraph|ragIndex)\.ts$/.test(norm)) return 'search-index'
+  // 弹窗共用的小型表单工具，避免每个工具都产生独立请求。
+  if (/\/src\/(?:composables\/ui\/useMaskClose|components\/modals\/validatePwResetInput)\.ts$/.test(norm)) return 'form-utils'
   // 同一操作流程中的小型异步视图共用依赖，避免为每个弹窗单独生成加载清单。
   if (/\/components\/modals\/(?:E2E\w+|Vault\w+|SetPassword)Modal\.vue/.test(norm)) return 'security-dialogs'
   // 与弹窗同包：弹窗开着时改密 / 重置所需代码必定已下载，断网也不会卡住
   if (/\/src\/(?:composables\/domain\/e2eKeyOps|lib\/masterRecovery)\.ts$/.test(norm)) return 'security-dialogs'
   if (/\/components\/modals\/(?:Category|Attribute|GroupEdit|Choice|Confirm)Modal\.vue/.test(norm)) return 'edit-dialogs'
-  if (/\/components\/overlays\/(?:ContextMenu|ActionSheet|AddPopover|BatchPopover)\.vue/.test(norm)) return 'action-menus'
+  if (/\/components\/(?:overlays\/(?:ContextMenu|ActionSheet|AddPopover|BatchPopover|AttrDropdown)|shell\/Batch(?:Bar|Bottom))\.vue/.test(norm)) return 'action-menus'
   // 只依赖 Vue/Pinia 的首屏状态与本地存储封装，保持独立于业务数据和异步面板。
-  if (/\/src\/stores\/(undo|e2e|vault|sync|storage|vaultHistory|extPanel|overlay)\.ts$/.test(norm) || norm.endsWith('/src/composables/domain/e2eCipher.ts')) return 'base-stores'
+  if (/\/src\/stores\/(undo|e2e|vault|sync|storage|vaultHistory|extPanel|overlay|attrDropdown|contextMenu)\.ts$/.test(norm) || norm.endsWith('/src/composables/domain/e2eCipher.ts')) return 'base-stores'
   if (
     norm.endsWith('/src/crypto.ts') ||
     // 主页和私密同步共用同一个小型 Web Locks 封装。
@@ -114,7 +118,11 @@ export function manualChunks(id: string): string | undefined {
   ) {
     return 'core-shared'
   }
+  // 登录态相关的小模块都在首屏静态依赖里：合成一个包，少几个首屏请求，压缩也更好
+  if (/\/src\/(?:stores\/auth|lib\/(?:authDriver|abuseGate)|composables\/domain\/useAuth)\.ts$/.test(norm)) return 'auth'
+  // 书签与笔记操作：首屏卡片和后加载的浮层、弹窗都要用；不归组会按引用关系拆成多个零碎首屏分包
+  if (/\/src\/(?:stores\/actionSheet|composables\/(?:domain\/(?:useBookmark|useGroup|syncShare)|ui\/(?:useUI|useIconPreview)|interaction\/navState)|lib\/(?:samePage|bookmarkDedup|editor|ai\/styleSamples))\.ts$/.test(norm)) return 'bookmark-core'
   // 同步编排与推拉链都在首屏静态依赖里：合成一个包，既不并进 app 主分包，也不拆出多个首屏请求
-  if (/\/src\/composables\/domain\/(?:sync(?:Push|Pull|Dedup|Circuit|LocalMerge|MergeCore|PortCore|RemotePort(?:\.cloudbase)?)|useCloudSync|useSync(?:Realtime|Mapping|History|Conflict)|masterCanary)\.ts$/.test(norm)) return 'sync-core'
+  if (/\/src\/composables\/domain\/(?:sync(?:Busy|Push|Pull|Dedup|Circuit|LocalMerge|MergeCore|PortCore|RemotePort(?:\.cloudbase)?)|useCloudSync|useSync(?:Realtime|Mapping|History|Conflict)|masterCanary)\.ts$/.test(norm)) return 'sync-core'
   return undefined
 }

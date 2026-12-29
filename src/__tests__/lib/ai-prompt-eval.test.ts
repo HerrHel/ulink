@@ -6,23 +6,23 @@
  *    中英双语、分类/属性/情境切片注入与截断；
  * 2. sanitizeForPrompt / sanitizeToolResult：控制字符/反引号/凭证脱敏/截断；
  * 3. extractBookmarksFromVideo：URL 截断与用户提问透传（锁死「答非所问」回归）；
- * 4. parseMiMoReply：ulink-card 解析与非 http/内网地址拒绝。
+ * 4. parseLlmReply：ulink-card 解析与非 http/内网地址拒绝。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   buildUlinkSystemPrompt,
   sanitizeForPrompt,
   sanitizeToolResult,
-  parseMiMoReply,
-} from '../../lib/ai/mimoClient.js'
-import { UNTRUSTED_DATA_OPEN, UNTRUSTED_DATA_CLOSE, wrapUntrustedData } from '../../lib/ai/mimoPrompt.js'
+  parseLlmReply,
+} from '../../lib/ai/llmClient.js'
+import { UNTRUSTED_DATA_OPEN, UNTRUSTED_DATA_CLOSE, wrapUntrustedData } from '../../lib/ai/llmPrompt.js'
 import { extractBookmarksFromVideo, extractDeepLinksFromText } from '../../lib/ai/cloudAiClient.js'
-import { fetchPageContentViaJina } from '../../lib/ai/jinaReader.js'
+import { fetchPageContent } from '../../lib/ai/pageReader.js'
 import { fetchVideoExtractServer, generateVideoSummary } from '../../lib/ai/videoExtract.js'
 import type { Category, CustomAttribute } from '../../types.js'
 
-vi.mock('../../lib/ai/jinaReader.js', () => ({
-  fetchPageContentViaJina: vi.fn(),
+vi.mock('../../lib/ai/pageReader.js', () => ({
+  fetchPageContent: vi.fn(),
 }))
 
 vi.mock('../../lib/ai/videoExtract.js', () => ({
@@ -30,7 +30,7 @@ vi.mock('../../lib/ai/videoExtract.js', () => ({
   generateVideoSummary: vi.fn(async () => null),
 }))
 
-const mockJina = vi.mocked(fetchPageContentViaJina)
+const mockReader = vi.mocked(fetchPageContent)
 const mockServerExtract = vi.mocked(fetchVideoExtractServer)
 const mockSummary = vi.mocked(generateVideoSummary)
 
@@ -174,7 +174,7 @@ describe('AI 提示词评测集（二）— 视频提取问题透传（防答非
     vi.clearAllMocks()
     mockServerExtract.mockResolvedValue(null)
     mockSummary.mockResolvedValue('总结内容')
-    mockJina.mockResolvedValue({
+    mockReader.mockResolvedValue({
       success: true,
       url: 'https://b23.tv/abc',
       title: '视频标题',
@@ -209,12 +209,12 @@ describe('AI 提示词评测集（二）— 视频提取问题透传（防答非
 
   it('抓取地址截断：URL 后紧贴的中文不得被吞进请求（防 404 根因）', async () => {
     await extractBookmarksFromVideo('https://b23.tv/abc总结视频内出现的网站', cats, attrs)
-    expect(mockJina.mock.calls[0][0]).toBe('https://b23.tv/abc')
+    expect(mockReader.mock.calls[0][0]).toBe('https://b23.tv/abc')
   })
 
   it('尾随全角标点清理：抓取地址不带句读', async () => {
     await extractBookmarksFromVideo('https://excalidraw.com，', cats, attrs)
-    expect(mockJina.mock.calls[0][0]).toBe('https://excalidraw.com')
+    expect(mockReader.mock.calls[0][0]).toBe('https://excalidraw.com')
   })
 
   it('链接提取 URL 紧贴中文截止（完整 URL/裸域名同规则）', () => {
@@ -244,7 +244,7 @@ describe('AI 提示词评测集（二）— 模型回复卡片解析', () => {
       '[{"title":"工具B","url":"https://b.example.com"},{"title":"工具C","url":"https://c.example.com"}]',
       '```',
     ].join('\n')
-    const { candidates, cleanText } = parseMiMoReply(reply, cats, attrs)
+    const { candidates, cleanText } = parseLlmReply(reply, cats, attrs)
     expect(candidates.map((c) => c.title)).toEqual(['工具A', '工具B', '工具C'])
     expect(cleanText).not.toContain('ulink-card')
     expect(cleanText).toContain('推荐工具：')
@@ -252,20 +252,20 @@ describe('AI 提示词评测集（二）— 模型回复卡片解析', () => {
 
   it('内网/私有地址候选被拒（防钓鱼/SSRF 探针入库）', () => {
     const reply = '```ulink-card\n[{"title":"内网","url":"http://192.168.1.1/admin"},{"title":"本机","url":"http://localhost:3000/x"}]\n```'
-    const { candidates } = parseMiMoReply(reply, cats, attrs)
+    const { candidates } = parseLlmReply(reply, cats, attrs)
     expect(candidates).toHaveLength(0)
   })
 
   it('JSON 损坏不抛错且正文保留', () => {
     const reply = '正文\n```ulink-card\n{坏掉的 JSON\n```\n结尾'
-    const { candidates, cleanText } = parseMiMoReply(reply, cats, attrs)
+    const { candidates, cleanText } = parseLlmReply(reply, cats, attrs)
     expect(candidates).toHaveLength(0)
     expect(cleanText).toContain('正文')
     expect(cleanText).toContain('结尾')
   })
 
   it('无卡片回复正文全保留、候选为空', () => {
-    const { candidates, cleanText } = parseMiMoReply('纯文字回答', cats, attrs)
+    const { candidates, cleanText } = parseLlmReply('纯文字回答', cats, attrs)
     expect(candidates).toHaveLength(0)
     expect(cleanText).toBe('纯文字回答')
   })

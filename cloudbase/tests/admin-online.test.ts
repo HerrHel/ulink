@@ -2,6 +2,8 @@
  * 线上管理后台（admin-console 云函数）：admin_read 契约 + 登录边界 + 写操作 + HTTP 壳。
  */
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { PGlite } from '@electric-sql/pglite'
@@ -125,6 +127,38 @@ describe('admin_read', () => {
       expect(await rpc('admin_read', { p_view: view, ...b }), `${view} ${JSON.stringify(a)}`).toEqual(await local(reads[view](a)))
     }
   })
+  it('内部与已注销账号不算现有用户，默认列表不显示；搜索、专门筛选和封禁名单看得到，收入照算', async () => {
+    const uids = async (args: J) => ((await rpc('admin_read', { p_view: 'users', ...args })) as J[]).map((r) => r.uid)
+    const before = await rpc('admin_read', { p_view: 'overview' })
+    const cohort = async () => ((await rpc('admin_funnel', {})) as { cohorts: { registered: number }[] }).cohorts.reduce((n, c) => n + c.registered, 0)
+    const registered = await cohort()
+    await su(db, `INSERT INTO private.internal_accounts (uid) VALUES ('u1'), ('u3')`)
+    await su(db, `INSERT INTO private.closed_accounts (uid_hash) VALUES (private.uid_hash('u2'))`)
+    const after = await rpc('admin_read', { p_view: 'overview' })
+    expect(after).toMatchObject({ users: before.users - 3, new7: before.new7 - 3, pro: before.pro - 1, expiring: before.expiring - 1, ai_tokens_month: 0, internal: 2, closed: 1,
+      income_total: before.income_total, banned: before.banned, errors1: before.errors1 })
+    // 注销的人确实注册过，注册周统计仍算；内部账号不算
+    expect(await cohort()).toBe(registered - 2)
+    expect(await uids({})).toEqual(['boss'])
+    expect(await uids({ p_filter: 'pro' })).toEqual([])
+    expect((await uids({ p_filter: 'internal' })).sort()).toEqual(['u1', 'u3'])
+    expect(await uids({ p_filter: 'closed' })).toEqual(['u2'])
+    expect(await uids({ p_filter: 'banned' })).toEqual(['u3'])
+    expect(await uids({ p_q: 'u1@' })).toEqual(['u1'])
+    expect(await uids({ p_q: 'u2@' })).toEqual(['u2'])
+    expect(await rpc('admin_read', { p_view: 'user', p_q: 'u1' })).toMatchObject({ internal: true, closed_at: null })
+    expect((await rpc('admin_read', { p_view: 'user', p_q: 'u2' })).closed_at).toBeTruthy()
+    // 与本机管理页同口径
+    for (const filter of ['all', 'pro', 'banned', 'internal', 'closed']) {
+      const v = Object.values((await su<J>(db, reads.users({ filter })))[0])[0]
+      expect(typeof v === 'string' ? JSON.parse(v) : v, filter).toEqual(await rpc('admin_read', { p_view: 'users', p_filter: filter }))
+    }
+    // 注销时标记一并去掉，不留账号标识
+    await su(db, `INSERT INTO private.closed_accounts (uid_hash) VALUES (private.uid_hash('u3'))`)
+    expect(await su(db, 'SELECT uid FROM private.internal_accounts')).toEqual([{ uid: 'u1' }])
+    await su(db, 'DELETE FROM private.internal_accounts')
+    await su(db, 'DELETE FROM private.closed_accounts')
+  })
   it('不泄露兑换码与 ip_hash，未知视图报错', async () => {
     for (const p_view of ['overview', 'users', 'orders', 'feedback', 'errors']) {
       expect(JSON.stringify(await rpc('admin_read', { p_view }))).not.toMatch(/SECRETCODE|ip_hash|idempotency/)
@@ -139,8 +173,9 @@ describe('admin_read', () => {
     const f = await funnel()
     expect(f.d7).toMatchObject({ visit: 2, first_save: 1, auth_open: 1, login_prompt: 0, purchase_open: 0 })
     expect(f.d30).toMatchObject({ visit: 7, first_save: 1 })
-    // AI 采纳：六个动作都收，也都能读出来
-    const ai = ['organize_plan', 'organize_apply', 'organize_undo', 'enrich_plan', 'enrich_apply', 'enrich_undo']
+    // AI 采纳与导入：九个动作都收，也都能读出来
+    const ai = ['organize_plan', 'organize_apply', 'organize_undo', 'enrich_plan', 'enrich_apply', 'enrich_undo',
+      'import_file', 'import_nested', 'import_nested_tags']
     for (const e of ai) expect(await rpc('record_funnel_event', { p_event: e })).toBe(true)
     const adopted = Object.fromEntries(ai.map((e) => [e, 1]))
     expect(await funnel()).toMatchObject({ d7: adopted, d30: adopted })
@@ -503,6 +538,17 @@ describe('写操作', () => {
     expect((await write('ban', { uid: 'boss', days: 1 })).body.error).toContain('自己')
     expect(await banned('boss')).toBe(false)
   })
+  it('标记与取消内部账号：不能重复，写审计并发邮件；普通用户读不到名单', async () => {
+    expect((await write('mark_internal', { uid: 'u1' })).body.data).toMatchObject({ ok: true, action: 'admin_mark_internal', email: 'u1@example.test' })
+    expect(ports.notify.mock.calls[0].join()).toContain('标为内部账号')
+    expect((await call({ action: 'users', filter: 'internal' })).body.data).toMatchObject([{ uid: 'u1', internal: true }])
+    expect((await write('mark_internal', { uid: 'u1' })).body.error).toContain('已经是')
+    expect((await write('unmark_internal', { uid: 'u1' })).status).toBe(200)
+    expect((await write('unmark_internal', { uid: 'u1' })).status).toBe(409)
+    expect((await write('mark_internal', { uid: 'nobody' })).status).toBe(409)
+    expect(await audits('admin_mark_internal')).toHaveLength(1)
+    expect((await su<J>(db, `SELECT has_table_privilege('authenticated', 'private.internal_accounts', 'SELECT') AS a`))[0].a).toBe(false)
+  })
   it('登记退款：累计不超过订单金额，全额终止会员，兑换码不能退', async () => {
     await su(db, `INSERT INTO orders (id, user_id, plan_id, amount_cents, channel, status, idempotency_key, paid_at)
       VALUES ('o9','u1','plus_monthly',1500,'alipay','paid','k9',now())`)
@@ -721,6 +767,20 @@ describe('CloudBase 邮箱登录', () => {
     expect(await auth.verifyCode('a@b.test', 'id', '1')).toBe('boss')
     expect(verifyToken).toHaveBeenCalledWith('Bearer at')
   })
+  it('删除本人账号：验证码凭证换临时授权，带本人令牌删除；任一步失败都抛出', async () => {
+    const start: [number, J][] = [[200, { verification_token: 'vt' }], [200, { access_token: 'at' }]]
+    const good = run([...start, [200, { sudo_token: 's/t' }], [200, {}]])
+    await (await good.auth.verifyOwner('a@b.test', 'id', '1'))!.deleteAccount()
+    const [sudo, del] = (good.f.mock.calls as unknown as [string, RequestInit][]).slice(2)
+    expect(sudo[0]).toMatch(/\/auth\/v1\/user\/sudo$/)
+    expect(sudo[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ verification_token: 'vt' }), headers: { Authorization: 'Bearer at' } })
+    expect(del[0]).toMatch(/\/auth\/v1\/user\/me\?sudo_token=s%2Ft$/)
+    expect(del[1]).toMatchObject({ method: 'DELETE', headers: { Authorization: 'Bearer at' } })
+    const noSudo = run([...start, [403, { error: 'permission_denied' }]])
+    await expect((await noSudo.auth.verifyOwner('a@b.test', 'id', '1'))!.deleteAccount()).rejects.toThrow('sudo: 403')
+    expect(noSudo.f).toHaveBeenCalledTimes(3)
+    await expect((await run([...start, [200, { sudo_token: 's' }], [500, {}]]).auth.verifyOwner('a@b.test', 'id', '1'))!.deleteAccount()).rejects.toThrow('delete account: 500')
+  })
   it('验证码错误返回 null，上游故障抛出', async () => {
     const bad = run([[400, { error: 'invalid' }]])
     expect(await bad.auth.verifyCode('a@b.test', 'id', '1')).toBeNull()
@@ -748,6 +808,19 @@ describe('HTTP 壳', () => {
     expect(csp).toContain("frame-ancestors 'none'")
     expect(csp).not.toContain('unsafe')
     expect(headers).toMatchObject({ 'Cross-Origin-Opener-Policy': 'same-origin', 'X-Frame-Options': 'DENY', 'Cache-Control': 'no-store' })
+  })
+  it('配色取自主站，深色跟随系统，用到的变量都有定义', () => {
+    const { html } = buildPage()
+    const css = /<style>([\s\S]*?)<\/style>/.exec(html)![1]
+    const site = readFileSync(resolve(__dirname, '../../src/styles/tokens.css'), 'utf8')
+    const [light, dark] = ['light', 'dark'].map((t) => /--surface:(#\w+)/.exec(site.slice(site.indexOf(`[data-theme="${t}"]{`)))![1])
+    const [head, night] = css.split('@media (prefers-color-scheme: dark)')
+    expect(head).toContain(`--surface:${light}`)
+    expect(night).toContain(`--surface:${dark}`)
+    // 手机状态栏颜色要与顶栏一致
+    for (const c of [light, dark]) expect(html).toContain(`name="theme-color" content="${c}"`)
+    const used = new Set([...css.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]))
+    expect([...used].filter((v) => !css.includes(`${v}:`))).toEqual([])
   })
   it('不开放跨域；接口地址不提供页面', async () => {
     await serve(handle, async (url) => {

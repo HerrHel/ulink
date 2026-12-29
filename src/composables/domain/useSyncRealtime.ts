@@ -18,7 +18,7 @@ import { _getUserId } from './useSyncHistory.js'
 import { withLock } from '../../lib/withLock.js'
 
 /** 轮询句柄与间隔 */
-let _pollTimer: ReturnType<typeof setInterval> | null = null
+let _pollTimer: ReturnType<typeof setTimeout> | null = null
 let _visibilityHandler: (() => void) | null = null
 let _lastPullChangesCallback: (() => Promise<boolean>) | null = null
 const POLL_INTERVAL_MS = 60_000
@@ -38,15 +38,26 @@ export function subscribeRealtime(onPullChanges?: () => Promise<boolean>) {
   syncStore.setRealtimeStatus('connected')
   if (!effectivePull) return
 
+  let pending = false
   const startTimer = () => {
-    if (_pollTimer) clearInterval(_pollTimer)
-    _pollTimer = setInterval(() => {
-      withLock('linkvault-sync', effectivePull).catch(() => {})
-    }, POLL_INTERVAL_MS)
+    if (_pollTimer) clearTimeout(_pollTimer)
+    // 每次可见时随机选取首轮相位；之后维持一分钟间隔，不改变用户主动同步。
+    let timer: ReturnType<typeof setTimeout>
+    const tick = () => {
+      if (_pollTimer !== timer) return
+      _pollTimer = timer = setTimeout(tick, POLL_INTERVAL_MS)
+      if (pending || globalThis.navigator?.onLine === false) return
+      pending = true
+      void withLock('linkvault-sync', async () => {
+        if (_pollTimer !== timer || userId !== _getUserId() || globalThis.navigator?.onLine === false) return false
+        return effectivePull()
+      }).catch(() => {}).finally(() => { pending = false })
+    }
+    _pollTimer = timer = setTimeout(tick, POLL_INTERVAL_MS - Math.floor(Math.random() * 15000))
   }
   const stopTimer = () => {
     if (_pollTimer) {
-      clearInterval(_pollTimer)
+      clearTimeout(_pollTimer)
       _pollTimer = null
     }
   }
@@ -65,8 +76,9 @@ export function subscribeRealtime(onPullChanges?: () => Promise<boolean>) {
   }
 }
 
-export function unsubscribeRealtime() {
-  if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null }
+export function unsubscribeRealtime(forgetCallback = false) {
+  if (forgetCallback) _lastPullChangesCallback = null
+  if (_pollTimer) { clearTimeout(_pollTimer); _pollTimer = null }
   if (_visibilityHandler && typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', _visibilityHandler)
     _visibilityHandler = null

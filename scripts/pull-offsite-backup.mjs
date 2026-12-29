@@ -24,7 +24,7 @@ const KEEP_DAYS = 30
 // 本机最新一份超过这么多天就弹窗
 const STALE_DAYS = 3
 // 云端接口一次返回不了整份备份（9MB 实测报错），按字符分段取
-const CHUNK = Number(process.env.ULINK_BACKUP_CHUNK) || 500000
+const CHUNK = Number(process.env.ULINK_BACKUP_CHUNK) || 1000000
 const MAGIC = Buffer.from('ULBK1')
 const SELF = fileURLToPath(import.meta.url)
 const DIR = resolve(process.env.ULINK_BACKUP_DIR || join(homedir(), 'ulink-backups'))
@@ -99,39 +99,51 @@ function encrypt(text, publicKey) {
   return Buffer.concat([MAGIC, len, wrapped, iv, cipher.getAuthTag(), body])
 }
 
-async function decrypt(file, out) {
-  if (!out) fail('用 --out 指定明文写到哪里')
-  const data = readFileSync(file)
+function unseal(data, privateKey, passphrase) {
   if (!data.subarray(0, 5).equals(MAGIC)) fail('不是本脚本生成的备份文件')
   const n = data.readUInt16BE(5)
-  const passphrase = await askPassphrase('备份口令：')
   let key
   try {
-    key = privateDecrypt({ key: readFileSync(PRIVATE_KEY), passphrase, ...oaep }, data.subarray(7, 7 + n))
+    key = privateDecrypt({ key: privateKey, passphrase, ...oaep }, data.subarray(7, 7 + n))
   } catch {
     fail('口令不对，或 private.pem 与这份备份不配套')
   }
   const decipher = createDecipheriv('aes-256-gcm', key, data.subarray(7 + n, 19 + n))
   decipher.setAuthTag(data.subarray(19 + n, 35 + n))
-  writeFileSync(out, gunzipSync(Buffer.concat([decipher.update(data.subarray(35 + n)), decipher.final()])))
+  return gunzipSync(Buffer.concat([decipher.update(data.subarray(35 + n)), decipher.final()]))
+}
+
+async function readBackup(file) {
+  const passphrase = await askPassphrase('备份口令：')
+  return unseal(readFileSync(file), readFileSync(PRIVATE_KEY), passphrase)
+}
+
+async function decrypt(file, out) {
+  if (!out) fail('用 --out 指定明文写到哪里')
+  writeFileSync(out, await readBackup(file))
   console.log(`已解密到 ${out}（含全部用户数据，用完删掉）`)
 }
 
-/** 只读查询，返回第一行第一列；断线重试 */
-function query(sql) {
-  const directJs = resolve(homedir(), '.workbuddy/binaries/node/cli-connector-packages/node_modules/@cloudbase/cli/bin/tcb')
-  const exe = existsSync(directJs) ? process.execPath : 'bash'
-  const argv = [existsSync(directJs) ? directJs : TCB, 'db', 'execute', '--json', '--sql', sql, '-e', ENV_ID]
+/** 业务数据只读。仅节点心跳允许用单行写入回执代替结果集。 */
+function query(sql, { heartbeat = false, observe = false, timing } = {}) {
+  const directJs = [
+    resolve(homedir(), '.workbuddy/binaries/node/cli-connector-packages/node_modules/@cloudbase/cli/bin/tcb'),
+    resolve(homedir(), 'AppData/Roaming/npm/node_modules/@cloudbase/cli/bin/tcb'),
+  ].find(f => existsSync(f))
+  const exe = directJs ? process.execPath : 'bash'
+  const argv = [directJs || TCB, 'db', 'execute', '--json', '--sql', sql, '-e', ENV_ID]
   const NODE_OPTIONS = `${process.env.NODE_OPTIONS || ''} --dns-result-order=ipv4first`.trim()
   for (let n = 1; ; n++) {
     try {
-      const out = execFileSync(exe, argv, { encoding: 'utf8', stdio: 'pipe', maxBuffer: 256 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS, MSYS_NO_PATHCONV: '1' } })
-      const rows = JSON.parse(out.slice(out.indexOf('{')))?.data?.Rows
-      if (!rows) fail(`返回里没有数据：${out.slice(-400)}`)
+      const out = execFileSync(exe, argv, { encoding: 'utf8', stdio: 'pipe', timeout: observe ? 30000 : 75000, windowsHide: true, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, NODE_OPTIONS, MSYS_NO_PATHCONV: '1' } })
+      const { Rows: rows, AffectedRows, ExecutionTimeMs } = JSON.parse(out.slice(out.indexOf('{'))).data
+      if (timing) timing.ms = Number(ExecutionTimeMs)
+      if (heartbeat && !rows?.length) return AffectedRows === 1 ? 'ok' : null
+      if (!rows) fail('查询返回格式异常')
       const row = rows[0]
       return row ? (typeof row === 'string' ? JSON.parse(row) : row)[0] : null
-    } catch (e) {
-      if (n >= 5) fail(`查询失败：${`${e.stderr || ''}${e.stdout || ''}`.slice(-400) || e.message}`)
+    } catch {
+      if (observe || n >= (args.includes('--node-preflight') ? 2 : 5)) fail('查询重试失败，请核对 CLI 登录状态与网络')
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000 * n)
     }
   }
@@ -144,7 +156,11 @@ function download(day) {
   const from = `FROM (SELECT payload::text AS t FROM public.db_backup WHERE day = '${day}') s`
   const meta = JSON.parse(query(`SELECT jsonb_build_object('chars', length(t), 'md5', md5(t))::text ${from}`))
   let text = ''
-  for (let at = 1; at <= meta.chars; at += CHUNK) text += query(`SELECT substr(t, ${at}, ${CHUNK}) ${from}`)
+  if (!Number.isSafeInteger(CHUNK) || CHUNK <= 0) fail('分段字符数无效')
+  for (let at = 1; at <= meta.chars; at += CHUNK) {
+    text += query(`SELECT substr(t, ${at}, ${CHUNK}) ${from}`)
+    if (args.includes('--drill-latest')) console.log(`已拉取 ${Math.min(at - 1 + CHUNK, meta.chars)}/${meta.chars} 字符`)
+  }
   if (createHash('md5').update(text).digest('hex') !== meta.md5) fail('下载内容与云端不一致，未保存')
   return text
 }
@@ -211,8 +227,92 @@ Register-ScheduledTask -TaskName 'ulink-offsite-backup' -Action $a -Trigger $t -
 try {
   const repo = resolve(SELF, '..', '..')
   if (existsSync(join(repo, '.git')) && (DIR + sep).startsWith(repo + sep)) fail('存放目录不能放在代码仓库里')
-  if (args.includes('--init')) await init()
+  const node = value('--node')
+  if (node === 'secondary' && existsSync(PRIVATE_KEY)) fail('独立节点不得保存私钥')
+  if (args.includes('--node') && (!['primary','secondary'].includes(node) ||
+    (await import('./backup-node.mjs')).digestFile(PUBLIC_KEY) !== value('--pin'))) fail('节点或备份公钥不匹配')
+  if (args.includes('--node-preflight')) {
+    if (query("SELECT 'connected' FROM public.db_backup ORDER BY day DESC LIMIT 1") !== 'connected')
+      fail('未找到可用的日备份')
+    console.log('已连接备份源')
+  }
+  else if (args.includes('--node-status')) {
+    const { checkFiles } = await import('./backup-node.mjs')
+    console.log('节点文件通过核验', checkFiles(DIR))
+  }
+  else if (args.includes('--init')) await init()
   else if (args.includes('--schedule')) schedule()
+  else if (args.includes('--health')) {
+    const { healthSql } = await import('./continuity.mjs')
+    const h = JSON.parse(query(healthSql))
+    console.log(h)
+    for (const accounts of [1000, 10000, 100000]) {
+      if (h.accounts > 0) console.log({ accounts, syncMiB: Math.ceil(h.sync_bytes * accounts / h.accounts / 1048576),
+        dailySnapshotMiB: Math.ceil(h.backup_bytes * accounts / h.accounts / 1048576) })
+    }
+    if (h.parents || h.categories || h.duplicates || h.malformed || h.members) fail('存在待核实的数据引用')
+  } else if (args.includes('--checkpoint')) {
+    const { checkpointSql } = await import('./checkpoint.mjs')
+    const day = query('SELECT day::text FROM public.db_backup ORDER BY day DESC LIMIT 1')
+    const sql = checkpointSql(day)
+    if (!Number.isFinite(Date.parse(day)) || Date.now() - Date.parse(day) > 48 * 3600000) fail('日备份过旧')
+    const { validBase, checkFiles, publish, digestFile, heartbeat } = await import('./backup-node.mjs')
+    const timing = {}
+    const delta = query(sql, { timing })
+    const parsed = JSON.parse(delta)
+    if (parsed?.day !== day || !parsed.base || Object.keys(parsed.parts).length !== 9) fail('差量清单不完整')
+    // 注销或同日重建会改写云端日快照。重新下载并绑定摘要，拒绝把不同基线的文件配对。
+    const full = fileFor(day)
+    if (!validBase(DIR, day, parsed.base)) {
+      const raw = download(day)
+      if (createHash('md5').update(raw).digest('hex') !== parsed.base) fail('日备份已变化，等待下一轮')
+      const { tables, row_counts: counts } = JSON.parse(raw)
+      const { ORDER } = await import('./backup-tables.mjs')
+      if (ORDER.some(t => !Array.isArray(tables?.[t]) || tables[t].length !== counts?.[t])) fail('基线清单不完整')
+      publish(full, encrypt(raw, readFileSync(PUBLIC_KEY)))
+    }
+    const path = join(DIR, 'delta-' + day + '.ulbk')
+    publish(path, encrypt(delta, readFileSync(PUBLIC_KEY)))
+    publish(join(DIR,'checkpoint.json'), JSON.stringify({ day, time: parsed.time, base: parsed.base,
+      key: digestFile(PUBLIC_KEY), full: digestFile(full), delta: digestFile(path) }))
+    checkFiles(DIR)
+    prune()
+    if (node) heartbeat(query, node, day)
+    for (const name of readdirSync(DIR).filter(f => /^delta-\d{4}-\d{2}-\d{2}\.ulbk$/.test(f))) {
+      if (name.slice(6, 16) < new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10)) unlinkSync(join(DIR, name))
+    }
+    log('差量已保存 ' + day + ' ' + parsed.time)
+    // 备份已落盘且心跳已确认。监测异常单独记录，不干扰恢复链路。
+    if (node === 'primary') {
+      try {
+        const { observeSync } = await import('./sync-observer.mjs')
+        observeSync(DIR, query, timing.ms, log)
+      } catch { log('同步性能采样失败，请检查本机统计文件与只读权限') }
+    }
+  } else if (args.includes('--drill-file') || args.includes('--drill-latest')) {
+    const { drill } = await import('./offsite-drill.mjs')
+    if (args.includes('--drill-file')) {
+      const raw = (await readBackup(value('--drill-file'))).toString()
+      const delta = value('--delta-file') ? (await readBackup(value('--delta-file'))).toString() : undefined
+      console.log('文件恢复演练', await drill(raw, delta))
+    } else {
+      const day = query('SELECT day::text FROM public.db_backup ORDER BY day DESC LIMIT 1')
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) fail('备份日期无效')
+      const raw = download(day)
+      const pair = generateKeyPairSync('rsa', { modulusLength: 3072 })
+      const recovered = unseal(encrypt(raw, pair.publicKey), pair.privateKey).toString()
+      if (recovered !== raw) fail('加密往返不一致')
+      const summary = await drill(recovered)
+      console.log('最新快照恢复演练（临时密钥）', day, summary)
+      if (args.includes('--with-delta')) {
+        const { checkpointSql } = await import('./checkpoint.mjs')
+        const delta = query(checkpointSql(day))
+        const verified = await drill(recovered, unseal(encrypt(delta, pair.publicKey), pair.privateKey).toString())
+        if (node) (await import('./backup-node.mjs')).heartbeat(query, node, day, true)
+        log('日备份和差量恢复成功 ' + day + ' ' + JSON.stringify(verified))
+      }
+    }
+  }
   else if (args.includes('--decrypt')) await decrypt(value('--decrypt'), value('--out'))
   else if (args.length) fail(`不认识的参数：${args.join(' ')}`)
   else {
@@ -223,6 +323,6 @@ try {
     warnIfStale()
   }
 } catch (e) {
-  log(`✖ ${e.message}`)
+  log(`✖ ${e instanceof SyntaxError ? '响应格式错误' : e.message}`)
   process.exitCode = 1
 }

@@ -268,6 +268,63 @@ function isPrivateHost(hostname) {
   return false;
 }
 
+// cloudbase/_shared/pinned-request.ts
+var NO_BODY = /* @__PURE__ */ new Set([204, 205, 304]);
+async function requestPinned(url, addresses, opts = {}) {
+  const [http, https, net, zlib, stream] = await Promise.all([
+    import("node:http"),
+    import("node:https"),
+    import("node:net"),
+    import("node:zlib"),
+    import("node:stream")
+  ]);
+  const address = addresses.find((a) => net.isIP(a) === 4) ?? addresses.find((a) => net.isIP(a) === 6);
+  if (!address) throw new Error("pinned address missing");
+  const family = net.isIP(address);
+  const secure = url.protocol === "https:";
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  return new Promise((resolve, reject) => {
+    const req = (secure ? https : http).request({
+      hostname: host,
+      ...secure && !net.isIP(host) ? { servername: host } : {},
+      // node 默认不带 ALPN，百度等站点会把「浏览器 UA + 没有 ALPN」当机器人直接断开
+      ...secure ? { ALPNProtocols: ["http/1.1"] } : {},
+      port: Number(url.port) || (secure ? 443 : 80),
+      path: url.pathname + url.search,
+      method: "GET",
+      agent: false,
+      headers: { "Accept-Encoding": "gzip, deflate, br", ...opts.headers, Host: url.host },
+      signal: opts.signal,
+      lookup: (_name, o, cb) => {
+        if (o && o.all) cb(null, [{ address, family }]);
+        else cb(null, address, family);
+      }
+    }, (res) => {
+      const status = res.statusCode ?? 0;
+      const headers = new Headers();
+      for (let i = 0; i < res.rawHeaders.length; i += 2) {
+        try {
+          headers.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
+        } catch {
+        }
+      }
+      if (status < 200 || status > 599 || NO_BODY.has(status)) {
+        res.resume();
+        if (NO_BODY.has(status)) resolve(new Response(null, { status, headers }));
+        else reject(new Error("bad upstream status"));
+        return;
+      }
+      const enc = String(res.headers["content-encoding"] || "").trim().toLowerCase();
+      const decoder = enc === "gzip" || enc === "x-gzip" ? zlib.createGunzip() : enc === "deflate" ? zlib.createInflate() : enc === "br" ? zlib.createBrotliDecompress() : null;
+      const body = decoder ? stream.pipeline(res, decoder, () => {
+      }) : res;
+      resolve(new Response(stream.Readable.toWeb(body), { status, headers }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 // functions/api/extract-metadata.ts
 var PRIVATE_HOSTS = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1", "::"]);
 function normalizeHost(hostname) {
@@ -311,13 +368,14 @@ async function dohAnswer(host, type) {
     clearTimeout(timer);
   }
 }
-async function isHostDnsSafe(hostname) {
+var isNodeRuntime = () => typeof process !== "undefined" && !!process.versions?.node;
+async function resolvePublic(hostname) {
   const host = normalizeHost(hostname);
-  if (isPrivateHost2(host)) return false;
-  if (parseIPv4Hostname(host) || parseIPv6Hostname(host)) return true;
+  if (isPrivateHost2(host)) return null;
+  if (parseIPv4Hostname(host) || parseIPv6Hostname(host)) return [host];
   try {
     let all = [];
-    if (typeof process === "undefined" || !process.versions?.node) {
+    if (!isNodeRuntime()) {
       const [v4, v6] = await Promise.all([dohAnswer(host, "A"), dohAnswer(host, "AAAA")]);
       all = [...v4, ...v6];
     } else {
@@ -328,10 +386,9 @@ async function isHostDnsSafe(hostname) {
       ]);
       all = [...v4, ...v6];
     }
-    if (all.length === 0) return false;
-    return all.every((ip) => !isPrivateHost2(ip));
+    return all.length > 0 && all.every((ip) => !isPrivateHost2(ip)) ? all : null;
   } catch {
-    return false;
+    return null;
   }
 }
 var MAX_CATEGORY_NAMES = 60;
@@ -584,7 +641,7 @@ async function onRequest(context) {
   if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
     return jsonResponse({ success: false, error: "private_ip_forbidden" }, 400);
   }
-  if (!await isHostDnsSafe(targetUrl.hostname)) {
+  if (!await resolvePublic(targetUrl.hostname)) {
     return jsonResponse({ success: false, error: "private_ip_forbidden" }, 400);
   }
   const MAX_REDIRECTS = 3;
@@ -595,19 +652,16 @@ async function onRequest(context) {
       if (current.protocol !== "http:" && current.protocol !== "https:") {
         throw new Error("unsafe_redirect");
       }
-      if (!await isHostDnsSafe(current.hostname)) {
+      const addresses = await resolvePublic(current.hostname);
+      if (!addresses) {
         throw new Error("unsafe_redirect");
       }
-      const res = await fetch(current.href, {
-        method: "GET",
-        redirect: "manual",
-        signal,
-        headers: {
-          "User-Agent": BROWSER_UA,
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
-        }
-      });
+      const headers = {
+        "User-Agent": BROWSER_UA,
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
+      };
+      const res = isNodeRuntime() ? await requestPinned(current, addresses, { headers, signal }) : await fetch(current.href, { method: "GET", redirect: "manual", signal, headers });
       const loc = REDIRECT_CODES.includes(res.status) ? res.headers.get("Location") : null;
       if (loc && hop < MAX_REDIRECTS) {
         let next;
@@ -616,6 +670,8 @@ async function onRequest(context) {
         } catch {
           return res;
         }
+        await res.body?.cancel().catch(() => {
+        });
         current = next;
         continue;
       }
@@ -668,18 +724,18 @@ async function onRequest(context) {
     } catch {
     }
     if (!title && res && res.ok) {
-      const jinaTargets = [targetUrl.href];
+      const readerTargets = [targetUrl.href];
       if (!targetUrl.hostname.startsWith("www.") && targetUrl.hostname.split(".").length === 2) {
-        jinaTargets.push(`https://www.${targetUrl.hostname}${targetUrl.pathname}${targetUrl.search}`);
+        readerTargets.push(`https://www.${targetUrl.hostname}${targetUrl.pathname}${targetUrl.search}`);
       }
-      for (const jt of jinaTargets) {
+      for (const jt of readerTargets) {
         try {
-          const jinaRes = await fetch(`https://r.jina.ai/${jt}`, {
+          const readerRes = await fetch(`https://r.jina.ai/${jt}`, {
             headers: { Accept: "text/plain" },
             signal: upstreamSignal(6e3)
           });
-          if (jinaRes.ok) {
-            const text = await jinaRes.text();
+          if (readerRes.ok) {
+            const text = await readerRes.text();
             const tm = text.match(/^Title:\s*(.+)$/im);
             const dm = text.match(/^Description:\s*(.+)$/im);
             if (tm && tm[1].trim()) title = decodeHtmlEntities(tm[1].trim());
@@ -696,22 +752,22 @@ async function onRequest(context) {
     }
     let llmSuggestedAttrs = [];
     let llmSuggestedCatId = void 0;
-    const mimoKey = context.env?.MIMO_API_KEY;
-    if (!mimoKey) {
-      console.warn("[extract-metadata] MIMO_API_KEY \u672A\u7ED1\u5B9A\uFF0C\u8DF3\u8FC7 LLM \u63D0\u70BC\uFF08\u964D\u7EA7\u672C\u5730\u5206\u7C7B\uFF09");
+    const llmKey = context.env?.LLM_API_KEY;
+    if (!llmKey) {
+      console.warn("[extract-metadata] LLM_API_KEY \u672A\u7ED1\u5B9A\uFF0C\u8DF3\u8FC7 LLM \u63D0\u70BC\uFF08\u964D\u7EA7\u672C\u5730\u5206\u7C7B\uFF09");
     }
     const aiAllowed = context.env?.AI_ALLOWED !== false;
     let aiStatus = "skipped";
-    if (mimoKey && aiAllowed) {
+    if (llmKey && aiAllowed) {
       aiStatus = "failed";
       try {
         const { attrClause, catClause, catIds, attrIds } = buildIntakeChoiceClauses(availableCategories, availableAttributes);
         const llmPrompt = buildIntakePrompt({ url: cleanUrl, title, description, attrClause, catClause, styleSamples, habits });
-        const mimoRes = await fetch("https://api.xiaomimimo.com/v1/chat/completions", {
+        const llmRes = await fetch("https://api.xiaomimimo.com/v1/chat/completions", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${mimoKey}`
+            Authorization: `Bearer ${llmKey}`
           },
           body: JSON.stringify({
             model: "mimo-v2.6-flash",
@@ -724,8 +780,8 @@ async function onRequest(context) {
           }),
           signal: upstreamSignal(1e4)
         });
-        if (mimoRes.ok) {
-          const mData = await mimoRes.json();
+        if (llmRes.ok) {
+          const mData = await llmRes.json();
           const mRaw = mData.choices?.[0]?.message?.content?.trim() || "";
           const mJson = mRaw.replace(/^\`\`\`json\s*/i, "").replace(/^\`\`\`\s*/i, "").replace(/\`\`\`$/i, "").trim();
           const parsed = JSON.parse(mJson);
