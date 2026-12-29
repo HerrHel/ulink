@@ -3,7 +3,7 @@
     <div class="modal modal-md">
       <div class="modal-head">
         <span class="modal-title"><span aria-hidden="true" v-html="I.history" class="sp-icon"></span>{{ t('ctx.history') }}</span>
-        <button class="modal-close" @click="emit('close')" :aria-label="t('common.close')">&times;</button>
+        <button class="modal-close" @click="emit('close')" :aria-label="t('common.close')" v-html="I.close"></button>
       </div>
       <div class="modal-body history-body">
         <div v-if="loading" class="history-loading">{{ t('common.loading') }}</div>

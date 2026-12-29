@@ -41,7 +41,7 @@ export async function batchDelete() {
   const ui = useUIStore()
   if (!ui.batchSelected.length) return
   const count = ui.batchSelected.length
-  const confirmed = await showConfirm(tN('msg.confirmDeleteSelectedItems', count))
+  const confirmed = await showConfirm(tN('msg.confirmDeleteSelectedItems', count), true)
   if (!confirmed) return
   const ds = useDataStore()
   const removedGroupIds: string[] = []

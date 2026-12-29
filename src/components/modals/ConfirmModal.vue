@@ -6,7 +6,7 @@
       </div>
       <div class="modal-foot confirm-foot">
         <button class="btn btn-secondary" @click="store.resolveConfirm(false)">{{ t('common.cancel') }}</button>
-        <button class="btn btn-danger" @click="store.resolveConfirm(true)">{{ t('common.confirm') }}</button>
+        <button class="btn" :class="store.confirmDanger ? 'btn-danger-solid' : 'btn-primary'" data-testid="lv-confirm-ok" @click="store.resolveConfirm(true)">{{ t('common.confirm') }}</button>
       </div>
     </div>
   </div>
@@ -39,7 +39,7 @@ watch(() => store.confirmOpen, (open) => {
   if (open) {
     document.addEventListener('keydown', onKeydown, { capture: true })
     nextTick(() => {
-      const btn = document.querySelector('.confirm-foot .btn-danger') as HTMLElement
+      const btn = dialogRef.value?.querySelector<HTMLElement>('.btn:last-child')
       btn?.focus()
     })
   } else {

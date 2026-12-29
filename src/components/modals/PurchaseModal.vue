@@ -57,9 +57,8 @@
             class="pur-close"
             :aria-label="t('common.close')"
             @click="close"
-          >
-            &times;
-          </button>
+            v-html="I.close"
+          ></button>
         </div>
       </div>
 
@@ -140,6 +139,7 @@
  * - 子视图 → ./purchase/（PurchaseTierCard / PurchaseCompareTable / PurchaseCheckoutDialog / PurchaseSuccess）
  */
 import { computed, ref, watch } from 'vue'
+import { I } from '../../config/icons.js'
 import QRCode from 'qrcode'
 import { usePayment, type PaymentChannel, type PaymentOrder } from '../../composables/domain/usePayment.js'
 import { forgetPendingOrder, lookupPendingOrder, rememberPendingOrder } from '../../composables/domain/pendingOrder.js'
@@ -508,10 +508,14 @@ watch(effectivePlanId, () => applyPlanSelection(plans.value))
   border-radius: var(--radius-sm, 6px);
   background: var(--bg-alt);
   color: var(--text-secondary);
-  font-size: 1.25rem;
-  line-height: 1;
+  flex-shrink: 0;
+  padding: 0;
   cursor: pointer;
   transition: var(--transition-fast);
+}
+.pur-close :deep(svg) {
+  width: 16px;
+  height: 16px;
 }
 .pur-close:hover {
   background: var(--surface-hover);
@@ -565,14 +569,26 @@ watch(effectivePlanId, () => applyPlanSelection(plans.value))
 
 /* ── 响应式适配 ── */
 @media (max-width: 820px) {
+  /* 标题与关闭按钮同一行，周期切换独占第二行：拆开 actions 容器，三者直接参与换行 */
   .pur-head {
     flex-wrap: wrap;
+    align-items: flex-start;
     gap: 12px;
+  }
+  .pur-head-main {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .pur-head-actions {
+    display: contents;
   }
   .pur-cycle-tabs {
     order: 3;
     width: 100%;
-    justify-content: center;
+  }
+  .pur-cycle-tab {
+    flex: 1;
+    padding: 8px 12px;
   }
 }
 

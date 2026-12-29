@@ -135,7 +135,7 @@ describe('TrashPanel 多选', () => {
     showConfirmMock.mockResolvedValue(false)
     await w.findAll('.modal-foot .btn')[1].trigger('click') // 底部「批量删除」
     await nextTick()
-    expect(showConfirmMock).toHaveBeenCalledWith('确定永久删除选中的 2 项？此操作无法恢复。')
+    expect(showConfirmMock).toHaveBeenCalledWith('确定永久删除选中的 2 项？此操作无法恢复。', true)
     expect(ds.trashedBookmarks.length).toBe(2)
     expect(ds.trashedGroups.length).toBe(2)
     expect(ds.trashCount).toBe(6)

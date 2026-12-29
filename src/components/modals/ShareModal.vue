@@ -529,7 +529,7 @@ async function onEnableShare() {
 
 async function onStopShare() {
   if (operating.value) return
-  const confirmed = await showConfirm(t('modal.share.stopConfirm'))
+  const confirmed = await showConfirm(t('modal.share.stopConfirm'), true)
   if (!confirmed) return
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {

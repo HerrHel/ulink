@@ -30,7 +30,7 @@
             </button>
           </template>
         </div>
-        <button class="modal-close" @click="close" :aria-label="t('common.close')">&times;</button>
+        <button class="modal-close" @click="close" :aria-label="t('common.close')" v-html="I.close"></button>
       </div>
       <!-- 结果列表 -->
       <div class="modal-body dead-links-body">
@@ -94,6 +94,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import { I } from '../../config/icons.js'
 import { useAppStore } from '../../stores/app.js'
 import { useDataStore } from '../../stores/data.js'
 import { useDeadLinkChecker } from '../../composables/domain/useDeadLinkChecker.js'
@@ -245,7 +246,7 @@ function deleteSelected() {
   if (!count) return
   const ids = [...selectedIds.value]
   // A3-007：确认后再 close；取消时保持面板与多选态
-  showConfirm(tN('deadlinks.confirmDelete', count)).then(ok => {
+  showConfirm(tN('deadlinks.confirmDelete', count), true).then(ok => {
     if (!ok) return
     // 复用底层 store 直删：deleteBookmark 会自动从所属组剔除并把组关系
     // 记到 _deletedGroupMemberships，undo/回收站恢复时能正确还原组关联。

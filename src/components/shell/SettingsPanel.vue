@@ -33,7 +33,7 @@
             </div>
             <div class="settings-dialog-actions">
               <button class="sp-help-btn" @click.stop="onOpenShortcutHelp" :aria-label="t('settings.shortcutHelp')" :title="t('settings.shortcutHelp')">?</button>
-              <button class="modal-close" @click="uiStore.panels.settings = false" :aria-label="t('settings.closeSettings')">&times;</button>
+              <button class="modal-close" @click="uiStore.panels.settings = false" :aria-label="t('settings.closeSettings')" v-html="I.close"></button>
             </div>
           </div>
 

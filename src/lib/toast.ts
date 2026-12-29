@@ -19,8 +19,9 @@ export function toastWithAction(msg: string, actionLabel: string, actionFn: () =
   try { useToastStore().showWithUndo(msg, actionFn, duration, actionLabel) } catch { /* Pinia 未初始化 */ }
 }
 
-export function showConfirm(msg: string): Promise<boolean> {
-  try { return useToastStore().showConfirm(msg) } catch { return Promise.resolve(false) }
+/** danger：删除、清空、停止分享等操作传 true，确定按钮显示为红色 */
+export function showConfirm(msg: string, danger = false): Promise<boolean> {
+  try { return useToastStore().showConfirm(msg, danger) } catch { return Promise.resolve(false) }
 }
 
 export function showChoice(message: string, options: Array<{ id: string; label: string; description?: string }>, cancelLabel = '取消'): Promise<string | null> {

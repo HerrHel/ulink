@@ -107,7 +107,7 @@ async function onStart() {
   const notice = !isPaid.value ? ''
     : left === null ? t('settings.deleteAccountProForever')
       : t('settings.deleteAccountPro', { n: left, date: new Date(expiresAt.value!).toLocaleDateString() })
-  if (!(await showConfirm([notice, t('settings.deleteAccountConfirm')].filter(Boolean).join('\n\n')))) return
+  if (!(await showConfirm([notice, t('settings.deleteAccountConfirm')].filter(Boolean).join('\n\n'), true))) return
   await sendCode()
 }
 

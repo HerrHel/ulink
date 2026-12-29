@@ -86,7 +86,7 @@ test.describe('从系统拖入文件', () => {
     await expect(overlay).toBeHidden()
     const confirm = page.locator('.modal-mask.open .confirm-msg')
     await expect(confirm).toContainText('bookmarks.html')
-    await page.locator('.modal-mask.open .btn-danger').click()
+    await page.getByTestId('lv-confirm-ok').click()
     await page.getByTestId('lv-import-confirm').click()
 
     await page.waitForFunction(

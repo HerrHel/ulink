@@ -375,7 +375,6 @@ async function submitFeedback() {
 </script>
 
 <style scoped>
-.modal-close :deep(svg) { width: 16px; height: 16px; }
 .sp-feedback-hint {
   margin: 0 0 12px;
   font-size: var(--fs-sm);

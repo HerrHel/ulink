@@ -243,7 +243,7 @@ async function removeMemory(id: string) {
 }
 
 async function clearAllMemory() {
-  const ok = await showConfirm(t('ai.memoryClearConfirm'))
+  const ok = await showConfirm(t('ai.memoryClearConfirm'), true)
   if (!ok) return
   clearProfile()
   refreshMemory()

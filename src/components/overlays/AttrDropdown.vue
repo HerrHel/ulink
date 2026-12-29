@@ -154,7 +154,7 @@ async function onDeleteAttr(attrId: string) {
   if (attrId === ATTR_IS_GROUP) return
   const attr = store.attributeMap[attrId]
   if (!attr) return
-  const ok = await showConfirm(t('attr.confirmDelete', { name: attr.name }))
+  const ok = await showConfirm(t('attr.confirmDelete', { name: attr.name }), true)
   if (!ok) return
   const dataStore = useDataStore()
   dataStore.deleteAttribute(attrId)

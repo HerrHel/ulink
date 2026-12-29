@@ -3,7 +3,7 @@
     <div class="modal modal-md sh-modal" @click.stop>
       <div class="modal-head">
         <span class="modal-title"><span class="sp-icon" v-html="keyboardIcon"></span>{{ t('settings.shortcutHelp') }}</span>
-        <button class="modal-close" @click="close" :aria-label="t('common.close')">&times;</button>
+        <button class="modal-close" @click="close" :aria-label="t('common.close')" v-html="I.close"></button>
       </div>
       <div class="modal-body sh-body">
         <p class="sh-tip">{{ t('shortcut.macTip') }}</p>
@@ -26,6 +26,7 @@
 
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount } from 'vue'
+import { I } from '../../config/icons.js'
 import { t } from '../../i18n/index.js'
 import { useUIStore } from '../../stores/ui.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'

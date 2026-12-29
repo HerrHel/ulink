@@ -82,16 +82,16 @@
       </div>
       <div class="modal-foot">
         <template v-if="mode === 'unlock'">
-          <button class="btn btn-primary" data-testid="lv-vault-unlock-submit" :disabled="!masterPw" @click="onUnlock">{{ t('settings.unlock') }}</button>
           <button class="btn btn-secondary" :disabled="loading" @click="onCancel">{{ t('common.cancel') }}</button>
+          <button class="btn btn-primary" data-testid="lv-vault-unlock-submit" :disabled="!masterPw" @click="onUnlock">{{ t('settings.unlock') }}</button>
         </template>
         <template v-else-if="mode === 'bind'">
-          <button class="btn btn-primary" data-testid="lv-vault-bind-submit" :disabled="!recoveryKey.trim() || loading" @click="onBind">{{ loading ? t('e2e.verifying') : t('vaultModal.bindSubmit') }}</button>
           <button class="btn btn-secondary" :disabled="loading" @click="finishUnlock">{{ t('vaultModal.bindLater') }}</button>
+          <button class="btn btn-primary" data-testid="lv-vault-bind-submit" :disabled="!recoveryKey.trim() || loading" @click="onBind">{{ loading ? t('e2e.verifying') : t('vaultModal.bindSubmit') }}</button>
         </template>
         <template v-else>
-          <button class="btn btn-primary" :disabled="!canReset || loading" @click="onReset">{{ loading ? t('e2e.resetting') : needsLossConfirm ? t('vaultModal.resetConfirmLoss') : t('e2e.resetMasterPassword') }}</button>
           <button class="btn btn-secondary" @click="onCancel">{{ t('common.cancel') }}</button>
+          <button class="btn btn-primary" :disabled="!canReset || loading" @click="onReset">{{ loading ? t('e2e.resetting') : needsLossConfirm ? t('vaultModal.resetConfirmLoss') : t('e2e.resetMasterPassword') }}</button>
         </template>
       </div>
     </div>

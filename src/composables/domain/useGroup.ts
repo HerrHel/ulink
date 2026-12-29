@@ -220,7 +220,7 @@ export async function deleteGroup(dGid: string, skipConfirm?: boolean) {
     });
   };
   if (skipConfirm) doDelete();
-  else if (await showConfirm(t('msg.confirmDeleteGroup', { name: sg.name || t('common.unnamed') }))) doDelete();
+  else if (await showConfirm(t('msg.confirmDeleteGroup', { name: sg.name || t('common.unnamed') }), true)) doDelete();
 }
 
 /** Directly add bookmark to group (for programmatic use, not popover) */

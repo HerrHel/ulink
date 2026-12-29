@@ -290,7 +290,7 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
 
   async function handleClearAllSessions() {
     closeSessionMenu?.()
-    const ok = await showConfirm(t('ai.clearAllConfirm'))
+    const ok = await showConfirm(t('ai.clearAllConfirm'), true)
     if (!ok) return
 
     // 清空前清理撤销栈：残留的「删除会话」undo toast 撤销闭包持有 deletedForUndo，

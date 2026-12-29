@@ -42,6 +42,8 @@
   border-radius:var(--radius-md);color:var(--text-muted);
   transition:transform 0.15s ease,color 0.15s ease,background-color 0.15s ease;
 }
+/* I.close 没有自带尺寸，不定宽会撑满按钮 */
+.modal-close svg{width:16px;height:16px;display:block}
 @media (hover: hover) and (pointer: fine) {
 .modal-close:hover{color:var(--text);background:var(--surface-hover)}
 }
@@ -226,7 +228,9 @@
 .cat-list-item:active{cursor:grabbing}
 .cat-drag-handle{display:flex;align-items:center;color:var(--text-muted);opacity:0.4;flex-shrink:0;cursor:grab;touch-action:none}
 .cat-drag-handle svg{width:16px;height:16px}
-.cat-no-drag{cursor:default;opacity:0.6}
+/* 行高与分隔线同「管理标签」的 .list-item；「未分类」没有拖动手柄，补 24px（手柄 16 + 间距 8）让名称对齐 */
+.cat-sort-list>.cat-list-item{padding:8px 0;border-bottom:1px solid var(--border-light)}
+.cat-sort-list>.cat-no-drag{cursor:default;opacity:0.6;min-height:43px;padding-left:24px}
 .cat-placeholder{background:var(--accent-light);border:2px dashed var(--accent);border-radius:var(--radius-base);opacity:0.5}
 .cat-dragging{opacity:0.9;box-shadow:var(--shadow-lg);background:var(--surface);border-radius:var(--radius-base);border:1px solid var(--border);touch-action:none}
 

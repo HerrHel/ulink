@@ -979,7 +979,7 @@ export async function deleteBookmarkWithUndo(id: string, skipConfirm?: boolean) 
     })
   }
   if (skipConfirm) doDelete()
-  else if (await showConfirm(t('msg.confirmDeleteBookmark', { title: bm.title || t('common.unnamed') }))) doDelete()
+  else if (await showConfirm(t('msg.confirmDeleteBookmark', { title: bm.title || t('common.unnamed') }), true)) doDelete()
 }
 
 /**

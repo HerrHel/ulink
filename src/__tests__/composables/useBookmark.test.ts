@@ -1135,7 +1135,7 @@ describe('useBookmark', () => {
       const { showConfirm } = await import('../../lib/toast.js')
       await deleteBookmarkWithUndo('b1')
       // 入参串应含「未命名」兜底而非空 title
-      expect(showConfirm).toHaveBeenCalledWith('确认删除书签「未命名」？')
+      expect(showConfirm).toHaveBeenCalledWith('确认删除书签「未命名」？', true)
     })
 
     it('d1-85: undo 回调触发 debouncedSaveAppData 持久化 + toast(已恢复) 提示', async () => {

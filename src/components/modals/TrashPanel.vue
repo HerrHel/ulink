@@ -3,7 +3,7 @@
     <div class="modal modal-md">
       <div class="modal-head">
         <span class="modal-title"><span aria-hidden="true" v-html="I.trash" class="sp-icon"></span>{{ t('settings.trash') }}</span>
-        <button class="modal-close" @click="emit('close')" :aria-label="t('common.close')">&times;</button>
+        <button class="modal-close" @click="emit('close')" :aria-label="t('common.close')" v-html="I.close"></button>
       </div>
       <!-- 批量操作条：常驻（全选/计数 + 清空回收站）；介于 head 与 body 之间需 flex-shrink:0 不挤压滚动区 -->
       <div v-if="trashCount > 0" class="trash-batch">
@@ -209,7 +209,7 @@ function restore(type: TrashType, id: string) {
 }
 
 async function permanent(type: TrashType, id: string) {
-  const ok = await showConfirm(t('modal.trash.confirmPermanent'))
+  const ok = await showConfirm(t('modal.trash.confirmPermanent'), true)
   if (!ok) return
   permanentDeleteItems(ds, [{ type, id }])
   appStore.save()
@@ -231,7 +231,7 @@ function batchRestore() {
 async function batchPermanent() {
   const items = effectiveKeys.value.map(splitTrashKey)
   if (!items.length) return
-  const ok = await showConfirm(t('modal.trash.confirmBatchPermanent', { n: items.length }))
+  const ok = await showConfirm(t('modal.trash.confirmBatchPermanent', { n: items.length }), true)
   if (!ok) return
   permanentDeleteItems(ds, items)
   appStore.save()
@@ -241,7 +241,7 @@ async function batchPermanent() {
 }
 
 async function onEmptyTrash() {
-  const ok = await showConfirm(t('modal.trash.confirmEmpty'))
+  const ok = await showConfirm(t('modal.trash.confirmEmpty'), true)
   if (!ok) return
   ds.emptyTrash()
   appStore.save()

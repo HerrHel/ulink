@@ -3,7 +3,7 @@
     <div class="modal">
       <div class="modal-head">
         <span class="modal-title"><span aria-hidden="true" v-html="I.password" class="sp-icon"></span> {{ t('e2e.setupTitle') }}</span>
-        <button class="modal-close" @click="emit('close')" :aria-label="t('common.close')">&times;</button>
+        <button class="modal-close" @click="emit('close')" :aria-label="t('common.close')" v-html="I.close"></button>
       </div>
       <div class="modal-body">
         <div v-if="step === 1" class="e2e-step">
@@ -75,10 +75,10 @@
         </div>
       </div>
       <div class="modal-foot">
+        <button class="btn btn-secondary" @click="emit('close')">{{ t('common.cancel') }}</button>
         <button v-if="step === 1" class="btn btn-primary" data-testid="lv-e2e-setup-next" :disabled="!isUsablePassword(masterPw)" @click="onNext">{{ t('e2e.next') }}</button>
         <button v-if="step === 2" class="btn btn-primary" data-testid="lv-e2e-setup-confirm" :disabled="!saved || loading" @click="onComplete">{{ t('e2e.confirmEnable') }}</button>
         <button v-if="step === 3" class="btn btn-primary" data-testid="lv-e2e-setup-done" @click="emit('close')">{{ t('common.done') }}</button>
-        <button class="btn btn-secondary" @click="emit('close')">{{ t('common.cancel') }}</button>
       </div>
     </div>
   </div>

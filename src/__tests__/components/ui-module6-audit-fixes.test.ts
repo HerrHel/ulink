@@ -180,7 +180,7 @@ describe('模块 6：界面交互、组件体系与 TipTap 编辑器深度审计
     }
     // 未软删书签 1 个 + 未软删组 1 个 = 2 个，已软删除的 b2/g2 被准确过滤并体现在二次确认文案中
     const { showConfirm } = await import('../../lib/toast.js')
-    expect(showConfirm).toHaveBeenCalledWith(expect.stringContaining('2'))
+    expect(showConfirm).toHaveBeenCalledWith(expect.stringContaining('2'), true)
     wrapper.unmount()
   })
 

@@ -118,7 +118,7 @@ export async function checkClosedAccount(uid: string, force = false): Promise<bo
       toast(t('settings.accountClosed'), false)
       return true
     }
-    if (!(await showConfirm(t('settings.accountClosedWipe')))) return true
+    if (!(await showConfirm(t('settings.accountClosedWipe'), true))) return true
     // 弹窗期间可能换了账号：只清仍属于已注销账号的那份
     if (getDataOwner() === uid) {
       await wipeLocalAccount(uid)

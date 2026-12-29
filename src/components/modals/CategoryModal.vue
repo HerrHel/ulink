@@ -150,7 +150,7 @@ function onDelete(id: string) {
   const msg = totalCount > 0
     ? t('modal.category.deleteWithMove', { name: catName, n: totalCount })
     : t('modal.category.confirmDelete', { name: catName })
-  showConfirm(msg).then(ok => {
+  showConfirm(msg, true).then(ok => {
     if (!ok) return
     if (uiStore.curCat === id) {
       uiStore.curCat = 'all'

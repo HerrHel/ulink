@@ -151,7 +151,7 @@ describe('deleteGroup (composable)', () => {
 
     expect(showConfirm).toHaveBeenCalledTimes(1)
     // showConfirm 入参含组名
-    expect(showConfirm).toHaveBeenCalledWith('确认删除笔记「组A」？')
+    expect(showConfirm).toHaveBeenCalledWith('确认删除笔记「组A」？', true)
     expect(mockData.deleteGroup).not.toHaveBeenCalled()
   })
 
@@ -162,7 +162,7 @@ describe('deleteGroup (composable)', () => {
     await deleteGroup('g1', false)
 
     expect(showConfirm).toHaveBeenCalledTimes(1)
-    expect(showConfirm).toHaveBeenCalledWith('确认删除笔记「组A」？')
+    expect(showConfirm).toHaveBeenCalledWith('确认删除笔记「组A」？', true)
     expect(mockData.deleteGroup).toHaveBeenCalledTimes(1)
     expect(mockData.deleteGroup).toHaveBeenCalledWith('g1')
     expect(saveAppData).toHaveBeenCalledTimes(1)
@@ -239,7 +239,7 @@ describe('deleteGroup (composable)', () => {
     mockData.groupMap = { g1: makeGroup({ name: '' }) }
     showConfirmReturn = true
     await deleteGroup('g1', false)
-    expect(showConfirm).toHaveBeenCalledWith('确认删除笔记「未命名」？')
+    expect(showConfirm).toHaveBeenCalledWith('确认删除笔记「未命名」？', true)
     // 确认后仍正常删除
     expect(mockData.deleteGroup).toHaveBeenCalledTimes(1)
   })
@@ -248,14 +248,14 @@ describe('deleteGroup (composable)', () => {
     mockData.groupMap = { g1: makeGroup({ name: undefined }) }
     showConfirmReturn = true
     await deleteGroup('g1', false)
-    expect(showConfirm).toHaveBeenCalledWith('确认删除笔记「未命名」？')
+    expect(showConfirm).toHaveBeenCalledWith('确认删除笔记「未命名」？', true)
   })
 
   it('⑧c sg.name 有值 → 确认弹窗用真实组名非兜底', async () => {
     mockData.groupMap = { g1: makeGroup({ name: '开发工具' }) }
     showConfirmReturn = true
     await deleteGroup('g1', false)
-    expect(showConfirm).toHaveBeenCalledWith('确认删除笔记「开发工具」？')
+    expect(showConfirm).toHaveBeenCalledWith('确认删除笔记「开发工具」？', true)
   })
 
   // ⑨ doDelete 完整副作用集：skipConfirm=true 路径 doDelete 调用后 (deleteGroup+saveAppData+toastWithUndo+聚焦清理) 全发生一次

@@ -399,11 +399,16 @@ html:not([data-theme="dark"]) .share-theme-btn svg{
 @media (hover: hover) and (pointer: fine) {
 .btn-xs.btn-primary:hover{color:var(--text-on-accent);background:var(--accent-grad)}
 }
-.btn-danger{color:var(--accent)}
+.btn-danger{color:var(--danger)}
 @media (hover: hover) and (pointer: fine) {
-.btn-danger:hover{background:var(--accent-light)}
+.btn-danger:hover{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent)}
 }
-.btn-danger:active{transform:scale(0.95);transition-duration:0.05s}
+.btn-danger:active,.btn-danger-solid:active{transform:scale(0.95);transition-duration:0.05s}
+/* 实底红按钮（确认删除）：底色固定，暗色的 --danger 偏亮，配白字对比度不够 */
+.btn-danger-solid,.btn-danger-solid:hover{background:#dc2626;color:#fff;border:1px solid transparent}
+@media (hover: hover) and (pointer: fine) {
+.btn-danger-solid:hover{background:#b91c1c}
+}
 
 /* Group head undo/redo buttons */
 .group-head-actions{

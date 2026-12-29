@@ -120,7 +120,7 @@ describe('DeadLinksPopover.setup 私有编排护栏', () => {
     await nextTick()
     findByTitle(w, '删除选中')!.trigger('click')
     await nextTick()
-    expect(showConfirmMock).toHaveBeenCalledWith(`确认删除 1 个书签？`)
+    expect(showConfirmMock).toHaveBeenCalledWith(`确认删除 1 个书签？`, true)
     await nextTick()
     // 父子三代全软删
     expect(ds.bookmarks.filter(b => b.id === 'p')[0].deletedAt).toBeTruthy()
@@ -145,7 +145,7 @@ describe('DeadLinksPopover.setup 私有编排护栏', () => {
     await nextTick()
     findByTitle(w, '删除选中')!.trigger('click')
     await nextTick()
-    expect(showConfirmMock).toHaveBeenCalledWith(`确认删除 1 个书签？`)
+    expect(showConfirmMock).toHaveBeenCalledWith(`确认删除 1 个书签？`, true)
     // 不删不存不关
     expect(ds.bookmarks.filter(b => b.id === 'p')[0].deletedAt).toBeFalsy()
     expect(saveAppDataMock).not.toHaveBeenCalled()

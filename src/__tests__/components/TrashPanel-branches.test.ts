@@ -86,7 +86,7 @@ describe('TrashPanel 行内操作与边界契约', () => {
     showConfirmMock.mockResolvedValue(false)
     await w.findAll('.trash-item')[0].findAll('button')[1].trigger('click')
     await nextTick()
-    expect(showConfirmMock).toHaveBeenCalledWith('确定永久删除？此操作无法恢复。')
+    expect(showConfirmMock).toHaveBeenCalledWith('确定永久删除？此操作无法恢复。', true)
     // 取消 → 不删、不存、不提示
     expect(ds.trashedBookmarks.length).toBe(2)
     expect(ds.bookmarks.length).toBe(2) // b1/b2 仍在（软删态算 bookmarks）
@@ -187,7 +187,7 @@ describe('TrashPanel 行内操作与边界契约', () => {
     showConfirmMock.mockResolvedValue(false)
     await w.find('.trash-batch-actions .btn').trigger('click') // 批量条「清空回收站」按钮（无 disabled）
     await nextTick()
-    expect(showConfirmMock).toHaveBeenCalledWith('确定清空回收站？所有内容将被永久删除，无法恢复。')
+    expect(showConfirmMock).toHaveBeenCalledWith('确定清空回收站？所有内容将被永久删除，无法恢复。', true)
     expect(ds.trashCount).toBe(6) // 不变
     expect(saveSpy).not.toHaveBeenCalled()
     expect(toastMock).not.toHaveBeenCalled()

@@ -289,7 +289,7 @@ function onToggleAiCloudSync() {
 
 async function onWipeCloudAi() {
   if (!auth.isLoggedIn || wipingCloudAi.value) return
-  const ok = await showConfirm(t('settings.aiCloudWipeConfirm'))
+  const ok = await showConfirm(t('settings.aiCloudWipeConfirm'), true)
   if (!ok) return
   wipingCloudAi.value = true
   try {

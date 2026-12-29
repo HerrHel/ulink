@@ -111,7 +111,7 @@ describe('deleteCategory — 默认分类守卫 + 二次确认 + 删后存盘护
     await deleteCategory('cat1')
 
     expect(showConfirm).toHaveBeenCalledTimes(1)
-    expect(showConfirm).toHaveBeenCalledWith('确认删除此分类？')
+    expect(showConfirm).toHaveBeenCalledWith('确认删除此分类？', true)
     expect(mockData.deleteCategory).toHaveBeenCalledTimes(1)
     expect(mockData.deleteCategory).toHaveBeenCalledWith('cat1')
     expect(saveAppData).toHaveBeenCalledTimes(1)

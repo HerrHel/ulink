@@ -299,7 +299,7 @@ function onCopyShare(url: string) {
 }
 
 async function onStopShareItem(item: PublicShareItem) {
-  const ok = await showConfirm(t('modal.share.stopConfirm'))
+  const ok = await showConfirm(t('modal.share.stopConfirm'), true)
   if (!ok) return
   if (item.type === 'group') {
     const success = await stopShareGroup(item.id)
@@ -320,7 +320,7 @@ async function onStopShareItem(item: PublicShareItem) {
 }
 
 async function onStopAllShares() {
-  const ok = await showConfirm(t('settings.stopAllSharesConfirm'))
+  const ok = await showConfirm(t('settings.stopAllSharesConfirm'), true)
   if (!ok) return
   const success = await stopAllUserShares()
   if (success) {

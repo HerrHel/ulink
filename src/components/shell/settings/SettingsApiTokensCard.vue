@@ -114,7 +114,7 @@ async function onCreate() {
 }
 
 async function onRevoke(id: string, prefix: string) {
-  if (!(await showConfirm(t('apiTokens.revokeConfirm', { prefix })))) return
+  if (!(await showConfirm(t('apiTokens.revokeConfirm', { prefix }), true))) return
   busy.value = true
   try {
     toast(t((await api.revoke(id)) ? 'apiTokens.revoked' : 'apiTokens.revokeFailed'), true)

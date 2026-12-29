@@ -42,6 +42,8 @@ export const useToastStore = defineStore('toast', () => {
   const undoToast = ref<UndoToast | null>(null)
   const confirmOpen = ref(false)
   const confirmMessage = ref('')
+  /** 删除、清空等不可轻易挽回的操作：确定按钮用红色 */
+  const confirmDanger = ref(false)
   const choiceOpen = ref(false)
   const choiceDialog = ref<ChoiceDialog | null>(null)
 
@@ -141,8 +143,9 @@ export const useToastStore = defineStore('toast', () => {
 
   // ── Confirm Dialog ──
 
-  function showConfirm(msg: string): Promise<boolean> {
+  function showConfirm(msg: string, danger = false): Promise<boolean> {
     confirmMessage.value = msg
+    confirmDanger.value = danger
     confirmOpen.value = true
 
     return new Promise((resolve) => {
@@ -198,7 +201,7 @@ export const useToastStore = defineStore('toast', () => {
   }
 
   return {
-    toasts, undoToast, confirmOpen, confirmMessage, choiceOpen, choiceDialog,
+    toasts, undoToast, confirmOpen, confirmMessage, confirmDanger, choiceOpen, choiceDialog,
     show, showWithUndo, dismissUndo,
     showConfirm, resolveConfirm, onConfirmOpenChange,
     showChoice, resolveChoice, onChoiceOpenChange,

@@ -5,7 +5,7 @@
       <div class="modal modal-md">
         <div class="modal-head">
           <span class="modal-title">{{ t('settings.dedup') }}</span>
-          <button ref="closeBtn" type="button" class="modal-close" :aria-label="t('common.close')" @click="emit('close')">&times;</button>
+          <button ref="closeBtn" type="button" class="modal-close" :aria-label="t('common.close')" @click="emit('close')" v-html="I.close"></button>
         </div>
         <div v-if="groups.length" class="trash-batch">
           <label class="trash-batch-all">
@@ -50,6 +50,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { I } from '../../config/icons.js'
 import type { Bookmark } from '../../types.js'
 import { useDataStore } from '../../stores/data.js'
 import { useAppStore } from '../../stores/app.js'

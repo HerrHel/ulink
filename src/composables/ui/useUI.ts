@@ -88,7 +88,7 @@ export async function deleteCategory(id: string) {
   const inCat = (x: { categoryId: string; deletedAt?: number }) => x.categoryId === id && !x.deletedAt
   const n = ds.bookmarks.filter(inCat).length
   const m = ds.siblingGroups.filter(inCat).length
-  const ok = await showConfirm(n + m ? t('msg.confirmDeleteCategoryWith', { n, m }) : t('msg.confirmDeleteCategory'))
+  const ok = await showConfirm(n + m ? t('msg.confirmDeleteCategoryWith', { n, m }) : t('msg.confirmDeleteCategory'), true)
   if (ok) { ds.deleteCategory(id); saveAppData() }
 }
 

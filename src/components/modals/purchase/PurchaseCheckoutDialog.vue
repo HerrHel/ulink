@@ -189,9 +189,8 @@
           class="pur-co-close"
           :aria-label="t('common.close')"
           @click="emit('back')"
-        >
-          &times;
-        </button>
+          v-html="I.close"
+        ></button>
 
         <div class="pur-plan-intro">
           <h4 class="pur-intro-title">
@@ -235,6 +234,7 @@
  * 纯展示组件——下单、轮询、倒计时状态机都在父级的 usePurchaseCheckout 里，这里只回传意图。
  */
 import { computed, ref, watch } from 'vue'
+import { I } from '../../../config/icons.js'
 import { t, useI18n } from '../../../i18n/index.js'
 import type { PaymentChannel, PaymentOrder } from '../../../composables/domain/usePayment.js'
 import { PAY_BRANDS, PAY_CHANNELS } from '../../../config/payBrands.js'
@@ -685,6 +685,10 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
   line-height: 1;
   cursor: pointer;
   transition: var(--transition-fast);
+}
+.pur-co-close :deep(svg) {
+  width: 16px;
+  height: 16px;
 }
 .pur-co-close:hover {
   background: var(--surface-hover);
