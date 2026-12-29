@@ -40,7 +40,8 @@ export function candidateToBookmark(
   return {
     ...bookmarkDefaults(order),
     title: c.title,
-    url: fixUrl(c.url) || c.url,
+    // 被拒的网址（javascript: 等）不能原样退回
+    url: fixUrl(c.url),
     username: '',
     password: '',
     notes: c.notes?.trim() || (c.highlight?.trim() !== c.title.trim() ? c.highlight?.trim() : '') || '',
@@ -58,6 +59,8 @@ function nextOrder(ds: DataStore): number {
 
 /** 先规划书签和标签，书签被拒绝时不得创建孤立标签。 */
 export function saveCandidates(ds: DataStore, cards: AiCandidateBookmark[]): Bookmark[] {
+  // 网址不合法的整条不存，免得留下一条打不开的书签
+  cards = cards.filter((c) => fixUrl(c.url))
   if (!cards.length) return []
   const base = nextOrder(ds)
   const pending = new Map<string, { id: string; name: string; type: 'boolean' }>()

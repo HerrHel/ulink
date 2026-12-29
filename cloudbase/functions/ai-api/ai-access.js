@@ -81,4 +81,31 @@ function extractSkipsAi(action, bodyBuffer) {
   }
 }
 
-module.exports = { checkAiAccess, refundAiAccess, extractSkipsAi }
+/**
+ * 扣当天次数之前先看请求本身是否成立：返回 { status, error }，没问题返回 null。
+ * 错误码与 handler 自己的校验一致；安全校验（内网地址、DNS）仍由 handler 做。
+ */
+function requestProblem(action, method, bodyBuffer, queryUrl) {
+  const isPost = (method || 'GET').toUpperCase() === 'POST'
+  if (!isPost && (action !== 'extract' || (method || 'GET').toUpperCase() !== 'GET')) {
+    return { status: 405, error: 'method_not_allowed' }
+  }
+  let body = null
+  if (isPost) {
+    try {
+      body = JSON.parse((bodyBuffer || Buffer.alloc(0)).toString('utf8'))
+    } catch { /* 下面统一按非法处理 */ }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return { status: 400, error: 'invalid_json' }
+  }
+  if (action !== 'extract') return null
+  const raw = isPost ? body.url : queryUrl
+  if (typeof raw !== 'string' || !/^https?:\/\//i.test(raw.trim())) return { status: 400, error: 'invalid_url' }
+  try {
+    new URL(raw.trim())
+    return null
+  } catch {
+    return { status: 400, error: 'invalid_url_format' }
+  }
+}
+
+module.exports = { checkAiAccess, refundAiAccess, extractSkipsAi, requestProblem }

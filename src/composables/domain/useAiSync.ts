@@ -53,6 +53,15 @@ function canRunAiSync(): { uid: string } | null {
   }
 }
 
+/** 等待云端返回期间账号没换：仍是同一人登录，且本机数据仍归该账号 */
+function isSameAccount(uid: string): boolean {
+  try {
+    return useAuthStore().user?.id === uid && isSyncAllowedFor(uid)
+  } catch {
+    return false
+  }
+}
+
 interface PullResponse {
   error?: string
   cursor?: number
@@ -68,6 +77,11 @@ interface PushResponse {
   maxSessions?: number
   prunedIds?: string[]
   profileConflict?: boolean
+}
+
+function stopForAccountChange(): false {
+  aiSyncStatus.value = 'idle'
+  return false
 }
 
 export async function syncAiData(forceFull = false): Promise<boolean> {
@@ -96,7 +110,7 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
         return false
       }
       // 异步返回后再次核对账号归属，防切换账号中途落盘串号
-      if (!canRunAiSync() || canRunAiSync()?.uid !== ctx.uid) return false
+      if (canRunAiSync()?.uid !== ctx.uid) return stopForAccountChange()
 
       _lastPullAt = Date.now()
       const maxSessions = typeof pullRaw.maxSessions === 'number' && pullRaw.maxSessions > 0 ? pullRaw.maxSessions : 10
@@ -183,6 +197,8 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
           p_sessions: merged.sessionsToPush,
           p_profile: profilePayload,
         })
+        // 换号后本机的游标、脏标记与个人记忆都是新账号的，不能再写；原账号的待推标记留在它的分仓里，下次重推
+        if (!isSameAccount(ctx.uid)) return stopForAccountChange()
         if (pushErr || !pushRaw || pushRaw.error || !pushRaw.ok) {
           // 保留未推成功的脏标记，cursor 只推进到已安全合入的 pull 游标
           writeState(Date.now())
@@ -202,6 +218,7 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
         // 若个人记忆与另一端并发更新撞车：拉取最新远端并重合并推回一次
         if (pushRaw.profileConflict && profilePayload) {
           const { data: conflictPull } = await dbRpc<PullResponse>('ai_sync_pull', { p_since: 0 })
+          if (!isSameAccount(ctx.uid)) return stopForAccountChange()
           if (conflictPull && !conflictPull.error && conflictPull.profile) {
             const reMerged = mergeAiProfiles(loadProfile(), conflictPull.profile)
             if (reMerged.changedLocal) {
@@ -214,6 +231,7 @@ export async function syncAiData(forceFull = false): Promise<boolean> {
               p_sessions: [],
               p_profile: retryPayload,
             })
+            if (!isSameAccount(ctx.uid)) return stopForAccountChange()
             if (retryPush?.ok && !retryPush.profileConflict) {
               nextProfileDirty = false
               nextCursor = Math.max(nextCursor, Number(retryPush.cursor) || 0)
@@ -258,11 +276,15 @@ export async function wipeCloudAiData(scope: 'all' | 'sessions' | 'profile' = 'a
     }
   }
   if (!uid) return false
+  const owner = uid
 
   return withLock('linkvault-ai-sync', async () => {
     try {
+      // 排队等锁期间换了账号：不能把新账号的云端记录清掉
+      if (!isSameAccount(owner)) return false
       const { data, error } = await dbRpc<{ ok?: boolean }>('ai_sync_wipe', { p_scope: scope })
       if (error || !data?.ok) return false
+      if (!isSameAccount(owner)) return false
       const st = readAiSyncState()
       writeAiSyncState({
         ...st,

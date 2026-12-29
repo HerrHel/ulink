@@ -184,6 +184,14 @@ export const JOBS = [
   },
   // 2026-12-01：全局日预算与客户端 IP 弱信号收口（docs/CSP_ANTIABUSE_DESIGN.md §4.5 / D-5）
   {
+    from: 'cloudbase/_shared/ban-check.ts',
+    to: 'cloudbase/functions/ai-api/ban-check.js',
+  },
+  {
+    from: 'cloudbase/_shared/ban-check.ts',
+    to: 'cloudbase/functions/check-link/ban-check.js',
+  },
+  {
     from: 'cloudbase/_shared/daily-budget.ts',
     to: 'cloudbase/functions/check-link/daily-budget.js',
   },

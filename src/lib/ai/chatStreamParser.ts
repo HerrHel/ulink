@@ -147,7 +147,9 @@ export function formatLightMarkdown(raw: string): string {
 function _renderLightMarkdown(raw: string): string {
 
   // 0. 剔除 HTML 注释（如 <!-- suggestions: [...] -->），未闭合的流式注释也即刻遮盖
+  // 占位符用私有区字符包住：先从原文剔除这两个字符，正文就写不出占位符（曾因正文自带占位符无限递归）
   let text = raw
+    .replace(/[\uE000\uE001]/g, '')
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<!--[\s\S]*$/g, '')
 
@@ -158,7 +160,7 @@ function _renderLightMarkdown(raw: string): string {
     const idx = codeBlocks.length
     const cleanCode = _escapeHtml(code.replace(/\n+$/, ''))
     codeBlocks.push(`<pre class="chat-flow-pre"><code class="chat-flow-code">${cleanCode}</code></pre>`)
-    return `\n\n%%CODEBLOCK_${idx}%%\n\n`
+    return `\n\n\uE000CODEBLOCK_${idx}\uE001\n\n`
   })
 
   // 1. 转义基础 HTML 实体防注入
@@ -169,9 +171,9 @@ function _renderLightMarkdown(raw: string): string {
 
   // 2. 行内代码与链接先换成占位符，里面的 * _ ~ | 等符号不再参与后面的排版
   const tokens: string[] = []
-  const hold = (html: string) => `%%TK_${tokens.push(html) - 1}%%`
+  const hold = (html: string) => `\uE000TK_${tokens.push(html) - 1}\uE001`
   const restore = (s: string): string =>
-    s.replace(/%%TK_(\d+)%%/g, (m, n) => (tokens[Number(n)] === undefined ? m : restore(tokens[Number(n)])))
+    s.replace(/\uE000TK_(\d+)\uE001/g, (m, n) => (tokens[Number(n)] === undefined ? m : restore(tokens[Number(n)])))
   const emphasize = (s: string) =>
     s
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
@@ -233,7 +235,7 @@ function _renderLightMarkdown(raw: string): string {
     }
 
     // 围栏代码块占位还原
-    const cbMatch = trimmedLine.match(/^%%CODEBLOCK_(\d+)%%$/)
+    const cbMatch = trimmedLine.match(/^\uE000CODEBLOCK_(\d+)\uE001$/)
     if (cbMatch) {
       flushTextBuffer()
       blocks.push(codeBlocks[Number(cbMatch[1])])

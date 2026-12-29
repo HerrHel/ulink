@@ -414,7 +414,7 @@ const FN_EXTRA_ENV = {
     const key = readEnvLocal('LLM_API_KEY')
     if (key) out.LLM_API_KEY = key
     // 分池全局桶（P-2）：未配置用代码默认值
-    for (const k of ['AIAPI_GLOBAL_PER_MIN', 'AIAPI_UNVERIFIED_PER_MIN']) {
+    for (const k of ['AIAPI_GLOBAL_PER_MIN', 'AIAPI_UNVERIFIED_PER_MIN', 'AIAPI_USER_DAILY']) {
       const v = readEnvLocal(k)
       if (v) out[k] = v
     }

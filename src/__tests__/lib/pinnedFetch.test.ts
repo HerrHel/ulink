@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 import http from 'node:http'
 
 const require = createRequire(import.meta.url)
-const { fetchPinned } = require('../../../cloudbase/functions/check-link/pinned-fetch.js')
+const { fetchPinned, isAbortError } = require('../../../cloudbase/functions/check-link/pinned-fetch.js')
 
 function withServer(handler: (req: http.IncomingMessage, res: http.ServerResponse) => void) {
   return new Promise<{ port: number; seen: { host?: string; url?: string }; close: () => Promise<void> }>((resolve) => {
@@ -72,5 +72,22 @@ describe('fetchPinned', () => {
       const res = await fetchPinned(makeUrl(srv.port, ['::1', '127.0.0.1']), { timeoutMs: 3000 })
       expect(res.status).toBe(204)
     } finally { await srv.close() }
+  })
+})
+
+describe('isAbortError', () => {
+  it('对方不回应：报错能被认成超时', async () => {
+    const srv = await withServer(() => { /* 故意不回应 */ })
+    try {
+      const err = await fetchPinned(makeUrl(srv.port, ['127.0.0.1']), { timeoutMs: 100 }).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(Error)
+      expect(isAbortError(err)).toBe(true)
+    } finally { await srv.close() }
+  })
+  it('系统连接超时算超时；连接被拒 / 重置不算', () => {
+    expect(isAbortError({ code: 'ETIMEDOUT', message: 'connect ETIMEDOUT' })).toBe(true)
+    expect(isAbortError({ code: 'ECONNREFUSED', message: 'refused' })).toBe(false)
+    expect(isAbortError({ code: 'ECONNRESET', message: 'socket hang up' })).toBe(false)
+    expect(isAbortError(null)).toBe(false)
   })
 })

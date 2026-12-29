@@ -24,7 +24,9 @@
 
 const http = require('http')
 const dns = require('dns').promises
-const { fetchPinned } = require('./pinned-fetch.js')
+const { fetchPinned, isAbortError } = require('./pinned-fetch.js')
+// 封禁 / 已注销账号拦截（真源 cloudbase/_shared/ban-check.ts，派生件勿手改）
+const { checkNotBanned } = require('./ban-check.js')
 const crypto = require('crypto')
 const {
   SsrfRejectError,
@@ -254,11 +256,6 @@ function shouldRetryAsGet(code) {
   return [400, 401, 403, 404, 405, 501].includes(code)
 }
 
-function isAbortError(error) {
-  const e = error
-  return e?.name === 'AbortError' || !!e?.message?.includes('abort')
-}
-
 function sendJson(res, status, body, extraHeaders) {
   const payload = JSON.stringify(body)
   res.writeHead(status, {
@@ -480,6 +477,13 @@ const server = http.createServer(async (req, res) => {
       if (gate.status === 503) console.error('[check-link] rate limit rpc failed (fail-closed)')
       sendJson(res, gate.status, { error: gate.status === 429 ? 'Rate limit exceeded' : 'Service temporarily unavailable' },
         gate.status === 429 ? { ...cors, 'Retry-After': '60' } : cors)
+      return
+    }
+
+    // 封禁中 / 已注销的账号：登录令牌过期前仍能验签通过，扣额度和外呼之前拦下
+    const ban = await checkNotBanned(db, identity.uid)
+    if (!ban.ok) {
+      sendJson(res, ban.status, { error: ban.error, message: ban.status === 403 ? '账号已被限制，暂时不能检测死链' : '服务暂时不可用，请稍后再试' }, cors)
       return
     }
 

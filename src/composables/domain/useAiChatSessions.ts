@@ -60,6 +60,13 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
   const deletedForUndo: AiChatSession[] = []
   let undoBatchTimer: ReturnType<typeof setTimeout> | null = null
 
+  /** 撤销批次作废：清掉备份与定时器，并收起还挂着的撤销提示 */
+  function dropPendingUndo() {
+    deletedForUndo.length = 0
+    if (undoBatchTimer) { clearTimeout(undoBatchTimer); undoBatchTimer = null }
+    try { useToastStore().dismissUndo() } catch { /* Pinia 未初始化 */ }
+  }
+
   // ── 多会话管理 (方案 A) ──
   const sessions = ref<AiChatSession[]>(loadSessions())
   const currentSessionId = ref<string>(getCurrentSessionId() || '')
@@ -163,6 +170,8 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
   /** 进出私密空间：两边的会话、草稿和附件互不可见 */
   async function onSpaceChanged(space: string) {
     abortInFlight()
+    // 被删会话的备份属于离开的那个空间，留着的话点「撤销」会写进另一边
+    if (deletedForUndo.length > 0) dropPendingUndo()
     aiQuery.value = ''
     onSpaceReset?.()
     if (space === 'vault') await openVaultSessions()
@@ -254,8 +263,15 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
       ? t('ai.sessionDeletedMany', { n: deletedForUndo.length })
       : t('ai.sessionDeleted', { title })
     toastWithUndo(msg, () => {
+      const inVault = useUIStore().curSpace === 'vault'
+      // 面板可能已卸载、收不到换空间通知：撤销时再核对一次，不属于当前空间的不恢复
+      const restorable = deletedForUndo.filter((s) => (s.space === 'vault') === inVault)
+      if (!restorable.length) {
+        dropPendingUndo()
+        return
+      }
       const all = loadSessions()
-      for (const backup of deletedForUndo) {
+      for (const backup of restorable) {
         if (!all.some((s) => s.id === backup.id)) all.unshift(backup)
         if (backup.space !== 'vault' && backup.turns.length > 0) {
           unmarkSessionDeleted(backup.id)
@@ -263,12 +279,12 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
       }
       saveSessions(all)
       scheduleAiSync()
-      const firstId = deletedForUndo[0]?.id
+      const firstId = restorable[0].id
       deletedForUndo.length = 0
       if (undoBatchTimer) clearTimeout(undoBatchTimer)
       undoBatchTimer = null
       sessions.value = loadSessions()
-      if (firstId) switchSession(firstId)
+      switchSession(firstId)
     })
   }
 
@@ -279,9 +295,7 @@ export function useAiChatSessions(context: AiChatSessionsContext) {
 
     // 清空前清理撤销栈：残留的「删除会话」undo toast 撤销闭包持有 deletedForUndo，
     // 点撤销会把刚清空的会话重新写回磁盘（复活）。先清空数组 + 定时器，再 dismiss toast。
-    deletedForUndo.length = 0
-    if (undoBatchTimer) { clearTimeout(undoBatchTimer); undoBatchTimer = null }
-    try { useToastStore().dismissUndo() } catch { /* Pinia 未初始化 */ }
+    dropPendingUndo()
 
     clearAllSessions()
     sessions.value = []
