@@ -26,6 +26,8 @@ import {
 } from './helpers/cloudbaseDevice'
 
 test.describe('CloudBase 同步（仅 prod 构建）', () => {
+  // 每条用例自建云端和设备，互不相干：文件内也并行，CI 分片才能把这个最慢的文件拆开
+  test.describe.configure({ mode: 'parallel' })
   test.skip(!isProd, '同步链路以生产构建为准，只在 LV_E2E_PROD=1 跑（dev 套件虽已是 CloudBase 形态，避免 CI 重复跑两遍）')
   test.setTimeout(120000)
 
