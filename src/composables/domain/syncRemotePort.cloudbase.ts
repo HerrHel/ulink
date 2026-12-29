@@ -23,7 +23,7 @@ import {
   type SyncRemotePort,
   type SyncTable,
 } from './syncPortCore.js'
-import { createSyncTraffic } from './syncTraffic.js'
+import type { createSyncTraffic } from './syncTraffic.js'
 import { getCbDb, type RdbClient } from '../../lib/cloudbase.js'
 
 /** 同步表主键：027_per_user_id_composite_pk 起为复合主键 */
@@ -62,7 +62,16 @@ function writtenAfter<Q extends { gt(column: string, value: unknown): Q }>(q: Q,
 }
 
 export function createCloudBaseSyncPort(db: RdbClient = getCbDb()): SyncRemotePort {
-  const { run } = createSyncTraffic()
+  // 本地使用无需调度器，首次访问远端才加载。加载失败后允许下一轮重试。
+  type Traffic = ReturnType<typeof createSyncTraffic>
+  let traffic: Promise<Traffic> | undefined
+  const run: Traffic['run'] = async (kind, send) => {
+    traffic ??= import('./syncTraffic.js').then(m => m.createSyncTraffic()).catch(e => {
+      traffic = undefined
+      throw e
+    })
+    return (await traffic).run(kind, send)
+  }
   return {
     async upsert(table, row) {
       const r = await run('write', () => db.from(table).upsert(row, { onConflict: ON_CONFLICT }))

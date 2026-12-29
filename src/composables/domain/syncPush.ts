@@ -24,7 +24,7 @@ import { _markPendingSync, _clearPendingSync, rememberDeadDelete, forgetDeadDele
 // 死信修改记录放在 syncPending（首屏共享包）：合并与冲突模块要用，直接引本文件会把整条推送链拉进首屏
 export { rememberDeadUpsert, forgetDeadUpsert, isDeadUpsert, clearAllDeadUpserts, __resetDeadUpserts, type DeadUpsertEntry } from './syncPending.js'
 import { recordSyncFailure, recordSyncSuccess, classifySyncError } from './syncCircuit.js'
-import { isBusy } from './syncTraffic.js'
+import { isBusy } from './syncBusy.js'
 import { canPushCipher, flushPendingCanary } from './masterCanary.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { isSyncAllowedFor } from '../../lib/dataOwner.js'

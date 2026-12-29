@@ -1,14 +1,11 @@
+import { isBusy } from './syncBusy.ts'
+
 // 每个 CloudBase 端口一条队列。只调整尚未发送的不同请求，不重试已经发出的写入。
 const priority = { confirm: 0, write: 1, pull: 2, inventory: 3 }
 type Kind = keyof typeof priority
 type Ticket = { kind: Kind; at: number; start: () => void; reject: (e: Error) => void }
 
-export function isBusy(error: unknown): boolean {
-  if (!error) return false
-  const e = error as { code?: string; message?: string; status?: number }
-  return /\b(?:429|503)\b|too many requests|rate[_ -]?limit(?:ed| exceeded)?\b|service unavailable|限流|请求过于频繁/i
-    .test(`${e.status ?? ''} ${e.code ?? ''} ${e.message ?? error}`)
-}
+export { isBusy } from './syncBusy.ts'
 
 export function createSyncTraffic() {
   const queue: Ticket[] = []
