@@ -221,7 +221,7 @@ const isShareReadonly = computed(() => !!ui.shareMode)
 /** 示例数据里的「上手指南」笔记（固定 id，见 config/constants.ts） */
 const isGuide = computed(() => props.group.id === 'sg_welcome')
 const isExpanded = computed(() => ui.layoutMode === 'list' && ui.expandedIds.includes(props.group.id) && !ui.batchMode)
-const isSelected = computed(() => (ui.batchSelected ?? []).includes('group:' + props.group.id))
+const isSelected = computed(() => ui.batchSelection.has('group:' + props.group.id))
 const noteIcon = I.note
 const hasBody = computed(() => !!(props.group.notes && props.group.notes.trim()))
 // 辅助栏用只读 HTML；主网格宫格/列表展开挂 TipTap（分享态不挂可编辑编辑器）

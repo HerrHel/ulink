@@ -22,13 +22,9 @@ function selectAll() {
   const filtered = dataStore.filteredBookmarks.filter(b => !b.parentId)
   const groups = dataStore.filteredGroups
   const allIds = filtered.map(b => b.id).concat(groups.map(g => 'group:' + g.id))
-  const allSelected = allIds.length > 0 && allIds.every(id => uiStore.batchSelected.indexOf(id) !== -1)
-  if (allSelected) {
-    uiStore.batchSelected.splice(0)
-  } else {
-    uiStore.batchSelected.splice(0)
-    allIds.forEach(id => uiStore.batchSelected.push(id))
-  }
+  const selected = uiStore.batchSelection
+  const allSelected = allIds.length > 0 && selected.size >= allIds.length && allIds.every(id => selected.has(id))
+  uiStore.batchSelected = allSelected ? [] : allIds
 }
 
 function cancel() {

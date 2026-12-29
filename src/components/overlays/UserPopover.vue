@@ -183,7 +183,7 @@
       </div>
     </Transition>
     <!-- 购买弹窗挂在 body -->
-    <PurchaseModal
+    <PurchaseModal v-if="showPurchase"
       :visible="showPurchase"
       :current-plan-id="memberPlanId"
       @close="showPurchase = false"

@@ -51,12 +51,11 @@ export function detect(): Locale {
   return 'en-US'
 }
 
-function flatten(obj: Record<string, unknown>, prefix = ''): Record<string, string> {
-  const out: Record<string, string> = {}
+function flatten(obj: Record<string, unknown>, prefix = '', out: Record<string, string> = {}): Record<string, string> {
   for (const [k, v] of Object.entries(obj)) {
     const key = prefix ? `${prefix}.${k}` : k
     if (v && typeof v === 'object' && !Array.isArray(v)) {
-      Object.assign(out, flatten(v as Record<string, unknown>, key))
+      flatten(v as Record<string, unknown>, key, out)
     } else {
       out[key] = String(v)
     }
@@ -72,7 +71,7 @@ const dicts: Partial<Record<Locale, Record<string, string>>> & { 'zh-CN': Record
 
 /** 并入一段中文文案（生产构建按需拆包用，由 build/plugins/localeSplit.ts 注入调用） */
 export function registerZhMessages(part: Record<string, unknown>): void {
-  Object.assign(dicts['zh-CN'], flatten(part))
+  flatten(part, '', dicts['zh-CN'])
 }
 
 /** 字典加载版本号：t() 读取它，英文包异步到位后自增，驱动已渲染的模板重新取词 */

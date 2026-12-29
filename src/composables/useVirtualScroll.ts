@@ -1,4 +1,4 @@
-import { ref, computed, nextTick, onMounted, onUnmounted, watch, shallowRef, type Ref } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch, shallowRef, triggerRef, type Ref } from 'vue'
 
 interface VirtualScrollOptions<T> {
   /** 是否启用；关闭时不测量、不监听带来的重算 */
@@ -53,39 +53,50 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
   /** 小宫格的列数与宽度：变化后换行全变，已记录的行高作废 */
   let varyKey = ''
 
-  /** 高行 [行号, 多出高度]，按行号升序，每行只记一次 */
+  // 行首 ID 只随数据、列数和展开状态重算。测到新高度时无需再访问每张响应式卡片。
+  const candidates = computed(() => {
+    const rows: [number, string][] = []
+    if (!enabled.value) return rows
+    const list = items.value, cols = columns.value, vary = varyRows.value
+    for (let i = 0; i < list.length; i += vary ? cols : 1) {
+      if (vary || isTall(list[i])) rows.push([Math.floor(i / cols), list[i].data.id])
+    }
+    return rows
+  })
+  // [行号、累计高度差、该行底边]。即使某行比基准矮，行底仍单调递增。
   const tallRows = computed(() => {
-    const out: [number, number][] = []
-    if (!enabled.value) return out
-    items.value.forEach((it, i) => {
-      const row = Math.floor(i / columns.value)
-      if (out[out.length - 1]?.[0] === row) return
-      const extra = varyRows.value
-        ? i % columns.value === 0 && extras.value.get(it.data.id)
-        : isTall(it) && (extras.value.get(it.data.id) ?? extras.value.get(''))
-      if (extra) out.push([row, extra])
-    })
+    const out: [number, number, number][] = []
+    const heights = extras.value
+    let sum = 0
+    for (const [row, id] of candidates.value) {
+      if (out[out.length - 1]?.[0] === row) continue
+      const delta = heights.get(id) ?? (varyRows.value ? 0 : heights.get(''))
+      if (!delta) continue
+      sum += delta
+      out.push([row, sum, (row + 1) * stride.value + sum])
+    }
     return out
   })
   const rowCount = computed(() => Math.ceil(items.value.length / columns.value))
 
-  /** 第 row 行的顶边（相对列表起点） */
-  function rowTop(row: number): number {
-    let y = row * stride.value
-    for (const [r, extra] of tallRows.value) {
-      if (r >= row) break
-      y += extra
+  function upperBound(key: 0 | 2, value: number) {
+    const rows = tallRows.value
+    let lo = 0, hi = rows.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (rows[mid][key] <= value) lo = mid + 1
+      else hi = mid
     }
-    return y
+    return lo
   }
-  /** 纵坐标 y 落在第几行（钳制在有效范围内） */
+  function rowTop(row: number): number {
+    return row * stride.value + (tallRows.value[upperBound(0, row - 1) - 1]?.[1] ?? 0)
+  }
   function rowAt(y: number): number {
-    let limit = rowCount.value - 1
-    for (const [r, extra] of tallRows.value) {
-      if (y < (r + 1) * stride.value + extra) { limit = Math.min(limit, r); break }
-      y -= extra
-    }
-    return Math.max(0, Math.min(limit, Math.floor(y / stride.value)))
+    const i = upperBound(2, y)
+    const limit = tallRows.value[i]?.[0] ?? rowCount.value - 1
+    const before = tallRows.value[i - 1]?.[1] ?? 0
+    return Math.max(0, Math.min(limit, Math.floor((y - before) / stride.value)))
   }
 
   const startRow = computed(() => rowAt(scrollTop.value - listTop.value - overscan))
@@ -120,17 +131,27 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
       ? card.offsetTop !== cards[i - 1]?.offsetTop
       : card.matches('.card-expanded,.group-expanded')))
     // 与高卡片同一行的普通卡片会被拉高，不能拿来量普通行
-    const tallTops = new Set(tall.map(card => card.offsetTop))
+    const tallTops = vary ? null : new Set(tall.map(card => card.offsetTop))
     // 小宫格以首次量到的行为基准，之后不变，其余行都记与它的差
-    const plain = vary ? reset && cards[0] : cards.find(card => !tallTops.has(card.offsetTop))
+    const plain = vary ? reset && cards[0] : cards.find(card => !tallTops?.has(card.offsetTop))
     if (plain) stride.value = outer(plain) || stride.value
-    const next = reset ? new Map([['', 124]]) : new Map(extras.value)
+    const next = extras.value
+    if (reset) { next.clear(); next.set('', 124) }
+    let changed = reset
     for (const card of tall) {
       const extra = outer(card) - stride.value
-      next.set(card.dataset.id || card.dataset.groupId || '', extra)
-      if (!vary) next.set('', extra)
+      const id = card.dataset.id || card.dataset.groupId || ''
+      if (next.get(id) !== extra) {
+        next.set(id, extra)
+        changed = true
+      }
     }
-    if (reset || [...next].some(([id, h]) => extras.value.get(id) !== h)) extras.value = next
+    if (!vary && tall.length) {
+      const last = tall[tall.length - 1]
+      const estimate = next.get(last.dataset.id || last.dataset.groupId || '')!
+      if (next.get('') !== estimate) { next.set('', estimate); changed = true }
+    }
+    if (changed) triggerRef(extras)
   }
 
   function schedule() {

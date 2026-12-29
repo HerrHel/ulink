@@ -280,6 +280,8 @@ export const useUIStore = defineStore('ui', {
   getters: {
     /** 触屏交互：窄屏且没有鼠标。布局仍看 isMobile，交互（右键/长按、拖拽、键盘导航）看这里 */
     touchUi: (state): boolean => state.isMobile && !state.finePointer,
+    // 每轮选择变更只构建一次，卡片渲染和全选判定共用。
+    batchSelection: (state): Set<string> => new Set(state.batchSelected),
   },
 
   actions: {

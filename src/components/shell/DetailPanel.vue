@@ -100,7 +100,7 @@ watch(
       }
     }
   },
-  { deep: true },
+  { deep: true, immediate: true },
 )
 
 const detailPanelRef = ref<HTMLElement | null>(null)
@@ -309,6 +309,7 @@ watch(
       })
     }
   },
+  { immediate: true },
 )
 </script>
 
