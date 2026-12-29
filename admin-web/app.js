@@ -50,8 +50,10 @@ async function api(action, args = {}) {
 
 /** 不用 AbortSignal.timeout：手机上可能是旧内核 */
 async function request(action, args) {
+  // 原路退款要等微信 / 支付宝回复，比别的操作慢
+  const wait = args.op === 'channel_refund' ? 30000 : 20000
   const ctl = new AbortController()
-  const timer = setTimeout(() => ctl.abort(), 20000)
+  const timer = setTimeout(() => ctl.abort(), wait)
   let res
   let json
   try {
@@ -251,8 +253,8 @@ const payReason = map({ user_gone: '付款时账号已注销，需要退款', re
 /** 对账每 10 分钟一次；超过 1 小时没跑完说明停了 */
 const reconcileStopped = (d) => !d.reconcile_at || Date.now() - new Date(d.reconcile_at) > 3600e3
 
-/** siblings：同一用户的全部订单，登记退款时用来提示还有哪些有效订单 */
-function orderCard(o, showUser, siblings = []) {
+/** siblings：同一用户的全部订单，退款时用来提示还有哪些有效订单；waiting：这笔有没确认结果的原路退款 */
+function orderCard(o, showUser, siblings = [], waiting = null) {
   // 待处理的卡片里有按钮，整张卡片就不能再是按钮
   const open = showUser && o.email && !o.unfulfilled
   return h(open ? 'button' : 'div', { class: 'box', ...(open && { type: 'button', onclick: () => openUser(o.uid) }) },
@@ -264,7 +266,10 @@ function orderCard(o, showUser, siblings = []) {
     o.unfulfilled && small(`实付 ${o.unfulfilled.paid_cents == null ? '未知' : yuan(o.unfulfilled.paid_cents)}，${time(o.unfulfilled.at)}，渠道单号 ${o.unfulfilled.channel_order_id || '未知'}`),
     o.unfulfilled && h('div', { class: 'acts' }, h('button', { type: 'button', onclick: () => openOp('resolve', o) }, '标记已处理'),
       o.email && h('button', { type: 'button', onclick: () => openUser(o.uid) }, '看用户')),
-    !showUser && canRefund(o) && h('div', { class: 'acts' }, h('button', { type: 'button', onclick: () => openOp('refund', { ...o, siblings }) }, '登记退款')))
+    waiting && h('div', { class: 'bad' }, `${time(waiting.at)} 发起的 ${yuan(waiting.cents)} 原路退款还没有确认结果。再点一次「原路退款」来核对，不会重复退钱。`),
+    !showUser && canRefund(o) && h('div', { class: 'acts' },
+      h('button', { type: 'button', onclick: () => openOp('channel_refund', { ...o, siblings }) }, '原路退款'),
+      h('button', { type: 'button', onclick: () => openOp('refund', { ...o, siblings }) }, '登记退款')))
 }
 
 /** 转化统计：访客走到哪一步流失（口径见迁移 20261224000001_funnel_stats.sql） */
@@ -533,7 +538,7 @@ async function openUser(uid) {
       u.banned_until ? act('unban', '解除封禁') : !u.closed_at && act('ban', '封禁'),
       u.closed_at ? null : u.internal ? act('unmark_internal', '取消内部标记') : act('mark_internal', '标为内部账号')),
     h('div', { class: 'folds' },
-      fold(`订单（${u.orders.length}）`, u.orders.length ? h('div', { class: 'list' }, u.orders.map((o) => orderCard(o, false, u.orders))) : h('p', { class: 'muted' }, '没有订单')),
+      fold(`订单（${u.orders.length}）${u.refunds?.length ? '，有退款待确认' : ''}`, u.orders.length ? h('div', { class: 'list' }, u.orders.map((o) => orderCard(o, false, u.orders, u.refunds?.find((r) => r.order_id === o.id)))) : h('p', { class: 'muted' }, '没有订单')),
       fold(`账号与后台记录（${u.audit.length}）`, u.audit.length ? h('div', { class: 'rows' }, u.audit.map(auditCard)) : h('p', { class: 'muted' }, '没有记录')),
       fold('账号资料', h('div', { class: 'rows' },
         row('注册时间', time(u.created_at)),
@@ -587,6 +592,12 @@ const refundEffect = (d) => d.downgraded ? '，会员已终止'
   : d.deducted_days ? `，已扣 ${d.deducted_days} 天，会员到期时间：${time(d.expires_at)}`
     : d.full_refund ? '，这笔订单没有可扣的时长，会员不变' : ''
 
+// 全额退款只扣这笔订单的天数（docs/BILLING_OPS.md §6.5），列出其他订单方便核对
+const otherOrders = (o) => {
+  const others = o.siblings.filter((x) => x.id !== o.id && x.status === 'paid')
+  return others.length > 0 && `该用户还有 ${others.length} 笔已支付或已兑换的订单：${others.map((x) => `${planName(x.plan_id)}（${channelName(x.channel)}，${time(x.paid_at || x.created_at)}）`).join('、')}。全额退款只扣这一笔的天数，其他订单和人工延长的时长会保留。`
+}
+
 /** fields：要填的项；args：提交内容；say：核对页的一句话；done：成功后的说明 */
 const OPS = {
   grant: { title: '延长会员', submit: '确认延长', notes: ['补偿', '活动赠送', '感谢反馈'],
@@ -607,12 +618,14 @@ const OPS = {
     args: (u) => ({ uid: u.uid }), say: (u) => `把 ${who(u)} 标为内部账号`, done: () => '已标记，统计里不再算这个账号' },
   unmark_internal: { title: '取消内部标记', submit: '确认取消', notes: ['标错了', '改为正常使用'], fields: () => ({}),
     args: (u) => ({ uid: u.uid }), say: (u) => `取消 ${who(u)} 的内部账号标记，重新计入统计`, done: () => '已取消，重新计入统计' },
+  channel_refund: { title: '原路退款', submit: '确认退款', danger: true, notes: ['用户申请退款', '重复付款', '测试订单'], warn: otherOrders,
+    hint: '确认后会真的退钱，不能撤回：订单剩余的全部金额退回原付款账户，并扣掉这笔的天数，扣完时会员立即终止。原因可能会显示给付款人。24 小时最多 5 笔、合计 300 元。',
+    fields: () => ({}),
+    args: (o) => ({ orderId: o.id, cents: o.amount_cents - o.refunded_cents }),
+    say: (o, v, a) => `把 ${yuan(a.cents)} 原路退回给付款人（${planName(o.plan_id)}，${channelName(o.channel)}），会扣掉这笔的天数`,
+    done: (r) => `渠道已受理，退回 ${yuan(r.detail.cents)}，一般几分钟到账，最慢 1～3 个工作日${refundEffect(r.detail)}` },
   refund: { title: '登记退款', submit: '确认登记', danger: true, notes: ['用户申请退款', '重复付款'],
-    // 全额退款只扣这笔订单的天数（docs/BILLING_OPS.md §6.5），列出其他订单方便核对
-    warn: (o) => {
-      const others = o.siblings.filter((x) => x.id !== o.id && x.status === 'paid')
-      return others.length > 0 && `该用户还有 ${others.length} 笔已支付或已兑换的订单：${others.map((x) => `${planName(x.plan_id)}（${channelName(x.channel)}，${time(x.paid_at || x.created_at)}）`).join('、')}。全额退款只扣这一笔的天数，其他订单和人工延长的时长会保留。`
-    },
+    warn: otherOrders,
     hint: '这里只记账，不会打款。请先在微信或支付宝商户后台完成退款。全额退款会扣掉这笔订单的天数，扣完没有剩余时会员立即终止。',
     fields: (o) => ({ money: field('退款金额（元）', { inputmode: 'decimal', autocomplete: 'off', value: ((o.amount_cents - o.refunded_cents) / 100).toFixed(2) }) }),
     args: (o, v) => {

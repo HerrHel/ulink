@@ -41,6 +41,12 @@ const handler = createAdminHandler({
   verifyCode: async (_email, _id, code) => (code === '123456' ? '100001' : null),
   rpc,
   notify: async (subject, text) => console.log(`（演示）此处会发邮件：${subject}\n${text}`),
+  // 演示不碰渠道。原因写「超时」可以看没收到结果的样子
+  refund: async (no) => {
+    const t = await rpc('admin_refund_target', { p_refund_no: no })
+    if (t.note === '超时') throw new Error('演示：没有收到渠道回复')
+    return { ok: true, data: await rpc('admin_refund_finish', { p_refund_no: no, p_refund_id: 'DEMO' }) }
+  },
 })
 
 createServer(handler).listen(API_PORT, 'localhost')

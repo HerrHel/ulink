@@ -6,6 +6,7 @@
  *   POST /notify/wechat     微信支付回调（RSA 验签 + AES-GCM 解密）
  *   POST /notify/alipay     支付宝回调（RSA2 验签，form-urlencoded）
  *   POST /internal/reconcile 自动对账（仅 maintenance，HMAC 签名）
+ *   POST /internal/refund   原路退款（仅 admin-console，HMAC 签名绑定退款单号）
  *
  * 三条不可妥协的规矩：
  *   1. **金额只认服务端订单**：下单金额取 `plans.price_cents`，回调金额只用于校验，
@@ -26,6 +27,7 @@ const { isPayAction, parseCreateOrderRequest, parseStatusRequest } = require('./
 const wxpay = require('./lib/wxpay.js')
 const alipay = require('./lib/alipay.js')
 const { reconcileOrders } = require('./lib/reconcile.js')
+const { runRefund } = require('./lib/channel-refund.js')
 const { INTERNAL_HEADER, verifyInternal } = require('./internal-call.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || process.env.TCB_ENV || ''
@@ -635,34 +637,51 @@ async function handleAlipayNotify(req, res) {
   sendText(res, ok ? 200 : 400, ok ? 'success' : 'failure')
 }
 
+async function rpcOrThrow(name, args) {
+  const r = await getDb().rpc(name, args)
+  if (r.error) throw new Error(`${name}: ${r.error.message || r.error}`)
+  return r.data
+}
+
 /** 自动对账入口：只认同环境云函数的签名，不接受用户令牌 */
 async function handleReconcile(req, res) {
   if (!verifyInternal(API_KEY, 'reconcile', req.headers[INTERNAL_HEADER])) {
     sendJson(res, 403, { error: 'forbidden' })
     return
   }
-  const db = getDb()
   const result = await reconcileOrders({
-    rpc: async (name, args) => {
-      const r = await db.rpc(name, args)
-      if (r.error) throw new Error(`${name}: ${r.error.message || r.error}`)
-      return r.data
-    },
+    rpc: rpcOrThrow,
     query: (channel, orderId) => (channel === 'wechat' ? wxpay : alipay).queryOrder(orderId),
   })
   sendJson(res, 200, { ok: true, ...result })
 }
+
+/**
+ * 原路退款入口：签名绑定退款单号；退多少、退给哪笔订单只看数据库里管理员刚确认过的记录，
+ * 请求里没有金额，签名泄露也只能重试那一笔（渠道按单号去重）。
+ */
+async function handleRefund(req, res) {
+  let refundNo = null
+  try { refundNo = JSON.parse(await readRawBody(req, 1024)).refundNo } catch { /* 按无权限处理 */ }
+  if (typeof refundNo !== 'string' || !verifyInternal(API_KEY, `refund:${refundNo}`, req.headers[INTERNAL_HEADER])) {
+    sendJson(res, 403, { error: 'forbidden' })
+    return
+  }
+  sendJson(res, 200, await runRefund(rpcOrThrow, refundNo))
+}
+
+const INTERNAL_ROUTES = { '/internal/reconcile': handleReconcile, '/internal/refund': handleRefund }
 
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || ''
   const cors = corsHeaders(origin)
   const p = pathname(req)
 
-  if (p === '/internal/reconcile' && req.method === 'POST') {
+  if (Object.hasOwn(INTERNAL_ROUTES, p) && req.method === 'POST') {
     try {
-      await handleReconcile(req, res)
+      await INTERNAL_ROUTES[p](req, res)
     } catch (e) {
-      console.error('[pay] reconcile unhandled:', e && e.message)
+      console.error(`[pay] ${p} unhandled:`, e && e.message)
       if (!res.headersSent) sendJson(res, 500, { error: 'internal_error' })
     }
     return
