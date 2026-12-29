@@ -277,20 +277,24 @@ const AuthModal = defineAsyncComponent({
   errorComponent: AuthModalPlaceholder,
   delay: 0,
 })
-import { saveFromExtension } from './composables/domain/useBookmark.js'
+import { closeBmModal, saveFromExtension } from './composables/domain/useBookmark.js'
+import { closeGroupEdit } from './composables/domain/useGroup.js'
+import { closeAttrModal, closeCatModal } from './composables/ui/useUI.js'
+import { lazyModal } from './lib/offlineChunk.js'
 import { parseSharedLink } from './lib/sharedLink.js'
 import { detectShareRoute, parseCategoryShareRoute } from './composables/domain/useDataShare.js'
 
-const BookmarkModal = defineAsyncComponent(() => import('./components/modals/BookmarkModal.vue'))
-const CategoryModal = defineAsyncComponent(() => import('./components/modals/CategoryModal.vue'))
-const AttributeModal = defineAsyncComponent(() => import('./components/modals/AttributeModal.vue'))
-const GroupEditModal = defineAsyncComponent(() => import('./components/modals/GroupEditModal.vue'))
-const ShareModal = defineAsyncComponent(() => import('./components/modals/ShareModal.vue'))
+// 点了才下载的弹窗：离线缓存没装好就断网时，提示并收起，联网后再点即可打开
+const BookmarkModal = lazyModal(() => import('./components/modals/BookmarkModal.vue'), closeBmModal)
+const CategoryModal = lazyModal(() => import('./components/modals/CategoryModal.vue'), closeCatModal)
+const AttributeModal = lazyModal(() => import('./components/modals/AttributeModal.vue'), closeAttrModal)
+const GroupEditModal = lazyModal(() => import('./components/modals/GroupEditModal.vue'), closeGroupEdit)
+const ShareModal = lazyModal(() => import('./components/modals/ShareModal.vue'), () => store.closeShareModal())
 // 异步组件：常驻挂载语义不变，但代码在首屏渲染后再拉取，不进首屏包
-const PurchaseModal = defineAsyncComponent(() => import('./components/modals/PurchaseModal.vue'))
-const AiEnrichModal = defineAsyncComponent(() => import('./components/modals/AiEnrichModal.vue'))
-const TrashPanel = defineAsyncComponent(() => import('./components/modals/TrashPanel.vue'))
-const HistoryPanel = defineAsyncComponent(() => import('./components/modals/HistoryPanel.vue'))
+const PurchaseModal = lazyModal(() => import('./components/modals/PurchaseModal.vue'), () => { store.modals.purchase = false })
+const AiEnrichModal = lazyModal(() => import('./components/modals/AiEnrichModal.vue'), () => { store.modals.aiEnrich = false; uiStore.aiEnrichTargetBmId = null })
+const TrashPanel = lazyModal(() => import('./components/modals/TrashPanel.vue'), () => { store.panels.trash = false })
+const HistoryPanel = lazyModal(() => import('./components/modals/HistoryPanel.vue'), () => { store.panels.history = false })
 const store = useAppStore()
 const entService = useEntitlement()
 useApp()

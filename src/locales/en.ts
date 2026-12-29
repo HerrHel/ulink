@@ -67,6 +67,7 @@ export const en = {
     copyFail: 'Failed to copy {label}',
     failed: 'Operation failed',
     networkOffline: 'Network offline, please check your connection',
+    offlineCannotOpen: 'You’re offline, so this can’t open yet. Try again once you’re back online.',
   },
   cards: {
     bookmark: 'Bookmark',
