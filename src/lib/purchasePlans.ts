@@ -166,9 +166,8 @@ function buildFreeCard(free: PlanRow, ctx: CardBuildContext): TierCardView {
  * 数值一律取自 plans.features，没有该键就不列（不凭空承诺）。价格与立省只在价格区写，这里不重复。
  */
 type LimitRow = { key: string; name: string; value: string; sub: string }
-const LIMIT_ROWS: Record<'video' | 'manual' | 'history', LimitRow> = {
+const LIMIT_ROWS: Record<'video' | 'history', LimitRow> = {
   video: { key: 'video.extract.daily', name: 'purchase.card.video', value: 'purchase.card.perDay', sub: 'purchase.card.videoSub' },
-  manual: { key: 'linkcheck.daily', name: 'purchase.card.manualCheck', value: 'purchase.card.perDay', sub: 'purchase.card.manualCheckSub' },
   history: { key: 'history.days', name: 'purchase.card.history', value: 'purchase.card.keepDays', sub: 'purchase.card.historySub' },
 }
 
@@ -181,7 +180,8 @@ function limitBullet(f: Record<string, number>, id: keyof typeof LIMIT_ROWS, hig
 function buildFreeBullets(f: Record<string, number>, aiTrialTotal?: number): FeatureBullet[] {
   return [
     { text: t('purchase.card.ai'), value: t('purchase.card.aiTrial', { n: aiTrialTotal || f['ai.trial.total'] || 10 }), sub: t('purchase.card.aiTrialSub') },
-    ...limitBullet(f, 'manual'),
+    // 每日上限只防滥用，不当卖点，也不写数字
+    { text: t('purchase.card.manualCheck'), sub: t('purchase.card.manualCheckSub') },
     ...limitBullet(f, 'video'),
     ...limitBullet(f, 'history'),
     { text: t('purchase.card.base'), sub: t('purchase.card.baseSub') },
@@ -211,8 +211,9 @@ function buildPaidBullets(f: Record<string, number>): FeatureBullet[] {
       sub: t('purchase.card.autoCheckSub', { n: f['linkcheck.auto.max'] || 500 }),
       highlight: true,
     })
+    list.push({ text: t('purchase.card.batchCheck'), sub: t('purchase.card.batchCheckSub'), highlight: true })
   }
-  list.push(...limitBullet(f, 'manual', true), ...limitBullet(f, 'video', true), ...limitBullet(f, 'history', true))
+  list.push(...limitBullet(f, 'video', true), ...limitBullet(f, 'history', true))
   if (f['vault.sync']) list.push({ text: t('purchase.card.vault'), sub: t('purchase.card.vaultSub'), highlight: true })
   if (f['api.access']) {
     list.push({
@@ -397,18 +398,18 @@ const COMPARE_GROUP_ORDER = ['ai', 'linkcheck', 'video', 'sync', 'api']
 /** 组内行序；未列出的排在后面 */
 const COMPARE_ROW_ORDER = [
   'ai.trial.total', 'ai.requests.monthly', 'ai.requests.daily', 'ai.tokens.monthly', 'ai.autofill', 'ai.semantic', 'ai.sessions.max',
-  'linkcheck.daily', 'linkcheck.auto', 'linkcheck.auto.max', 'api.access', 'api.requests.daily', 'api.tokens.max',
+  'linkcheck.daily', 'linkcheck.auto', 'linkcheck.auto.max', 'linkcheck.batch', 'api.access', 'api.requests.daily', 'api.tokens.max',
 ]
 const rowRank = (k: string) => { const i = COMPARE_ROW_ORDER.indexOf(k); return i < 0 ? COMPARE_ROW_ORDER.length : i }
 
 export function buildCompareCols(plans: PlanRow[]): CompareCol[] {
-  // 智能填写、语义搜索按「是否 PRO」放行，plans.features 里没有对应的键，这里补上才能进对比表
+  // 智能填写、语义搜索、批量处理失效链接按「是否 PRO」放行，plans.features 里没有对应的键，这里补上才能进对比表
   const cols = plans.map((p) => ({
     id: p.planId,
     planIds: [p.planId],
     name: planLabel(p.planId, p.name),
     paid: p.priceCents > 0,
-    features: { ...(p.features || {}), ...(p.priceCents > 0 ? { 'ai.autofill': 1, 'ai.semantic': 1 } : {}) } as Record<string, number>,
+    features: { ...(p.features || {}), ...(p.priceCents > 0 ? { 'ai.autofill': 1, 'ai.semantic': 1, 'linkcheck.batch': 1 } : {}) } as Record<string, number>,
   }))
   const sig = (f: Record<string, number>) => JSON.stringify(Object.entries(f).sort(([a], [b]) => (a < b ? -1 : 1)))
   const out: CompareCol[] = []

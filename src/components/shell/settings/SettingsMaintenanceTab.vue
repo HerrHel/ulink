@@ -15,6 +15,10 @@
       <div class="sp-card-row">
         <div class="sp-row-meta">
           <span class="sp-row-title">{{ t('settings.checkDeadLinks') }}</span>
+          <!-- 刚查出坏链接时才提一句，不弹窗 -->
+          <button v-if="showAutoHint" type="button" class="sp-auto-hint" data-testid="lv-deadlink-pro-hint" @click.stop="showPurchase = true">
+            {{ tN('settings.deadCheckProHint', deadCount) }}
+          </button>
         </div>
         <div class="sp-row-ctrl">
           <button class="btn btn-secondary btn-sm" :class="{ checking: dlChecking }" @click.stop="onCheckDeadLinks" :disabled="dlChecking">
@@ -171,9 +175,14 @@ import { stopShareGroup, stopShareCategory, stopAllUserShares } from '../../../c
 import { t, tN } from '../../../i18n/index.js'
 import { fetchMyShareStats } from '../../../composables/domain/syncShare.js'
 import { inferPerspective } from '../../../lib/deadLinkDecision.js'
+import { useEntitlement } from '../../../composables/domain/useEntitlement.js'
 import { useSettingsContext, type PublicShareItem } from './settingsContext.js'
 
 const { loadUserCategoryShares, auth, allPublicShares, dl, showPurchase, blockedCount, deadCount } = useSettingsContext()
+
+const { isPro } = useEntitlement()
+/** 本次打开应用后查过、且确实查出坏链接的免费用户才看得到 */
+const showAutoHint = computed(() => !isPro.value && !dl.checking.value && dl.lastFullCheckAt.value > 0 && deadCount.value > 0)
 
 const dataStore = useDataStore()
 
@@ -218,6 +227,11 @@ function onCheckDeadLinks() {
   }
   toast(t('settings.checkDeadLinksStart'))
   dl.checkAll(5, 200).then(() => {
+    const stop = dl.quotaStop.value
+    if (stop) {
+      toast(t('settings.deadCheckLimit', { n: stop.limit, left: stop.left }))
+      return
+    }
     const ds = dataStore
     let dead = 0
     let blocked = 0
