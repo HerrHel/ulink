@@ -94,6 +94,11 @@
               />
             </div>
 
+            <!-- 窄屏：免费版不占整张卡，让 PRO 与价格出现在第一屏 -->
+            <p class="pur-free-line" data-testid="purchase-free-line">
+              {{ t(isUserPro ? 'purchase.freeLinePro' : 'purchase.freeLine') }}
+            </p>
+
             <p v-if="error === 'channel_not_configured'" class="pur-note pur-note-warn">
               {{ t('purchase.notOpen') }}
             </p>
@@ -547,6 +552,15 @@ watch(effectivePlanId, () => applyPlanSelection(plans.value))
   margin: 0 auto !important;
 }
 
+.pur-free-line {
+  display: none;
+  margin: 14px 0 0;
+  font-size: var(--fs-xs, 0.75rem);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
 .pur-note {
   margin: 12px 0 0;
   font-size: var(--fs-xs, 0.75rem);
@@ -593,6 +607,9 @@ watch(effectivePlanId, () => applyPlanSelection(plans.value))
 }
 
 @media (max-width: 720px) {
+  .pur-free-line {
+    display: block;
+  }
   .pur-cards-grid {
     grid-template-columns: 1fr !important;
     gap: 14px !important;
