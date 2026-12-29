@@ -40,7 +40,7 @@ import { useE2ECipher } from './e2eCipher.js'
 import { FROM_REMOTE, type AnyRemoteRow } from './useSyncMapping.js'
 import { entityTypeToTable, SYNC_ENTITY_ORDER } from './syncMappingTables.js'
 import { _clearAllPendingSync, _confirmQueued, _markPendingSync, _refreshQueued } from './syncPending.js'
-import { seedNewAccount } from './useAccountStash.js'
+import { loadOptionalChunk } from '../../lib/chunkLoadRecovery.js'
 import { setGroupPublic, fetchPublicGroup } from './syncShare.js'
 import { __resetSyncCircuit, canAttemptSync, takeSyncRecovered, getSyncCircuitSnapshot, recordSyncSuccess } from './syncCircuit.js'
 import { withLock } from '../../lib/withLock.js'
@@ -355,10 +355,13 @@ export function useCloudSync() {
 
     // 登录过别的账号的浏览器里注册新号，换仓后是空书架。四张表与墓园都查成功且全空、本地也没有
     // 任何条目，才算全新账号，补上与首次使用相同的初始书签；任何一项查失败都留到下轮再判断。
-    if (!probeFailed.size && !graveyard.error && takeSeedPending(userId)
-      && ![...remoteIdsByTable.values()].some(s => s.size) && !graveyardKeys.size
-      && !ds.bookmarks.length && !ds.siblingGroups.length) {
-      if (isSyncAllowedFor(userId) && seedNewAccount()) await saveAppData()
+    if (!probeFailed.size && !graveyard.error) {
+      const empty = () => ![...remoteIdsByTable.values()].some(s => s.size) && !graveyardKeys.size
+        && !ds.bookmarks.length && !ds.siblingGroups.length
+      // 先加载再取标记：分包没下载到时标记还在，下轮再补
+      const stash = empty() ? await loadOptionalChunk(() => import('./useAccountStash.js')).catch(() => null) : undefined
+      if (stash !== null && isSyncAllowedFor(userId) && takeSeedPending(userId) && stash && empty()
+        && stash.seedNewAccount()) await saveAppData()
     }
 
     // 先把本地 dirty/new 走标准入队（出队 dirty 标记 + 打 pending）。基线补推行用 now 作
