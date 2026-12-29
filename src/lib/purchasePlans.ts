@@ -16,6 +16,8 @@ export interface FeatureBullet {
   text: string
   /** 右侧醒目的额度（如「每月 1000 次」），两张卡同名对照；没有额度的不填 */
   value?: string
+  /** 免费版的同名额度：窄屏不显示免费卡，写在 PRO 这条的说明后面 */
+  freeValue?: string
   sub?: string
   highlight?: boolean
 }
@@ -326,7 +328,11 @@ export function buildDisplayCards(all: PlanRow[], ctx: CardBuildContext): TierCa
   // 真实支出；任何高于该值的"原价"都构成《明码标价和禁止价格欺诈规定》下的虚构原价。
   const monthlyBaseCents = all.find((p) => isMonthlyDays(p.periodDays || 0) && p.priceCents > 0)?.priceCents ?? 0
 
-  for (const p of paid) list.push(buildPaidCard(p, monthlyBaseCents, ctx))
+  const freeValues = new Map((list[0]?.bullets || []).map((b) => [b.text, b.value]))
+  for (const p of paid) {
+    const card = buildPaidCard(p, monthlyBaseCents, ctx)
+    list.push({ ...card, bullets: card.bullets.map((b) => ({ ...b, freeValue: freeValues.get(b.text) })) })
+  }
   return list
 }
 

@@ -77,7 +77,7 @@
             <span class="pur-feature-text" :class="{ 'is-bold': item.highlight }">{{ item.text }}</span>
             <span v-if="item.value" class="pur-feature-value">{{ item.value }}</span>
           </span>
-          <span v-if="item.sub" class="pur-feature-sub">{{ item.sub }}</span>
+          <span v-if="item.sub" class="pur-feature-sub">{{ item.sub }}<span v-if="item.freeValue" class="pur-feature-free"> · {{ t('purchase.freeValue', { v: item.freeValue }) }}</span></span>
         </div>
       </div>
     </div>
@@ -387,6 +387,26 @@ const buttonLabel = computed(() => {
   font-size: 11px;
   line-height: 1.35;
   color: var(--text-muted);
+}
+
+/* 免费版额度：宽屏有免费卡并排对照，只在窄屏显示 */
+.pur-feature-free {
+  display: none;
+}
+@media (max-width: 720px) {
+  .pur-feature-free {
+    display: inline;
+  }
+  /* 免费卡收成网格下方的一行（PurchaseModal .pur-free-line） */
+  .pur-tier-card.is-free {
+    display: none;
+  }
+  .pur-tier-card {
+    min-height: 0;
+  }
+  .pur-tier-desc {
+    min-height: 0;
+  }
 }
 
 /* 卡片底注微文字 */

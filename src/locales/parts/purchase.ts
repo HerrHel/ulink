@@ -123,6 +123,10 @@ export const purchaseZh = {
     current: '当前方案',
     viewFullCompare: '查看免费版与 PRO 完整对比',
     hideFullCompare: '收起对比',
+    // 窄屏购买页：免费版只留一行，额度写进 PRO 权益说明
+    freeValue: '免费版{v}',
+    freeLine: '你正在使用免费版，可以一直免费用。',
+    freeLinePro: 'PRO 到期后自动回到免费版，书签和笔记都会保留。',
     freeTierTitle: '基础免费版',
     freeTierSlogan: '日常收藏、整理和同步够用',
     monthlySlogan: '先用一个月试试',

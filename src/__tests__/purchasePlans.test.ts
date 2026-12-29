@@ -112,6 +112,10 @@ describe('purchasePlans 纯计算模型', () => {
     expect(free.bullets.slice(0, 4).map((b) => [b.text, b.value])).toEqual([
       ['AI 使用次数', '共 10 次'], ['手动检查失效链接', '每天 3 次'], ['视频链接摘要', '每天 1 次'], ['云端历史版本', '保留 7 天'],
     ])
+    // 窄屏没有免费卡：同名额度带到 PRO 这一条上，PRO 独有的不带
+    expect(paid[0].bullets.filter((b) => b.freeValue).map((b) => [b.text, b.freeValue])).toEqual([
+      ['AI 使用次数', '共 10 次'], ['手动检查失效链接', '每天 3 次'], ['视频链接摘要', '每天 1 次'], ['云端历史版本', '保留 7 天'],
+    ])
     // 老账号试用保底更高：按本人实际总次数显示
     expect(buildDisplayCards(FULL, { ...ctx, aiTrialTotal: 30 })[0].bullets[0].value).toBe('共 30 次')
   })
