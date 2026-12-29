@@ -125,7 +125,7 @@
 
   <SettingsFeedbackModal />
   <!-- 购买弹窗：挂在最外层，避免被 drawer 的 overflow 裁切 -->
-  <PurchaseModal :visible="showPurchase" :current-plan-id="entitlement.planId" @close="showPurchase = false" @paid="onPurchasePaid" />
+  <PurchaseModal v-if="showPurchase" :visible="showPurchase" :current-plan-id="entitlement.planId" @close="showPurchase = false" @paid="onPurchasePaid" />
 </template>
 
 <script setup lang="ts">
@@ -135,7 +135,7 @@
  * 交易、公开分享统计等）只在此创建一次，经 settingsContext 注入（见该文件说明）。
  * 面板打开 / 切页 / 登录态变化时的数据刷新也集中在此。
  */
-import { computed, nextTick, onMounted, ref, watch, defineAsyncComponent } from 'vue'
+import { computed, nextTick, ref, watch, defineAsyncComponent } from 'vue'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
@@ -340,7 +340,7 @@ watch(() => uiStore.panels.settings, (open) => {
   if (open) uiStore.syncThemeFromDOM()
 })
 
-onMounted(() => { e2e.checkE2EStatus() })
+// App 挂载和登录恢复时已检查加密状态，设置抽屉无需再请求一次。
 
 // ── 公开分享管理（列表在维护页，统计用于导航角标）──
 

@@ -293,7 +293,7 @@ const children = computed(() => dataStore.childrenMap[props.bookmark.id] || [])
 const hasExpandableContent = computed(() => !!(displayText(props.bookmark.username) || props.bookmark.password || children.value.length))
 const previewText = computed(() => bookmarkPreview(props.bookmark))
 const isExpanded = computed(() => uiStore.layoutMode === 'list' && uiStore.expandedIds.includes(props.bookmark.id) && !uiStore.batchMode)
-const isSelected = computed(() => (uiStore.batchSelected ?? []).includes(props.bookmark.id))
+const isSelected = computed(() => uiStore.batchSelection.has(props.bookmark.id))
 const linkStatus = computed<'dead' | 'gfw' | 'normal'>(() => {
   const r = deadLinkResults[props.bookmark.id]
   if (r) {

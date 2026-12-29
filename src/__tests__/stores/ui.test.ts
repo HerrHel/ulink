@@ -206,6 +206,13 @@ describe('UIStore', () => {
       
       expect(store.batchSelected).toContain('b1')
       expect(store.batchSelected).toContain('group:g1')
+      const selected = store.batchSelection
+      expect(selected).toEqual(new Set(['b1', 'group:g1']))
+      expect(store.batchSelection).toBe(selected)
+      store.batchSelected.splice(0, 1)
+      expect(store.batchSelection.has('b1')).toBe(false)
+      store.batchSelected = []
+      expect(store.batchSelection.size).toBe(0)
     })
   })
 

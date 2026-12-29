@@ -227,6 +227,24 @@ describe('useVirtualScroll 行高随内容变化（小宫格）', () => {
     expect(vs.startIndex.value).toBeGreaterThan(100)
   })
 
+  it('首行较高时向下再反向滚动，短行底边仍准确切换', async () => {
+    layout.cols = 3
+    layout.rowHeight = first => first % 6 === 0 ? 130 : 90
+    const { vs } = await setup({ n: 600, vary: true })
+    const tops = [0]
+    for (let row = 0; row < 40; row++) {
+      tops.push(tops[row] + (row % 2 === 0 ? 130 : 90) + GAP)
+      await scrollTo(tops[row] + 180)
+    }
+    for (let row = 39; row > 0; row -= 3) {
+      await scrollTo(tops[row] + 180)
+      expect(vs.startIndex.value).toBe(3 * row)
+      expect(vs.padTop.value).toBe(tops[row])
+      await scrollTo(tops[row] + 179)
+      expect(vs.startIndex.value).toBe(3 * (row - 1))
+    }
+  })
+
   it('列数变化后丢弃旧行高重新记录', async () => {
     layout.cols = 4
     layout.rowHeight = first => height(first / 4)

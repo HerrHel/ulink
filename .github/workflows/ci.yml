@@ -15,6 +15,10 @@ permissions:
   contents: read
 jobs:
   lint-test:
+    # actions: read 只为下载 main 上次的包体报告做对比
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -78,6 +82,15 @@ jobs:
         run: npm run build
         env:
           ULINK_BUILD_STRICT: '1'
+      # 预算留了余量，靠这里看住每次涨了多少：对比 main 最近一次成功构建，结果写进运行摘要，涨得多只提醒不拦。
+      - name: Bundle size change
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(gh run list -w ci.yml -b main --event push -s success --limit 1 --json databaseId -q '.[0].databaseId') || base=''
+          if [ -n "$base" ]; then gh run download "$base" -n build-reports -D "$RUNNER_TEMP/base-report" || true; fi
+          node scripts/compare-bundle.mjs "$RUNNER_TEMP/base-report/bundle-budget.json" node_modules/.cache/ulink-build/bundle-budget.json
       - name: Upload build reports
         if: always()
         uses: actions/upload-artifact@v7
@@ -150,8 +163,26 @@ jobs:
       - name: Merge reports + Coverage (thresholds gate)
         run: npx vitest run --merge-reports --coverage
 
+  # E2E 是全流程最慢的一环（原先两套串行约 6.5～8 分钟，2026-12-29 实测），拆成 5 份并行，用例一条不少：
+  # dev 服务器全套 2 片 + 生产构建 3 组（按实测耗时分匀）。任一份失败都不部署。
+  # ⚠️ 生产构建只跑下面点名的文件，新增须在生产构建上跑的 spec 要加进其中一组。
   e2e:
+    name: e2e (${{ matrix.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: dev 1
+            dev: 1/2
+          - name: dev 2
+            dev: 2/2
+          - name: prod 1
+            prod: e2e/cloudbase-sync.spec.ts e2e/offline-reopen.spec.ts e2e/mobile-start.spec.ts e2e/boot-shell.spec.ts
+          - name: prod 2
+            prod: e2e/cloudbase-security.spec.ts e2e/cloudbase-account-switch.spec.ts
+          - name: prod 3
+            prod: e2e/search-cold.spec.ts e2e/app.spec.ts e2e/landing.spec.ts e2e/prod-backend-shape.spec.ts e2e/purchase-flow.spec.ts e2e/locale-split.spec.ts e2e/lazy-sdk.spec.ts e2e/boot-retry.spec.ts
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -191,7 +222,8 @@ jobs:
             npx playwright install --with-deps chromium
           fi
       - name: E2E Tests
-        run: npm run test:e2e
+        if: matrix.dev
+        run: npm run test:e2e -- --shard=${{ matrix.dev }}
         env:
           CI: true
       # test:e2e:prod（PurgeCSS/minify 回归）此前从未进 CI：默认 test:e2e 走 dev server，
@@ -213,7 +245,8 @@ jobs:
       # e2e/cloudbase-account-switch.spec.ts（2026-11-29 补入）：跨账号隔离（会话异常后换号、双标签页），
       # 此前文档写有覆盖但从未进 CI 列表；Supabase 退役 P2 删 L1 后它是换号隔离的主护栏。
       - name: E2E Tests (prod build)
-        run: npx playwright test e2e/search-cold.spec.ts e2e/app.spec.ts e2e/landing.spec.ts e2e/prod-backend-shape.spec.ts e2e/purchase-flow.spec.ts e2e/cloudbase-sync.spec.ts e2e/cloudbase-security.spec.ts e2e/cloudbase-account-switch.spec.ts e2e/boot-shell.spec.ts e2e/locale-split.spec.ts e2e/lazy-sdk.spec.ts e2e/boot-retry.spec.ts --config playwright.config.ts
+        if: matrix.prod
+        run: npx playwright test ${{ matrix.prod }} --config playwright.config.ts
         env:
           CI: true
           LV_E2E_PROD: '1'

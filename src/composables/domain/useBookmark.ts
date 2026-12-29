@@ -26,12 +26,15 @@ import type { Bookmark, EncryptedPassword } from '../../types.js'
 import { isDataHydrated } from '../../lib/dataReady.js'
 import { isUrlSuffixVariant, findBestParentBookmark } from '../../lib/bookmarkDedup.js'
 import { samePageKey } from '../../lib/samePage.js'
+import { isChunkBlocked } from '../../lib/offlineChunk.js'
 export { isUrlSuffixVariant, findBestParentBookmark }
 
 /** 智能预填能力（规则分类 / 站点知识表 / 习惯学习 / 元数据提取）：弹窗打开时加载，不进首屏 */
 type BookmarkAssist = typeof import('../../lib/ai/bookmarkAssist.js')
 let _assist: BookmarkAssist | null = null
 export async function loadBookmarkAssist(): Promise<BookmarkAssist> {
+  // 离线拿不到时不发请求：失败会被浏览器记住，联网后再用只能整页刷新
+  if (!_assist && isChunkBlocked()) throw new Error('offline')
   _assist ??= await import('../../lib/ai/bookmarkAssist.js')
   return _assist
 }

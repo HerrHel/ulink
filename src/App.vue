@@ -14,11 +14,11 @@
   <div class="panel-main">
     <div class="panel-main-inner">
       <AppHeader @toggle-rail="toggleRail" @exit-focus="handlers.onExitGroupFocus" @focus-title-change="handlers.onFocusTitleChange" @toggle-detail="toggleDetailPanel" @search="handlers.onSearch" @focus-edit-group="handlers.onFocusEditGroup" @focus-share-group="handlers.onFocusShareGroup" />
-      <BatchBottom v-if="!uiStore.shareMode && uiStore.activeView !== 'ai'" @batch-move="handlers.onBatchMove" @batch-delete="handlers.onBatchDelete" />
+      <BatchBottom v-if="batchReady && !uiStore.shareMode && uiStore.activeView !== 'ai'" @batch-move="handlers.onBatchMove" @batch-delete="handlers.onBatchDelete" />
       <div class="panel-content-stage">
         <div v-if="!uiStore.shareMode && uiStore.activeView !== 'ai'" class="filter-bar-wrap">
           <FilterBar @exit-focus="handlers.onExitGroupFocus" @focus-add-bm="handlers.onFocusAddBm" @focus-edit-group="handlers.onFocusEditGroup" @focus-undo="handlers.onFocusUndo" @focus-redo="handlers.onFocusRedo" @toggle-attr-filter="handlers.onToggleAttrFilter" @add-bookmark="handlers.onAddBookmark" />
-          <BatchBar @batch-move="handlers.onBatchMove" @batch-delete="handlers.onBatchDelete" />
+          <BatchBar v-if="batchReady" @batch-move="handlers.onBatchMove" @batch-delete="handlers.onBatchDelete" />
         </div>
         <div class="panel-content" id="panelContent" :style="uiStore.activeView === 'ai' ? 'padding: 0; display: flex; flex-direction: column;' : ''">
           <!-- 沉浸式 AI 对话工作区 -->
@@ -65,12 +65,12 @@
         <BackToTop v-if="uiStore.activeView !== 'ai'" />
       </div>
       <BatchPopover v-if="!uiStore.shareMode" />
-      <EdgeStagingSidebar v-if="!uiStore.shareMode" />
+      <EdgeStagingSidebar v-if="!uiStore.shareMode && !uiStore.isMobile" />
       <!-- 分享只读态没有暂存架，速览卡片单独挂载：笔记里点「详」照样能看完整卡片 -->
-      <CornerInspectorCard v-if="uiStore.shareMode" :is-dock-visible="false" :dock-panel-style="{ top: '72px', bottom: 'auto' }" />
+      <CornerInspectorCard v-if="uiStore.shareMode || (uiStore.isMobile && previewReady)" :is-dock-visible="false" :dock-panel-style="{ top: '72px', bottom: 'auto' }" />
     </div>
     <div v-if="!uiStore.shareMode && uiStore.activeView !== 'ai'" class="resize-handle" id="resizeRight"></div>
-    <DetailPanel v-if="!uiStore.shareMode && uiStore.activeView !== 'ai'" />
+    <DetailPanel v-if="detailReady && !uiStore.shareMode && uiStore.activeView !== 'ai'" />
   </div>
 </div>
 
@@ -96,8 +96,8 @@
 <template v-if="store.modals.aiEnrich">
   <AiEnrichModal />
 </template>
-<TrashPanel :open="store.panels.trash" @close="store.panels.trash = false" />
-<HistoryPanel :open="store.panels.history" :item-id="store.historyItemId" :item-type="store.historyItemType" @close="store.panels.history = false" />
+<TrashPanel v-if="store.panels.trash" :open="store.panels.trash" @close="store.panels.trash = false" />
+<HistoryPanel v-if="store.panels.history" :open="store.panels.history" :item-id="store.historyItemId" :item-type="store.historyItemType" @close="store.panels.history = false" />
 <E2ESetupModal :open="store.modals.e2eSetup" @close="store.modals.e2eSetup = false" />
 <SetPasswordModal :open="store.modals.setPassword" @close="store.modals.setPassword = false" />
 <E2EUnlockModal :open="store.modals.e2eUnlock" :initial-mode="store.e2eUnlockInitialMode" @close="onE2EClose" @unlocked="onE2EUnlocked" />
@@ -197,8 +197,7 @@ import AiWorkspaceSkeleton from './components/chat/AiWorkspaceSkeleton.vue'
 import DetailPanelSkeleton from './components/shell/DetailPanelSkeleton.vue'
 /** 异步分包超过该时长仍未就绪才显示骨架屏，快网下不闪 */
 const ASYNC_SKELETON_DELAY = 150
-// AI 对话侧栏 / 边缘暂存栏：常驻挂载语义不变，但整条 AI 对话链路（ChatStream / useAiChat /
-// universalAgent 等，约占首屏 app 包一半）改为首屏渲染后再拉取。侧栏默认收起（宽 0），无布局跳动；
+// 桌面侧栏维持常驻，手机首次打开才下载 AI 对话链路。
 // useResize 以 MutationObserver 等待 #detailPanel 出现，对异步渲染安全。
 // 弱网下分包未到时显示同位置骨架屏（占位不带 #detailPanel，useResize 仍等真面板）
 const DetailPanel = defineAsyncComponent({
@@ -278,20 +277,24 @@ const AuthModal = defineAsyncComponent({
   errorComponent: AuthModalPlaceholder,
   delay: 0,
 })
-import { saveFromExtension } from './composables/domain/useBookmark.js'
+import { closeBmModal, saveFromExtension } from './composables/domain/useBookmark.js'
+import { closeGroupEdit } from './composables/domain/useGroup.js'
+import { closeAttrModal, closeCatModal } from './composables/ui/useUI.js'
+import { lazyModal } from './lib/offlineChunk.js'
 import { parseSharedLink } from './lib/sharedLink.js'
 import { detectShareRoute, parseCategoryShareRoute } from './composables/domain/useDataShare.js'
 
-const BookmarkModal = defineAsyncComponent(() => import('./components/modals/BookmarkModal.vue'))
-const CategoryModal = defineAsyncComponent(() => import('./components/modals/CategoryModal.vue'))
-const AttributeModal = defineAsyncComponent(() => import('./components/modals/AttributeModal.vue'))
-const GroupEditModal = defineAsyncComponent(() => import('./components/modals/GroupEditModal.vue'))
-const ShareModal = defineAsyncComponent(() => import('./components/modals/ShareModal.vue'))
+// 点了才下载的弹窗：离线缓存没装好就断网时，提示并收起，联网后再点即可打开
+const BookmarkModal = lazyModal(() => import('./components/modals/BookmarkModal.vue'), closeBmModal)
+const CategoryModal = lazyModal(() => import('./components/modals/CategoryModal.vue'), closeCatModal)
+const AttributeModal = lazyModal(() => import('./components/modals/AttributeModal.vue'), closeAttrModal)
+const GroupEditModal = lazyModal(() => import('./components/modals/GroupEditModal.vue'), closeGroupEdit)
+const ShareModal = lazyModal(() => import('./components/modals/ShareModal.vue'), () => store.closeShareModal())
 // 异步组件：常驻挂载语义不变，但代码在首屏渲染后再拉取，不进首屏包
-const PurchaseModal = defineAsyncComponent(() => import('./components/modals/PurchaseModal.vue'))
-const AiEnrichModal = defineAsyncComponent(() => import('./components/modals/AiEnrichModal.vue'))
-const TrashPanel = defineAsyncComponent(() => import('./components/modals/TrashPanel.vue'))
-const HistoryPanel = defineAsyncComponent(() => import('./components/modals/HistoryPanel.vue'))
+const PurchaseModal = lazyModal(() => import('./components/modals/PurchaseModal.vue'), () => { store.modals.purchase = false })
+const AiEnrichModal = lazyModal(() => import('./components/modals/AiEnrichModal.vue'), () => { store.modals.aiEnrich = false; uiStore.aiEnrichTargetBmId = null })
+const TrashPanel = lazyModal(() => import('./components/modals/TrashPanel.vue'), () => { store.panels.trash = false })
+const HistoryPanel = lazyModal(() => import('./components/modals/HistoryPanel.vue'), () => { store.panels.history = false })
 const store = useAppStore()
 const entService = useEntitlement()
 useApp()
@@ -306,6 +309,15 @@ const cloudSync = useCloudSync()
 const vault = useVault()
 const vaultStore = useVaultStore()
 const uiStore = useUIStore()
+// 第一次需要时才挂载，关闭后保留草稿和退出过渡。转到桌面时仍会装上宽度调整手柄。
+function onceNeeded(needed: () => boolean) {
+  const ready = ref(needed())
+  if (!ready.value) watch(needed, () => { ready.value = true }, { once: true })
+  return ready
+}
+const detailReady = onceNeeded(() => !uiStore.isMobile || uiStore.panels.detail)
+const previewReady = onceNeeded(() => uiStore.modals.quickLook)
+const batchReady = onceNeeded(() => uiStore.batchMode)
 const dataStore = useDataStore()
 const authStore = useAuthStore()
 const syncStore = useSyncStore()

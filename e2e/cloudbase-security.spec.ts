@@ -90,6 +90,8 @@ function expectNoLeak(dump: string) {
 const THREE_PART = /^[A-Za-z0-9+/=_-]+\.[A-Za-z0-9+/=_-]+\.[A-Za-z0-9+/=_-]+$/
 
 test.describe('CloudBase 加密与私密空间（仅 prod 构建）', () => {
+  // 每条用例自建云端和设备，互不相干：文件内也并行，CI 分片才能把这个最慢的文件拆开
+  test.describe.configure({ mode: 'parallel' })
   test.skip(!isProd, '加密 / 私密空间的云端行为仅在 CloudBase 生产形态验证；dev 单机链路由 l0-* 覆盖')
   test.setTimeout(180000)
 

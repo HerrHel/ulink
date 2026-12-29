@@ -156,7 +156,10 @@ export function useResize() {
         observer = null
       }
     })
-    observer.observe(document.body, { childList: true, subtree: true })
+    // 手机侧栏可能很久都不会打开。手柄在场时只需观察它的同级节点，
+    // 避免每次列表滚动、搜索和输入都扫描整个文档。
+    const parent = document.getElementById('resizeRight')?.parentElement
+    observer.observe(parent || document.body, { childList: true, subtree: !parent })
   })
 
   onUnmounted(() => {

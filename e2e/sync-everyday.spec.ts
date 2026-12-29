@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { bookmarkRow, createCloudBaseBackend } from './helpers/cloudbaseMock'
-import { card, grid, isProd, newDevice, renameBookmark } from './helpers/cloudbaseDevice'
+import { card, grid, isProd, newDevice, renameBookmark, waitOfflineReady } from './helpers/cloudbaseDevice'
 
 test.skip(!isProd || !process.env.LV_EVERYDAY, '手动生产构建对照')
 for (const size of [12, 100, 500, 1000]) {
@@ -42,6 +42,7 @@ for (const size of [12, 100, 500, 1000]) {
       await expect.poll(title, { intervals: [100], timeout: 20000 }).toBe('在线改名')
       await drain()
       sample('edit', from, started)
+      await waitOfflineReady(page)
       await context.setOffline(true)
       await renameBookmark(page, '在线改名', '离线改名')
       await page.waitForTimeout(4000)

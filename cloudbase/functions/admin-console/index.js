@@ -9,11 +9,12 @@
  */
 const http = require('http')
 const { createAdminHandler, createGatewayAuth, readAdminConfig, sendAlerts, verifyCbToken } = require('./admin-core.js')
-const { INTERNAL_HEADER, verifyInternal } = require('./internal-call.js')
+const { INTERNAL_HEADER, signInternal, verifyInternal } = require('./internal-call.js')
 const { SmtpSession, buildMime, withTimeout } = require('./smtp.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
+const PAY_REFUND_URL = 'https://ulink.ren/pay/internal/refund'
 const BODY_LIMIT = 8192
 const HEADERS = {
   'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
@@ -53,6 +54,19 @@ async function sendNotice(to, subject, text) {
   }
 }
 
+/** 请 pay 退款：渠道密钥只在 pay，这里只传已确认的退款单号。渠道最慢约 20 秒，本函数上限 30 秒 */
+async function refund(refundNo) {
+  const res = await fetch(PAY_REFUND_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', [INTERNAL_HEADER]: signInternal(API_KEY, `refund:${refundNo}`) },
+    body: JSON.stringify({ refundNo }),
+    signal: AbortSignal.timeout(23000),
+  })
+  const out = await res.json().catch(() => null)
+  if (!res.ok || typeof out?.ok !== 'boolean') throw new Error(`pay refund: HTTP ${res.status}`)
+  return out
+}
+
 function createLiveHandler() {
   const config = readAdminConfig(process.env)
   if (!config || !ENV_ID || !API_KEY) return null
@@ -62,7 +76,7 @@ function createLiveHandler() {
   }
   const notify = (subject, text) => sendNotice(config.email, subject, text)
   return {
-    handler: createAdminHandler(config, { rpc, notify, ...createGatewayAuth({ envId: ENV_ID, verifyToken }) }),
+    handler: createAdminHandler(config, { rpc, notify, refund, ...createGatewayAuth({ envId: ENV_ID, verifyToken }) }),
     billingAlerts: () => sendAlerts({ rpc, notify }, config.origin),
   }
 }

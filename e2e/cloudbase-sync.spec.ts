@@ -22,10 +22,12 @@
 import { test, expect } from '@playwright/test'
 import { bookmarkRow, createCloudBaseBackend } from './helpers/cloudbaseMock'
 import {
-  card, createBookmark, deleteBookmark, findLive, grid, isProd, liveTitles, newDevice, renameBookmark, syncNow, type Device,
+  card, createBookmark, deleteBookmark, findLive, grid, isProd, liveTitles, newDevice, renameBookmark, syncNow, waitOfflineReady, type Device,
 } from './helpers/cloudbaseDevice'
 
 test.describe('CloudBase 同步（仅 prod 构建）', () => {
+  // 每条用例自建云端和设备，互不相干：文件内也并行，CI 分片才能把这个最慢的文件拆开
+  test.describe.configure({ mode: 'parallel' })
   test.skip(!isProd, '同步链路以生产构建为准，只在 LV_E2E_PROD=1 跑（dev 套件虽已是 CloudBase 形态，避免 CI 重复跑两遍）')
   test.setTimeout(120000)
 
@@ -103,8 +105,7 @@ test.describe('CloudBase 同步（仅 prod 构建）', () => {
     const a = await newDevice(browser, backend)
     devices.push(a)
 
-    // 新建弹窗是按需加载的分包。首装时先确认预缓存已由 Service Worker 接管，再模拟掉线。
-    await a.page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 30000 })
+    await waitOfflineReady(a.page)
     await a.context.setOffline(true)
     await createBookmark(a.page, 'E2E离线书签', 'https://offline.example.com/')
     // 越过自动推送的防抖窗口：离线时必然推不上去
@@ -125,6 +126,7 @@ test.describe('CloudBase 同步（仅 prod 构建）', () => {
     await expect(card(a.page, '冲突原题')).toBeVisible({ timeout: 15000 })
     await expect(card(b.page, '冲突原题')).toBeVisible({ timeout: 15000 })
 
+    await waitOfflineReady(b.page)
     await b.context.setOffline(true)
     await renameBookmark(b.page, '冲突原题', '冲突-乙离线改')
 
@@ -167,6 +169,7 @@ test.describe('CloudBase 同步（仅 prod 构建）', () => {
     await expect(card(a.page, '合并原题')).toBeVisible({ timeout: 15000 })
     await expect(card(b.page, '合并原题')).toBeVisible({ timeout: 15000 })
 
+    await waitOfflineReady(b.page)
     await b.context.setOffline(true)
     await renameBookmark(b.page, '合并原题', '乙改的标题')
     // 甲在另一台设备上改了备注（内容直接落在云端）

@@ -14,7 +14,7 @@ const port = isProd ? (process.env.LV_SOAK_MINUTES ? 15174 : process.env.LV_BENC
 // process.env 的值类型是 string | undefined，而 Playwright 的 webServer.env 只接受
 // Record<string, string>（含 undefined 既过不了类型检查、运行时还可能注入 "undefined" 字符串）。
 // 先收敛成纯字符串表，作为 dev / prod 两种 webServer 共用的底座。
-// BROWSER=none：vite.config 开了 server.open，E2E 起 dev / preview 时不要在本机弹浏览器。
+// BROWSER=none：`npm run dev` 带 --open，E2E 起服务时不要在本机弹浏览器。
 const baseEnv: Record<string, string> = {
   ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
   BROWSER: 'none',

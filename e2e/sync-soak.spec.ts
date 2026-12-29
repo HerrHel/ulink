@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { createCloudBaseBackend } from './helpers/cloudbaseMock'
-import { card, createBookmark, isProd, liveTitles, newDevice, syncNow } from './helpers/cloudbaseDevice'
+import { card, createBookmark, isProd, liveTitles, newDevice, syncNow, waitOfflineReady } from './helpers/cloudbaseDevice'
 
 const minutes = Number(process.env.LV_SOAK_MINUTES || 0)
 test('弱网长测：双端交替离线写入、重连与拉取', async ({ browser }) => {
@@ -16,6 +16,7 @@ test('弱网长测：双端交替离线写入、重连与拉取', async ({ brows
   const titles: string[] = []
   try {
     for (const [i, d] of devices.entries()) {
+      await waitOfflineReady(d.page)
       await d.context.route(u => u.hostname.endsWith('tcloudbasegateway.com'), async route => {
         if (offline === i) return route.abort('internetdisconnected')
         const n = ++requests

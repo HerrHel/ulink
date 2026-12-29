@@ -69,6 +69,10 @@ export function manualChunks(id: string): string | undefined {
   // 知识表只留 domainSets（registrableDomain 首屏要用）；其余数据表的使用方自 2026-12-22 起
   // 全部懒加载，归进来反而会把它们拖回首屏。
   const norm = id.replace(/\\/g, '/')
+  // 同时使用的轻量模块共享下载，避免高 RTT 下为几百字节再排一次队。
+  if (/\/src\/(?:lib|stores)\/toast\.ts$/.test(norm)) return 'toast'
+  if (norm.endsWith('/src/lib/e2eFields.ts')) return 'core-shared'
+  if (norm.endsWith('/src/lib/pow.ts')) return 'auth'
   // 搜索 Worker 不可用时两种索引同时加载，复用同一份依赖和压缩字典。
   if (/\/src\/lib\/searchCore\/(?:hybridIndex|tagGraph|ragIndex)\.ts$/.test(norm)) return 'search-index'
   // 弹窗共用的小型表单工具，避免每个工具都产生独立请求。

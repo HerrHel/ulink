@@ -134,6 +134,7 @@ describe('恢复演练（扩展）', () => {
     console.log('[未备份的表]', missing.join(', '))
     expect(missing).toContain('public.db_backup')
     // 备份节点心跳必须由当前任务重新产生，恢复旧时间戳会误报健康。
-    expect(missing.filter((t) => t.startsWith('private.'))).toEqual(['private.ai_turn_charges', 'private.backup_node_health', 'private.backup_purge_queue', 'private.billing_alerts_sent', 'private.billing_job', 'private.deep_quota_refunds', 'private.internal_accounts', 'private.order_checks', 'private.rate_limit_counters'])
+    // channel_refunds 只是退款过程：办完的记在 orders 与 audit_log，没办完的单号可由订单重新算出，不会重复退钱。
+    expect(missing.filter((t) => t.startsWith('private.'))).toEqual(['private.ai_turn_charges', 'private.backup_node_health', 'private.backup_purge_queue', 'private.billing_alerts_sent', 'private.billing_job', 'private.channel_refunds', 'private.deep_quota_refunds', 'private.internal_accounts', 'private.order_checks', 'private.rate_limit_counters'])
   })
 })

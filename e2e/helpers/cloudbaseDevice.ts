@@ -32,6 +32,14 @@ export async function newDevice(browser: Browser, backend: CbBackend, label = 'A
 export const grid = (page: Page) => page.getByTestId('lv-card-grid')
 export const card = (page: Page, title: string) => grid(page).locator('[data-id]', { hasText: title })
 
+/**
+ * 断网前调用：弹窗是按需加载的分包，首次打开要等 Service Worker 预缓存装完并接管，离线才打得开。
+ * 不等的话，慢机器（CI）会在缓存装好前断网，编辑框出不来。开发服务器没有 Service Worker，不能用。
+ */
+export async function waitOfflineReady(page: Page) {
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 30000 })
+}
+
 /** 命令面板「同步」：fullSync（先拉后推） */
 export async function syncNow(page: Page) {
   await page.keyboard.press('Control+k')

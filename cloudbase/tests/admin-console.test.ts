@@ -243,7 +243,10 @@ describe('与手机后台功能对齐', () => {
     expect(views).toContain('diag')
     expect(ops).toContain('codes')
     expect(views.filter((v) => !(v in reads) && !(v in diagReads))).toEqual([])
-    expect(ops.filter((o) => !(o in writes))).toEqual([])
+    // 原路退款要先调渠道再登记，本机是单独的接口
+    expect(ops).toContain('channel_refund')
+    expect(src('scripts/admin/server.mjs')).toContain("name === 'channel-refund'")
+    expect(ops.filter((o) => o !== 'channel_refund' && !(o in writes))).toEqual([])
   })
   it('时间线的事件种类两边一致', () => {
     const kinds = (f: string) => [...src(f).match(/const EVENTS = \{([\s\S]*?)\n\}/)![1].matchAll(/^ {2}(\w+):/gm)].map((m) => m[1])

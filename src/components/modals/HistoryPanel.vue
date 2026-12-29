@@ -123,7 +123,7 @@ watch([() => props.open, () => props.itemId], async ([isOpen, itemId]) => {
     selectedIdx.value = -1
     diffMode.value = false
   }
-})
+}, { immediate: true })
 
 const diffFields = computed<DiffField[]>(() => {
   if (selectedIdx.value < 0 || diffCompareIdx.value < 0) return []
