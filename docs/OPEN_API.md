@@ -46,6 +46,7 @@
    | `search` | 关键词搜索书签与笔记组，返回条目与备注摘要（`query`，可选 `limit` 1–50、`kinds`） |
    | `get_bookmark` | 按 id 读书签全文 |
    | `get_group` | 按 id 读笔记组：笔记纯文本 + 组内书签 |
+   | `list_items` | 不带关键词浏览，按最近更新排序；可选 `category_id`（`none`＝未分类）、`kinds`、`limit` 1–50、`offset` 翻页 |
    | `list_categories` | 分类及每类书签 / 笔记组数量 |
 
    `initialize`、`tools/list`、`ping` 不计次；每次 `tools/call` 计 1 次。
@@ -56,6 +57,7 @@
    GET /kb-api/v1/search?q=react&limit=10&kinds=both
    GET /kb-api/v1/bookmarks/<id>
    GET /kb-api/v1/groups/<id>
+   GET /kb-api/v1/items?category=<分类 id>&kinds=both&limit=20&offset=0
    GET /kb-api/v1/categories
    ```
 
@@ -71,7 +73,8 @@
 ## 三、规模与降级
 
 - 单用户书签 + 笔记组 ≤ 5000 条：云函数内建内存索引（复用 `searchCore`，去拼音、去 RAG），按 `uid + 数据版本号` 缓存，编辑 / 删除后自动重建。
-- 超过 5000 条时，搜索使用数据库关键词子串匹配，结果带提示「请使用本地模式」（本地模式 L2 规划中）。
+- 超过 5000 条时，搜索使用数据库关键词子串匹配，结果带提示「换更短的关键词再搜」；`list_items` 不拉全量，直接提示改用搜索。
+- 搜索同时要书签与笔记组时按相关度混排（大库降级时交替返回），不会一类挤掉另一类。
 - 部署按需读取版本后，书签详情、笔记组详情和分类统计不受搜索阈值影响。笔记组保留引用总数，按原顺序返回最多 100 条仍有效的本人书签。空分类计数为零。
 - 依据：P0① 实测（设计文档 §6.1），`scripts/bench-searchcore-node.ts` 可复现。
 
@@ -86,13 +89,13 @@
 | 3 | 用测试账号（PRO）在设置页创建令牌，调用 `initialize`、`tools/list`、`tools/call search` | 数据正确、不含账号密码；`list_my_api_tokens` 的「最近使用」更新 |
 | 4 | **最后**执行 `20261209000007_plans_api_features.sql`：把权益写进 PRO 套餐 | 购买页对比表出现「开放接口」一组；PRO 账号设置页出现创建入口 |
 
-**2026-12-09 上线记录**：1–2、4 已完成；第 3 步因需真实 PRO 账号登录创建令牌，未由自动化完成——已改为线上冒烟替代验证：`/kb-api/health` 200（上游 200，CloudBase 域与 ulink.ren 均通）、无令牌 / 伪造令牌 401（后者经 `api_resolve_token` 查库后返回，证明函数→数据库链路通）、`OPTIONS` 405、数据 RPC 以不存在的 uid 只读调用返回预期结构、`consume_api_access` 在 000007 前返回 `not_entitled`。**首个真实令牌的端到端调用仍待人工验证。**
+**2026-12-09 上线记录**：1–2、4 已完成；第 3 步因需真实 PRO 账号登录创建令牌，未由自动化完成——已改为线上冒烟替代验证：`/kb-api/health` 200（上游 200，CloudBase 域与 ulink.ren 均通）、无令牌 / 伪造令牌 401（后者经 `api_resolve_token` 查库后返回，证明函数→数据库链路通）、`OPTIONS` 405、数据 RPC 以不存在的 uid 只读调用返回预期结构、`consume_api_access` 在 000007 前返回 `not_entitled`。首个真实令牌的端到端调用已于 2026-12-29 由用户在设置页「测试连接」验证通过。
 
 在第 4 步之前，所有账号 `api.access` 缺省为未开通：设置页只显示「PRO 权益」说明，`kb-api` 对任何令牌都返回 403——即使中途停在第 2、3 步也不会对外承诺未上线的能力。
 
 **回滚**：把 `plans.features` 里三个 `api.*` 键删掉即全部停用（已发令牌随之 403）；令牌表与函数可保留。
 
-## 五、隐私与合规（上线前需补）
+## 五、隐私与合规
 
-- 隐私政策补一节「开放接口与第三方 AI 客户端」：用户主动创建令牌后，书签内容会经其选择的 AI 客户端发送给该客户端的模型服务商。
+- 隐私政策 §3.3「关于开放接口（API / MCP）与第三方 AI 客户端」已写明（新增返回字段时须同步）：用户主动创建令牌后，书签内容会经其选择的 AI 客户端发送给该客户端的模型服务商。
 - 设置页卡片已在创建处提示这一点（`apiTokens.safety`）。
