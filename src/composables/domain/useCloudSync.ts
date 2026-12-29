@@ -171,12 +171,12 @@ export function useCloudSync() {
     _syncTimer = setTimeout(() => {
       _syncTimer = null
       // 熔断 open 期间跳过推送：本地队列照常积压，探活到期后由事件触发补推
-      if (!canAttemptSync()) return
+      if (globalThis.navigator?.onLine === false || !canAttemptSync()) return
       void withLock('linkvault-sync', pushWithRemoteCheck)
-    }, 3000)
+    }, 750)
   }
 
-  /** 绕过 3 秒防抖即刻推送（用于清空回收站/单项彻底删除等高危操作） */
+  /** 绕过 750ms防抖即刻推送（用于清空回收站/单项彻底删除等高危操作） */
   async function syncImmediate(): Promise<boolean> {
     if (!isLoggedIn.value) return false
     await enqueueDirtyAsOps()
@@ -217,6 +217,7 @@ export function useCloudSync() {
    * 除了拉取也负责补推：上传失败的 op 若只等下次编辑 / 切前台，用户停在页面上就一直不上云。
    * 拉取失败时不推，避免拿可能过期的本地值去覆盖云端。
    */
+  let lastAiPoll = -Infinity
   async function pollRound(): Promise<boolean> {
     let ok = false
     await guardedBackgroundSync(async () => {
@@ -228,8 +229,11 @@ export function useCloudSync() {
         await pushFromQueue()
       }
     })
-    triggerAiSync(false)
-    return ok
+    if (Date.now() - lastAiPoll >= 60_000) {
+      lastAiPoll = Date.now()
+      triggerAiSync(false)
+    }
+    return ok && !getSyncRemotePort().slowPoll
   }
 
   async function fullSync(): Promise<boolean> {

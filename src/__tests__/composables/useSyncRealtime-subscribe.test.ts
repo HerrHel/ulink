@@ -1,8 +1,8 @@
 /**
- * useSyncRealtime-subscribe.test.ts — CloudBase 60s 轮询的订阅 / 退订行为契约
+ * useSyncRealtime-subscribe.test.ts — CloudBase 20s 轮询的订阅 / 退订行为契约
  *
  * 锁住的真行为契约：
- * - 已登录 + 回调 → realtimeStatus=connected，每 60s 经 withLock 拉一次，退订后停表
+ * - 已登录 + 回调 → realtimeStatus=connected，每 20s 经 withLock 拉一次，退订后停表
  * - 未登录（无 userId）→ 早退：不置 connected、不建定时器
  * - 重复 subscribe → 不叠加定时器
  * - 未传回调时沿用上一次的回调（漏传不让轮询静默停掉）
@@ -16,7 +16,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
 // 与 useSyncRealtime.ts 的 POLL_INTERVAL_MS 对应；改源码常量时这里要同步
-const POLL_MS = 60_000
+const POLL_MS = 20_000
 
 async function withAuth(userId = 'user-cb') {
   const { useAuthStore } = await import('../../stores/auth.js')
@@ -47,8 +47,8 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-describe('subscribeRealtime — CloudBase 60s 轮询', () => {
-  it('已登录 + 回调 → status=connected，每 60s 拉一次，退订后停表', async () => {
+describe('subscribeRealtime — CloudBase 20s 轮询', () => {
+  it('已登录 + 回调 → status=connected，每 20s 拉一次，退订后停表', async () => {
     vi.useFakeTimers()
     await withAuth()
     const { subscribeRealtime, unsubscribeRealtime } = await import('../../composables/domain/useSyncRealtime.js')
@@ -84,21 +84,33 @@ describe('subscribeRealtime — CloudBase 60s 轮询', () => {
     expect(pull).not.toHaveBeenCalled()
   })
 
-  it('首轮按客户端错峰，后续保持每分钟一次', async () => {
+  it('首轮按客户端错峰，后续保持每 20 秒一次', async () => {
     vi.useFakeTimers()
     await withAuth()
     const { subscribeRealtime } = await import('../../composables/domain/useSyncRealtime.js')
     const pull = vi.fn().mockResolvedValue(true)
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.8)
     try { subscribeRealtime(pull) } finally { random.mockRestore() }
-    await vi.advanceTimersByTimeAsync(47_999)
+    await vi.advanceTimersByTimeAsync(15_999)
     expect(pull).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
     expect(pull).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(59_999)
+    await vi.advanceTimersByTimeAsync(19_999)
     expect(pull).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(pull).toHaveBeenCalledTimes(2)
+  })
+
+  it('超限或失败后退回一分钟，成功后恢复', async () => {
+    vi.useFakeTimers()
+    await withAuth()
+    const { subscribeRealtime } = await import('../../composables/domain/useSyncRealtime.js')
+    const pull = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+    subscribeRealtime(pull)
+    await vi.advanceTimersByTimeAsync(74000)
+    expect(pull).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(26000)
+    expect(pull).toHaveBeenCalledTimes(3)
   })
 
   it('慢请求跨过多轮时只保留一个轮询，完成后可再拉取', async () => {
@@ -112,7 +124,7 @@ describe('subscribeRealtime — CloudBase 60s 轮询', () => {
     await vi.advanceTimersByTimeAsync(600_000)
     expect(pull).toHaveBeenCalledTimes(1)
     finish(true)
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(20_000)
     expect(pull).toHaveBeenCalledTimes(2)
   })
 

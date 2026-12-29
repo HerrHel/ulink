@@ -12,17 +12,17 @@
  *      + 未登录 no-op —— 两条显式用户契约）
  *   2. enqueueDirtyAsOps() 排队
  *   3. clearTimeout(_syncTimer)（旧 timer 被清，防快速连点堆多 timer 并发推送）
- *   4. setTimeout(() => { _syncTimer = null; void withLock('linkvault-sync', pushFromQueue) }, 3000)
+ *   4. setTimeout(() => { _syncTimer = null; void withLock('linkvault-sync', pushFromQueue) }, 750)
  *
  * 回归路径：误删 autoSync 检查 → 关闭自动同步的用户批量浏览编辑全静默推云、耗流量暴露浏览意图；
- * 误删 isLoggedIn 检查 → 未登录时 enqueue + 布置 timer 后 3s 调 withLock(pushFromQueue) 真去推云端
- * 触发 RLS 拒绝；漏 clearTimeout → 快速连点编辑多次堆 timer，3s 后多个 withLock 并发推送。
+ * 误删 isLoggedIn 检查 → 未登录时 enqueue + 布置 timer 后 750ms 调 withLock(pushFromQueue) 真去推云端
+ * 触发 RLS 拒绝；漏 clearTimeout → 快速连点编辑多次堆 timer，750ms 后多个 withLock 并发推送。
  *
  * 纯加测试零源文件改动：debouncedSync 经 useCloudSync().debouncedSync() 暴露。
  * #11: debouncedSync 改为 async（await 入队），本文件各用例相应 await 后推进 fake timers。
  * mock：syncPush 整模块（enqueueDirtyAsOps/pushFromQueue spy 控制 + 隔离真实队列/端口）+
  * withLock（spy 不真执行 Web Locks）+ useAuth（isLoggedIn ref 可控 true/false）+ supabase（import 副作用 stub）。
- * 用 fake timers 钉 setTimeout(3000)/clearTimeout/3s 后 withLock tail-call 触发确定性。
+ * 用 fake timers 钉 setTimeout(750)/clearTimeout/750ms 后 withLock tail-call 触发确定性。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
@@ -104,13 +104,13 @@ describe('debouncedSync 4 步编排护栏', () => {
     vi.useRealTimers()
   })
 
-  it('门控 ①：autoSync=false → no-op（不 enqueue + 不布 timer + 3s 后不调 withLock）', async () => {
+  it('门控 ①：autoSync=false → no-op（不 enqueue + 不布 timer + 750ms 后不调 withLock）', async () => {
     syncStore.setAutoSync(false)
     const { debouncedSync } = useCloudSync()
     await debouncedSync()
     expect(_push.enqueueSpy).not.toHaveBeenCalled()
-    // 推进 3s 后 withLock 不应被调用
-    vi.advanceTimersByTime(3000)
+    // 推进 750ms 后 withLock 不应被调用
+    vi.advanceTimersByTime(750)
     expect(_lock.withLockSpy).not.toHaveBeenCalled()
   })
 
@@ -118,7 +118,7 @@ describe('debouncedSync 4 步编排护栏', () => {
     syncStore.setAutoSync(false)
     const { debouncedSync } = useCloudSync()
     await debouncedSync()
-    vi.advanceTimersByTime(3000)
+    vi.advanceTimersByTime(750)
     expect(_push.enqueueSpy).not.toHaveBeenCalled()
     expect(_push.pushFromQueueSpy).not.toHaveBeenCalled()
     expect(_lock.withLockSpy).not.toHaveBeenCalled()
@@ -129,18 +129,28 @@ describe('debouncedSync 4 步编排护栏', () => {
     const { debouncedSync } = useCloudSync()
     await debouncedSync()
     expect(_push.enqueueSpy).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(3000)
+    vi.advanceTimersByTime(750)
     expect(_lock.withLockSpy).not.toHaveBeenCalled()
   })
 
-  it('正常路径：enqueueDirtyAsOps 调一次 + 3s 后 withLock("linkvault-sync", pushFromQueue) 调一次', async () => {
+  it('离线时只落盘，不发起推送前检查', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    try {
+      await useCloudSync().debouncedSync()
+      vi.advanceTimersByTime(750)
+      expect(_push.enqueueSpy).toHaveBeenCalledTimes(1)
+      expect(_lock.withLockSpy).not.toHaveBeenCalled()
+    } finally { online.mockRestore() }
+  })
+
+  it('正常路径：enqueueDirtyAsOps 调一次 + 750ms 后 withLock("linkvault-sync", pushFromQueue) 调一次', async () => {
     const { debouncedSync } = useCloudSync()
     await debouncedSync()
     expect(_push.enqueueSpy).toHaveBeenCalledTimes(1)
-    // 3s 之前 withLock 未调
-    vi.advanceTimersByTime(2999)
+    // 750ms 之前 withLock 未调
+    vi.advanceTimersByTime(749)
     expect(_lock.withLockSpy).not.toHaveBeenCalled()
-    // 满 3s 触发 withLock
+    // 满 750ms 触发 withLock
     vi.advanceTimersByTime(1)
     expect(_lock.withLockSpy).toHaveBeenCalledTimes(1)
     expect(_lock.withLockSpy.mock.calls[0][0]).toBe('linkvault-sync')
@@ -148,45 +158,45 @@ describe('debouncedSync 4 步编排护栏', () => {
     expect(_push.pushFromQueueSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('enqueue 先于 withLock：enqueueDirtyAsOps 同步执行，withLock 在 3s setTimeout 后才执行（编排顺序）', async () => {
+  it('enqueue 先于 withLock：enqueueDirtyAsOps 同步执行，withLock 在 750ms setTimeout 后才执行（编排顺序）', async () => {
     const callOrder: string[] = []
     _push.enqueueSpy.mockImplementation(() => { callOrder.push('enqueue') })
     _lock.withLockSpy.mockImplementation(async () => { callOrder.push('withLock') })
     const { debouncedSync } = useCloudSync()
     await debouncedSync()
     expect(callOrder).toEqual(['enqueue'])
-    vi.advanceTimersByTime(3000)
+    vi.advanceTimersByTime(750)
     expect(callOrder).toEqual(['enqueue', 'withLock'])
   })
 
-  it('防抖 timer：3s 窗口内二次调用 clearTimeout 旧 timer、旧 timer 不重复触发（去重契约 N→1）', async () => {
+  it('防抖 timer：750ms 窗口内二次调用 clearTimeout 旧 timer、旧 timer 不重复触发（去重契约 N→1）', async () => {
     vi.spyOn(globalThis, 'clearTimeout')
     const { debouncedSync } = useCloudSync()
-    await debouncedSync() // 布置 timer1（t0 设，t0+3s 触发）
-    vi.advanceTimersByTime(1000) // 推进 1s，仍在 timer1 的 3s 窗口内
-    await debouncedSync() // 应 clearTimeout(timer1) 布置 timer2（t1+3s 触发）；timer1 被清不应触发
+    await debouncedSync() // 布置 timer1（t0 设，t0+750ms 触发）
+    vi.advanceTimersByTime(200) // 推进 200ms，仍在 timer1 的 750ms 窗口内
+    await debouncedSync() // 应 clearTimeout(timer1) 布置 timer2（t1+750ms 触发）；timer1 被清不应触发
     // clearTimeout 真被调（核心去重动作）
     expect(globalThis.clearTimeout).toHaveBeenCalled()
-    // 推进到 timer2 之前（t1+3s = t0+4s，已推进 1s，再推进 2999ms 仍未到）
-    vi.advanceTimersByTime(2999)
+    // 推进到 timer2 之前（t1+750ms = t0+950ms，已推进 200ms，再推进 749ms 仍未到）
+    vi.advanceTimersByTime(749)
     expect(_lock.withLockSpy).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(1) // 满 timer2 的 3s
+    vi.advanceTimersByTime(1) // 满 timer2 的 750ms
     // 去重契约：两次连点只触发一次 withLock（旧 timer1 被清不重复推）
     expect(_lock.withLockSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('快速连点 N 次：clearTimeout 防堆多 timer，最终只在最后一次调用后 3s 触发一次 withLock', async () => {
+  it('快速连点 N 次：clearTimeout 防堆多 timer，最终只在最后一次调用后 750ms 触发一次 withLock', async () => {
     const { debouncedSync } = useCloudSync()
     await debouncedSync()
-    vi.advanceTimersByTime(1000)
+    vi.advanceTimersByTime(200)
     await debouncedSync()
-    vi.advanceTimersByTime(1000)
+    vi.advanceTimersByTime(200)
     await debouncedSync()
-    vi.advanceTimersByTime(1000)
+    vi.advanceTimersByTime(200)
     await debouncedSync()
-    // 4 次调用后已过 3s，但最后一次(t4) timer 在 t4+3s=3s 后；此时 withLock 不应已被触发
+    // 4 次调用后已过 600ms，但最后一次(t4) timer 在 t4+750ms=750ms 后；此时 withLock 不应已被触发
     expect(_lock.withLockSpy).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(3000) // 满 t4+3s
+    vi.advanceTimersByTime(750) // 满 t4+750ms
     expect(_lock.withLockSpy).toHaveBeenCalledTimes(1)
   })
 
@@ -207,7 +217,7 @@ describe('debouncedSync 4 步编排护栏', () => {
     syncStore.setAutoSync(true)
     await debouncedSync()
     expect(_push.enqueueSpy).toHaveBeenCalledTimes(1)
-    vi.advanceTimersByTime(3000)
+    vi.advanceTimersByTime(750)
     expect(_lock.withLockSpy).toHaveBeenCalledTimes(1)
   })
 
@@ -219,11 +229,11 @@ describe('debouncedSync 4 步编排护栏', () => {
     _auth.isLoggedInRef.value = true
     await debouncedSync()
     expect(_push.enqueueSpy).toHaveBeenCalledTimes(1)
-    vi.advanceTimersByTime(3000)
+    vi.advanceTimersByTime(750)
     expect(_lock.withLockSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('fullSync 执行时主动清除挂起的 debouncedSync 计时器，避免 3 秒后重复触发冗余推送', async () => {
+  it('fullSync 执行时主动清除挂起的 debouncedSync 计时器，避免 750ms后重复触发冗余推送', async () => {
     const { debouncedSync, fullSync } = useCloudSync()
     await debouncedSync()
     expect(_lock.withLockSpy).not.toHaveBeenCalled()
