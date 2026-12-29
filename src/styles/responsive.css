@@ -141,7 +141,7 @@
   }
   #btnBatchHeader{display:inline-flex}
   .filter-row.focus-active #btnBatchHeader{display:none}
-  .form-row{grid-template-columns:1fr}
+  .form-row{grid-template-columns:1fr;row-gap:0} /* 单列时间距由 .form-group 给，不再叠加一次 */
   .detail-panel.open{width:var(--detail-width,360px);min-width:300px}
   .detail-inner{min-width:0}
 

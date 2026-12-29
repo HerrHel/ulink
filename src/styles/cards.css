@@ -688,8 +688,8 @@
 .card-tag{
   display:inline-flex;align-items:center;gap:3px;
   padding:2px 7px;
-  font-size:var(--fs-2xs);font-weight:600;
-  border-radius:0;
+  font-size:var(--fs-2xs);font-weight:500;
+  border-radius:var(--radius-xs);
   letter-spacing:0.02em;
   cursor:pointer;
   transition:transform 0.2s var(--ease-out),background-color 0.15s ease,color 0.15s ease,border-color 0.15s ease,box-shadow 0.15s ease;
@@ -705,7 +705,8 @@
   box-shadow:0 2px 6px var(--accent-glow);
 }
 }
-.tag-custom{background:var(--card-badge-bg);color:var(--text-secondary);border-color:var(--border-light)}
+/* 底色减淡一半、不描边：标签是辅助信息，不能比标题和说明先被看到 */
+.tag-custom{background:color-mix(in srgb,var(--card-badge-bg) 55%,transparent);color:var(--text-secondary)}
 .card-tag:active{transform:scale(0.93);transition-duration:0.05s}
 
 /* Card account toggle */

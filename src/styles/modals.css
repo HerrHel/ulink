@@ -110,6 +110,7 @@
   width:30px;height:30px;display:flex;align-items:center;justify-content:center;
   border-radius:var(--radius-sm);color:var(--text-muted);transition:var(--transition-fast);
 }
+.pw-toggle svg{width:16px;height:16px} /* 不限定时按字号放大，比输入框里的字还抢眼；点击区仍是 30px */
 .pw-toggle:hover{color:var(--text);background:var(--surface-hover)}
 
 .check-group{display:flex;flex-wrap:wrap;gap:6px}
