@@ -10,13 +10,18 @@
 
 ## 一、用户怎么用
 
-1. 设置 → 会员与权益 → **开放接口（API / MCP）** → 创建令牌（有效期 30 / 90 / 365 天）。令牌形如 `ulk_` + 64 位十六进制，**只显示一次**。
+1. 设置 → 账号与会员 → **开放接口（API / MCP）** → 创建令牌（有效期 30 / 90 / 365 天）。令牌形如 `ulk_` + 64 位十六进制，**只显示一次**。
+   同一处可选客户端并「复制配置」，再点「测试连接」：用新令牌真实读一次分类列表（计 1 次），走完令牌 → 权益 → 计次 → 数据全程。测试按钮只在页面与接口同源（线上 ulink.ren）时出现，因为接口不开跨域。
 2. 在 AI 客户端里配置远程 MCP 服务器：
 
    - 地址：`https://<云函数基址>/kb-api/mcp`（设置页卡片上显示完整地址）
    - 认证头：`Authorization: Bearer ulk_…`
 
-   支持自定义请求头的客户端可直接填写。以 JSON 配置文件为例（字段名以各客户端文档为准）：
+   **Claude Code**：`claude mcp add --transport http ulink https://ulink.ren/kb-api/mcp --header "Authorization: Bearer ulk_…"`
+
+   **Claude 网页版 / 桌面版**：连接器 → 添加自定义连接器，登录方式选 **API key**、发送方式选 `Authorization: Bearer`，粘贴令牌（[官方说明](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)，2026-12-29 核对）。
+
+   其他支持自定义请求头的客户端以 JSON 配置为例（字段名以各客户端文档为准）：
 
    ```json
    {
@@ -30,7 +35,9 @@
    }
    ```
 
-   只支持 OAuth 的客户端暂不可用：OAuth 2.1 授权流排在 P4（设计文档 §2.2）。
+   只支持 OAuth 的客户端暂不可用。主流的 Claude 系客户端都已能直接填令牌，OAuth 2.1 等有实际需求再做（设计文档 §6）。
+
+   协议版本：`2024-11-05`～`2025-11-25`（先握手）与 `2026-07-28`（无握手、每个请求自带版本，支持 `server/discover`）同时支持。改协议处理后用官方 SDK 新旧两代客户端实连：`@modelcontextprotocol/client` 的 `legacy` / `auto` / `pin` 三种模式 + `@modelcontextprotocol/sdk` 1.x。
 
 3. 可用工具（全部只读）：
 

@@ -18,7 +18,8 @@ const features = vi.hoisted(() => ({ value: {} as Record<string, unknown> }))
 vi.mock('../../lib/dbApi.js', () => ({
   dbRpc: (fn: string, args?: unknown) => rpcMock(fn, args),
 }))
-vi.mock('../../lib/cloudbase.js', () => ({ getCbFnBase: () => 'https://fn.example' }))
+const fnBase = vi.hoisted(() => ({ value: 'https://fn.example' }))
+vi.mock('../../lib/cloudbase.js', () => ({ getCbFnBase: () => fnBase.value }))
 vi.mock('../../lib/toast.js', () => ({ toast: toastMock, showConfirm: confirmMock }))
 vi.mock('../../utils.js', () => ({ copyToClipboard: copyMock }))
 vi.mock('../../composables/domain/useEntitlement.js', () => ({
@@ -43,6 +44,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   rpcMock.mockReset(); toastMock.mockReset(); confirmMock.mockReset(); copyMock.mockReset()
   localStorage.clear(); sessionStorage.clear()
+  fnBase.value = 'https://fn.example'
   features.value = { 'api.access': true, 'api.tokens.max': 5 }
 })
 
@@ -115,5 +117,63 @@ describe('SettingsApiTokensCard', () => {
     await flushPromises()
     expect(rpcMock).toHaveBeenCalledWith('revoke_my_api_token', { p_id: 'id-1' })
     expect(w.findAll('[data-testid="lv-api-token-row"]')).toHaveLength(0)
+  })
+})
+
+describe('接入 AI 客户端', () => {
+  async function mountFresh() {
+    rpcImpl({ rows: [ROW], create: { ok: true, token: TOKEN, id: 'id-1', prefix: 'ulk_ffffffff', expires_at: ROW.expires_at } })
+    const w = mount(SettingsApiTokensCard)
+    await flushPromises()
+    expect(w.find('[data-testid="lv-api-connect"]').exists()).toBe(false)
+    await w.find('[data-testid="lv-api-create"]').trigger('click')
+    await flushPromises()
+    return w
+  }
+
+  it('按客户端生成可直接粘贴的配置；Claude 应用在界面里填写，不给复制配置', async () => {
+    const w = await mountFresh()
+    await w.find('[data-testid="lv-api-copy-config"]').trigger('click')
+    expect(copyMock.mock.calls[0][0]).toBe(`claude mcp add --transport http ulink https://fn.example/kb-api/mcp --header "Authorization: Bearer ${TOKEN}"`)
+
+    await w.find('[data-testid="lv-api-client"]').setValue('json')
+    await w.find('[data-testid="lv-api-copy-config"]').trigger('click')
+    expect(JSON.parse(copyMock.mock.calls[1][0]).mcpServers.ulink).toEqual({
+      type: 'http', url: 'https://fn.example/kb-api/mcp', headers: { Authorization: `Bearer ${TOKEN}` },
+    })
+
+    await w.find('[data-testid="lv-api-client"]').setValue('claude-app')
+    expect(w.find('[data-testid="lv-api-copy-config"]').exists()).toBe(false)
+    expect(w.find('[data-testid="lv-api-connect-hint"]').text()).toContain('API key')
+  })
+
+  it('接口不同源时不显示测试按钮（接口不开跨域，必然失败）', async () => {
+    const w = await mountFresh()
+    expect(w.find('[data-testid="lv-api-probe"]').exists()).toBe(false)
+  })
+
+  it('测试连接：带令牌真实读一次分类，成功 / 失效 / 断网各有说明', async () => {
+    fnBase.value = window.location.origin
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const w = await mountFresh()
+      const run = async () => {
+        await w.find('[data-testid="lv-api-probe"]').trigger('click')
+        await flushPromises()
+        return w.find('[data-testid="lv-api-probe-result"]').text()
+      }
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ categories: [{}, {}, {}] }), { status: 200 }))
+      expect(await run()).toContain('3')
+      const [url, init] = fetchMock.mock.calls[0]
+      expect(url).toBe(`${window.location.origin}/kb-api/v1/categories`)
+      expect(init.headers.Authorization).toBe(`Bearer ${TOKEN}`)
+      fetchMock.mockResolvedValueOnce(new Response('{}', { status: 401 }))
+      expect(await run()).toContain('无效')
+      fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+      expect(await run()).toContain('连不上')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
