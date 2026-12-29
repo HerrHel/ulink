@@ -19,6 +19,23 @@ interface FuseLike<T> {
 /** 逐词检索最多几个词：粘贴整段文字时不必每次按键都查几十遍 */
 const MAX_TERMS = 6
 
+// 搜索建议与卡片过滤共用同一个不可变索引。只复用原始命中，正文补充、排序与截断每次单独处理。
+// 索引随数据版本、换仓或解锁重建，旧查询随旧实例回收。
+const recentTerms = new WeakMap<object, Map<string, FuseHit<unknown>[]>>()
+function searchTerm<T>(fuse: FuseLike<T>, term: string): FuseHit<T>[] {
+  const cache = recentTerms.get(fuse)
+  const cached = cache?.get(term)
+  if (cached) return cached.slice() as FuseHit<T>[]
+  const hits = fuse.search(term)
+  if (term.length <= 128 && hits.length <= 256) {
+    const terms = cache ?? new Map<string, FuseHit<unknown>[]>()
+    if (!cache) recentTerms.set(fuse, terms)
+    if (terms.size >= 6) terms.delete(terms.keys().next().value!)
+    terms.set(term, hits.slice())
+  }
+  return hits
+}
+
 /**
  * Fuse 检索 + 多词 AND。
  * Fuse 把「前端 掘金」当成一个连续的词，词序不同或中间隔了字就搜不到；这里整串命中排在前面，
@@ -32,7 +49,7 @@ export function fuseSearch<T extends { id: string }>(
   literal?: (term: string) => T[],
 ): FuseHit<T>[] {
   const lookup = (term: string): FuseHit<T>[] => {
-    const hits = fuse.search(term)
+    const hits = searchTerm(fuse, term)
     const extra = literal?.(term) || []
     if (!extra.length) return hits
     const seen = new Set(hits.map(h => h.item.id))

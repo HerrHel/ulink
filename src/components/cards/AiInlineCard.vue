@@ -14,7 +14,9 @@
       :src="faviconSrc"
       alt=""
       loading="lazy"
+      decoding="async"
       class="inline-chip-icon"
+      @load="onImgLoad"
       :class="{ 'dark-invert': isDarkInvert }"
       @error="imgFailed = true"
     >
@@ -37,6 +39,7 @@
           :src="faviconSrc"
           alt=""
           loading="lazy"
+          decoding="async"
           :class="{ 'dark-invert': isDarkInvert }"
           @load="onImgLoad"
           @error="imgFailed = true"

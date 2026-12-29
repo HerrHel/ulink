@@ -1,8 +1,40 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { ref } from 'vue'
+import { createApp, h, ref } from 'vue'
 import { useRotatingPlaceholder } from '../../composables/ui/useRotatingPlaceholder.js'
 
 describe('useRotatingPlaceholder', () => {
+  it('只在可见、可用且空闲时运行一个轮播定时器', () => {
+    const enabled = ref(false), isFocused = ref(false), hasContent = ref(false)
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const app = createApp({
+      setup() {
+        useRotatingPlaceholder({ enabled, isFocused, hasContent })
+        return () => h('div')
+      },
+    })
+    app.mount(document.createElement('div'))
+    try {
+      expect(vi.getTimerCount()).toBe(0)
+      enabled.value = true
+      expect(vi.getTimerCount()).toBe(1)
+      for (const flag of [isFocused, hasContent]) {
+        flag.value = true
+        expect(vi.getTimerCount()).toBe(0)
+        flag.value = false
+        expect(vi.getTimerCount()).toBe(1)
+      }
+      state.mockReturnValue('hidden')
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(vi.getTimerCount()).toBe(0)
+      state.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(vi.getTimerCount()).toBe(1)
+    } finally {
+      app.unmount()
+    }
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   beforeEach(() => {
     vi.useFakeTimers()
   })

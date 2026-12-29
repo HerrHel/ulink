@@ -40,6 +40,7 @@ const AUTO_CHECK_ENABLED_KEY = 'lv_autoDeadCheckEnabled'
 const autoCheckEnabled = ref(!!safeGetItem(AUTO_CHECK_ENABLED_KEY))
 const autoCheckAllowed = ref(false)
 const autoScanLimit = ref(500)
+let cancelDeferredCheck: (() => void) | undefined
 let _autoCheckTimer: ReturnType<typeof setInterval> | null = null
 
 // ── 死链检测历史记录（持久化到 localStorage，便于趋势分析）──
@@ -463,13 +464,20 @@ export function useDeadLinkChecker() {
     return capped.length
   }
 
+  function canAutoCheck() {
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+    return !inPrivateSpace() && navigator.onLine !== false && !connection?.saveData && document.visibilityState !== 'hidden'
+  }
+
   async function checkAll(batchSize = 5, intervalMs = 200, maxCount = 0, mode: 'manual' | 'auto' = 'manual'): Promise<void> {
     if (checking.value) return
     // 私密空间的网址不自动发出去，只在用户主动检查时才发
-    if (mode === 'auto' && (inPrivateSpace() || navigator.onLine === false)) return
+    const schedule = _autoCheckTimer
+    if (mode === 'auto' && !canAutoCheck()) return
     // 未登录不跑全量检测：服务端只服务登录用户，跑下去每条都是「未确认」（入口另有登录引导）
     if (!(await getApiToken().catch(() => null))) return
-    // 等令牌期间可能已有另一次检测开始
+    // 等令牌期间可能已换仓、进入私密空间、退到后台或取消了巡检。
+    if (mode === 'auto' && (schedule !== _autoCheckTimer || !canAutoCheck())) return
     if (checking.value) return
     const ds = useDataStore()
     // RE-11：排除软删与 ignored，避免污染回收站项
@@ -819,24 +827,31 @@ export function useDeadLinkChecker() {
     if (!autoCheckAllowed.value) return false
     autoCheckEnabled.value = true
     _persistAutoCheck(true)
-    // 检查是否已到检测时间
-    const last = parseInt(safeGetItem(AUTO_CHECK_KEY) || '0', 10)
-    if (Date.now() - last > AUTO_INTERVAL_MS && !checking.value) {
-      checkAll(5, 200, autoScanLimit.value, 'auto')
-    }
-    // 启动定时循环（每 6 小时检查一次）
+    cancelDeferredCheck?.()
     if (_autoCheckTimer) clearInterval(_autoCheckTimer)
-    _autoCheckTimer = setInterval(() => {
-      const last2 = parseInt(safeGetItem(AUTO_CHECK_KEY) || '0', 10)
-      if (Date.now() - last2 > AUTO_INTERVAL_MS && !checking.value) {
-        checkAll(5, 200, autoScanLimit.value, 'auto')
+    function runIfDue() {
+      cancelDeferredCheck?.()
+      const last = parseInt(safeGetItem(AUTO_CHECK_KEY) || '0', 10)
+      if (Date.now() - last <= AUTO_INTERVAL_MS || checking.value) return
+      if (document.visibilityState === 'hidden' || navigator.onLine === false) {
+        const target = navigator.onLine === false ? window : document
+        const event = target === window ? 'online' : 'visibilitychange'
+        target.addEventListener(event, runIfDue)
+        cancelDeferredCheck = () => {
+          target.removeEventListener(event, runIfDue)
+          cancelDeferredCheck = undefined
+        }
+        return
       }
-    }, 6 * 60 * 60 * 1000)
-
+      void checkAll(5, 200, autoScanLimit.value, 'auto')
+    }
+    _autoCheckTimer = setInterval(runIfDue, 6 * 60 * 60 * 1000)
+    runIfDue()
     return true
   }
 
   function stopAutoCheck() {
+    cancelDeferredCheck?.()
     autoCheckEnabled.value = false
     _persistAutoCheck(false)
     if (_autoCheckTimer) { clearInterval(_autoCheckTimer); _autoCheckTimer = null }
@@ -844,6 +859,7 @@ export function useDeadLinkChecker() {
 
   /** 测试钩子：清空跨用例共享的模块级缓存（baseline 30s 缓存、in-flight、histCache、results、定时器） */
   function _resetDeadLinkCache() {
+    cancelDeferredCheck?.()
     if (_autoCheckTimer) {
       clearInterval(_autoCheckTimer)
       _autoCheckTimer = null

@@ -146,6 +146,7 @@ const hasAttachments = computed(() => props.attachedCardsList.length > 0 || ui.a
 
 const hasInputContent = computed(() => Boolean(query.value && query.value.trim()))
 const { currentPlaceholder: rotatingPlaceholder } = useRotatingPlaceholder({
+  enabled: computed(() => ui.panels.detail && ui.activeView !== 'ai'),
   isFocused: focused,
   hasContent: hasInputContent,
 })

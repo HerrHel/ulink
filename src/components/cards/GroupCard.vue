@@ -4,7 +4,7 @@
       <div class="group-card-accent"></div>
       <div class="group-card-head">
         <div class="card-logo group-card-icon" @click.stop="toggleFocus">
-          <img v-if="group.icon" :src="group.icon" alt="">
+          <img v-if="group.icon" :src="group.icon" loading="lazy" decoding="async" alt="">
           <span v-else v-html="noteIcon" class="display-contents"></span>
         </div>
         <div class="card-titlewrap" @dblclick.stop="onDblClick">
@@ -35,7 +35,7 @@
                @click="!entry.safeUrl ? $event.preventDefault() : null">
               <span class="bm-icon">
                 <span class="bm-fb">{{ (displayText(entry.b.title) || entry.urlDomain || '?')[0].toUpperCase() }}</span>
-                <img v-if="entry.icon" :src="entry.icon" alt="" referrerpolicy="no-referrer" loading="lazy" @error="markFbIconError" />
+                <img v-if="entry.icon" :src="entry.icon" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async" @error="markFbIconError" />
               </span>
               <span class="bm-info">
                 <span class="bm-title">{{ displayText(entry.b.title) || entry.urlDomain }}</span>
@@ -95,7 +95,7 @@
             <img v-if="m.icon" :src="m.icon" alt="" :class="{ 'dark-invert': m.invert }" loading="lazy" decoding="async" @load="onTileMemberLoad" @error="onTileMemberError">
           </span>
         </template>
-        <img v-else-if="group.icon" class="img-loaded" :src="group.icon" alt="">
+        <img v-else-if="group.icon" class="img-loaded" :src="group.icon" loading="lazy" decoding="async" alt="">
         <span v-else v-html="noteIcon" class="display-contents"></span>
         <span v-if="isPinned" class="tile-badge tile-badge-pin" :title="t('cards.pinned')" v-html="I.pin"></span>
         <span v-if="memberCount" class="tile-badge tile-badge-count">{{ memberCount }}</span>
@@ -108,7 +108,7 @@
     <template v-else>
     <div class="group-card-head">
       <div class="card-logo group-card-icon" :title="t('cards.focusGroup')" @click.stop="onFocusClick">
-        <img v-if="group.icon" :src="group.icon" alt="">
+        <img v-if="group.icon" :src="group.icon" loading="lazy" decoding="async" alt="">
         <span v-else v-html="noteIcon" class="display-contents"></span>
       </div>
       <div class="card-titlewrap" :title="t('cards.focusGroup')" @click.stop="onFocusClick">

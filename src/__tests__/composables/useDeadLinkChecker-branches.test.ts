@@ -692,6 +692,55 @@ describe('autoCheck 定时检测契约', () => {
     expect(checking.value).toBe(false)
   })
 
+  it('省流量模式仅跳过自动巡检', async () => {
+    seedBm(useDataStore(), { id: 'metered', url: 'https://metered.example' })
+    invokeMock.mockResolvedValue(edge('ok', 200))
+    const { startAutoCheck, stopAutoCheck, autoCheckAllowed, checkAll } = useDeadLinkChecker()
+    const old = Object.getOwnPropertyDescriptor(navigator, 'connection')
+    Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } })
+    localStorageMock.setItem('lv_autoDeadCheck', '0')
+    autoCheckAllowed.value = true
+    try {
+      startAutoCheck()
+      await checkAll(5, 0)
+      expect(localStorageMock.getItem('lv_autoDeadCheck')).toBe('0')
+      expect(invokeMock.mock.calls.filter(c => c[0] === 'check-link')).toHaveLength(1)
+    } finally {
+      stopAutoCheck()
+      if (old) Object.defineProperty(navigator, 'connection', old)
+      else Reflect.deleteProperty(navigator, 'connection')
+    }
+  })
+
+  it('后台不启动自动检测，恢复前台只补一次，停止后不再补跑', async () => {
+    seedBm(useDataStore(), { id: 'defer', url: 'https://defer.example' })
+    invokeMock.mockResolvedValue(edge('ok', 200))
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const { startAutoCheck, stopAutoCheck, autoCheckAllowed } = useDeadLinkChecker()
+    autoCheckAllowed.value = true
+    localStorageMock.setItem('lv_autoDeadCheck', '0')
+    try {
+      startAutoCheck()
+      stopAutoCheck()
+      state.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      await new Promise(r => setTimeout(r, 20))
+      expect(invokeMock).not.toHaveBeenCalled()
+      state.mockReturnValue('hidden')
+      startAutoCheck()
+      startAutoCheck()
+      await new Promise(r => setTimeout(r, 20))
+      expect(localStorageMock.getItem('lv_autoDeadCheck')).toBe('0')
+      state.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.waitFor(() => expect(invokeMock.mock.calls.filter(c => c[0] === 'check-link')).toHaveLength(1))
+    } finally {
+      stopAutoCheck()
+      state.mockRestore()
+    }
+  })
+
   it('自动检测没跑成（离线）不计时，下次打开还会再试', async () => {
     const ds = useDataStore()
     seedBm(ds, { id: 'off', url: 'https://offline.example' })

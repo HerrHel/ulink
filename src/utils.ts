@@ -136,7 +136,7 @@ export function favicon(url: string, customIcon?: string): string {
   return FAVICON_PROVIDER_URL + dm
 }
 
-import { getCachedIconInvert, requestIconAnalysis, getOfficialDarkIcon, GITHUB_LIGHT_ICON } from './lib/iconAnalyzer.js'
+import { getCachedIconInvert, getOfficialDarkIcon, GITHUB_LIGHT_ICON } from './lib/iconAnalyzer.js'
 export { GITHUB_LIGHT_ICON }
 export { getOfficialDarkIcon }
 
@@ -146,7 +146,7 @@ export { getOfficialDarkIcon }
  * 1. 属性逃生通道：attributes['dark-invert'] === true/false 可手动强制覆盖；
  * 2. 梯队 1 优先：若命中官方原生深色图标（方案一），直接呈现官方原画，绝对不反色；
  * 3. 高速缓存直出：经像素分析过的已知图标直接同步返回分析结果；
- * 4. 异步分析调度：未测定时在后台触发轻量采样分析并写入持久化缓存。
+ * 4. 未命中时由图片加载事件采样，渲染期间不额外请求图标。
  */
 export function isDarkInvertSite(
   url?: string | null,
@@ -167,16 +167,7 @@ export function isDarkInvertSite(
   const targetIcon = iconUrl || (url ? favicon(url) : '')
   if (!targetIcon) return false
 
-  const cached = getCachedIconInvert(targetIcon)
-  if (cached !== undefined) {
-    return cached
-  }
-
-  if (typeof window !== 'undefined') {
-    requestIconAnalysis(targetIcon)
-  }
-
-  return false
+  return getCachedIconInvert(targetIcon) ?? false
 }
 
 
