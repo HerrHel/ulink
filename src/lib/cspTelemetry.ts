@@ -13,6 +13,14 @@ import { reportError } from './errorReporter.js'
 
 const _seen = new Set<string>()
 
+/**
+ * 夸克 / UC 会往每个页面插自己的脚本和统计请求，占了违规记录的八成以上，把真问题淹没。
+ * 只在这两种浏览器里忽略这几个源；别的浏览器出现同样的源仍然上报。拦截本身不受影响。
+ */
+const INJECTED_ORIGINS = new Set(['https://g.alicdn.com', 'https://px.wpk.quark.cn', 'https://track.uc.cn'])
+const isBrowserInjected = (origin: string) =>
+  INJECTED_ORIGINS.has(origin) && /\b(?:Quark|UCBrowser)\//.test(navigator.userAgent)
+
 /** 把被拦截的 URI 收敛到源；关键字（inline / eval / data 等）原样保留 */
 export function cspBlockedOrigin(blocked: string): string {
   const v = (blocked || '').trim()
@@ -28,6 +36,7 @@ export function cspBlockedOrigin(blocked: string): string {
 export function handleCspViolation(e: Pick<SecurityPolicyViolationEvent, 'effectiveDirective' | 'violatedDirective' | 'blockedURI' | 'disposition'>): void {
   const directive = e.effectiveDirective || e.violatedDirective || 'unknown'
   const origin = cspBlockedOrigin(e.blockedURI)
+  if (isBrowserInjected(origin)) return
   const key = `${directive}|${origin}`
   if (_seen.has(key)) return
   _seen.add(key)

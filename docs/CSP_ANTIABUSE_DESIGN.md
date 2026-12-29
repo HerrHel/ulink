@@ -576,5 +576,6 @@ P2 余下：ai-api/mimo-chat（按 D-3）→ 其余函数，以及全局日预�
   - `connect-src ← https://px.wpk.quark.cn`：6 条（Quark 浏览器注入遥测）
   - `connect-src ← https://track.uc.cn`：1 条（UC 浏览器注入遥测）
   上述均属浏览器内核/扩展注入行为，正常被现有 CSP 拦截，无需扩白名单。
+  2026-12-30 起，夸克 / UC 里这三个注入来源不再上报（`cspTelemetry.ts`，拦截不变）；别的浏览器出现同样来源仍会上报。
 - **海外探针影子计数（`private.rate_limit_counters` `shadow:%`）**：仅 `2026-12-01` 有 2 条样本（`total=2`、`reached:1=2`、`outcome:alive=2`、`domestic:connect_error=2`、`ms:lt1000=1`、`ms:lt2000=1`），12-02 ～ 12-06 无新影子样本。
 - **全局日预算（`component='budget'` / `budget:%`）**：0 条告警、0 次触顶记录（当前默认阈值偏宽，仍待按 §8 D-5 结合成本拍板收紧）。
