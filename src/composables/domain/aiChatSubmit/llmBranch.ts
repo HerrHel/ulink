@@ -3,6 +3,7 @@
  * （自 useAiChatSubmit.ts 拆出，行为不变；失败如实报错，绝不伪装离线结果）
  */
 import type { Ref, ComputedRef } from 'vue'
+import { userGivenTexts } from '../../../lib/ai/urlProvenance.js'
 import { askLlmStream, getLlmConfig } from '../../../lib/ai/llmClient.js'
 import { replyDisplayContent } from '../../../lib/ai/llmReply.js'
 import { updateSession, type AiChatSession, type ChatTurn } from '../../../lib/ai/chatSessions.js'
@@ -217,8 +218,7 @@ export function createLlmBranch(deps: LlmBranchDeps) {
         // Agent 工具执行器：首轮与续轮共用同一分发（单一分发点，防多轮复刻同类分支）
         const runner = createAiAgentToolRunner({
           ds, ui, t, tN, turnId: requestTraceId, userText: raw,
-          userTexts: chatTurns.value.filter((c) => c.role === 'user')
-            .flatMap((c) => [c.content, c.promptContent ?? '', ...(c.attachedCards ?? []).map((a) => a.url ?? '')]),
+          userTexts: userGivenTexts(chatTurns.value),
         })
 
         // 若大模型自主触发了标准 Tool Calling，即刻调度并挂载行动卡片

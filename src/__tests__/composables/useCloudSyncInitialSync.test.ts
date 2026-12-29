@@ -169,6 +169,18 @@ describe('initialSync 编排护栏', () => {
       expect(localStorage.getItem('lv_seed_pending')).toBe('user-init')
     })
 
+    it('组件没下载到 → 同步照常完成，标记留到下次', async () => {
+      const load = vi.fn(() => { throw new Error('Failed to fetch dynamically imported module') })
+      vi.doMock('../../composables/domain/useAccountStash.js', load)
+      try {
+        const { ds } = await run()
+        expect(load).toHaveBeenCalled()
+        expect(ds.bookmarks).toHaveLength(0)
+        expect(localStorage.getItem('lv_seed_pending')).toBe('user-init')
+        expect(useSyncStore().lastSyncAt).toBeGreaterThan(0)
+      } finally { vi.doUnmock('../../composables/domain/useAccountStash.js') }
+    })
+
     it('标记是别的账号的 → 不放', async () => {
       const { ds } = await run(undefined, [], 'someone-else')
       expect(ds.bookmarks).toHaveLength(0)

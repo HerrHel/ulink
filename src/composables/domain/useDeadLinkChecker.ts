@@ -789,7 +789,9 @@ export function useDeadLinkChecker() {
         const limit = Number(e.features['linkcheck.auto.max'] || 0)
         if (limit > 0) autoScanLimit.value = limit
       } catch {
+        // 只是没查到，不代表失去权限：这次不放行，但不关掉用户开着的自动检测
         autoCheckAllowed.value = false
+        return false
       }
     }
     if (!autoCheckAllowed.value && autoCheckEnabled.value) stopAutoCheck()

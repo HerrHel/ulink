@@ -21,7 +21,7 @@ describe('parse*Request', () => {
   it('create：去空格、校验渠道', () => {
     expect(parseCreateOrderRequest({ planId: ' plus_yearly ', channel: 'alipay', isMobile: 1 })).toEqual({
       ok: true,
-      value: { planId: 'plus_yearly', channel: 'alipay', isMobile: true, returnUrl: undefined },
+      value: { planId: 'plus_yearly', channel: 'alipay', isMobile: true },
     })
     expect(parseCreateOrderRequest({ planId: 'x', channel: 'paypal' })).toEqual({ ok: false, error: 'invalid_params' })
     expect(parseCreateOrderRequest({ channel: 'wechat' }).ok).toBe(false)

@@ -29,6 +29,7 @@ export const purchaseEn = {
     create: 'Create token',
     tooMany: 'You have reached the token limit ({n}). Revoke one you no longer use first.',
     createFailed: 'Could not create the token. Please try again.',
+    banned: 'Your account is restricted and cannot use the open API for now. If you have questions, send feedback in Settings.',
     safety: 'A token grants read access to your bookmark library: do not share it or commit it to a code repository. Bookmark content will be sent to the AI client you use.',
   },
   purchase: {

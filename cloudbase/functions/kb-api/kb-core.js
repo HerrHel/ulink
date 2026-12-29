@@ -1139,6 +1139,7 @@ function createKbHandler(opts) {
     }
     if (c.ok) return null;
     if (c.reason === "not_entitled") return errorBody(403, "not_entitled", "\u5F00\u653E\u63A5\u53E3\u4E3A PRO \u6743\u76CA\uFF0C\u5F53\u524D\u8D26\u53F7\u672A\u5F00\u901A\u6216\u5DF2\u5230\u671F");
+    if (c.reason === "banned") return errorBody(403, "account_banned", "\u8D26\u53F7\u5DF2\u88AB\u9650\u5236\uFF0C\u6682\u65F6\u4E0D\u80FD\u4F7F\u7528\u5F00\u653E\u63A5\u53E3");
     if (c.reason === "rate_limited") return errorBody(429, "rate_limited", "\u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5", { "retry-after": "60" });
     if (c.reason === "quota_exceeded") return errorBody(429, "quota_exceeded", `\u4ECA\u65E5\u5F00\u653E\u63A5\u53E3\u8C03\u7528\u6B21\u6570\u5DF2\u7528\u5B8C\uFF08${c.limit ?? ""} \u6B21\uFF09`);
     return errorBody(403, c.reason || "denied", "\u8BF7\u6C42\u88AB\u62D2\u7EDD");

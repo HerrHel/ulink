@@ -35,6 +35,7 @@ export const purchaseZh = {
     create: '创建令牌',
     tooMany: '令牌数量已达上限（{n} 个），请先吊销不用的令牌',
     createFailed: '创建失败，请重试',
+    banned: '账号已被限制，暂时不能使用开放接口。如有疑问请在设置里提交反馈。',
     safety: '令牌等同于对书签库的只读访问权：不要发给他人，不要提交到代码仓库。书签内容会进入你所使用的 AI 客户端。',
   },
   purchase: {

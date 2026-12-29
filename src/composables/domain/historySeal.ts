@@ -13,6 +13,15 @@ const PAGE = 200
 
 const isPlain = (v: unknown): v is string => typeof v === 'string' && !!v && !isThreePartCipher(v)
 
+/** 最早的版本把密文对象存成了 JSON 文字：里面已经是密文，只换成三段写法，不能再加密一层 */
+function sealedJson(v: string): string {
+  if (!v.startsWith('{')) return ''
+  const o = safeJsonParse<{ encrypted?: boolean; salt?: string; iv?: string; data?: string } | null>(v, null)
+  const s = o?.encrypted === true ? `${o.salt}.${o.iv}.${o.data}` : ''
+  return isThreePartCipher(s) ? s : ''
+}
+const sealPassword = async (v: string, key: CryptoKey) => sealedJson(v) || encrypt(safeDecodePassword(v) || v, key)
+
 /** 返回换好的行数；中途出错就停，下次解锁接着来 */
 export async function sealCloudHistory(key: CryptoKey, current: () => boolean): Promise<number> {
   let after = 0
@@ -25,7 +34,7 @@ export async function sealCloudHistory(key: CryptoKey, current: () => boolean): 
     const items = await Promise.all(rows.map(async r => ({
       id: r.id,
       ...(isPlain(r.username) ? { username: await encrypt(r.username, key) } : {}),
-      ...(isPlain(r.password) ? { password: await encrypt(safeDecodePassword(r.password) || r.password, key) } : {}),
+      ...(isPlain(r.password) ? { password: await sealPassword(r.password, key) } : {}),
     })))
     // 加密期间可能锁定、换了主密码或换了账号
     if (!current()) break
@@ -48,7 +57,7 @@ export async function sealLocalHistory(key: CryptoKey, current: () => boolean): 
     for (const v of list) {
       const pw = v?.data?.password
       if (!isPlain(pw)) continue
-      const [salt, iv, data] = (await encrypt(safeDecodePassword(pw) || pw, key)).split('.')
+      const [salt, iv, data] = (await sealPassword(pw, key)).split('.')
       v.data.password = { encrypted: true, salt, iv, data }
     }
     // 期间又存了新版本就不覆盖，下次解锁再换

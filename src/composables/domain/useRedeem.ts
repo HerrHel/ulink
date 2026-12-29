@@ -19,16 +19,6 @@ export interface MyEntitlement {
   isPaid: boolean
 }
 
-const FREE_PLAN: MyEntitlement = {
-  planId: 'free',
-  planName: 'free',
-  status: 'active',
-  expiresAt: null,
-  features: {},
-  isPaid: false,
-}
-
-/** 读取当前登录用户的权益；未登录或出错时回退到免费版 */
 /** AI 访问状态（服务端 my_ai_access）：PRO 不限次；免费为终身试用剩余次数；未登录不可用 */
 export interface MyAiAccess {
   tier: 'pro' | 'trial' | 'anonymous' | 'unknown'
@@ -156,31 +146,28 @@ export async function fetchMyAiAccess(): Promise<MyAiAccess> {
   }
 }
 
+/** 查不到时抛错，不能当成免费版：调用方会拿返回值覆盖缓存，网络一抖 PRO 就显示成免费版 */
 export async function fetchMyEntitlement(): Promise<MyEntitlement> {
-  try {
-    const { data, error } = await dbRpc('my_entitlement')
-    if (error || !data) return FREE_PLAN
-    const raw = data as {
-      plan_id?: string
-      plan_name?: string
-      status?: string
-      expires_at?: string | null
-      features?: Record<string, number>
-    }
-    const planId = raw.plan_id || 'free'
-    const status = raw.status || 'active'
-    const isExpired = status === 'expired' || (raw.expires_at ? new Date(raw.expires_at).getTime() < Date.now() : false)
-    const isPaid = planId !== 'free' && !isExpired && status === 'active'
-    return {
-      planId: isPaid ? planId : 'free',
-      planName: isPaid ? (raw.plan_name || planId) : (isExpired ? '免费版 (已过期)' : '免费版'),
-      status: isExpired ? 'expired' : status,
-      expiresAt: raw.expires_at || null,
-      features: isPaid ? (raw.features || {}) : {},
-      isPaid,
-    }
-  } catch {
-    return FREE_PLAN
+  const { data, error } = await dbRpc('my_entitlement')
+  if (error || !data) throw new Error(error?.message || 'entitlement_unavailable')
+  const raw = data as {
+    plan_id?: string
+    plan_name?: string
+    status?: string
+    expires_at?: string | null
+    features?: Record<string, number>
+  }
+  const planId = raw.plan_id || 'free'
+  const status = raw.status || 'active'
+  const isExpired = status === 'expired' || (raw.expires_at ? new Date(raw.expires_at).getTime() < Date.now() : false)
+  const isPaid = planId !== 'free' && !isExpired && status === 'active'
+  return {
+    planId: isPaid ? planId : 'free',
+    planName: isPaid ? (raw.plan_name || planId) : (isExpired ? '免费版 (已过期)' : '免费版'),
+    status: isExpired ? 'expired' : status,
+    expiresAt: raw.expires_at || null,
+    features: isPaid ? (raw.features || {}) : {},
+    isPaid,
   }
 }
 

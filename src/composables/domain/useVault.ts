@@ -72,7 +72,7 @@ function _removeLocalCanary() {
 
 // ── Recovery Key 工具（与 useE2E 同实现） ──
 function _parseRecoveryKey(formatted: string): string {
-  return formatted.replace(/-/g, '').toUpperCase()
+  return formatted.replace(/[-\s]/g, '').toUpperCase()
 }
 
 /**

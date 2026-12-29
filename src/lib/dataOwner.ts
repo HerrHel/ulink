@@ -269,8 +269,15 @@ export async function initDataOwner(): Promise<void> {
         _instanceOwner = getDataOwner()
         return
       }
-      await _restoreLive(stash)
+      if (!(await _restoreLive(stash))) {
+        // 没写全：现场可能还是 from 的数据，此时改归属会把它同步进 to 的账号。同样保持换仓态，下次再试
+        console.error('[dataOwner] 载入目标账号分仓仍未完成，下次启动时重试')
+        _instanceOwner = getDataOwner()
+        return
+      }
       _setOwner(j.to)
+      // 与 ensureOwnerFor 一致：已搬回现场的分仓删掉，避免以后误用旧副本
+      if (stash) await idbSet(STASH_PREFIX + j.to, null)
     } else {
       // 入仓未完成：现场仍是 from 的数据
       _setOwner(j.from)
@@ -295,7 +302,8 @@ export type EnsureOwnerResult = 'same' | 'adopted' | 'switched' | 'stale' | 'fai
  */
 export async function ensureOwnerFor(userId: string): Promise<EnsureOwnerResult> {
   const from = getDataOwner()
-  if (from === SWITCHING) return 'stale'
+  // 启动时恢复换仓失败的实例自己就停在换仓态：重载也好不了，报失败，否则会不停重载
+  if (from === SWITCHING) return getInstanceOwner() === SWITCHING ? 'failed' : 'stale'
   if (getInstanceOwner() !== from) return 'stale'
   if (from === userId) return 'same'
   if (from === GUEST_OWNER) {

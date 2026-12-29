@@ -168,7 +168,6 @@ export interface CreateOrderRequest {
   planId: string
   channel: PayChannel
   isMobile: boolean
-  returnUrl?: string
 }
 
 export interface StatusRequest {
@@ -188,7 +187,6 @@ export function parseCreateOrderRequest(body: Record<string, unknown>): ParseRes
       planId,
       channel,
       isMobile: Boolean(body.isMobile),
-      returnUrl: typeof body.returnUrl === 'string' ? body.returnUrl : undefined,
     },
   }
 }

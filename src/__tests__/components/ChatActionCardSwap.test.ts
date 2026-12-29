@@ -66,4 +66,27 @@ describe('行动卡片完成态：同一位置状态交接，且不吞内容', (
     expect(done.find('.dag-execute-all-btn').exists()).toBe(false)
     expect(done.find('.dag-completed-notice').exists()).toBe(true)
   })
+
+  const dagCard = (completed: boolean) => card({
+    type: 'dag_plan', completed,
+    payload: { plan: { title: '计划', steps: [{ id: 's1', title: '步骤一', status: completed ? 'success' : 'pending', actionName: 'x' }] } },
+  })
+  it.each([
+    ['ChatDraftDiff', ChatDraftDiff, '.diff-completed-notice', diffCard],
+    ['ChatDagPlan', ChatDagPlan, '.dag-completed-notice', dagCard],
+  ])('%s 切到完成态：焦点没处去时接管，用户已在输入框打字时不抢', async (_n, comp, notice, make) => {
+    const idle = mount(comp, { props: { card: make(false) }, attachTo: document.body })
+    await idle.setProps({ card: make(true) })
+    expect(document.activeElement).toBe(idle.find(notice).element)
+    idle.unmount()
+
+    const input = document.body.appendChild(document.createElement('textarea'))
+    const typing = mount(comp, { props: { card: make(false) }, attachTo: document.body })
+    input.focus()
+    await typing.setProps({ card: make(true) })
+    expect(typing.find(notice).exists()).toBe(true)
+    expect(document.activeElement).toBe(input)
+    typing.unmount()
+    input.remove()
+  })
 })

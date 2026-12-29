@@ -121,6 +121,20 @@ describe('consume_api_access：权益与额度', () => {
       .toMatchObject({ ok: false, reason: 'not_entitled' })
   })
 
+  it('封禁中：不能建新令牌，已有令牌也不放行；解封后恢复', async () => {
+    const u = await makeUser(db, 'kb-banned')
+    await grantPro(u)
+    const ban = (sql: string) => su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ($1, ${sql}) ON CONFLICT (user_id) DO UPDATE SET banned_until = EXCLUDED.banned_until`, [u])
+    const create = () => rpc(db, 'authenticated', u, `create_my_api_token('x', 30)`)
+    const consume = () => rpc(db, 'service_role', null, `consume_api_access($1, $2::uuid)`, [u, '00000000-0000-4000-8000-000000000009'])
+    await ban(`now() + interval '1 day'`)
+    expect(await create()).toMatchObject({ ok: false, reason: 'banned' })
+    expect(await consume()).toMatchObject({ ok: false, reason: 'banned' })
+    await ban('NULL')
+    expect(await create()).toMatchObject({ ok: true })
+    expect(await consume()).toMatchObject({ ok: true })
+  })
+
   it('PRO 过期：回落免费档 → not_entitled', async () => {
     const u = await makeUser(db, 'kb-expired')
     await grantPro(u, `now() - interval '1 day'`)

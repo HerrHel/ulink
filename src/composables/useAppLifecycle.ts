@@ -25,7 +25,7 @@ import { useVaultStore } from '../stores/vault.js'
 import { onOtherInstanceLocked, onOtherInstanceSaved } from '../lib/crossInstance.js'
 import { initDataOwner, isWriteAllowed, requestReload, watchOwnerChanges } from '../lib/dataOwner.js'
 import { restoreDirty, currentDirty } from '../stores/dirtyPersist.js'
-import { promptAmbiguousStashes } from './domain/useAccountStash.js'
+import { loadOptionalChunk } from '../lib/chunkLoadRecovery.js'
 import { useSyncStore } from '../stores/sync.js'
 
 // D2: Web Share Target 与扩展保存请求统一由 App.vue:saveFromExtension 处理（带 favicon + 撤销 toast + 统计）。
@@ -156,7 +156,11 @@ export function useAppLifecycle() {
       void auth.refreshProfile().catch(() => {})
       // 首次拉取要先于实时订阅启动，离线时页面仍可使用。
       sync.initialSync()
-        .then(() => { if (current()) return promptAmbiguousStashes() })
+        .then(async () => {
+          // 归属不明的本机数据很少见，用到才加载；没加载到就下次启动再问
+          const stash = current() ? await loadOptionalChunk(() => import('./domain/useAccountStash.js')).catch(() => null) : null
+          if (stash && current()) await stash.promptAmbiguousStashes()
+        })
         .catch((e: Error) => console.warn('[LinkVault] Cloud sync failed:', e.message))
     }
 

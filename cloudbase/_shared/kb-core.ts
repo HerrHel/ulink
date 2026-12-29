@@ -293,6 +293,7 @@ export function createKbHandler(opts: KbOptions) {
     }
     if (c.ok) return null
     if (c.reason === 'not_entitled') return errorBody(403, 'not_entitled', '开放接口为 PRO 权益，当前账号未开通或已到期')
+    if (c.reason === 'banned') return errorBody(403, 'account_banned', '账号已被限制，暂时不能使用开放接口')
     if (c.reason === 'rate_limited') return errorBody(429, 'rate_limited', '请求过于频繁，请稍后再试', { 'retry-after': '60' })
     if (c.reason === 'quota_exceeded') return errorBody(429, 'quota_exceeded', `今日开放接口调用次数已用完（${c.limit ?? ''} 次）`)
     return errorBody(403, c.reason || 'denied', '请求被拒绝')

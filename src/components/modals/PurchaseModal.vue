@@ -358,7 +358,7 @@ watch(
       checkout.open()
       void loadPlans()
       void loadPendingOrder()
-      void entService.refresh()
+      void entService.refresh().catch(() => {})
     } else {
       checkout.dispose()
     }

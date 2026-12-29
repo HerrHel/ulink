@@ -125,8 +125,7 @@ function parseCreateOrderRequest(body) {
     value: {
       planId,
       channel,
-      isMobile: Boolean(body.isMobile),
-      returnUrl: typeof body.returnUrl === "string" ? body.returnUrl : void 0
+      isMobile: Boolean(body.isMobile)
     }
   };
 }

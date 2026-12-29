@@ -71,14 +71,27 @@ describe('fetchMyEntitlement — 付费判定', () => {
     expect((await fetchMyEntitlement()).isPaid).toBe(true)
   })
 
-  it('RPC 报错 / 无数据 / 抛异常 → 一律按免费档（fail-closed，绝不误判付费）', async () => {
+  it('RPC 报错 / 无数据 / 抛异常 → 抛错，不冒充免费版', async () => {
     rpcReturns(null, { message: 'boom' })
-    expect((await fetchMyEntitlement()).isPaid).toBe(false)
+    await expect(fetchMyEntitlement()).rejects.toThrow('boom')
     rpcReturns(null)
-    expect((await fetchMyEntitlement()).isPaid).toBe(false)
+    await expect(fetchMyEntitlement()).rejects.toThrow()
     rpc.dbRpc.mockRejectedValueOnce(new Error('network'))
-    const e = await fetchMyEntitlement()
-    expect(e.isPaid).toBe(false)
-    expect(e.planId).toBe('free')
+    await expect(fetchMyEntitlement()).rejects.toThrow('network')
+  })
+
+  it('刷新失败：PRO 的显示与缓存不变，但不放行付费功能', async () => {
+    const { useEntitlement } = await import('../../composables/domain/useEntitlement.js')
+    const ent = useEntitlement()
+    rpc.dbRpc.mockResolvedValueOnce({ data: { plan_id: 'plus_monthly', plan_name: 'PRO 月付', status: 'active', expires_at: future(), features: PRO_FEATURES }, error: null })
+    await ent.refresh()
+    const cached = localStorage.getItem('lv_entitlement_v1')
+    expect(JSON.parse(cached!).isPaid).toBe(true)
+
+    rpc.dbRpc.mockResolvedValue({ data: null, error: { message: 'network' } })
+    await expect(ent.refresh()).rejects.toThrow()
+    expect(ent.entitlement.value.isPaid).toBe(true)
+    expect(localStorage.getItem('lv_entitlement_v1')).toBe(cached)
+    ent.clear()
   })
 })

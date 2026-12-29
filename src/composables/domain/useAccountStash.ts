@@ -11,6 +11,7 @@
  */
 import { useAuth } from './useAuth.js'
 import { useDataStore } from '../../stores/data.js'
+import { useUIStore } from '../../stores/ui.js'
 import { saveAppData } from '../../stores/app.js'
 import { runMigrations } from '../../stores/migrations.js'
 import { AppDataSchema } from '../../schemas.js'
@@ -23,18 +24,18 @@ import type { AppData } from '../../types.js'
 
 let _prompting = false
 
-/** 把分仓主数据里当前本地没有的条目并入，返回并入条数 */
-export function mergeStashMain(rawMain: unknown): number {
-  if (!rawMain || typeof rawMain !== 'object') return 0
+/** 把分仓主数据里当前本地没有的条目并入，返回并入条数；数据读不懂时返回 null */
+export function mergeStashMain(rawMain: unknown): number | null {
+  if (!rawMain || typeof rawMain !== 'object') return null
   const d = cloneDeep(rawMain) as Partial<AppData>
-  if (!Array.isArray(d.bookmarks) || !Array.isArray(d.siblingGroups)) return 0
+  if (!Array.isArray(d.bookmarks) || !Array.isArray(d.siblingGroups)) return null
   if (!Array.isArray(d.categories)) d.categories = []
   if (!Array.isArray(d.customAttributes)) d.customAttributes = []
   runMigrations(d, d as AppData)
   const parsed = AppDataSchema.safeParse(d)
   if (!parsed.success) {
     console.warn('[stash] 分仓数据校验失败，放弃合并:', parsed.error.issues.slice(0, 3))
-    return 0
+    return null
   }
   const src = parsed.data
   const ds = useDataStore()
@@ -59,14 +60,16 @@ export function mergeStashMain(rawMain: unknown): number {
 
 /** 全新账号放入初始书签（与首次打开时相同），返回放入条数 */
 export function seedNewAccount(): number {
-  return mergeStashMain(buildSeedDefaults())
+  return mergeStashMain(buildSeedDefaults()) ?? 0
 }
 
 /** 登录同步完成后调用：逐个询问不明归属的分仓 */
 export async function promptAmbiguousStashes(): Promise<void> {
   if (_prompting) return
   const userId = useAuth().user?.id
-  if (!userId || !isSyncAllowedFor(userId)) return
+  // 私密空间打开时内存里是私密数据，并进去就混了；换号同理。都留到下次登录再问
+  const current = () => !!userId && useAuth().user?.id === userId && isSyncAllowedFor(userId) && useUIStore().curSpace === 'main'
+  if (!userId || !current()) return
   const list = ambiguousStashes(userId)
   if (!list.length) return
   _prompting = true
@@ -79,10 +82,15 @@ export async function promptAmbiguousStashes(): Promise<void> {
       if (choice === 'keep') {
         acknowledgeStash(entry.owner)
       } else if (choice === 'merge') {
-        // 询问期间可能已换号：再确认一次总闸
-        if (!isSyncAllowedFor(useAuth().user?.id)) return
-        const stash = await readStash(entry.owner)
+        // 询问和读取期间都可能换号或进了私密空间
+        const stash = current() ? await readStash(entry.owner).catch(() => null) : null
+        if (!current()) return
         const n = mergeStashMain(stash?.main)
+        if (n === null) {
+          // 没合并成就不算问过，下次登录还能再试
+          toast(t('sync.stashMergeFailed'), false)
+          continue
+        }
         // 分仓本身保留（含私密空间等无法自动合并的部分），只是不再提示
         acknowledgeStash(entry.owner)
         if (n) {
