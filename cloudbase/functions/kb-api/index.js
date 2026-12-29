@@ -10,6 +10,7 @@
  *   GET  /kb-api/v1/search?q=…    REST：搜索
  *   GET  /kb-api/v1/bookmarks/:id REST：读书签
  *   GET  /kb-api/v1/groups/:id    REST：读笔记组
+ *   GET  /kb-api/v1/items         REST：按分类 / 最近更新浏览
  *   GET  /kb-api/v1/categories    REST：分类与计数
  * 认证：Authorization: Bearer ulk_…（设置页创建的个人访问令牌）。不开 CORS。
  *
