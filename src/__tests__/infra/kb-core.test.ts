@@ -84,7 +84,7 @@ describe('kb-core：认证', () => {
 })
 
 describe('kb-core：MCP 协议面', () => {
-  it('initialize 协商协议版本；tools/list 列出 4 个只读工具；都不计次', async () => {
+  it('initialize 协商协议版本；tools/list 列出 5 个只读工具；都不计次', async () => {
     const { port, state } = makePort()
     const h = createKbHandler({ port })
     const init = await h.handle(mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }))
@@ -93,7 +93,7 @@ describe('kb-core：MCP 协议面', () => {
     expect((init2.body as any).result.protocolVersion).toBe('2025-11-25')
     const list = await h.handle(mcp({ jsonrpc: '2.0', id: 3, method: 'tools/list' }))
     const tools = (list.body as any).result.tools
-    expect(tools.map((t: any) => t.name)).toEqual(['search', 'get_bookmark', 'get_group', 'list_categories'])
+    expect(tools.map((t: any) => t.name)).toEqual(['search', 'get_bookmark', 'get_group', 'list_items', 'list_categories'])
     expect(tools.every((t: any) => t.annotations.readOnlyHint === true)).toBe(true)
     expect(state.consumeCalls).toBe(0)
   })
@@ -263,12 +263,12 @@ describe('kb-core：索引缓存与大库降级', () => {
     expect(state.corpusCalls).toBe(2)
   })
 
-  it('超过内存索引阈值：退化为数据库关键词检索并提示本地模式，不拉全量', async () => {
+  it('超过内存索引阈值：退化为数据库关键词检索并提示换短关键词，不拉全量', async () => {
     state.size = 10
     const h = createKbHandler({ port, memIndexMax: 5 })
     const r = (await h.handle(call('search', { query: 'React' }))).body as any
     expect(r.result.structuredContent.mode).toBe('keyword')
-    expect(r.result.structuredContent.hint).toMatch(/本地模式/)
+    expect(r.result.structuredContent.hint).toMatch(/更短的关键词/)
     expect(port.keywordSearch).toHaveBeenCalled()
     expect(state.corpusCalls).toBe(0)
   })
@@ -315,7 +315,74 @@ describe('kb-core：索引缓存与大库降级', () => {
   })
 
   it('工具定义与实现一一对应', () => {
-    expect(TOOLS.map((t) => t.name).sort()).toEqual(['get_bookmark', 'get_group', 'list_categories', 'search'])
+    expect(TOOLS.map((t) => t.name).sort()).toEqual(['get_bookmark', 'get_group', 'list_categories', 'list_items', 'search'])
+  })
+})
+
+describe('kb-core：混合结果与浏览', () => {
+  const rows = (r: any) => r.body.result.structuredContent
+  /** 12 个只在笔记里提到关键词的组 + 1 条标题正中的书签 */
+  const crowded = (): Corpus => ({
+    bookmarks: [
+      { id: 'hit', title: 'React', url: 'https://react.dev', notes: '', categoryId: 'c1', updatedAt: 50 },
+      { id: 'loose', title: '散落', url: 'https://l.example', notes: '', categoryId: 'gone', updatedAt: 99 },
+    ],
+    groups: Array.from({ length: 12 }, (_, i) => ({
+      id: 'g' + String(i).padStart(2, '0'), name: '笔记 ' + i, notes: '<p>顺带提到 React 的一段话</p>', categoryId: 'c1', bookmarkIds: [], updatedAt: 10,
+    })),
+    categories: [{ id: 'c1', name: '开发' }, { id: 'c2', name: '空的' }],
+    attributes: [],
+  })
+  const crowdedHandler = (memIndexMax?: number) => {
+    const { port, state } = makePort({
+      stats: vi.fn(async () => ({ bookmarks: 2, groups: 12, version: 1 })),
+      corpus: vi.fn(async () => crowded()),
+      keywordSearch: vi.fn(async () => ({ bookmarks: crowded().bookmarks, groups: crowded().groups })),
+    })
+    return { h: createKbHandler({ port, memIndexMax }), port, state }
+  }
+
+  it('命中的笔记组再多，也不会把更相关的书签挤掉', async () => {
+    const { h } = crowdedHandler()
+    const out = rows(await h.handle(call('search', { query: 'React', limit: 5 })))
+    expect(out.results).toHaveLength(5)
+    expect(out.results[0].id).toBe('hit')
+  })
+
+  it('大库降级时书签与笔记组交替返回', async () => {
+    const { h } = crowdedHandler(5)
+    const out = rows(await h.handle(call('search', { query: 'React', limit: 4 })))
+    expect(out.results.map((x: any) => x.kind)).toEqual(['bookmark', 'group', 'bookmark', 'group'])
+  })
+
+  it('list_items：按最近更新排序，翻页不重不漏，计次一次', async () => {
+    const { h, state } = crowdedHandler()
+    const first = rows(await h.handle(call('list_items', { limit: 10 })))
+    expect(first).toMatchObject({ total: 14, nextOffset: 10, untrusted: true })
+    expect(first.items.slice(0, 2).map((x: any) => x.id)).toEqual(['loose', 'hit'])
+    expect(state.consumeCalls).toBe(1)
+    const second = rows(await h.handle(call('list_items', { limit: 10, offset: 10 })))
+    expect(second.nextOffset).toBeNull()
+    expect(new Set([...first.items, ...second.items].map((x: any) => x.id)).size).toBe(14)
+  })
+
+  it('list_items：按分类、类型与未分类筛选；REST 同一结果', async () => {
+    const { h } = crowdedHandler()
+    const ids = async (args: Record<string, unknown>) => rows(await h.handle(call('list_items', args))).items.map((x: any) => x.id)
+    expect(await ids({ category_id: 'c1', kinds: 'bookmarks' })).toEqual(['hit'])
+    expect(await ids({ category_id: 'c2' })).toEqual([])
+    expect(await ids({ category_id: 'none' })).toEqual(['loose'])
+    const rest = await h.handle({ method: 'GET', path: '/kb-api/v1/items', query: { category: 'c1', kinds: 'groups', limit: '3' }, headers: auth() })
+    expect(rest.body).toMatchObject({ total: 12, nextOffset: 3 })
+    expect((await h.handle({ method: 'GET', path: '/v1/items', query: { category: 'nope' }, headers: auth() })).status).toBe(404)
+  })
+
+  it('list_items：大库不拉全量，明确让客户端改用搜索', async () => {
+    const { h, port } = crowdedHandler(5)
+    const r = (await h.handle(call('list_items'))).body as any
+    expect(r.result.isError).toBe(true)
+    expect(r.result.content[0].text).toContain('search')
+    expect(port.corpus).not.toHaveBeenCalled()
   })
 })
 
