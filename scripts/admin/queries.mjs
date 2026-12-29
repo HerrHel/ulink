@@ -204,13 +204,18 @@ END ${tag}`
 const requireUser = (u) => `v_uid := ${u}; v_object := v_uid;
   IF NOT EXISTS (SELECT 1 FROM auth.users WHERE sub = v_uid) THEN RAISE EXCEPTION 'admin_user_not_found'; END IF;`
 
+/** 注销后不能再写入会员、内部标记。先拿账号锁：与 purge_user_data 的独占锁配对，注销进行中就等它提交 */
+const requireOpenUser = (u) => `${requireUser(u)}
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('account:' || v_uid, 0));
+  IF EXISTS (SELECT 1 FROM private.closed_accounts WHERE uid_hash = private.uid_hash(v_uid)) THEN RAISE EXCEPTION 'admin_account_closed'; END IF;`
+
 export const writes = {
   /** 延长会员：未到期从到期日往后加，已到期 / 从未开通从现在算 */
   grant: ({ uid, days, note: n }, opId) => {
     const u = id(uid, '用户 ID')
     const d = int(days, 1, DAY_MAX, '天数')
     const reason = note(n)
-    return write(opId, 'admin_grant', 'v_e public.entitlements%ROWTYPE; v_until timestamptz;', `${requireUser(u)}
+    return write(opId, 'admin_grant', 'v_e public.entitlements%ROWTYPE; v_until timestamptz;', `${requireOpenUser(u)}
   SELECT * INTO v_e FROM public.entitlements WHERE user_id = v_uid FOR UPDATE;
   IF FOUND AND ${PRO('v_e')} THEN
     IF v_e.expires_at IS NULL THEN RAISE EXCEPTION 'admin_already_permanent'; END IF;
@@ -251,7 +256,7 @@ export const writes = {
   mark_internal: ({ uid, note: n }, opId) => {
     const u = id(uid, '用户 ID')
     const reason = note(n)
-    return write(opId, 'admin_mark_internal', '', `${requireUser(u)}
+    return write(opId, 'admin_mark_internal', '', `${requireOpenUser(u)}
   INSERT INTO private.internal_accounts (uid) VALUES (v_uid) ON CONFLICT DO NOTHING;
   IF NOT FOUND THEN RAISE EXCEPTION 'admin_already_internal'; END IF;
   v_detail := jsonb_build_object('note', ${reason});`)
@@ -347,6 +352,7 @@ export const opResult = (opId) =>
 
 const REASONS = {
   admin_user_not_found: '找不到这个用户',
+  admin_account_closed: '这个账号已注销，不能再操作',
   admin_already_permanent: '该用户已是永久会员，无需延长',
   admin_trial_unused: '该用户还没用过试用次数，无需重置',
   admin_not_banned: '该用户当前没有被封禁',

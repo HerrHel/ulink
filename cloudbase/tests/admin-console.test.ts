@@ -216,6 +216,22 @@ describe('封禁与退款', () => {
   })
 })
 
+describe('已注销的账号', () => {
+  it('不能延长会员或标为内部', async () => {
+    await su(db, `INSERT INTO private.closed_accounts (uid_hash) VALUES (private.uid_hash('u5'))`)
+    const ent = () => su(db, `SELECT * FROM entitlements WHERE user_id = 'u5'`)
+    const before = await ent()
+    for (const [op, args] of [['grant', { days: 1 }], ['mark_internal', {}]] as const) {
+      const r = await post(op, { uid: 'u5', ...args })
+      expect(r.status).toBe(409)
+      expect(r.json.error).toContain('已注销')
+    }
+    expect(await ent()).toEqual(before)
+    expect(await su(db, `SELECT 1 FROM private.internal_accounts WHERE uid = 'u5'`)).toEqual([])
+    await su(db, 'DELETE FROM private.closed_accounts')
+  })
+})
+
 describe('与手机后台功能对齐', () => {
   const root = resolve(__dirname, '../..')
   const src = (f: string) => readFileSync(resolve(root, f), 'utf8')
@@ -232,6 +248,11 @@ describe('与手机后台功能对齐', () => {
   it('时间线的事件种类两边一致', () => {
     const kinds = (f: string) => [...src(f).match(/const EVENTS = \{([\s\S]*?)\n\}/)![1].matchAll(/^ {2}(\w+):/gm)].map((m) => m[1])
     expect(kinds('scripts/admin/public/app.js')).toEqual(kinds('admin-web/app.js'))
+  })
+
+  it('注销且封禁中的账号：两边详情都提醒删除等于解封，本机列表不盖掉封禁标签', () => {
+    for (const f of ['scripts/admin/public/app.js', 'admin-web/app.js']) expect(src(f)).toMatch(/u\.banned_until && h\('p', \{ class: 'bad' \}, '注意：账号还在封禁中/)
+    expect(src('scripts/admin/public/app.js')).toContain("r.closed_at && tag('muted', '已注销'), r.banned_until ? tag('bad', '封禁中')")
   })
 
   it('用户诊断：时间线、异常提醒与设备', async () => {

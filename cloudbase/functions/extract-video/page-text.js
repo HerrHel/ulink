@@ -9,6 +9,14 @@
 const MAX_CHARS = 30000
 /** 这些元素连内容一起丢掉 */
 const SKIP = new Set(['script', 'style', 'noscript', 'template', 'svg', 'iframe', 'nav', 'footer', 'aside', 'select'])
+/** 直接在原文上找闭合标签。不能先整页转小写再用其下标：「İ」转小写会变长，后面的位置全部错开 */
+const CLOSERS = new Map([...SKIP, 'title'].map((name) => [name, new RegExp('</' + name, 'gi')]))
+function findCloser(html, name, from) {
+  const re = CLOSERS.get(name)
+  re.lastIndex = from
+  const m = re.exec(html)
+  return m ? m.index : -1
+}
 /** 这些标签前后换行 */
 const BLOCK = new Set(['p', 'div', 'br', 'li', 'ul', 'ol', 'tr', 'table', 'section', 'article', 'main', 'header', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'dt', 'dd'])
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', middot: '·', mdash: '—', ndash: '–', hellip: '…', copy: '©' }
@@ -40,7 +48,6 @@ function attr(tag, name) {
 const tidy = (text) => decodeEntities(text).replace(/\s+/g, ' ').trim()
 
 function parseHtml(html) {
-  const lower = html.toLowerCase()
   const out = []
   let title = ''
   let ogTitle = ''
@@ -76,7 +83,7 @@ function parseHtml(html) {
       continue
     }
     if (!closing && (SKIP.has(name) || name === 'title') && html[close - 1] !== '/') {
-      const end = lower.indexOf('</' + name, i)
+      const end = findCloser(html, name, i)
       const inner = html.slice(i, end < 0 ? html.length : end)
       if (name === 'title' && !title) title = tidy(inner)
       if (end < 0) break

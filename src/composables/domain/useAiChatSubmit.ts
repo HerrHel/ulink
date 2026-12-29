@@ -177,6 +177,7 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
       mediaParts: [],
       extraPrompt: '',
     }
+    const uploadedAudio: NonNullable<Parameters<typeof prepareUnifiedMedia>[3]>['uploadedAudio'] = new Map()
     if (attachedFiles.some((f) => f.type === 'image' || f.type === 'video' || f.type === 'audio')) {
       // 总闸只拦「非斜杠」输入；`/help` 带附件仍会走到这里上传私有媒体到云端，
       // 违背「关闭后零网络请求」承诺。在真正外发前二次把关。
@@ -193,6 +194,7 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
       const authStore = useAuthStore()
       try {
         unifiedMedia = await prepareUnifiedMedia(attachedFiles, raw, String(authStore.user?.id || ''), {
+          uploadedAudio,
           onProgress: () => {
             loadingTextKey.value = 'ai.deepProcessing'
           },
@@ -330,8 +332,11 @@ export function useAiChatSubmit(context: AiChatSubmitContext) {
         loadingTextKey.value = 'ai.deepProcessing'
         const media = await prepareUnifiedMedia(attachedFiles, raw, String(useAuthStore().user?.id || ''), {
           forceDecompose: true,
+          uploadedAudio,
+          signal: controller.signal,
         })
-        loadingTextKey.value = 'ai.thinking'
+        // 拆解期间可能已停止并开始了新一轮，提示文案归新一轮管
+        if (abortSlot.current === controller) loadingTextKey.value = 'ai.thinking'
         return { unifiedMedia: media, promptWithCards: buildPrompt(media.extraPrompt) }
       }
     }

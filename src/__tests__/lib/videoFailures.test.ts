@@ -141,6 +141,21 @@ describe('短视频上传', () => {
   })
 })
 
+describe('降级重做', () => {
+  it('同一轮已上传的音频直接沿用；已停止则以中止结束，不当成处理失败', async () => {
+    const up = upload()
+    const audio = await processFileForAi(new File(['a'], 'b.mp3', { type: 'audio/mpeg' }))
+    const uploadedAudio = new Map()
+    const first = await prepareUnifiedMedia([audio], '听', 'u1', { uploadedAudio })
+    const again = await prepareUnifiedMedia([audio], '听', 'u1', { uploadedAudio, forceDecompose: true })
+    expect(up).toHaveBeenCalledOnce()
+    expect(again.mediaParts).toEqual(first.mediaParts)
+
+    await expect(prepareUnifiedMedia([audio], '听', 'u1', { signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(up).toHaveBeenCalledOnce()
+  })
+})
+
 describe('发给模型的图片', () => {
   it('内联图片最多 4 张，关键帧 https 地址保留，合计最多 24 张', () => {
     const inline = Array.from({ length: 6 }, (_, i) => `data:image/jpeg;base64,${i}`)

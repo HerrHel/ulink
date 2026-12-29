@@ -18,7 +18,7 @@ const GUARD_MS = 60_000
 const ASSET_RE = /\/assets\/[^/]+\.(?:js|css)(?:$|\?)/
 
 /** 可选分包的产物名：<link modulepreload> 的失败事件可能晚于 import() 落定，只靠计数拦不住 */
-const OPTIONAL_ASSET_RE = /\/assets\/cloudbaseSdk-[^/]+\.js(?:$|\?)/
+const OPTIONAL_ASSET_RE = /\/assets\/(?:cloudbaseSdk|syncTraffic)-[^/]+\.js(?:$|\?)/
 
 let _optionalLoads = 0
 
@@ -42,6 +42,19 @@ export async function loadOptionalChunk<T>(load: () => Promise<T>): Promise<T> {
   } finally {
     _optionalLoads--
   }
+}
+
+/**
+ * 浏览器会记住加载失败的模块，同一地址再 import() 直接失败、不发请求，所以失败过之后要换一个带参数的地址。
+ * 原地址取自 Vite 预加载时插入的 <link>；没有其他依赖的分包不会插 <link>，改从上次的报错信息里取（Chromium、Firefox 会带上）。
+ * 都没有时返回空串，由调用方按原地址再试。
+ */
+export function retryChunkUrl(name: string, lastError?: unknown): string {
+  if (typeof document === 'undefined') return ''
+  const href = document.querySelector<HTMLLinkElement>(`link[href*="/assets/${name}-"]`)?.href
+    || (String((lastError as Error | null)?.message ?? '').match(/https?:\/\/[^\s"']+\.js/g) ?? [])
+      .find((u) => u.startsWith(`${location.origin}/`) && u.includes(`/assets/${name}-`))
+  return href ? `${href.split('?')[0]}?retry=${Date.now()}` : ''
 }
 
 export interface ChunkRecoveryDeps {
