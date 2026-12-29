@@ -103,6 +103,8 @@ test.describe('CloudBase 同步（仅 prod 构建）', () => {
     const a = await newDevice(browser, backend)
     devices.push(a)
 
+    // 新建弹窗是按需加载的分包。首装时先确认预缓存已由 Service Worker 接管，再模拟掉线。
+    await a.page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 30000 })
     await a.context.setOffline(true)
     await createBookmark(a.page, 'E2E离线书签', 'https://offline.example.com/')
     // 越过自动推送的防抖窗口：离线时必然推不上去
