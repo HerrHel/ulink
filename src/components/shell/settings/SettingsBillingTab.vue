@@ -151,6 +151,49 @@
         <div class="sp-tx-empty-desc">{{ t('settings.txEmptyDesc') }}</div>
       </div>
 
+      <!-- 窄屏：七列表格放不下，每笔两行（买了什么 / 金额，时间 / 状态），其余点开再看 -->
+      <ul v-else-if="uiStore.isMobile" class="sp-tx-list" data-testid="lv-tx-list">
+        <li v-for="tx in transactions" :key="tx.orderId" class="sp-tx-item">
+          <button
+            type="button"
+            class="sp-tx-item-main"
+            :aria-expanded="openTxId === tx.orderId"
+            @click="openTxId = openTxId === tx.orderId ? null : tx.orderId"
+          >
+            <span class="sp-tx-item-line">
+              <span class="sp-tx-item-title">{{ planLabel(tx.planId, tx.planName) || formatTxType(tx.type, tx.typeLabel) }}</span>
+              <span class="sp-tx-amount" :class="{ 'is-zero': tx.amountCents === 0 }">{{ txAmount(tx) }}</span>
+            </span>
+            <span class="sp-tx-item-line">
+              <span class="sp-tx-item-time">{{ formatTxTime(tx.paidAt || tx.createdAt) }}<i class="sp-tx-item-caret" aria-hidden="true"></i></span>
+              <span class="sp-tx-item-status" :class="'status-' + tx.status">{{ formatTxStatus(tx.status, tx.statusLabel) }}</span>
+            </span>
+          </button>
+          <dl v-if="openTxId === tx.orderId" class="sp-tx-detail">
+            <dt>{{ t('settings.txOrderNo') }}</dt>
+            <dd class="sp-tx-detail-order">
+              <span>{{ tx.orderId }}</span>
+              <button
+                type="button"
+                class="btn btn-ghost btn-xs sp-tx-copy-btn"
+                :aria-label="copiedTxOrderId === tx.orderId ? t('settings.txCopied') : t('common.copy')"
+                @click="copyOrderNo(tx.orderId)"
+              >
+                <span aria-hidden="true" v-html="copiedTxOrderId === tx.orderId ? I.check : I.copy"></span>
+              </button>
+            </dd>
+            <dt>{{ t('settings.txType') }}</dt>
+            <dd>{{ formatTxType(tx.type, tx.typeLabel) }}</dd>
+            <dt>{{ t('settings.txChannel') }}</dt>
+            <dd>{{ formatTxChannel(tx.channel, tx.channelLabel) }}</dd>
+            <template v-if="tx.redeemCode">
+              <dt>{{ t('settings.txNotes') }}</dt>
+              <dd>{{ txNote(tx) }}</dd>
+            </template>
+          </dl>
+        </li>
+      </ul>
+
       <!-- 交易明细表格 -->
       <div v-else class="sp-tx-table-wrapper">
         <table class="sp-tx-table">
@@ -184,7 +227,7 @@
               </td>
               <td class="sp-tx-cell-amount">
                 <span class="sp-tx-amount" :class="{ 'is-zero': tx.amountCents === 0 }">
-                  {{ tx.amountCents > 0 ? `¥ ${tx.amountYen}` : '¥ 0.00' }}
+                  {{ txAmount(tx) }}
                 </span>
               </td>
               <td class="sp-tx-cell-type">
@@ -314,6 +357,12 @@ function formatTxStatus(status: string, fallback?: string): string {
   return map[status] || fallback || status
 }
 
+function txAmount(tx: TransactionItem): string {
+  return tx.amountCents > 0 ? `¥ ${tx.amountYen}` : '¥ 0.00'
+}
+
+/** 窄屏列表里展开详情的那一笔（同时只展开一笔） */
+const openTxId = ref<string | null>(null)
 const copiedTxOrderId = ref<string | null>(null)
 
 let copyTxTimer: ReturnType<typeof setTimeout> | null = null

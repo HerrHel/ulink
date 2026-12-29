@@ -88,6 +88,111 @@
   line-height: 1.5;
 }
 
+/* 窄屏列表：每笔两行，点开看订单号等其余信息 */
+.sp-tx-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--surface);
+}
+.sp-tx-item + .sp-tx-item {
+  border-top: 1px solid var(--border-light);
+}
+.sp-tx-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 14px;
+  border: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sp-tx-item-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-xs, 12px);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.sp-tx-item-title,
+.sp-tx-item-line .sp-tx-amount {
+  font-size: var(--fs-sm, 13px);
+  font-weight: 600;
+}
+.sp-tx-item-title {
+  min-width: 0;
+  color: var(--text);
+}
+.sp-tx-item-line .sp-tx-amount,
+.sp-tx-item-status {
+  flex-shrink: 0;
+}
+/* 小箭头：提示这一行能点开 */
+.sp-tx-item-caret {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 8px;
+  border-right: 1.5px solid var(--text-muted);
+  border-bottom: 1.5px solid var(--text-muted);
+  transform: translateY(-3px) rotate(45deg);
+  transition: transform 0.15s ease;
+}
+.sp-tx-item-main[aria-expanded='true'] .sp-tx-item-caret {
+  transform: translateY(0) rotate(-135deg);
+}
+/* 已完成是常态，不上色；处理中、已退款才需要看一眼 */
+.sp-tx-item-status.status-pending {
+  color: var(--amber, #f59e0b);
+}
+.sp-tx-item-status.status-refunded {
+  color: var(--accent);
+}
+.sp-tx-detail {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0 14px 14px;
+  font-size: var(--fs-xs, 12px);
+}
+.sp-tx-detail dt {
+  color: var(--text-secondary);
+}
+.sp-tx-detail dd {
+  margin: 0;
+  color: var(--text);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.sp-tx-detail-order {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  letter-spacing: -0.03em;
+}
+.sp-tx-detail-order .sp-tx-copy-btn {
+  margin-right: -4px;
+  position: relative;
+  flex-shrink: 0;
+}
+/* 图标小、点击区放大到手指好按 */
+.sp-tx-detail-order .sp-tx-copy-btn::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+}
+
 /* Table Wrapper & Table */
 .sp-tx-table-wrapper {
   width: 100%;
