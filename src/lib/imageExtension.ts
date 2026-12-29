@@ -19,6 +19,9 @@ import { isGroupImageUrl } from './imageStorage.js'
 /** resize 期间由 NodeView 内联管理的属性（style 驱动，不写回 DOM attribute） */
 const RESIZE_ATTRS = new Set(['src', 'width', 'height'])
 
+// 全页只保留当前选中图片的全局监听。切换图片时 mousedown 会被容器拦截。
+let deselectImage: (() => void) | undefined
+
 export const UploadedImage = Image.extend({
   selectable: false,
   draggable: false,
@@ -63,8 +66,15 @@ export const UploadedImage = Image.extend({
       Object.entries(mergedAttributes).forEach(([key, value]) => {
         if (value != null && !RESIZE_ATTRS.has(key)) el.setAttribute(key, String(value))
       })
-      if (mergedAttributes.src != null) el.src = String(mergedAttributes.src)
+      el.setAttribute('loading', 'lazy')
+      el.setAttribute('decoding', 'async')
 
+      // 已存尺寸可为尚未加载的图片保留比例，避免长图文在加载时反复跳动。
+      const reserveSpace = (attrs: Record<string, unknown>) => {
+        const w = Number(attrs.width), h = Number(attrs.height)
+        el.style.aspectRatio = w > 0 && h > 0 ? `auto ${w} / ${h}` : ''
+      }
+      reserveSpace(HTMLAttributes)
       let previousHTMLAttributes = { ...HTMLAttributes }
 
       const syncImageSource = (src: unknown) => {
@@ -91,6 +101,7 @@ export const UploadedImage = Image.extend({
           if (value != null) el.setAttribute(key, String(value))
           else el.removeAttribute(key)
         })
+        reserveSpace(newHTMLAttributes)
         syncImageSource(newHTMLAttributes.src)
         previousHTMLAttributes = newHTMLAttributes
         return true
@@ -132,6 +143,17 @@ export const UploadedImage = Image.extend({
       const container = nodeView.dom
       let selected = false
       const setSelected = (v: boolean) => {
+        if (selected === v) return
+        if (v) {
+          deselectImage?.()
+          deselectImage = () => setSelected(false)
+          document.addEventListener('mousedown', onDocMouseDown)
+          document.addEventListener('keydown', onDocKeyDown)
+        } else {
+          deselectImage = undefined
+          document.removeEventListener('mousedown', onDocMouseDown)
+          document.removeEventListener('keydown', onDocKeyDown)
+        }
         selected = v
         container.classList.toggle('lv-img-selected', v)
       }
@@ -153,7 +175,6 @@ export const UploadedImage = Image.extend({
         if (!selected) return
         if (!container.contains(e.target as Node)) setSelected(false)
       }
-      document.addEventListener('mousedown', onDocMouseDown)
 
       // 选中态下按 Delete/Backspace 删除图片（Word 行为）
       const onDocKeyDown = (e: KeyboardEvent) => {
@@ -171,13 +192,11 @@ export const UploadedImage = Image.extend({
           setSelected(false)
         }
       }
-      document.addEventListener('keydown', onDocKeyDown)
 
       const origDestroy = nodeView.destroy.bind(nodeView)
       nodeView.destroy = () => {
         container.removeEventListener('mousedown', onContainerMouseDown)
-        document.removeEventListener('mousedown', onDocMouseDown)
-        document.removeEventListener('keydown', onDocKeyDown)
+        setSelected(false)
         origDestroy()
       }
 

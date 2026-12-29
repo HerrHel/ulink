@@ -201,6 +201,15 @@ const KB_CLOSED_GAP = 60
 let _kbOpen = false
 let _vvBound = false
 
+let frame: number | null = null
+function scheduleViewport() {
+  if (frame !== null) return
+  frame = requestAnimationFrame(() => {
+    frame = null
+    updateViewport()
+  })
+}
+
 function updateViewport() {
   const vv = window.visualViewport
   if (!vv) return
@@ -225,15 +234,17 @@ function updateViewport() {
 function bindVV() {
   const vv = window.visualViewport
   if (_vvBound || !vv) return
-  vv.addEventListener('resize', updateViewport)
-  vv.addEventListener('scroll', updateViewport)
+  vv.addEventListener('resize', scheduleViewport)
+  vv.addEventListener('scroll', scheduleViewport)
   _vvBound = true
 }
 function unbindVV() {
   const vv = window.visualViewport
+  if (frame !== null) cancelAnimationFrame(frame)
+  frame = null
   if (!_vvBound || !vv) return
-  vv.removeEventListener('resize', updateViewport)
-  vv.removeEventListener('scroll', updateViewport)
+  vv.removeEventListener('resize', scheduleViewport)
+  vv.removeEventListener('scroll', scheduleViewport)
   _vvBound = false
   _kbOpen = false
 }
@@ -244,9 +255,9 @@ function show() {
   isVisible.value = true
   // A5-007：移动端同样挂 selectionUpdate，避免格式钮 active 与选区脱节
   _attachSync()
-  requestAnimationFrame(() => updateViewport())
+  scheduleViewport()
   if (_showTimer) clearTimeout(_showTimer)
-  _showTimer = setTimeout(updateViewport, 300)
+  _showTimer = setTimeout(scheduleViewport, 300)
 }
 
 function hide() {

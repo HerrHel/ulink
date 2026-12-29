@@ -309,6 +309,10 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   // S5-readonly：img 强制剥除潜在残留事件属性（ALLOWED_ATTR 已挡，双保险）+ 协议检查后空 src 剥除
   if (node.nodeName.toLowerCase() === 'img') {
     if (!node.getAttribute('src')) node.removeAttribute('src')
+    else {
+      node.setAttribute('loading', 'lazy')
+      node.setAttribute('decoding', 'async')
+    }
   }
 })
 

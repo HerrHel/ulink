@@ -106,6 +106,11 @@ export const useAppStore = defineStore('app', () => {
   // 切换数据空间后，按当前空间取该空间的指纹——私密空间与主页指纹独立，避免互相早退跳过落盘。
   const _lastSavedFp: Record<'main' | 'vault', string> = { main: '', vault: '' }
 
+  // 连续输入最多等待 5 秒触发一次保存。到期再检查静默时间，避免每个按键都重建定时器。
+  let noteDeadline = 0
+  let saveDue = 0
+  let wakeAt = 0
+
   // ── 数据（只读，委托 dataStore）──
   const bookmarks = computed(() => ds().bookmarks)
   const siblingGroups = computed(() => ds().siblingGroups)
@@ -340,13 +345,31 @@ export const useAppStore = defineStore('app', () => {
       return p
     },
 
-    debouncedSave(delayMs = 300) {
+    debouncedSave(delayMs = 300, note = false) {
       const d = ds()
+      const now = performance.now()
+      if (!d._saveTimer) noteDeadline = 0
+      // 普通编辑和笔记共用一次落盘，两种保存交错时保留较早的期限。
+      if (note && !noteDeadline) {
+        noteDeadline = Math.min(now + 5000, d._saveTimer ? saveDue : Infinity)
+      } else if (!note && noteDeadline) {
+        noteDeadline = Math.min(noteDeadline, saveDue, now + delayMs)
+      }
+      saveDue = Math.min(now + delayMs, noteDeadline || Infinity)
+      if (d._saveTimer && wakeAt <= saveDue) return
       if (d._saveTimer) clearTimeout(d._saveTimer)
-      d._saveTimer = setTimeout(() => {
+      const wake = () => {
+        const remaining = saveDue - performance.now()
+        if (remaining > 0) {
+          wakeAt = saveDue
+          d._saveTimer = setTimeout(wake, remaining)
+          return
+        }
         d._saveTimer = null
         this.save()
-      }, delayMs)
+      }
+      wakeAt = saveDue
+      d._saveTimer = setTimeout(wake, saveDue - now)
     },
 
     /** E1-003：取消防抖并 await 落盘 */
@@ -387,7 +410,7 @@ export function debouncedSaveAppData() {
 
 /** PERF-3：笔记/编辑器路径更长 debounce，与 CRUD 300ms 解耦，降低 TipTap 输入写放大 */
 export function debouncedSaveAppDataNotes(delayMs = 1200) {
-  useAppStore().debouncedSave(delayMs)
+  useAppStore().debouncedSave(delayMs, true)
 }
 
 /** E1-003：可 await 的 flush */
