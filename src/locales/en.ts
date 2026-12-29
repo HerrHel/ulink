@@ -359,6 +359,7 @@ export const en = {
     sectionCommands: 'Actions',
   },
   deadlinks: {
+    batchNeedsPro: 'Handling links in bulk is a PRO benefit; on Free you can handle them one by one',
     title: 'Dead links',
     deselectAll: 'Deselect all',
     markIgnored: 'Mark ignored',
@@ -579,6 +580,9 @@ export const en = {
     deadCheckDoneBlocked: 'Done: {n} links blocked',
     deadCheckDoneBlocked_one: 'Done: {n} link blocked',
     deadCheckAllOk: 'Done — all links are working',
+    deadCheckLimit: 'Checked {n} sites today, which is the daily limit; the other {left} bookmarks can be checked tomorrow',
+    deadCheckProHint: 'Found {n} dead links. PRO can check for you every week',
+    deadCheckProHint_one: 'Found {n} dead link. PRO can check for you every week',
     shareManagement: 'Share Management',
     noPublicShares: 'No publicly shared content',
     publicSharesDesc: 'Manage all publicly shared notes and categories.',

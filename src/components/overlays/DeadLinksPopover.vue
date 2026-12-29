@@ -12,8 +12,9 @@
           </button>
         </div>
         <div class="popover-actions">
-          <button v-if="!selectMode" class="pop-action-btn" @click="enterSelectMode" :title="t('ctx.multiSelect')">
+          <button v-if="!selectMode" class="pop-action-btn" :class="{ 'pop-action-pro': !isPro }" data-testid="deadlinks-select" @click="enterSelectMode" :title="isPro ? t('ctx.multiSelect') : t('deadlinks.batchNeedsPro')" :aria-label="isPro ? t('ctx.multiSelect') : t('deadlinks.batchNeedsPro')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 12l2 2 4-4"/></svg>
+            <span v-if="!isPro">PRO</span>
           </button>
           <template v-else>
             <button class="pop-action-btn" @click="toggleSelectAll" :title="allSelected ? t('deadlinks.deselectAll') : t('batch.selectAll')">
@@ -99,6 +100,8 @@ import { useAppStore } from '../../stores/app.js'
 import { useDataStore } from '../../stores/data.js'
 import { useDeadLinkChecker } from '../../composables/domain/useDeadLinkChecker.js'
 import { favicon, domain, displayText } from '../../utils.js'
+import { useEntitlement } from '../../composables/domain/useEntitlement.js'
+import { useUIStore } from '../../stores/ui.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 import { openBmModal, deleteBookmarkWithUndo } from '../../composables/domain/useBookmark.js'
 import { showConfirm, toast, toastWithUndo } from '../../lib/toast.js'
@@ -194,7 +197,15 @@ function onWhitelist(b: { id: string; url: string; title: string }) {
   toast(t('settings.whitelistAdded', { d: host }))
 }
 
+/** 批量处理是 PRO 权益；逐个打开、删除、忽略对所有人开放 */
+const { isPro } = useEntitlement()
 function enterSelectMode() {
+  if (!isPro.value) {
+    toast(t('deadlinks.batchNeedsPro'), false)
+    close()
+    useUIStore().openPurchase()
+    return
+  }
   selectMode.value = true
   selectedIds.value = new Set()
 }
@@ -293,6 +304,10 @@ function deleteSelected() {
   transition:var(--transition-normal);
 }
 .pop-action-btn svg{width:15px;height:15px}
+.pop-action-pro{
+  width:auto;gap:4px;padding:0 7px;
+  font-size:var(--fs-2xs);font-weight:700;
+}
 .pop-action-btn:hover{
   border-color:var(--accent);
   color:var(--accent);
@@ -320,7 +335,8 @@ function deleteSelected() {
   color:var(--text);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
-.pr-url{
+.popover-result .pr-info .pr-url{
+  margin-left:0;max-width:100%;
   font-size:var(--fs-2xs);color:var(--text-muted);
   font-family:'JetBrains Mono',monospace;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;

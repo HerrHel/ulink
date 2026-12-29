@@ -173,7 +173,7 @@ function shanghaiDateKey() {
 /**
  * 登录用户的每日死链检查额度（plans.features['linkcheck.daily']）。
  * 只统计手动检查（body.mode === 'manual'）；自动巡检按 linkcheck.auto.max 另行限制，
- * 避免一次 500 条巡检把 PRO 的 50 次/日额度瞬间打满。
+ * 自动巡检不占手动检查的每日上限（各档同为 1000，只防滥用）。
  * 统一走 consume_daily_feature_quota（内部处理 expired/refunded 回落 free、UTC+8 自然日）。
  * 返回 { ok:true } 放行；否则带 status：429 额度耗尽 / 401 令牌无效 / 503 配额服务不可用。
  * fail-closed：带无效 token 或任何异常都不再 return {ok:true} 静默跳过日配额（对齐 extract-video）。
@@ -508,7 +508,7 @@ const server = http.createServer(async (req, res) => {
           ? '服务暂时不可用，请稍后再试'
           : status === 403
             ? '自动巡检为 PRO 专属功能，请升级后使用。'
-            : '今日死链检查次数已用完（免费版 3 次/日、PRO 50 次/日），请明天再试或升级。'
+            : '今天检查的网站数已达上限，剩下的请明天再查。'
       const body = { error, message }
       if (status === 429) body.limit = dailyQuota.limit
       sendJson(res, status, body, status === 429 ? { ...cors, 'Retry-After': '3600' } : cors)

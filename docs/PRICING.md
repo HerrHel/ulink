@@ -148,7 +148,7 @@ MiMo-V2.6-Flash 国内价（元 / 百万 tokens）：
 | `storage.bytes` | 50MB | 200MB | 5GB |
 | `ai.tokens.monthly` | 20,000 | 50,000 | 200,000 |
 | `ai.requests.daily` | 无 | 20 | 100 |
-| `linkcheck.daily` | 无 | 3 | 50 |
+| `linkcheck.daily`（2026-12-29 起只防滥用） | 无 | 1000 | 1000 |
 | `video.extract.daily` | 无 | 1 | 10 |
 | `linkcheck.auto` | 无 | 无 | 1 |
 | `history.days` | 30 | 90 | 90 |
