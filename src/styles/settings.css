@@ -277,6 +277,12 @@
   margin-left: 0;
 }
 
+.sp-auto-hint{
+  padding:0;border:none;background:none;
+  font:inherit;font-size:var(--fs-xs);line-height:1.5;text-align:left;
+  color:var(--text-secondary);cursor:pointer;
+}
+.sp-auto-hint:hover{ color:var(--accent); text-decoration:underline; }
 .sp-row-desc{
   font-size:var(--fs-xs);color:var(--text-muted);line-height:1.45;
 }

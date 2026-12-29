@@ -353,6 +353,7 @@ export const zh = {
     sectionCommands: '操作',
   },
   deadlinks: {
+    batchNeedsPro: '批量处理是 PRO 权益；免费版可以逐个处理',
     title: '死链检测',
     deselectAll: '取消全选',
     markIgnored: '标记忽略',
@@ -560,6 +561,8 @@ export const zh = {
     deadCheckDoneDead: '检测完成：发现 {n} 个死链',
     deadCheckDoneBlocked: '检测完成：{n} 个链接被墙',
     deadCheckAllOk: '检测完成，所有链接正常',
+    deadCheckLimit: '今天已检查 {n} 个网站，到了每日上限；剩下 {left} 个书签明天可以接着查',
+    deadCheckProHint: '发现 {n} 个失效链接。PRO 可以每周自动帮你检查',
     shareManagement: '公开分享管理',
     noPublicShares: '暂无公开分享的内容',
     publicSharesDesc: '集中管理名下所有已公开的书签笔记和分类。',

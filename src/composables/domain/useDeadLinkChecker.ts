@@ -31,6 +31,10 @@ export type { LinkVerdict, DeadLinkReason, EdgeEvidence, DetectionPerspective }
 const checking = ref(false)
 const progress = ref({ done: 0, total: 0, truncated: 0 })
 const lastFullCheckAt = ref(0)
+/** 上次全量检测因每日上限提前停下：limit 为当日上限，left 为还没查的书签数；没碰到上限为 null */
+const quotaStop = ref<{ limit: number; left: number } | null>(null)
+/** 本轮收到「当日额度用完」时的上限值；与每分钟限流的 429 不同，重试没有意义 */
+let _quotaLimitHit = 0
 
 // ── 定时自动检测（D3）：模块单例状态与定时器，跨组件与单测共享同一实例 ──
 const AUTO_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000 // 每周
@@ -288,6 +292,11 @@ async function callEdgeFunction(
       clearTimeout(timer)
     }
     const code = res.error?.code
+    const body = res.data as { error?: unknown; limit?: unknown } | null | undefined
+    if (code === '429' && body?.error === 'linkcheck_daily_exceeded') {
+      _quotaLimitHit = Number(body.limit) || 1
+      return { fetch_outcome: null, http_status: 0, failure: 'busy' }
+    }
     // 遇到限流 429 时，退避 800ms 后自动重试 1 次，避免批量扫描瞬时打爆导致大面积未确认
     if (code === '429' && retry429) {
       await new Promise(r => setTimeout(r, 800))
@@ -490,11 +499,17 @@ export function useDeadLinkChecker() {
     // 规模上限：自动全量扫描的成本与书签数**成正比**（每个书签一次服务端外呼），
     // 超大书签库会让单次自动检测吃掉整个资源点套餐。
     // 手动检查不受此限（用户主动触发、有界），只有无人值守的自动扫描需要封顶。
+    // 最久没查的排前面：碰到单次 / 每日上限时，下次从没查过的接着来，不会总停在同一批
+    const seen = _getHistCache()
+    const lastSeen = new Map(all.map((b) => [b.id, seen[b.id]?.[0]?.checkedAt || 0]))
+    all.sort((a, b) => lastSeen.get(a.id)! - lastSeen.get(b.id)!)
     const truncated = maxCount > 0 && all.length > maxCount ? all.length - maxCount : 0
     const bookmarks = truncated > 0 ? all.slice(0, maxCount) : all
     if (bookmarks.length === 0) return
 
     checking.value = true
+    quotaStop.value = null
+    _quotaLimitHit = 0
     // 真正开始了才计时：离线、未登录、在私密空间等提前返回的不算，免得再等 7 天
     if (mode === 'auto') safeSetItem(AUTO_CHECK_KEY, String(Date.now()))
     progress.value = { done: 0, total: bookmarks.length, truncated }
@@ -570,6 +585,8 @@ export function useDeadLinkChecker() {
         const result = batchResults[j]
         if (result.status === 'fulfilled') {
           const bm = batch[j]
+          // 因额度用完没查成的不记，留到下次优先查
+          if (_quotaLimitHit && result.value.reason === 'service_busy') continue
           results[bm.id] = result.value
           _appendDeadLinkHistory(bm.id, result.value, false)
 
@@ -582,6 +599,11 @@ export function useDeadLinkChecker() {
             }
           }
         }
+      }
+
+      if (_quotaLimitHit) {
+        quotaStop.value = { limit: _quotaLimitHit, left: bookmarks.filter((b) => !results[b.id]).length }
+        break
       }
 
       // 更新进度：已处理代表数 + 这些代表带的所有 others
@@ -605,7 +627,7 @@ export function useDeadLinkChecker() {
     }
 
     // 失败项复核：把「瞬时抖动」与「真的没了」区分开
-    await _retryTransientFailures(toCheck, representativeMap, intervalMs, mode, run.signal)
+    if (!_quotaLimitHit) await _retryTransientFailures(toCheck, representativeMap, intervalMs, mode, run.signal)
     if (superseded()) return
 
     _flushDeadLinkHistory()
@@ -875,7 +897,7 @@ export function useDeadLinkChecker() {
   }
 
   return {
-    results, checking, progress, lastFullCheckAt,
+    results, checking, progress, lastFullCheckAt, quotaStop,
     checkUrl, checkAll, checkOne, abort,
     getResult, isDead, isBlocked, isUnconfirmed, deadCount, blockedCount, inconclusiveCount,
     toastDeadCount, toastBlockedCount,

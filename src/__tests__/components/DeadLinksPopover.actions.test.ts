@@ -47,6 +47,11 @@ vi.mock('../../stores/app.js', async (importOriginal) => {
   return { ...actual, saveAppData: saveAppDataMock, debouncedSaveAppData: debouncedSaveAppDataMock }
 })
 
+const proHolder = vi.hoisted(() => ({ pro: true }))
+vi.mock('../../composables/domain/useEntitlement.js', () => ({
+  useEntitlement: () => ({ isPro: { get value() { return proHolder.pro }, __v_isRef: true } }),
+}))
+
 import { useAppStore } from '../../stores/app.js'
 import { useDataStore } from '../../stores/data.js'
 import DeadLinksPopover from '../../components/overlays/DeadLinksPopover.vue'
@@ -298,5 +303,31 @@ describe('DeadLinksPopover.setup 私有编排护栏', () => {
     expect(store.openAiAssistant).toHaveBeenCalledWith(expect.stringContaining('失效死链「失效站点」'))
     expect(store.overlays.deadLinks).toBe(false)
     w.unmount()
+  })
+})
+
+describe('批量处理是 PRO 权益', () => {
+  beforeEach(() => { setActivePinia(createPinia()); vi.clearAllMocks() })
+  it('免费用户能看清单、逐个删除；点多选只提示并打开购买页，不进多选', async () => {
+    proHolder.pro = false
+    try {
+      const ds = useDataStore()
+      seedBm(ds, { id: 'x1', attributes: { 'dead-link': true } })
+      const wrapper = mount(DeadLinksPopover, { attachTo: document.body })
+      const store = useAppStore()
+      store.overlays.deadLinks = true
+      await nextTick()
+      expect(wrapper.findAll('.dead-links-body .popover-result')).toHaveLength(1)
+      await wrapper.find('.pr-delete').trigger('click')
+      expect(deleteBookmarkWithUndoMock).toHaveBeenCalledWith('x1', true)
+      const btn = wrapper.find('[data-testid="deadlinks-select"]')
+      expect(btn.text()).toBe('PRO')
+      await btn.trigger('click')
+      expect(wrapper.find('.pr-checkbox').exists()).toBe(false)
+      expect(toastMock).toHaveBeenCalledWith('批量处理是 PRO 权益；免费版可以逐个处理', false)
+      const { useUIStore } = await import('../../stores/ui.js')
+      expect(useUIStore().modals.purchase).toBe(true)
+      wrapper.unmount()
+    } finally { proHolder.pro = true }
   })
 })
