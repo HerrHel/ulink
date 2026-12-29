@@ -35,7 +35,7 @@ export interface AdminPorts {
   /** 调数据库 RPC；出错必须抛出 */
   rpc(name: string, args: Record<string, unknown>): Promise<unknown>
   /** 登录或写操作后给管理员发提醒邮件；发不出去只记日志，不影响结果 */
-  notify(subject: string, text: string): Promise<void>
+  notify(subject: string, text: string, limitMs?: number): Promise<void>
   /** 请 pay 按已确认的退款单号原路退款并登记；等不到回复时抛出（可能已退） */
   refund(refundNo: string): Promise<{ ok: boolean; error?: string; data?: unknown }>
 }
@@ -252,6 +252,7 @@ const REASONS: Record<string, string> = {
   invalid_refund_amount: '退款金额不对',
   refund_exceeds_order: '累计退款超过了订单金额',
   already_refunded: '这笔订单已经退过款了',
+  refund_pending: '这笔订单的原路退款还没确认结果，请先再点一次「原路退款」核对。确实要登记部分退款，请过 24 小时再操作',
   refund_amount_changed: '订单的可退金额已经变化，请刷新后重试',
   refund_daily_count: '24 小时内最多原路退款 5 笔，超出的请到商户后台退款后再登记',
   refund_daily_amount: '24 小时内原路退款合计不能超过 300 元，超出的请到商户后台退款后再登记',
@@ -259,6 +260,9 @@ const REASONS: Record<string, string> = {
   not_unfulfilled: '这笔收款已经处理过了',
   code_not_pending: '这个兑换码已被使用、已作废或已过期',
 }
+
+/** 退款要等渠道，留给邮件的时间少；没发出去的由定时提醒兜底 */
+const REFUND_MAIL_MS = 5000
 
 // ── 异常收款提醒 ────────────────────────────────────────
 
@@ -310,9 +314,31 @@ async function sendClosedAlert(ports: Pick<AdminPorts, 'rpc' | 'notify'>, origin
   return 1
 }
 
+/**
+ * 退款的两种遗留：超过半小时没确认结果（可能已退也可能没退），以及微信受理后又没退成（会员已扣、钱没到）。
+ * 每次退款各提醒一次；重新发起后又卡住会再提醒。
+ */
+async function sendRefundAlerts(ports: Pick<AdminPorts, 'rpc' | 'notify'>, origin: string): Promise<number> {
+  const rows = await ports.rpc('list_refund_alerts', {})
+  const list = (Array.isArray(rows) ? rows : []) as { key: string; kind: string; order_id: string; refund_no: string; channel: string; cents: number | null; at: string; registered: boolean }[]
+  if (!list.length) return 0
+  const items = list.map((a, i) => [
+    `${i + 1}. ${a.kind === 'failed'
+      ? `微信受理后没有退成，钱没到用户手里${a.registered ? '，但会员已按退款处理' : ''}。请到微信商户平台处理`
+      : '原路退款还没确认结果，可能已退也可能没退。请到后台对这笔订单再点一次「原路退款」核对，不会重复退钱'}`,
+    `金额：${a.cents === null ? '未知' : `${(a.cents / 100).toFixed(2)} 元`}（${a.channel === 'wechat' ? '微信' : '支付宝'}）`,
+    `时间：${new Date(a.at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}`,
+    `订单号：${a.order_id}`,
+    `退款单号：${a.refund_no}`,
+  ].join('\n'))
+  await ports.notify(`与链：有 ${list.length} 笔退款需要处理`, `${items.join('\n\n')}\n\n后台地址：${origin}`)
+  await ports.rpc('mark_billing_alerts', { p_keys: list.map((a) => a.key) })
+  return list.length
+}
+
 /** 定时任务唤起的全部提醒；一种失败不影响另一种，最后仍抛出，让任务记为失败 */
 export async function sendAlerts(ports: Pick<AdminPorts, 'rpc' | 'notify'>, origin: string): Promise<number> {
-  const done = await Promise.allSettled([sendBillingAlerts(ports, origin), sendClosedAlert(ports, origin)])
+  const done = await Promise.allSettled([sendBillingAlerts(ports, origin), sendClosedAlert(ports, origin), sendRefundAlerts(ports, origin)])
   const bad = done.find((r) => r.status === 'rejected')
   if (bad) throw bad.reason
   return done.reduce((n, r) => n + (r.status === 'fulfilled' ? r.value : 0), 0)
@@ -501,10 +527,10 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     return null
   }
 
-  async function notify(subject: string, what: string) {
+  async function notify(subject: string, what: string, limitMs?: number) {
     const when = new Date(now()).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
     const body = `${what}\n时间：${when}（北京时间）\n\n如果不是你本人，请立即在电脑上重新生成密钥（docs/ADMIN_CONSOLE.md「紧急停用」）。`
-    await ports.notify(subject, body).catch((e) => console.error('[admin-console] notify:', e instanceof Error ? e.message : 'error'))
+    await ports.notify(subject, body, limitMs).catch((e) => console.error('[admin-console] notify:', e instanceof Error ? e.message : 'error'))
   }
 
   async function checkTotp(code: string): Promise<AdminResponse> {
@@ -580,10 +606,10 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     const facts = [`金额：${(Number(args.cents) / 100).toFixed(2)} 元`, `订单号：${args.orderId}`, `退款单号：${no}`, `原因：${args.note}`]
     if (!out.ok) {
       const error = out.error || '退款没有完成，请到商户后台核对'
-      await notify('与链后台操作：原路退款没有完成', [`后台发起了「原路退款」，但没有完成确认：${error}`, ...facts].join('\n'))
+      await notify('与链后台操作：原路退款没有完成', [`后台发起了「原路退款」，但没有完成确认：${error}`, ...facts].join('\n'), REFUND_MAIL_MS)
       return fail(409, error)
     }
-    await notify('与链后台操作：原路退款', ['后台执行了「原路退款」，渠道已受理，款项退回原付款账户。', ...facts].join('\n'))
+    await notify('与链后台操作：原路退款', ['后台执行了「原路退款」，渠道已受理，款项退回原付款账户。', ...facts].join('\n'), REFUND_MAIL_MS)
     return reply(200, { data: out.data })
   }
 

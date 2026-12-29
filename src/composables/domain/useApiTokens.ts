@@ -31,6 +31,41 @@ export function kbApiBase(): string {
   return fn ? `${fn}/kb-api` : ''
 }
 
+export type ApiClient = 'claude-code' | 'claude-app' | 'json'
+
+/** 给用户直接粘贴的接入内容；claude-app 在界面里填写，只需要令牌本身 */
+export function clientConfig(client: ApiClient, base: string, token: string): string {
+  const url = `${base}/mcp`
+  if (client === 'claude-app') return token
+  if (client === 'claude-code') {
+    return `claude mcp add --transport http ulink ${url} --header "Authorization: Bearer ${token}"`
+  }
+  return JSON.stringify({ mcpServers: { ulink: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2)
+}
+
+export type ProbeResult = { ok: true; categories: number } | { ok: false; reason: 'invalid_token' | 'not_entitled' | 'quota' | 'network' }
+
+/** kb-api 不开跨域，只有页面与接口同源（线上 ulink.ren）时才能在页面里测试 */
+export function canProbe(base: string): boolean {
+  try { return !!base && new URL(base).origin === window.location.origin } catch { return false }
+}
+
+/** 用令牌真实读一次分类列表，走完「令牌 → 权益 → 计次 → 数据」全程（计 1 次调用） */
+export async function probeToken(base: string, token: string): Promise<ProbeResult> {
+  try {
+    const r = await fetch(`${base}/v1/categories`, {
+      headers: { Authorization: `Bearer ${token}` }, credentials: 'omit', signal: AbortSignal.timeout(15_000),
+    })
+    if (r.ok) {
+      const body = await r.json() as { categories?: unknown[] }
+      return Array.isArray(body.categories) ? { ok: true, categories: body.categories.length } : { ok: false, reason: 'network' }
+    }
+    return { ok: false, reason: r.status === 401 ? 'invalid_token' : r.status === 403 ? 'not_entitled' : r.status === 429 ? 'quota' : 'network' }
+  } catch {
+    return { ok: false, reason: 'network' }
+  }
+}
+
 export function useApiTokens() {
   const tokens = ref<ApiTokenRow[]>([])
   const loading = ref(false)

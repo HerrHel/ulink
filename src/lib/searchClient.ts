@@ -211,8 +211,7 @@ class LargeScaleSearchClient {
         .then(res => {
           this.inflight.delete(key)
           if (!res || generation !== this.generation) return
-          this.remember(`${res.epoch}|${okey}`, okey, res.hits)
-          this.lastByShape.set(shape, res.hits)
+          this.remember(`${res.epoch}|${okey}`, okey, res.hits, shape)
           // 过期 epoch 的结果只进 lastGood，不触发重算以免覆盖更新的查询
           if (res.epoch === this.epoch) this.resultTick.value++
         })
@@ -373,14 +372,22 @@ class LargeScaleSearchClient {
     }
   }
 
-  private remember(key: string, okey: string, hits: SearchHit[]): void {
+  private remember(key: string, okey: string, hits: SearchHit[], shape?: string): void {
     const put = (map: Map<string, SearchHit[]>, k: string) => {
       map.delete(k)
-      if (map.size >= CACHE_MAX) map.delete(map.keys().next().value!)
       map.set(k, hits)
+      // 大范围匹配可能返回整库。给并行的书签、组和建议查询保留最近四份，避免反复失效。
+      let total = 0
+      for (const rows of map.values()) total += rows.length
+      while (map.size > CACHE_MAX || (map.size > 4 && total > 16000)) {
+        const [old, rows] = map.entries().next().value!
+        map.delete(old)
+        total -= rows.length
+      }
     }
     put(this.cache, key)
     put(this.lastGood, okey)
+    if (shape) put(this.lastByShape, shape)
   }
 
   /** 仅测试用：销毁引擎回到初始态 */

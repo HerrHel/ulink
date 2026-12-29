@@ -24,7 +24,7 @@ import { safeDecodePassword, safeBtoa, encrypt, decryptPasswordWithKey, isUnread
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import type { Bookmark, EncryptedPassword } from '../../types.js'
 import { isDataHydrated } from '../../lib/dataReady.js'
-import { isUrlSuffixVariant, findBestParentBookmark } from '../../lib/bookmarkDedup.js'
+import { isUrlSuffixVariant, findBestParentBookmark, suffixMatcher } from '../../lib/bookmarkDedup.js'
 import { samePageKey } from '../../lib/samePage.js'
 import { isChunkBlocked } from '../../lib/offlineChunk.js'
 export { isUrlSuffixVariant, findBestParentBookmark }
@@ -45,35 +45,38 @@ export async function loadBookmarkAssist(): Promise<BookmarkAssist> {
  * @param excludeIds 要排除的书签ID列表（编辑模式下排除自身等）
  * @param excludeParentId 要排除的父书签ID（添加子书签时排除父书签及其祖先）
  */
-export function findDuplicateBookmarks(url: string, excludeIds?: string[], excludeParentId?: string): { exact: Bookmark | null; suffix: Bookmark | null } {
+export function findDuplicateBookmarks(url: string, excludeIds?: string[], excludeParentId?: string, exactOnly = false): { exact: Bookmark | null; suffix: Bookmark | null } {
   const ds = useDataStore()
   const excludeSet = new Set(excludeIds || [])
 
   // 如果指定了 excludeParentId，收集其祖先链（包括自身）
   if (excludeParentId) {
     let pid: string | null = excludeParentId
-    while (pid) {
+    const visited = new Set<string>()
+    while (pid && !visited.has(pid)) {
+      visited.add(pid)
       excludeSet.add(pid)
       const parent: Bookmark | undefined = ds.bookmarkMap[pid]
       pid = parent?.parentId || null
     }
   }
 
-  const existingBookmarks = ds.bookmarks.filter(b => !b.deletedAt && !excludeSet.has(b.id))
+  const matchesSuffix = exactOnly ? null : suffixMatcher(url, ds.bookmarks.length)
 
   let exact: Bookmark | null = null
   let suffix: Bookmark | null = null
   const key = samePageKey(url)
 
   // exact = 同一页（口径见 lib/samePage.ts），网址一字不差的优先
-  for (const bm of existingBookmarks) {
+  for (const bm of ds.bookmarks) {
+    if (bm.deletedAt || excludeSet.has(bm.id)) continue
     if (key && samePageKey(bm.url) === key) {
       if (bm.url === url) { exact = bm; break }
       exact ??= bm
       continue
     }
     // 后缀变体候选：必须是顶层书签（!bm.parentId），子书签不可作为后缀推断的父级
-    if (!bm.parentId && isUrlSuffixVariant(bm.url, url) && !suffix) {
+    if (!suffix && !bm.parentId && matchesSuffix?.(bm)) {
       suffix = bm
     }
   }
@@ -367,7 +370,7 @@ export async function askSamePage(bm: Bookmark, canView = true): Promise<'keep' 
 /** 编辑时把网址改成了别的书签的同一页：先问。没改到别的页面不打扰 */
 export async function confirmUrlEdit(id: string, url: string): Promise<boolean> {
   if (samePageKey(useDataStore().bookmarkMap[id]?.url) === samePageKey(url)) return true
-  const { exact } = findDuplicateBookmarks(url, [id])
+  const { exact } = findDuplicateBookmarks(url, [id], undefined, true)
   return !exact || await askSamePage(exact, false) === 'keep'
 }
 
@@ -393,7 +396,7 @@ async function confirmNewUrl(url: string): Promise<boolean> {
     if (action === 'child') bmForm.parentId = suffix.id
     asked = true
     // 弹窗开着时同一页可能已从别处同步进来，再查一次
-    exact = findDuplicateBookmarks(url, undefined, bmForm.parentId || undefined).exact
+    exact = findDuplicateBookmarks(url, undefined, bmForm.parentId || undefined, true).exact
   }
 
   if (exact) {
@@ -1019,7 +1022,7 @@ export function saveFromExtension(url: string, title?: string, notes?: string, f
     return false
   }
 
-  const exact = force ? null : findDuplicateBookmarks(safeUrl).exact
+  const exact = force ? null : findDuplicateBookmarks(safeUrl, undefined, undefined, true).exact
   if (exact) {
     toastWithAction(t('msg.urlExistsBookmark', { title: exact.title || t('common.unnamed') }), t('msg.saveAnyway'),
       () => { saveFromExtension(url, title, notes, true) })

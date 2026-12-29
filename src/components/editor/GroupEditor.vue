@@ -4,7 +4,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, provide, onMounted, onBeforeUnmount, watch, computed } from 'vue'
+import { ref, shallowRef, provide, onMounted, onBeforeUnmount, watch, computed } from 'vue'
 import { isMobile, favicon, domain } from '../../utils.js'
 import { isThreePartCipher } from '../../crypto.js'
 import { t, tN } from '../../i18n/index.js'
@@ -143,7 +143,7 @@ const isLockedCipher = computed(() => {
   return Boolean(n && isThreePartCipher(n) && !e2eStore.isUnlocked)
 })
 const editorRef = ref<HTMLElement | null>(null)
-const editorInstance = ref<Editor | null>(null)
+const editorInstance = shallowRef<Editor | null>(null)
 let editor: Editor | null = null
 
 provide('tiptapEditor', editorInstance)
@@ -164,6 +164,7 @@ function extractDocBmIds(ed: Editor): string[] {
   return ids
 }
 
+let localNotes: string | undefined
 function syncToStore(ed: Editor) {
   const cur = ds.groupMap[props.groupId]
   if (cur?.notes && isThreePartCipher(cur.notes)) {
@@ -186,7 +187,8 @@ function syncToStore(ed: Editor) {
   }
 
   const mergedIds = [...currentDocIds, ...preservedUnembedded]
-  ds.updateGroup(props.groupId, { notes: ed.getHTML(), bookmarkIds: mergedIds })
+  localNotes = ed.getHTML()
+  ds.updateGroup(props.groupId, { notes: localNotes, bookmarkIds: mergedIds })
   debouncedSaveAppDataNotes(1200)
 }
 
@@ -306,7 +308,10 @@ onMounted(() => {
   watch(
     () => ds.groupMap[props.groupId]?.notes,
     (newNotes) => {
-      if (!editor) return
+      // 本地输入刚序列化过，回显无需再遍历整篇文档。解锁或远端回填仍按原逻辑处理。
+      const echo = localNotes
+      localNotes = undefined
+      if (!editor || newNotes === echo) return
       if (newNotes && !isThreePartCipher(newNotes)) {
         const curHTML = editor.getHTML()
         if (curHTML === '<p></p>' || curHTML === '' || isThreePartCipher(curHTML)) {

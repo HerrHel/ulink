@@ -7,7 +7,7 @@
            role="option" :id="'searchSuggestOpt' + selectableIdxAt[idx]" :aria-selected="selectableIdxAt[idx] === activeIdx"
            @click="select(item)" @mouseenter="activeIdx = selectableIdxAt[idx]">
         <span v-if="item._isGroup" class="ss-icon" aria-hidden="true" v-html="I.note"></span>
-        <img v-else :src="iconOf(item).src" alt="" :class="{ 'dark-invert': iconOf(item).invert }" @error="onFaviconError($event, item.title || item.url || '')">
+        <img v-else v-bind="iconOf(item)" alt="" loading="lazy" decoding="async" @error="onFaviconError($event, item.title || item.url || '')">
         <span class="ss-name" v-html="renderHighlight(item._highlights, item._isGroup ? 'name' : 'title', displayText(item._displayTitle || item.title || item.name || ''))"></span>
         <span v-if="item._semanticReason" class="ss-semantic-tag" :title="item._semanticReason">{{ item._semanticReason }}</span>
         <span class="ss-url">{{ item._isGroup ? tN('count.bookmarks', item.bookmarkIds?.length || 0) : domain(item.url || '') }}</span>
@@ -172,12 +172,12 @@ onUnmounted(() => {
 })
 
 // 与书签卡片同一套图标：用户自定义的优先，深色模式下换深色版或反色
-function iconOf(item: SearchResultItem): { src: string; invert: boolean } {
+function iconOf(item: SearchResultItem) {
   const url = item.url || ''
   const bm = dataStore.bookmarkMap[item.id]
   const dark = ui.themeColor === 'dark' ? bm?.iconDark || getOfficialDarkIcon(url) : ''
   const src = dark || favicon(url, bm?.icon)
-  return { src, invert: !dark && isDarkInvertSite(url, src, bm?.attributes) }
+  return { src, class: { 'dark-invert': !dark && isDarkInvertSite(url, src, bm?.attributes) } }
 }
 
 // favicon 加载失败时降级为首字母占位，避免破图

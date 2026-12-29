@@ -4,7 +4,7 @@
       <div class="group-card-accent"></div>
       <div class="group-card-head">
         <div class="card-logo group-card-icon" @click.stop="toggleFocus">
-          <img v-if="group.icon" :src="group.icon" alt="">
+          <img v-if="group.icon" :src="group.icon" loading="lazy" decoding="async" alt="">
           <span v-else v-html="noteIcon" class="display-contents"></span>
         </div>
         <div class="card-titlewrap" @dblclick.stop="onDblClick">
@@ -35,7 +35,7 @@
                @click="!entry.safeUrl ? $event.preventDefault() : null">
               <span class="bm-icon">
                 <span class="bm-fb">{{ (displayText(entry.b.title) || entry.urlDomain || '?')[0].toUpperCase() }}</span>
-                <img v-if="entry.icon" :src="entry.icon" alt="" referrerpolicy="no-referrer" loading="lazy" @error="markFbIconError" />
+                <img v-if="entry.icon" :src="entry.icon" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async" @error="markFbIconError" />
               </span>
               <span class="bm-info">
                 <span class="bm-title">{{ displayText(entry.b.title) || entry.urlDomain }}</span>
@@ -95,7 +95,7 @@
             <img v-if="m.icon" :src="m.icon" alt="" :class="{ 'dark-invert': m.invert }" loading="lazy" decoding="async" @load="onTileMemberLoad" @error="onTileMemberError">
           </span>
         </template>
-        <img v-else-if="group.icon" class="img-loaded" :src="group.icon" alt="">
+        <img v-else-if="group.icon" class="img-loaded" :src="group.icon" loading="lazy" decoding="async" alt="">
         <span v-else v-html="noteIcon" class="display-contents"></span>
         <span v-if="isPinned" class="tile-badge tile-badge-pin" :title="t('cards.pinned')" v-html="I.pin"></span>
         <span v-if="memberCount" class="tile-badge tile-badge-count">{{ memberCount }}</span>
@@ -107,11 +107,11 @@
     </template>
     <template v-else>
     <div class="group-card-head">
-      <div class="card-logo group-card-icon" :title="t('cards.focusGroup')" @click.stop="onFocusClick">
-        <img v-if="group.icon" :src="group.icon" alt="">
+      <div class="card-logo group-card-icon" :title="t('cards.focusGroup')" @pointerdown="prepareEditor" @click.stop="onFocusClick">
+        <img v-if="group.icon" :src="group.icon" loading="lazy" decoding="async" alt="">
         <span v-else v-html="noteIcon" class="display-contents"></span>
       </div>
-      <div class="card-titlewrap" :title="t('cards.focusGroup')" @click.stop="onFocusClick">
+      <div class="card-titlewrap" :title="t('cards.focusGroup')" @pointerdown="prepareEditor" @click.stop="onFocusClick">
         <div class="card-titlewrap-text">
           <div class="card-name" :data-group-name="group.id"><span v-if="searchQuery" v-html="hlName"></span><template v-else>{{ groupDisplayName }}</template><span v-if="isPinned" class="pinned-badge" :title="t('cards.pinned')" v-html="I.pin"></span><span v-if="isPublic" class="public-badge" :title="t('cards.isPublic')" @click.stop="onPublicBadgeClick" v-html="I.share"></span></div>
           <div class="card-domain group-domain"></div>
@@ -159,15 +159,26 @@
   </Teleport>
 </template>
 
+<script lang="ts">
+import { createAsyncGroupEditor } from '../editor/groupEditorAsync.js'
+
+// 所有卡片共享加载状态，编辑器实例和正文仍各自独立。失败时允许下一次打开重试。
+const importEditor = () => import('../editor/GroupEditor.vue')
+let pendingEditor: ReturnType<typeof importEditor> | undefined
+function loadEditor() {
+  return pendingEditor ??= importEditor().catch(error => {
+    pendingEditor = undefined
+    throw error
+  })
+}
+const GroupEditor = createAsyncGroupEditor(loadEditor)
+</script>
+
 <script setup lang="ts">
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
-import { createAsyncGroupEditor } from '../editor/groupEditorAsync.js'
 import { getTagNames, stripEntranceAnim, sanitizeReadonlyHTML, displayText, extractGroupTitle, favicon, domain, getOfficialDarkIcon, isDarkInvertSite } from '../../utils.js'
 import { useTileLayout, tileHue } from './tileLayout.js'
 import { isThreePartCipher } from '../../crypto.js'
-// PERF-1/5：异步分包 TipTap 编辑器，折叠态不加载
-// 分包未就绪时显示只读笔记正文占位（聚焦态与宫格/列表展开两处挂载点共用）
-const GroupEditor = createAsyncGroupEditor(() => import('../editor/GroupEditor.vue'))
 import ColorPalette from '../editor/ColorPalette.vue'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
@@ -484,6 +495,13 @@ function onReadonlyClick() {
   if (props.detailMode && !isShareReadonly.value) {
     toggleFocus()
   }
+}
+// 仅在明确的打开入口按下鼠标时抢先加载，触屏滚动、批量选择和省流量模式不预取。
+function prepareEditor(e: PointerEvent) {
+  if (e.pointerType !== 'mouse' || e.button !== 0 || ui.batchMode || !navigator.onLine) return
+  if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return
+  if ((e.target as HTMLElement).closest('.public-badge')) return
+  void loadEditor().catch(() => {})
 }
 function onFocusClick() {
   if (ui.batchMode) { toggleSelect(); return }

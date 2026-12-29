@@ -308,6 +308,43 @@ describe('失败项延迟重试契约', () => {
   }, 15000)
 })
 
+describe('每日上限：停下、说明剩余、下次接着查', () => {
+  const ok = { data: { fetch_outcome: 'ok', http_status: 200 }, error: null }
+  const full = { data: { error: 'linkcheck_daily_exceeded', limit: 2 }, error: { code: '429', message: 'http_429' } }
+  const urls = () => invokeMock.mock.calls.map((c) => new URL((c[1] as { url: string }).url).host)
+
+  it('额度用完即停：不重试、不把没查的记成结果，并给出剩余数', async () => {
+    const ds = useDataStore()
+    for (const n of ['a', 'b', 'c', 'd', 'e']) seedBm(ds, { id: n, url: `https://${n}.test/` })
+    let n = 0
+    invokeMock.mockImplementation(async () => (++n > 2 ? full : ok))
+    const { checkAll, checking, quotaStop, results } = useDeadLinkChecker()
+    await checkAll(1, 0)
+    expect(invokeMock).toHaveBeenCalledTimes(3)
+    expect(quotaStop.value).toEqual({ limit: 2, left: 3 })
+    expect(Object.keys(results).sort()).toEqual(['a', 'b'])
+    expect(checking.value).toBe(false)
+
+    // 第二天：先查上次没轮到的，查完后不再有「上限」状态
+    invokeMock.mockReset(); invokeMock.mockResolvedValue(ok)
+    await checkAll(1, 0)
+    expect(urls().slice(0, 3).sort()).toEqual(['c.test', 'd.test', 'e.test'])
+    expect(quotaStop.value).toBeNull()
+  })
+
+  it('单次条数上限：第二轮轮到上次没查的，不总是同一批', async () => {
+    const ds = useDataStore()
+    for (const n of ['a', 'b', 'c', 'd']) seedBm(ds, { id: n, url: `https://${n}.test/` })
+    invokeMock.mockResolvedValue(ok)
+    const { checkAll } = useDeadLinkChecker()
+    await checkAll(5, 0, 2)
+    const first = urls()
+    invokeMock.mockClear()
+    await checkAll(5, 0, 2)
+    expect([...first, ...urls()].sort()).toEqual(['a.test', 'b.test', 'c.test', 'd.test'])
+  })
+})
+
 describe('checkAll 边界与中断契约', () => {
   it('checking 已在进行中（checking.value=true）→ 早退不重复跑', async () => {
     // 锁：checkAll 并发调用时第二次因 checking.value=true 早退，不进主循环不调 invoke
@@ -690,6 +727,55 @@ describe('autoCheck 定时检测契约', () => {
     expect(ts).toBeGreaterThan(eightDaysAgo)
     await new Promise(r => setTimeout(r, 50))
     expect(checking.value).toBe(false)
+  })
+
+  it('省流量模式仅跳过自动巡检', async () => {
+    seedBm(useDataStore(), { id: 'metered', url: 'https://metered.example' })
+    invokeMock.mockResolvedValue(edge('ok', 200))
+    const { startAutoCheck, stopAutoCheck, autoCheckAllowed, checkAll } = useDeadLinkChecker()
+    const old = Object.getOwnPropertyDescriptor(navigator, 'connection')
+    Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } })
+    localStorageMock.setItem('lv_autoDeadCheck', '0')
+    autoCheckAllowed.value = true
+    try {
+      startAutoCheck()
+      await checkAll(5, 0)
+      expect(localStorageMock.getItem('lv_autoDeadCheck')).toBe('0')
+      expect(invokeMock.mock.calls.filter(c => c[0] === 'check-link')).toHaveLength(1)
+    } finally {
+      stopAutoCheck()
+      if (old) Object.defineProperty(navigator, 'connection', old)
+      else Reflect.deleteProperty(navigator, 'connection')
+    }
+  })
+
+  it('后台不启动自动检测，恢复前台只补一次，停止后不再补跑', async () => {
+    seedBm(useDataStore(), { id: 'defer', url: 'https://defer.example' })
+    invokeMock.mockResolvedValue(edge('ok', 200))
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const { startAutoCheck, stopAutoCheck, autoCheckAllowed } = useDeadLinkChecker()
+    autoCheckAllowed.value = true
+    localStorageMock.setItem('lv_autoDeadCheck', '0')
+    try {
+      startAutoCheck()
+      stopAutoCheck()
+      state.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      await new Promise(r => setTimeout(r, 20))
+      expect(invokeMock).not.toHaveBeenCalled()
+      state.mockReturnValue('hidden')
+      startAutoCheck()
+      startAutoCheck()
+      await new Promise(r => setTimeout(r, 20))
+      expect(localStorageMock.getItem('lv_autoDeadCheck')).toBe('0')
+      state.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.waitFor(() => expect(invokeMock.mock.calls.filter(c => c[0] === 'check-link')).toHaveLength(1))
+    } finally {
+      stopAutoCheck()
+      state.mockRestore()
+    }
   })
 
   it('自动检测没跑成（离线）不计时，下次打开还会再试', async () => {

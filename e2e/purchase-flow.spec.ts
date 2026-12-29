@@ -174,7 +174,7 @@ async function openPurchase(page: Page) {
   const modal = page.locator('.pur-modal')
   await expect(modal).toBeVisible()
   // 等套餐加载完（卡片出现），再切到「月付」标签——默认周期是年付，月付卡片会被过滤
-  await expect(modal.locator('.pur-tier-card').first()).toBeVisible({ timeout: 15000 })
+  await expect(modal.locator('.pur-tier-card:not(.is-free)').first()).toBeVisible({ timeout: 15000 })
   await modal.locator('.pur-cycle-tab').first().click()
   await expect(modal.getByTestId('plan-plus_monthly')).toBeVisible()
   return modal

@@ -71,6 +71,7 @@ export const zh = {
     failed: '操作失败',
     networkOffline: '网络已断开，请检查网络连接',
     offlineCannotOpen: '当前离线，暂时打不开，联网后再试',
+    loadFailedRetry: '没能打开，请检查网络后再试。还是不行就刷新页面',
   },
   cards: {
     bookmark: '书签',
@@ -357,6 +358,7 @@ export const zh = {
     sectionCommands: '操作',
   },
   deadlinks: {
+    batchNeedsPro: '批量处理是 PRO 权益；免费版可以逐个处理',
     title: '死链检测',
     deselectAll: '取消全选',
     markIgnored: '标记忽略',
@@ -429,7 +431,7 @@ export const zh = {
     aiEnrichFreeTrialBadge: 'AI 试用剩余 {remaining}/{total}',
     aiEnrichFreeTrialBadgeUnknown: '试用',
     aiEnrichExhaustedTitle: 'AI 试用次数已用完',
-    aiEnrichExhaustedDesc: '免费版共可体验 {n} 次 AI（预填、补齐、对话共用）。升级 PRO 即可不限次使用全部 AI 功能',
+    aiEnrichExhaustedDesc: '免费版共可体验 {n} 次 AI（预填、补齐、对话共用）。升级 PRO 后每月次数更多，并按月恢复',
     aiEnrichUpgradeNow: '立即升级 PRO',
 
 
@@ -572,6 +574,8 @@ export const zh = {
     deadCheckDoneDead: '检测完成：发现 {n} 个死链',
     deadCheckDoneBlocked: '检测完成：{n} 个链接被墙',
     deadCheckAllOk: '检测完成，所有链接正常',
+    deadCheckLimit: '今天已检查 {n} 个网站，到了每日上限；剩下 {left} 个书签明天可以接着查',
+    deadCheckProHint: '发现 {n} 个失效链接。PRO 可以每周自动帮你检查',
     shareManagement: '公开分享管理',
     noPublicShares: '暂无公开分享的内容',
     publicSharesDesc: '集中管理名下所有已公开的书签笔记和分类。',
@@ -681,7 +685,7 @@ export const zh = {
     quotaTzCooldown: '30 天内只能修改一次，{date} 后可再改',
     quotaTzFailed: '修改失败，请稍后再试',
     aiTrialTitle: 'AI 试用',
-    aiTrialRemaining: '剩余 {remaining} / {total} 次 · 终身有效，不按月重置；升级 PRO 不限次',
+    aiTrialRemaining: '剩余 {remaining} / {total} 次 · 终身有效，不按月重置；PRO 次数更多，每月恢复',
     aiTrialExhausted: '{total} 次已全部用完 · 升级 PRO 可继续使用 AI',
     freePlan: '免费版',
     planPlusMonthly: 'PRO 月付',

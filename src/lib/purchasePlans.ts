@@ -14,6 +14,10 @@ export type PurchaseCycle = 'monthly' | 'quarterly' | 'yearly'
 
 export interface FeatureBullet {
   text: string
+  /** 右侧醒目的额度（如「每月 1000 次」），两张卡同名对照；没有额度的不填 */
+  value?: string
+  /** 免费版的同名额度：窄屏不显示免费卡，写在 PRO 这条的说明后面 */
+  freeValue?: string
   sub?: string
   highlight?: boolean
 }
@@ -40,7 +44,8 @@ export interface CardBuildContext {
   /** 调用方显式传入的当前套餐（测试档只对其本人可见） */
   currentPlanId?: string
   isCurrentFree: boolean
-  isZh: boolean
+  /** 本人实际的 AI 试用总次数（老账号保底更高）；未知时用套餐值 */
+  aiTrialTotal?: number
   /** 是否展示临时测试档（localhost / ?test_plan=1） */
   showTestTiers: boolean
 }
@@ -115,12 +120,19 @@ export function perMonth(p: PlanRow): string {
   return t('purchase.perMonth', { price: yen(perMonthCents) })
 }
 
-export function fmtFeature(key: string, v: number | undefined): string {
+/** MiMo 实测：1 token ≈ 1.3 个汉字 / 2.8 个英文字符（docs/AI_TOKEN_AUDIT.md）；中文按「万」、英文按「M」 */
+function tokenChars(tokens: number, isZh: boolean): string {
+  return isZh ? String(Math.round((tokens * 1.3) / 10000)) : `${Math.round((tokens * 2.8) / 100000) / 10}M`
+}
+
+export function fmtFeature(key: string, v: number | undefined, isZh = true): string {
   if (v === undefined || v === null) return t('purchase.notIncluded')
   if (key.endsWith('.bytes')) {
     const gb = v / 1073741824
     return `${gb >= 10 ? Math.round(gb) : Math.round(gb * 10) / 10} GB`
   }
+  // token 对用户没有意义，折成大约能处理的字数
+  if (key === 'ai.tokens.monthly') return t('purchase.aboutChars', { n: tokenChars(v, isZh) })
   if (key.endsWith('.days')) return t('purchase.unitDays', { n: v })
   if (v >= 10000) return t('purchase.unitWan', { n: Math.round(v / 1000) / 10 })
   if (v <= 1 && !key.includes('.daily') && !key.includes('.max')) return t('purchase.included')
@@ -130,7 +142,6 @@ export function fmtFeature(key: string, v: number | undefined): string {
 // ── 卡片构建 ──
 
 function buildFreeCard(free: PlanRow, ctx: CardBuildContext): TierCardView {
-  const trial = free.features?.['ai.trial.total'] ?? 10
   return {
     ...free,
     name: t('purchase.freeTierTitle') || '基础免费版',
@@ -144,49 +155,73 @@ function buildFreeCard(free: PlanRow, ctx: CardBuildContext): TierCardView {
     periodLabel: t('purchase.card.lifetime'),
     priceNote: '',
     footerNote: '',
-    bullets: [
-      // 合规修订：加密范围改为仅账号字段，其余明文；已下线能力改为轻量平台解析
-      { text: t('purchase.card.freeB1'), sub: t('purchase.card.freeB1Sub') },
-      { text: t('purchase.card.freeB2'), sub: t('purchase.card.freeB2Sub') },
-      // AI 为 PRO 专属，免费为终身试用次数（plans.features['ai.trial.total']）
-      { text: t('purchase.card.freeB3', { n: trial }), sub: t('purchase.card.freeB3Sub', { n: trial }) },
-      { text: t('purchase.card.freeB4'), sub: t('purchase.card.freeB4Sub') },
-      { text: t('purchase.card.freeB5'), sub: t('purchase.card.freeB5Sub') },
-      // 天数取自 plans.features（单一真源），避免文案与云端清理口径漂移
-      { text: t('purchase.card.freeB6', { n: free.features?.['history.days'] ?? 7 }), sub: t('purchase.card.freeB6Sub') },
-    ],
+    bullets: buildFreeBullets(free.features || {}, ctx.aiTrialTotal),
   }
 }
 
-function buildPaidBullets(
-  p: PlanRow,
-  isZh: boolean,
-): FeatureBullet[] {
-  const f = p.features || {}
-  // MiMo 实测：1 token ≈ 1.3 个汉字 / 2.8 个英文字符（docs/AI_TOKEN_AUDIT.md）；原先一律按 2 算，中文多报了约一半
-  const aiCharsNum = f['ai.tokens.monthly'] ? Math.round((f['ai.tokens.monthly'] * (isZh ? 1.3 : 2.8)) / 10000) : Number(t('purchase.card.aiCharsFallback'))
-  // n 按语言格式化：中文「780」（万字），英文「16.8M」（百万字，避免「6000k」）
-  const aiChars = isZh ? aiCharsNum : `${aiCharsNum / 100}M`
+/**
+ * 权益清单：一条只说一件事，名称 + 额度 + 一句说明；两张卡用同一套名称，左右直接对照。
+ * 数值一律取自 plans.features，没有该键就不列（不凭空承诺）。价格与立省只在价格区写，这里不重复。
+ */
+type LimitRow = { key: string; name: string; value: string; sub: string }
+const LIMIT_ROWS: Record<'video' | 'history', LimitRow> = {
+  video: { key: 'video.extract.daily', name: 'purchase.card.video', value: 'purchase.card.perDay', sub: 'purchase.card.videoSub' },
+  history: { key: 'history.days', name: 'purchase.card.history', value: 'purchase.card.keepDays', sub: 'purchase.card.historySub' },
+}
 
-  // 只列免费版没有的权益；价格相关的话（省多少、锁价）在价格行与底注各说一次，不再混进权益清单
+function limitBullet(f: Record<string, number>, id: keyof typeof LIMIT_ROWS, highlight = false): FeatureBullet[] {
+  const row = LIMIT_ROWS[id]
+  const n = f[row.key]
+  return n ? [{ text: t(row.name), value: t(row.value, { n }), sub: t(row.sub), highlight }] : []
+}
+
+function buildFreeBullets(f: Record<string, number>, aiTrialTotal?: number): FeatureBullet[] {
   return [
-    // 合规修订：平台视频深度解析已下线，能力名统一为轻量平台解析与聊天媒体解析
-    { text: t('purchase.card.b1'), sub: t('purchase.card.b1Sub'), highlight: true },
-    { text: t('purchase.card.b2'), sub: t('purchase.card.b2Sub'), highlight: true },
-    {
-      // r：每月 AI 次数（plans.features 真源）。迁移上线前 plans 里还没有该键，
-      // 按旧口径展示每日次数，避免页面承诺与服务端实际执行的限额不一致
-      text: f['ai.requests.monthly']
-        ? t('purchase.card.b3', { n: aiChars, r: Number(f['ai.requests.monthly']) })
-        : t('purchase.card.b3Legacy', { n: aiChars, d: Number(f['ai.requests.daily']) || 100 }),
-      sub: t('purchase.card.b3Sub'),
-      highlight: true,
-    },
-    { text: t('purchase.card.b4'), sub: t('purchase.card.b4Sub', { n: f['linkcheck.auto.max'] || 500 }), highlight: true },
-    // 云端历史保留期：PRO 相对免费版的真实差异点，天数取自 plans.features
-    ...(f['history.days'] ? [{ text: t('purchase.card.b7', { n: f['history.days'] }), sub: t('purchase.card.b7Sub'), highlight: true }] : []),
-    { text: t('purchase.card.b6'), sub: t('purchase.card.b6Sub'), highlight: false },
+    { text: t('purchase.card.ai'), value: t('purchase.card.aiTrial', { n: aiTrialTotal || f['ai.trial.total'] || 10 }), sub: t('purchase.card.aiTrialSub') },
+    // 每日上限只防滥用，不当卖点，也不写数字
+    { text: t('purchase.card.manualCheck'), sub: t('purchase.card.manualCheckSub') },
+    ...limitBullet(f, 'video'),
+    ...limitBullet(f, 'history'),
+    { text: t('purchase.card.base'), sub: t('purchase.card.baseSub') },
+    // 合规修订：加密范围如实说明为仅账号字段，其余内容明文存储
+    { text: t('purchase.card.sync'), sub: t('purchase.card.syncSub') },
   ]
+}
+
+function buildPaidBullets(f: Record<string, number>): FeatureBullet[] {
+  const list: FeatureBullet[] = []
+  const monthly = f['ai.requests.monthly']
+  const daily = f['ai.requests.daily']
+  if (monthly || daily) {
+    list.push({
+      text: t('purchase.card.ai'),
+      value: monthly ? t('purchase.card.perMonth', { n: monthly }) : t('purchase.card.perDay', { n: daily }),
+      sub: monthly && daily ? t('purchase.card.aiSub', { d: daily }) : t('purchase.card.aiSubNoCap'),
+      highlight: true,
+    })
+    list.push({ text: t('purchase.card.autofill'), sub: t('purchase.card.autofillSub'), highlight: true })
+    list.push({ text: t('purchase.card.semantic'), sub: t('purchase.card.semanticSub'), highlight: true })
+  }
+  if (f['linkcheck.auto']) {
+    list.push({
+      text: t('purchase.card.autoCheck'),
+      value: t('purchase.card.weekly'),
+      sub: t('purchase.card.autoCheckSub', { n: f['linkcheck.auto.max'] || 500 }),
+      highlight: true,
+    })
+    list.push({ text: t('purchase.card.batchCheck'), sub: t('purchase.card.batchCheckSub'), highlight: true })
+  }
+  list.push(...limitBullet(f, 'video', true), ...limitBullet(f, 'history', true))
+  if (f['vault.sync']) list.push({ text: t('purchase.card.vault'), sub: t('purchase.card.vaultSub'), highlight: true })
+  if (f['api.access']) {
+    list.push({
+      text: t('purchase.card.api'),
+      value: f['api.requests.daily'] ? t('purchase.card.perDay', { n: f['api.requests.daily'] }) : undefined,
+      sub: t('purchase.card.apiSub'),
+      highlight: true,
+    })
+  }
+  return list
 }
 
 function buildPaidCard(p: PlanRow, monthlyBaseCents: number, ctx: CardBuildContext): TierCardView {
@@ -253,7 +288,7 @@ function buildPaidCard(p: PlanRow, monthlyBaseCents: number, ctx: CardBuildConte
     originalPrice,
     priceNote,
     periodLabel: isYearly ? t('purchase.card.yearUnit') : isQuarterly ? t('purchase.card.quarterUnit') : isMonthly ? t('purchase.card.monthUnit') : days(d),
-    bullets: buildPaidBullets(p, ctx.isZh),
+    bullets: buildPaidBullets(p.features || {}),
   }
 }
 
@@ -277,7 +312,11 @@ export function buildDisplayCards(all: PlanRow[], ctx: CardBuildContext): TierCa
   // 真实支出；任何高于该值的"原价"都构成《明码标价和禁止价格欺诈规定》下的虚构原价。
   const monthlyBaseCents = all.find((p) => isMonthlyDays(p.periodDays || 0) && p.priceCents > 0)?.priceCents ?? 0
 
-  for (const p of paid) list.push(buildPaidCard(p, monthlyBaseCents, ctx))
+  const freeValues = new Map((list[0]?.bullets || []).map((b) => [b.text, b.value]))
+  for (const p of paid) {
+    const card = buildPaidCard(p, monthlyBaseCents, ctx)
+    list.push({ ...card, bullets: card.bullets.map((b) => ({ ...b, freeValue: freeValues.get(b.text) })) })
+  }
   return list
 }
 
@@ -327,6 +366,8 @@ export function pickPlanSelection(
 
 export interface CompareCol {
   id: string
+  /** 该列代表的套餐 id：各 PRO 档权益相同时合成一列 */
+  planIds: string[]
   name: string
   features: Record<string, number>
 }
@@ -336,10 +377,36 @@ export interface CompareGroup {
   rows: { key: string }[]
 }
 
-const COMPARE_GROUP_ORDER = ['sync', 'linkcheck', 'ai', 'video', 'api']
+const COMPARE_GROUP_ORDER = ['ai', 'linkcheck', 'video', 'sync', 'api']
+/** 组内行序；未列出的排在后面 */
+const COMPARE_ROW_ORDER = [
+  'ai.trial.total', 'ai.requests.monthly', 'ai.requests.daily', 'ai.tokens.monthly', 'ai.autofill', 'ai.semantic', 'ai.sessions.max',
+  'linkcheck.daily', 'linkcheck.auto', 'linkcheck.auto.max', 'linkcheck.batch', 'api.access', 'api.requests.daily', 'api.tokens.max',
+]
+const rowRank = (k: string) => { const i = COMPARE_ROW_ORDER.indexOf(k); return i < 0 ? COMPARE_ROW_ORDER.length : i }
 
 export function buildCompareCols(plans: PlanRow[]): CompareCol[] {
-  return plans.map((p) => ({ id: p.planId, name: planLabel(p.planId, p.name), features: (p.features || {}) as Record<string, number> }))
+  // 智能填写、语义搜索、批量处理失效链接按「是否 PRO」放行，plans.features 里没有对应的键，这里补上才能进对比表
+  const cols = plans.map((p) => ({
+    id: p.planId,
+    planIds: [p.planId],
+    name: planLabel(p.planId, p.name),
+    paid: p.priceCents > 0,
+    features: { ...(p.features || {}), ...(p.priceCents > 0 ? { 'ai.autofill': 1, 'ai.semantic': 1, 'linkcheck.batch': 1 } : {}) } as Record<string, number>,
+  }))
+  const sig = (f: Record<string, number>) => JSON.stringify(Object.entries(f).sort(([a], [b]) => (a < b ? -1 : 1)))
+  const out: CompareCol[] = []
+  let pro: CompareCol | undefined
+  for (const { paid, ...col } of cols) {
+    if (paid && pro && sig(pro.features) === sig(col.features)) {
+      pro.planIds.push(col.id)
+      pro.name = 'PRO'
+    } else {
+      out.push(col)
+      if (paid) pro = col
+    }
+  }
+  return out
 }
 
 /** 有对外名称的权益才进对比表：内部上限（如私密空间条数）和已停用的次数不展示 */
@@ -358,5 +425,5 @@ export function buildCompareGroups(cols: CompareCol[]): CompareGroup[] {
   }
   return COMPARE_GROUP_ORDER
     .filter((g) => groups.has(g))
-    .map((g) => ({ key: g, rows: groups.get(g)!.map((key) => ({ key })) }))
+    .map((g) => ({ key: g, rows: groups.get(g)!.sort((a, b) => rowRank(a) - rowRank(b)).map((key) => ({ key })) }))
 }

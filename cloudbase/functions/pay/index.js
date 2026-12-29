@@ -532,6 +532,23 @@ async function handleWxpayNotify(req, res) {
   }
   const rawBody = await readRawBody(req)
   const parsed = wxpay.parsePaidNotify(req.headers, rawBody)
+  if (parsed.reason === 'ignored_event') {
+    const failed = wxpay.parseRefundFailedNotify(req.headers, rawBody)
+    if (failed.ok) {
+      const r = await getDb().rpc('record_refund_failure', {
+        p_order_id: failed.outTradeNo, p_refund_no: failed.outRefundNo, p_status: failed.status, p_cents: failed.refundCents,
+      })
+      // 没记上就让微信重推，否则没人知道这笔钱没退到
+      if (r.error) console.error('[pay] CRITICAL: refund failure not recorded:', failed.outRefundNo, r.error.message || r.error)
+      sendJson(res, r.error ? 500 : 200, r.error ? { code: 'FAIL', message: 'record_error' } : { code: 'SUCCESS', message: 'ok' })
+      return
+    }
+    if (failed.reason !== 'ignored_event') {
+      console.warn('[pay] wxpay refund notify rejected:', failed.reason)
+      sendJson(res, 400, { code: 'FAIL', message: failed.reason })
+      return
+    }
+  }
   if (!parsed.ok) {
     // 验签失败/事件不符：返回非 2xx，渠道会重推（便于排查），但绝不发货
     console.warn('[pay] wxpay notify rejected:', parsed.reason)

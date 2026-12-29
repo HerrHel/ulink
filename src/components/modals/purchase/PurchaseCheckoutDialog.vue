@@ -190,7 +190,9 @@
             <div v-for="(item, fi) in plan.bullets" :key="fi" class="pur-chk-item">
               <span class="pur-chk-icon">✓</span>
               <div class="pur-chk-content">
-                <span class="pur-chk-text" :class="{ 'is-bold': item.highlight }">{{ item.text }}</span>
+                <!-- 结算页只列名称和额度，说明已在上一页看过 -->
+                <span class="pur-chk-text">{{ item.text }}</span>
+                <span v-if="item.value" class="pur-chk-value">{{ item.value }}</span>
               </div>
             </div>
           </div>
@@ -689,17 +691,24 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
   line-height: 1.35;
 }
 .pur-chk-content {
+  flex: 1;
+  min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
 }
 .pur-chk-text {
   font-size: var(--fs-xs, 0.75rem);
   line-height: 1.4;
   color: var(--text);
 }
-.pur-chk-text.is-bold {
+.pur-chk-value {
+  flex-shrink: 0;
+  font-size: var(--fs-xs, 0.75rem);
   font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 
 .pur-checkout-footnote {

@@ -243,12 +243,6 @@ const {
   handleLocateCard,
 } = useChatPanelShell()
 
-const hasHeroInputContent = computed(() => Boolean(aiQuery.value && aiQuery.value.trim()))
-const { currentPlaceholder: rotatingHeroPlaceholder } = useRotatingPlaceholder({
-  isFocused: isInputFocused,
-  hasContent: hasHeroInputContent,
-})
-
 const {
   scrollToBottom,
   notifyManualScroll,
@@ -316,6 +310,13 @@ const {
   }),
   onQueryChanged: () => adjustTextareaHeight(),
   focusInput: () => nextTick(() => activeTa.value?.focus()),
+})
+
+const hasHeroInputContent = computed(() => Boolean(aiQuery.value && aiQuery.value.trim()))
+const { currentPlaceholder: rotatingHeroPlaceholder } = useRotatingPlaceholder({
+  enabled: isCurrentSessionEmpty,
+  isFocused: isInputFocused,
+  hasContent: hasHeroInputContent,
 })
 
 const {

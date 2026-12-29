@@ -259,7 +259,32 @@ function parsePaidNotify(headers, rawBody) {
 }
 
 /**
+ * 解析「退款没退成」回调（异常 / 关闭）：受理时已登记并扣了会员，必须让管理员知道钱没到用户手里。
+ * 退款成功等其他事件返回 ignored_event。
+ */
+function parseRefundFailedNotify(headers, rawBody) {
+  const verify = verifyNotify(headers, rawBody)
+  if (!verify.ok) return { ok: false, reason: verify.reason }
+  try {
+    const body = JSON.parse(rawBody)
+    if (body.event_type !== 'REFUND.ABNORMAL' && body.event_type !== 'REFUND.CLOSED') return { ok: false, reason: 'ignored_event' }
+    const r = decryptResource(body.resource)
+    if (r.mchid !== process.env.WXPAY_MCHID) return { ok: false, reason: 'mchid_mismatch' }
+    return {
+      ok: true,
+      outTradeNo: r.out_trade_no,
+      outRefundNo: r.out_refund_no,
+      status: r.refund_status || body.event_type.slice(7),
+      refundCents: r.amount?.refund ?? null,
+    }
+  } catch {
+    return { ok: false, reason: 'malformed' }
+  }
+}
+
+/**
  * 申请退款（API v3 退款接口）。
+ * 多数时候先返回 PROCESSING，最终结果走 notify_url 通知，失败的由 parseRefundFailedNotify 解析。
  * 同一 out_refund_no 重复请求只会退一笔（幂等），所以「本地登记失败后重试」是安全的。
  * @param {{ outTradeNo: string, transactionId?: string|null, refundCents: number, totalCents: number, outRefundNo: string, reason?: string }} p
  */
@@ -269,6 +294,7 @@ async function createRefund({ outTradeNo, transactionId, refundCents, totalCents
     ...(transactionId ? { transaction_id: transactionId } : { out_trade_no: outTradeNo }),
     out_refund_no: outRefundNo,
     ...(reason ? { reason: String(reason).slice(0, 80) } : {}),
+    ...(process.env.WXPAY_NOTIFY_URL ? { notify_url: process.env.WXPAY_NOTIFY_URL } : {}),
     amount: { refund: refundCents, total: totalCents, currency: 'CNY' },
   }
   const json = await apiRequest('POST', '/v3/refund/domestic/refunds', payload)
@@ -297,6 +323,7 @@ module.exports = {
   createNativeOrder,
   queryOrder,
   closeOrder,
+  parseRefundFailedNotify,
   createRefund,
   queryRefund,
   verifyNotify,

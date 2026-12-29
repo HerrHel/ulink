@@ -15,8 +15,8 @@ const NOT_DONE = {
 const notDone = (status) => Object.assign(new Error(NOT_DONE[status] || `渠道返回了不认识的退款状态（${status || '空'}），会员未变动。请到商户平台核对`), { code: `REFUND_${status || 'UNKNOWN'}` })
 
 const UNSURE = '没有收到渠道的明确回复，不确定是否已退。请再试一次，不会重复退钱'
-/** 渠道自己也没处理完的错误码：钱可能已退，不能说成「拒绝」 */
-const BUSY = new Set(['SYSTEM_ERROR', 'FREQUENCY_LIMITED', 'ACQ.SYSTEM_ERROR', '20000', 'aop.unknow-error', 'NO_RESPONSE'])
+/** 渠道自己也没处理完的错误码：钱可能已退，不能说成「拒绝」。支付宝网关码 20000（服务不可用）另由 gatewayCode 判断 */
+const BUSY = new Set(['SYSTEM_ERROR', 'FREQUENCY_LIMITED', 'ACQ.SYSTEM_ERROR', 'NO_RESPONSE'])
 
 /** 渠道报错 → 给管理员看的说明；认不出的一律按「不确定」处理 */
 function explainRefundError(e) {
@@ -24,7 +24,7 @@ function explainRefundError(e) {
   if (String(e?.code || '').startsWith('REFUND_')) return m
   if (m.startsWith('channel_not_configured')) return '支付服务没有配置该渠道的商户密钥，没有退款'
   if (m.startsWith('channel_not_refundable')) return '只有微信 / 支付宝订单可以原路退款'
-  if (e?.status >= 500 || e?.status === 429 || BUSY.has(e?.code)) return UNSURE
+  if (e?.status >= 500 || e?.status === 429 || e?.gatewayCode === '20000' || BUSY.has(e?.code)) return UNSURE
   if (m.startsWith('wxpay_api_error')) return `微信退款接口拒绝：${m.replace('wxpay_api_error: ', '')}。如果已在商户平台退过，请用「登记退款」`
   if (m.startsWith('alipay_refund_failed')) return `支付宝退款接口拒绝：${m.replace('alipay_refund_failed: ', '')}。如果已在商户平台退过，请用「登记退款」`
   if (m.startsWith('alipay_refund_query_failed')) return '没查到支付宝的退款结果，会员未变动。请再试一次，不会重复退钱'

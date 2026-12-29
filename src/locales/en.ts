@@ -68,6 +68,7 @@ export const en = {
     failed: 'Operation failed',
     networkOffline: 'Network offline, please check your connection',
     offlineCannotOpen: 'You’re offline, so this can’t open yet. Try again once you’re back online.',
+    loadFailedRetry: 'Couldn’t open this. Check your connection and try again, or refresh the page.',
   },
   cards: {
     bookmark: 'Bookmark',
@@ -362,6 +363,7 @@ export const en = {
     sectionCommands: 'Actions',
   },
   deadlinks: {
+    batchNeedsPro: 'Handling links in bulk is a PRO benefit; on Free you can handle them one by one',
     title: 'Dead links',
     deselectAll: 'Deselect all',
     markIgnored: 'Mark ignored',
@@ -437,7 +439,7 @@ export const en = {
     aiEnrichFreeTrialBadge: 'AI trial {remaining}/{total} left',
     aiEnrichFreeTrialBadgeUnknown: 'Trial',
     aiEnrichExhaustedTitle: 'AI trial used up',
-    aiEnrichExhaustedDesc: 'The free plan includes {n} AI uses in total (prefill, enrich and chat combined). Upgrade to PRO for unlimited AI',
+    aiEnrichExhaustedDesc: 'The free plan includes {n} AI uses in total (prefill, enrich and chat combined). PRO gives you more uses, renewed every month',
     aiEnrichUpgradeNow: 'Upgrade to PRO',
 
 
@@ -590,6 +592,9 @@ export const en = {
     deadCheckDoneBlocked: 'Done: {n} links blocked',
     deadCheckDoneBlocked_one: 'Done: {n} link blocked',
     deadCheckAllOk: 'Done — all links are working',
+    deadCheckLimit: 'Checked {n} sites today, which is the daily limit; the other {left} bookmarks can be checked tomorrow',
+    deadCheckProHint: 'Found {n} dead links. PRO can check for you every week',
+    deadCheckProHint_one: 'Found {n} dead link. PRO can check for you every week',
     shareManagement: 'Share Management',
     noPublicShares: 'No publicly shared content',
     publicSharesDesc: 'Manage all publicly shared notes and categories.',
@@ -700,7 +705,7 @@ export const en = {
     quotaTzCooldown: 'You can change this once every 30 days. Next change available {date}',
     quotaTzFailed: 'Could not change it. Please try again later',
     aiTrialTitle: 'AI trial',
-    aiTrialRemaining: '{remaining} / {total} left · lifetime, never resets; PRO is unlimited',
+    aiTrialRemaining: '{remaining} / {total} left · lifetime, never resets; PRO has more, renewed monthly',
     aiTrialExhausted: 'All {total} uses spent · upgrade to PRO to keep using AI',
     freePlan: 'Free',
     planPlusMonthly: 'PRO Monthly',

@@ -64,8 +64,11 @@
       <div v-for="(item, fi) in card.bullets" :key="fi" class="pur-feature-item">
         <span class="pur-check-mark" aria-hidden="true">✓</span>
         <div class="pur-feature-content">
-          <span class="pur-feature-text" :class="{ 'is-bold': item.highlight }">{{ item.text }}</span>
-          <span v-if="item.sub" class="pur-feature-sub">{{ item.sub }}</span>
+          <span class="pur-feature-line">
+            <span class="pur-feature-text" :class="{ 'is-bold': item.highlight }">{{ item.text }}</span>
+            <span v-if="item.value" class="pur-feature-value">{{ item.value }}</span>
+          </span>
+          <span v-if="item.sub" class="pur-feature-sub">{{ item.sub }}<span v-if="item.freeValue" class="pur-feature-free"> · {{ t('purchase.freeValue', { v: item.freeValue }) }}</span></span>
         </div>
       </div>
     </div>
@@ -303,6 +306,8 @@ const buttonLabel = computed(() => {
   flex-shrink: 0;
 }
 .pur-feature-content {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -311,6 +316,20 @@ const buttonLabel = computed(() => {
   font-size: var(--fs-xs, 0.75rem);
   line-height: 1.4;
   color: var(--text);
+}
+.pur-feature-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pur-feature-value {
+  flex-shrink: 0;
+  font-size: var(--fs-xs, 0.75rem);
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 .pur-feature-text.is-bold {
   font-weight: 600;
@@ -321,6 +340,26 @@ const buttonLabel = computed(() => {
   color: var(--text-muted);
 }
 
+/* 免费版额度：宽屏有免费卡并排对照，只在窄屏显示 */
+.pur-feature-free {
+  display: none;
+}
+@media (max-width: 720px) {
+  .pur-feature-free {
+    display: inline;
+  }
+  /* 免费卡收成网格下方的一行（PurchaseModal .pur-free-line） */
+  .pur-tier-card.is-free {
+    display: none;
+  }
+  .pur-tier-card {
+    min-height: 0;
+  }
+  .pur-tier-desc {
+    min-height: 0;
+  }
+}
+
 /* 卡片底注微文字 */
 .pur-card-footer-note {
   margin-top: auto;
@@ -329,12 +368,5 @@ const buttonLabel = computed(() => {
   font-size: 11px;
   color: var(--text-muted);
   line-height: 1.4;
-}
-
-/* 单列（手机）时 PRO 排在免费版前面：打开这页就是来看 PRO 的，不用先滑过整张免费版 */
-@media (max-width: 720px) {
-  .pur-tier-card.is-free {
-    order: 1;
-  }
 }
 </style>

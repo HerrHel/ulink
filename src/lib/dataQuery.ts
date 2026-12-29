@@ -46,6 +46,10 @@ export function _indexOfById<T extends { id: string }>(
   return arr.findIndex(x => x.id === id)
 }
 
+function finite(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
 export function _sortItems<T extends SortableItem>(items: T[], { sortMode, sortDir }: { sortMode: SortMode; sortDir: SortDir }, nameKey: keyof T, dateKey: keyof T): void {
   const d = sortDir === 'asc' ? 1 : -1
   items.sort((a, b) => {
@@ -53,17 +57,11 @@ export function _sortItems<T extends SortableItem>(items: T[], { sortMode, sortD
     const aPin = a.pinnedAt ? 1 : 0
     const bPin = b.pinnedAt ? 1 : 0
     if (aPin !== bPin) return bPin - aPin
-    const aUse = (typeof a.useCount === 'number' && Number.isFinite(a.useCount)) ? a.useCount : 0
-    const bUse = (typeof b.useCount === 'number' && Number.isFinite(b.useCount)) ? b.useCount : 0
-    if (sortMode === 'useCount') return (aUse - bUse) * d
+    // 只读取当前排序字段，避免默认排序额外订阅每行的使用次数与更新时间。
     if (sortMode === 'title') return String(a[nameKey] ?? '').localeCompare(String(b[nameKey] ?? '')) * d
-    // A1-001：dateDesc/dateAsc 已在比较式内编码方向，勿再乘 sortDir；安全校验有限数值
-    const aDate = (typeof a[dateKey] === 'number' && Number.isFinite(a[dateKey])) ? (a[dateKey] as number) : 0
-    const bDate = (typeof b[dateKey] === 'number' && Number.isFinite(b[dateKey])) ? (b[dateKey] as number) : 0
-    if (sortMode === 'dateDesc') return bDate - aDate
-    if (sortMode === 'dateAsc') return aDate - bDate
-    const aOrder = (typeof a.order === 'number' && Number.isFinite(a.order)) ? a.order : 0
-    const bOrder = (typeof b.order === 'number' && Number.isFinite(b.order)) ? b.order : 0
-    return (aOrder - bOrder) * d
+    if (sortMode === 'useCount') return (finite(a.useCount) - finite(b.useCount)) * d
+    if (sortMode === 'dateDesc') return finite(b[dateKey]) - finite(a[dateKey])
+    if (sortMode === 'dateAsc') return finite(a[dateKey]) - finite(b[dateKey])
+    return (finite(a.order) - finite(b.order)) * d
   })
 }

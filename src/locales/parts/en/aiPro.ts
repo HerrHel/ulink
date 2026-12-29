@@ -308,7 +308,7 @@ export const aiEn = {
     quotaChipAnonymous: 'Sign in to try AI for free',
     quotaChipUpgrade: 'Upgrade to PRO',
     quotaChipLogin: 'Sign in',
-    quotaChipHint: 'Free accounts get a lifetime AI trial. Each successful chat, prefill or sorting call uses 1; failed calls are refunded. PRO is unlimited.',
+    quotaChipHint: 'Free accounts get a lifetime AI trial. Each successful chat, prefill or sorting call uses 1; failed calls are refunded. PRO has more, renewed monthly.',
     quotaChipAnonymousHint: 'AI trial uses are tied to your account. Sign in to start.',
     quotaChipProDaily: 'Near today’s cap: {remaining} / {total} left',
     quotaChipProMonthReq: 'AI this month: {remaining} / {total} left',

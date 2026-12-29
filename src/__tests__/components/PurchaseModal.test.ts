@@ -13,9 +13,9 @@ const { mockPlans, mockCreate } = vi.hoisted(() => {
     mockPlans: [
       // features 取迁移 20261121000001 之后的线上口径（历史保留 free 7 / PRO 365，storage.bytes 已撤下）
       { planId: 'free', name: '免费版', priceCents: 0, currency: 'CNY', periodDays: 0, features: { 'history.days': 7, 'ai.requests.daily': 20 } },
-      { planId: 'plus_monthly', name: 'PRO 月付', priceCents: 1500, currency: 'CNY', periodDays: 30, features: { 'history.days': 365, 'ai.requests.daily': 100 } },
-      { planId: 'pro_quarterly', name: 'PRO 季付', priceCents: 3600, currency: 'CNY', periodDays: 90, features: { 'history.days': 365, 'ai.requests.daily': 100 } },
-      { planId: 'plus_yearly', name: 'PRO 年付', priceCents: 10800, currency: 'CNY', periodDays: 365, features: { 'history.days': 365, 'ai.requests.daily': 100 } },
+      { planId: 'plus_monthly', name: 'PRO 月付', priceCents: 1500, currency: 'CNY', periodDays: 30, features: { 'history.days': 365, 'ai.requests.daily': 100, 'linkcheck.auto': 1 } },
+      { planId: 'pro_quarterly', name: 'PRO 季付', priceCents: 3600, currency: 'CNY', periodDays: 90, features: { 'history.days': 365, 'ai.requests.daily': 100, 'linkcheck.auto': 1 } },
+      { planId: 'plus_yearly', name: 'PRO 年付', priceCents: 10800, currency: 'CNY', periodDays: 365, features: { 'history.days': 365, 'ai.requests.daily': 100, 'linkcheck.auto': 1 } },
     ],
     mockCreate: vi.fn().mockResolvedValue({
       orderId: 'ord_123',
@@ -107,7 +107,7 @@ describe('PurchaseModal.vue（图2新格局）', () => {
     expect(yearlyCard.exists()).toBe(true)
     expect(yearlyCard.text()).toContain('PRO 年付')
     // 锁价只在底注说一次；省额只在价格行说一次，不再有徽标 / 标签 / 权益重复
-    expect(yearlyCard.find('.pur-card-footer-note').text()).toContain('整个订阅期内不再调价')
+    expect(yearlyCard.find('.pur-card-footer-note').text()).toContain('订阅期内不调价')
     expect(yearlyCard.find('.pur-tier-badge').exists()).toBe(false)
     expect(yearlyCard.text().match(/省/g)).toHaveLength(1)
     expect(yearlyCard.find('del').text()).toBe('¥180')
@@ -210,7 +210,7 @@ describe('PurchaseModal.vue（图2新格局）', () => {
     expect(proWrapper.find('.pur-title').text()).toBe('续费 与链 PRO')
     const yearlyBtn = proWrapper.find('[data-testid="plan-plus_yearly"] .pur-card-btn')
     expect(yearlyBtn.text()).toBe('续费')
-    expect(proWrapper.find('[data-testid="plan-plus_yearly"] .pur-features-heading').text()).toContain('以及全部 PRO 功能')
+    expect(proWrapper.find('[data-testid="plan-plus_yearly"] .pur-features-heading').text()).toContain('你已拥有的 PRO 权益')
 
     const tabs = proWrapper.findAll('.pur-cycle-tab')
     await tabs[0].trigger('click')
@@ -259,11 +259,10 @@ describe('PurchaseModal.vue（图2新格局）', () => {
     await tabs[0].trigger('click')
     await nextTick()
     const monthlyCard = wrapper.find('[data-testid="plan-plus_monthly"]')
-    expect(monthlyCard.text()).toContain('每周自动检查失效链接')
+    expect(monthlyCard.text()).toMatch(/自动检查失效链接\s*每周 1 次/)
     expect(monthlyCard.text()).toMatch(/每次最多 \d+ 个/)
     // 只写做得到的：没有后台全库巡检、自动修复、优先支持与内测
     expect(wrapper.text()).not.toMatch(/自愈|后台检查全部|优先技术支持|内测/)
-    expect(monthlyCard.text()).toContain('AI 网页深度阅读与自动补齐')
     expect(monthlyCard.text()).not.toContain('每天50次')
     expect(monthlyCard.text()).not.toContain('5 GB')
 
@@ -279,15 +278,15 @@ describe('PurchaseModal.vue（图2新格局）', () => {
 
     // 天数来自数据而非写死文案：旧文案曾写死「90 天」，与云端清理口径脱节
     const freeCard = wrapper.find('[data-testid="plan-free"]')
-    expect(freeCard.text()).toContain('7 天云端历史版本回溯')
+    expect(freeCard.text()).toMatch(/云端历史版本\s*保留 7 天/)
     expect(freeCard.text()).not.toContain('90 天')
     const yearlyCard = wrapper.find('[data-testid="plan-plus_yearly"]')
-    expect(yearlyCard.text()).toContain('365 天云端历史版本回溯')
+    expect(yearlyCard.text()).toMatch(/云端历史版本\s*保留 365 天/)
 
     await wrapper.find('.pur-toggle-btn').trigger('click')
     await nextTick()
     const compare = wrapper.find('[data-testid="purchase-compare"]')
-    expect(compare.text()).toContain('云端版本历史保留')
+    expect(compare.text()).toContain('云端历史版本保留')
     expect(compare.text()).toContain('7 天')
     expect(compare.text()).toContain('365 天')
     expect(compare.text()).not.toContain('云端空间配额')
@@ -304,22 +303,21 @@ describe('PurchaseModal.vue（图2新格局）', () => {
         attachTo: document.body,
       })
       await nextTick()
-      expect(wrapper.find('[data-testid="plan-plus_yearly"]').text()).not.toContain('云端历史版本回溯')
+      expect(wrapper.find('[data-testid="plan-plus_yearly"]').text()).not.toContain('云端历史版本')
       wrapper.unmount()
     } finally {
       saved.forEach((p, i) => { mockPlans[i].features = p.features })
     }
   })
-  it('9b. PRO 月度 AI 额度按 ai.tokens.monthly 展示：600 万 token → 约 780 万汉字', async () => {
+  it('9b. PRO 月度 AI 额度按 ai.tokens.monthly 展示在对比表：600 万 token → 约 780 万字', async () => {
     const yearly = mockPlans.find((p) => p.planId === 'plus_yearly')!
     const saved = { ...yearly.features }
     ;(yearly.features as Record<string, number>)['ai.tokens.monthly'] = 6_000_000
     try {
       const wrapper = mount(PurchaseModal, { props: { visible: true, currentPlanId: 'free' }, attachTo: document.body })
       await nextTick()
-      const text = wrapper.find('[data-testid="plan-plus_yearly"]').text()
-      expect(text).toContain('每月 780 万高阶 AI 智能额度')
-      expect(text).not.toContain('每月 40 万')
+      await wrapper.find('.pur-toggle-btn').trigger('click')
+      expect(wrapper.find('[data-testid="purchase-compare"]').text()).toContain('约 780 万字')
       wrapper.unmount()
     } finally {
       yearly.features = saved

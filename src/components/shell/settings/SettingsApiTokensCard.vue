@@ -34,6 +34,23 @@
           <button class="btn btn-secondary btn-sm" data-testid="lv-api-fresh-done" @click="fresh = ''">{{ t('apiTokens.done') }}</button>
         </div>
       </div>
+      <!-- 接入：令牌只在此刻可见，配置也只能在此刻生成 -->
+      <div v-if="fresh && endpoint" class="sp-card-row sp-api-connect-row" data-testid="lv-api-connect">
+        <div class="sp-row-meta">
+          <span class="sp-row-title">{{ t('apiTokens.connectTitle') }}</span>
+          <span class="sp-row-desc" data-testid="lv-api-connect-hint">{{ connectHint }}</span>
+          <span v-if="probe" class="sp-row-desc" role="status" data-testid="lv-api-probe-result">{{ probe }}</span>
+        </div>
+        <div class="sp-row-ctrl sp-api-connect">
+          <select v-model="client" class="form-input sp-api-days" data-testid="lv-api-client" :aria-label="t('apiTokens.connectTitle')">
+            <option value="claude-code">Claude Code</option>
+            <option value="claude-app">{{ t('apiTokens.clientClaudeApp') }}</option>
+            <option value="json">{{ t('apiTokens.clientJson') }}</option>
+          </select>
+          <button v-if="client !== 'claude-app'" class="btn btn-secondary btn-sm" data-testid="lv-api-copy-config" @click="onCopyConfig">{{ t('apiTokens.copyConfig') }}</button>
+          <button v-if="probeable" class="btn btn-secondary btn-sm" data-testid="lv-api-probe" :disabled="probing" @click="onProbe">{{ probing ? t('apiTokens.probing') : t('apiTokens.probe') }}</button>
+        </div>
+      </div>
 
       <!-- 现有令牌 -->
       <div v-for="tk in api.tokens.value" :key="tk.id" class="sp-card-row" data-testid="lv-api-token-row">
@@ -76,7 +93,7 @@ import { t } from '../../../i18n/index.js'
 import { toast, showConfirm } from '../../../lib/toast.js'
 import { copyToClipboard } from '../../../utils.js'
 import { useEntitlement } from '../../../composables/domain/useEntitlement.js'
-import { useApiTokens, kbApiBase, API_TOKEN_DAYS } from '../../../composables/domain/useApiTokens.js'
+import { useApiTokens, kbApiBase, API_TOKEN_DAYS, clientConfig, canProbe, probeToken, type ApiClient } from '../../../composables/domain/useApiTokens.js'
 
 const { features } = useEntitlement()
 const api = useApiTokens()
@@ -89,6 +106,14 @@ const days = ref<(typeof API_TOKEN_DAYS)[number]>(90)
 const busy = ref(false)
 /** 刚创建的明文令牌：只在本组件内存里、只显示一次，不落盘 */
 const fresh = ref('')
+
+const client = ref<ApiClient>('claude-code')
+const probeable = canProbe(endpoint)
+const probing = ref(false)
+const probe = ref('')
+const connectHint = computed(() => client.value === 'claude-code' ? t('apiTokens.hintClaudeCode')
+  : client.value === 'claude-app' ? t('apiTokens.hintClaudeApp') : t('apiTokens.hintJson'))
+watch(fresh, () => { probe.value = '' })
 
 function fmt(iso: string): string {
   try { return new Date(iso).toLocaleDateString() } catch { return iso }
@@ -128,6 +153,27 @@ function onCopy() {
   copyToClipboard(fresh.value, t('apiTokens.tokenLabel'))
 }
 
+function onCopyConfig() {
+  copyToClipboard(clientConfig(client.value, endpoint, fresh.value), t('apiTokens.configLabel'))
+}
+
+async function onProbe() {
+  const token = fresh.value
+  if (probing.value || !token) return
+  probing.value = true
+  probe.value = ''
+  try {
+    const r = await probeToken(endpoint, token)
+    if (fresh.value !== token) return
+    probe.value = r.ok ? t('apiTokens.probeOk', { n: r.categories })
+      : r.reason === 'invalid_token' ? t('apiTokens.probeInvalid')
+        : r.reason === 'not_entitled' ? t('apiTokens.proOnly')
+          : r.reason === 'quota' ? t('apiTokens.probeQuota') : t('apiTokens.probeFailed')
+  } finally {
+    probing.value = false
+  }
+}
+
 onMounted(() => { if (entitled.value) void api.refresh() })
 watch(entitled, (v) => { if (v) void api.refresh() })
 </script>
@@ -138,4 +184,8 @@ watch(entitled, (v) => { if (v) void api.refresh() })
 .sp-api-create { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; }
 .sp-api-label { flex: 1 1 160px; min-width: 0; }
 .sp-api-days { flex: 0 0 auto; width: auto; }
+.sp-api-connect-row { flex-wrap: wrap; }
+.sp-api-connect-row > .sp-row-meta { flex: 1 1 220px; }
+.sp-api-connect { display: flex; gap: 8px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.sp-api-connect select { flex: 1 1 auto; min-width: 0; max-width: 100%; }
 </style>

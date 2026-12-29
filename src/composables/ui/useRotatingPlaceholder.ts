@@ -9,7 +9,7 @@
  * 4. 资源自清：组件卸载时自动清理定时器，杜绝内存泄漏。
  */
 
-import { ref, computed, onMounted, onUnmounted, getCurrentInstance, type Ref } from 'vue'
+import { ref, watch, computed, onMounted, onUnmounted, getCurrentInstance, type Ref } from 'vue'
 import { getLocale } from '../../i18n/index.js'
 
 export interface RotatingTipItem {
@@ -37,6 +37,7 @@ export const WORKSPACE_TIPS: readonly RotatingTipItem[] = [
 ]
 
 export function useRotatingPlaceholder(options: {
+  enabled?: Ref<boolean>
   isFocused?: Ref<boolean>
   hasContent?: Ref<boolean>
   intervalMs?: number
@@ -59,33 +60,45 @@ export function useRotatingPlaceholder(options: {
     return isZh.value ? tip.zh : tip.en
   })
 
+  const inComponent = !!getCurrentInstance()
+  const visible = ref(true)
+  let stopWatching: (() => void) | undefined
+  function syncVisibility() {
+    visible.value = document.visibilityState !== 'hidden'
+  }
+  function clearTimer() {
+    if (timer !== null) clearInterval(timer)
+    timer = null
+  }
   function startRotation() {
     stopRotation()
-    timer = setInterval(() => {
-      // 若当前获得焦点或已有输入，暂停推进轮播下标
-      if (isFocused?.value || hasContent?.value) {
-        return
-      }
-      currentIndex.value = (currentIndex.value + 1) % tips.length
-    }, intervalMs)
+    if (typeof document !== 'undefined' && inComponent) {
+      syncVisibility()
+      document.addEventListener('visibilitychange', syncVisibility)
+    }
+    stopWatching = watch(
+      () => visible.value && options.enabled?.value !== false && !isFocused?.value && !hasContent?.value,
+      active => {
+        clearTimer()
+        if (active && tips.length > 1) timer = setInterval(() => {
+          currentIndex.value = (currentIndex.value + 1) % tips.length
+        }, intervalMs)
+      },
+      { immediate: true, flush: 'sync' },
+    )
   }
 
   function stopRotation() {
-    if (timer) {
-      clearInterval(timer)
-      timer = null
-    }
+    stopWatching?.()
+    stopWatching = undefined
+    clearTimer()
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', syncVisibility)
   }
 
   if (getCurrentInstance()) {
-    onMounted(() => {
-      startRotation()
-    })
-    onUnmounted(() => {
-      stopRotation()
-    })
+    onMounted(startRotation)
+    onUnmounted(stopRotation)
   } else {
-    // 单元测试或非组件环境直接自启
     startRotation()
   }
 

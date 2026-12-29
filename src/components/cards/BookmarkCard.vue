@@ -90,7 +90,7 @@
       <div class="sub-sites" v-if="children.length">
         <span class="group-inline-card" v-for="sub in children" :key="sub.id" contenteditable="false" :data-bm-id="sub.id" :draggable="!uiStore.touchUi" @click.stop="visitSub(sub)">
           <BrandLogo v-if="isOfficialSubBrand(sub)" :size="16" />
-          <img v-else :src="subIconSrc(sub)" alt="" :class="{ 'dark-invert': isSubDarkInvert(sub) }" @load="onSubImgLoad($event, sub)" @error="onSubImgError($event, sub.title)">
+          <img v-else :src="subIconSrc(sub)" loading="lazy" decoding="async" alt="" :class="{ 'dark-invert': isSubDarkInvert(sub) }" @load="onSubImgLoad($event, sub)" @error="onSubImgError($event, sub.title)">
           <span v-if="hlRegex" class="gic-name" v-html="highlight(displayText(sub.title), hlRegex, searchQuery)"></span>
           <span v-else class="gic-name">{{ displayText(sub.title) }}</span>
           <span v-if="!isShareReadonly" class="gic-btn" @click.stop="doOpenDetail(sub.id)">{{ t('cards.detailBtn') }}</span>
@@ -241,7 +241,7 @@ watch(iconSrc, () => {
 const isDarkInvert = computed(() => {
   // 梯队 1：命中官方原生深色图标时直接呈现原画，绝对不反色
   if (officialDarkIcon.value) return false
-  if (dynamicInvert.value !== null) return dynamicInvert.value
+  if (props.bookmark.attributes?.['dark-invert'] === undefined && dynamicInvert.value !== null) return dynamicInvert.value
   return isDarkInvertSite(props.bookmark.url, iconSrc.value, props.bookmark.attributes)
 })
 
@@ -269,7 +269,7 @@ function subIconSrc(sub: Bookmark): string {
 const subInvertMap = ref<Record<string, boolean>>({})
 function isSubDarkInvert(sub: Bookmark): boolean {
   if (subOfficialDark(sub)) return false
-  if (subInvertMap.value[sub.id] !== undefined) return subInvertMap.value[sub.id]
+  if (sub.attributes?.['dark-invert'] === undefined && subInvertMap.value[sub.id] !== undefined) return subInvertMap.value[sub.id]
   return isDarkInvertSite(sub.url, sub.icon, sub.attributes)
 }
 function onSubImgLoad(e: Event, sub: Bookmark) {

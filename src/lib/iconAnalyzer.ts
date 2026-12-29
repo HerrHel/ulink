@@ -7,10 +7,9 @@
  * 1. 彩度判定：只要包含彩色像素（如 Supabase 翠绿、Raycast 绯红、YouTube 亮红），绝对不反色；
  * 2. 剪影判定：高透明度背景 + 近零彩度（纯黑/深灰）的剪影标（如 GitHub、Apple、Vercel），深色模式自动高反差反色；
  * 3. 安全降级：跨域受限（Tainted Canvas）或分析异常时一律静默兜底为不反色，由 Micro-Halo 微光轮廓承托；
- * 4. 本地持久化：分析结果写入内存 LRU 与 localStorage，同一图标全生命周期只测一次。
+ * 4. 仅在当前页面保留有限数量的分析结果，避免同步读写整份网址缓存。
  */
 
-const STORAGE_KEY = 'lv_icon_invert_cache'
 const MAX_CACHE_ENTRIES = 500
 
 const GITHUB_SVG_PATH =
@@ -51,46 +50,6 @@ export function getOfficialDarkIcon(url?: string | null): string | undefined {
 /** 内存高速缓存：iconUrl -> 是否需要反色 */
 const memoryCache = new Map<string, boolean>()
 
-/** 初始化：从 localStorage 恢复已有缓存 */
-function initCacheFromStorage(): void {
-  if (typeof window === 'undefined' || !window.localStorage) return
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return
-    const parsed = JSON.parse(raw)
-    if (parsed && typeof parsed === 'object') {
-      for (const [k, v] of Object.entries(parsed)) {
-        if (typeof v === 'boolean') memoryCache.set(k, v)
-      }
-    }
-  } catch {
-    // 忽略存储读取异常
-  }
-}
-
-/** 持久化：防抖写入 localStorage */
-let _persistTimer: ReturnType<typeof setTimeout> | null = null
-function persistCacheToStorage(): void {
-  if (typeof window === 'undefined' || !window.localStorage) return
-  if (_persistTimer) clearTimeout(_persistTimer)
-  _persistTimer = setTimeout(() => {
-    try {
-      // 保持条目上限，超出时剔除最早插入的条目
-      if (memoryCache.size > MAX_CACHE_ENTRIES) {
-        const keys = Array.from(memoryCache.keys())
-        const removeCount = keys.length - MAX_CACHE_ENTRIES
-        for (let i = 0; i < removeCount; i++) memoryCache.delete(keys[i])
-      }
-      const obj: Record<string, boolean> = {}
-      for (const [k, v] of memoryCache.entries()) obj[k] = v
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj))
-    } catch {
-      // 忽略存储写入配额超限等异常
-    }
-  }, 1000)
-}
-
-initCacheFromStorage()
 
 /**
  * 核心像素分析纯函数：
@@ -217,6 +176,9 @@ export function analyzeImageElement(img: HTMLImageElement, onResult?: (shouldInv
     return false
   }
 
+  // 浏览器不允许读取未启用 CORS 的跨源图片，不重复下载或污染画布。
+  if (!img.crossOrigin && /^https?:/i.test(src) && !src.startsWith(location.origin + '/')) return false
+
   const ctx = getSampleContext()
   if (!ctx) return false
 
@@ -226,15 +188,16 @@ export function analyzeImageElement(img: HTMLImageElement, onResult?: (shouldInv
     const imgData = ctx.getImageData(0, 0, 16, 16)
     const shouldInvert = analyzePixelData(16, 16, imgData.data)
 
-    memoryCache.set(src, shouldInvert)
-    persistCacheToStorage()
+    setCachedIconInvert(src, shouldInvert)
 
     if (onResult) onResult(shouldInvert)
     return shouldInvert
   } catch {
     // 跨域 CORS 阻断 (SecurityError) 或其他图像解码异常：安全降级为不反色
-    memoryCache.set(src, false)
-    persistCacheToStorage()
+    // 被跨域图片污染的画布不能继续采样。
+    _canvas = null
+    _ctx = null
+    setCachedIconInvert(src, false)
     if (onResult) onResult(false)
     return false
   }
@@ -252,27 +215,7 @@ export function getCachedIconInvert(url?: string | null): boolean | undefined {
  * 设置图标反色缓存（供测试或预加载使用）
  */
 export function setCachedIconInvert(url: string, shouldInvert: boolean): void {
+  if (!url || url.length > 512 || /^(data|blob):/i.test(url)) return
   memoryCache.set(url, shouldInvert)
-}
-
-/**
- * 异步感知指定图标 URL（若未缓存则在后台创建静默 Image 进行测定）
- */
-export function requestIconAnalysis(iconUrl: string, callback?: (shouldInvert: boolean) => void): void {
-  if (!iconUrl || typeof window === 'undefined') return
-  if (memoryCache.has(iconUrl)) {
-    if (callback) callback(memoryCache.get(iconUrl)!)
-    return
-  }
-
-  const tempImg = new Image()
-  tempImg.crossOrigin = 'anonymous'
-  tempImg.onload = () => {
-    analyzeImageElement(tempImg, callback)
-  }
-  tempImg.onerror = () => {
-    memoryCache.set(iconUrl, false)
-    if (callback) callback(false)
-  }
-  tempImg.src = iconUrl
+  if (memoryCache.size > MAX_CACHE_ENTRIES) memoryCache.delete(memoryCache.keys().next().value!)
 }

@@ -20,6 +20,25 @@ import { isCredentialsFresh } from './cbCredentials.js'
 
 const GUARDED = Symbol.for('ulink.cbAuthGuardInstalled')
 const REFRESH_LOCK_NAME = 'ulink-cb-auth-refresh'
+/** 经公开的 refreshToken() 发起（会话恢复 / 续期）：需要拿到新账号的凭证，好让应用切换过去 */
+const FOR_SESSION = Symbol('ulink.cbAuthForSession')
+
+/** 凭证属于哪个账号；认不出返回 null */
+function accountOf(creds: CbCredentialsLike | null | undefined): string | null {
+  try {
+    const part = String(creds?.access_token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const sub = (JSON.parse(atob(part)) as { sub?: unknown }).sub
+    if (typeof sub === 'string' && sub) return sub
+  } catch { /* 不是 JWT */ }
+  return typeof creds?.sub === 'string' && creds.sub ? creds.sub : null
+}
+
+/** 两份凭证确定属于不同账号；有一边认不出就不算 */
+function isOtherAccount(a: CbCredentialsLike | null | undefined, b: CbCredentialsLike | null | undefined): boolean {
+  const x = accountOf(a)
+  const y = accountOf(b)
+  return !!x && !!y && x !== y
+}
 
 export interface CbCredentialsLike {
   access_token?: string
@@ -158,6 +177,19 @@ export function installCbAuthGuard(app: unknown): void {
     return origSetCredentials(val, opts)
   }
 
+  /** 改用别的标签页写好的凭证。换了账号时不能交给原请求：它是上一个账号发的，会记到新账号头上 */
+  const adopt = (from: CbCredentialsLike | null, now: CbCredentialsLike, opts: unknown): CbCredentialsLike => {
+    origSyncMemory(now)
+    if (!(opts as Record<symbol, unknown> | undefined)?.[FOR_SESSION] && isOtherAccount(from, now)) {
+      throw { error: 'aborted', error_description: 'account switched in another tab' }
+    }
+    return now
+  }
+  if (typeof oauth2client.refreshToken === 'function') {
+    oauth2client.refreshToken = (creds, opts) =>
+      origOAuthRefreshToken(creds, { ...opts, [FOR_SESSION]: true } as { throwError?: boolean })
+  }
+
   // 2) 跨标签独占刷新 + 进锁后重读存储：避免多标签同时拿着同一个一次性 refresh_token 互踢
   oauth2client._refreshToken = (creds, opts) =>
     runExclusive(async () => {
@@ -173,10 +205,7 @@ export function installCbAuthGuard(app: unknown): void {
         (!creds || !isCredentialsFresh(creds, 10_000)) &&
         isCredentialsFresh(stored, 15_000),
       )
-      if ((rotatedElsewhere || refreshedWhileWaiting) && stored) {
-        origSyncMemory(stored)
-        return stored
-      }
+      if ((rotatedElsewhere || refreshedWhileWaiting) && stored) return adopt(creds, stored, opts)
 
       const prevRefresh = effective?.refresh_token ?? null
       _activeRefreshOldToken = prevRefresh
@@ -186,15 +215,14 @@ export function installCbAuthGuard(app: unknown): void {
         const res = await origRefreshToken(effective, opts)
         if (_refreshDropped) {
           const now = await readStoredUserCreds()
+          if (now?.access_token) return adopt(effective, now, opts)
           origSyncMemory(now)
-          if (now?.access_token) return now
           throw { error: 'unauthenticated', error_description: 'signed out in another tab' }
         }
         if (!res?.access_token && prevRefresh) {
           const after = await readStoredUserCreds()
           if (after?.refresh_token && after.refresh_token !== prevRefresh && after.access_token) {
-            origSyncMemory(after)
-            return after
+            return adopt(effective, after, opts)
           }
         }
         return res
@@ -203,8 +231,7 @@ export function installCbAuthGuard(app: unknown): void {
         if (prevRefresh) {
           const after = await readStoredUserCreds()
           if (after?.refresh_token && after.refresh_token !== prevRefresh && after.access_token) {
-            origSyncMemory(after)
-            return after
+            return adopt(effective, after, opts)
           }
         }
         throw err
@@ -264,6 +291,7 @@ export function installCbAuthGuard(app: unknown): void {
         storedAfter.access_token !== storedBefore.access_token
       ) {
         origSyncMemory(storedAfter)
+        if (isOtherAccount(storedBefore, storedAfter)) throw firstErr
       } else {
         try {
           const refreshed = await origOAuthRefreshToken(storedBefore)
@@ -291,9 +319,7 @@ export function installCbAuthGuard(app: unknown): void {
         fetchOpts?.token == null &&
         !fetchOpts?._ulinkRetriedAuth
 
-      const beforeAccessToken = canRetryAuth
-        ? (await readStoredUserCreds())?.access_token
-        : undefined
+      const before = canRetryAuth ? await readStoredUserCreds() : null
 
       const res = await origAppFetch(fetchOpts)
       const status = (res as { statusCode?: unknown } | null)?.statusCode
@@ -301,10 +327,11 @@ export function installCbAuthGuard(app: unknown): void {
         const storedAfter = await readStoredUserCreds()
         if (
           storedAfter?.access_token &&
-          beforeAccessToken &&
-          storedAfter.access_token !== beforeAccessToken
+          before?.access_token &&
+          storedAfter.access_token !== before.access_token
         ) {
           origSyncMemory(storedAfter)
+          if (isOtherAccount(before, storedAfter)) return res
           return await origAppFetch({ ...(fetchOpts || {}), _ulinkRetriedAuth: true })
         }
         if (storedAfter?.refresh_token) {

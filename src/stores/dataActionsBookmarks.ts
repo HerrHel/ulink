@@ -112,7 +112,8 @@ export const bookmarkActions = {
 
   addBookmark(this: DataStoreThis, bm: Bookmark) {
     if (_denyWrite()) return false
-    const existingIdx = _indexOfById(this.bookmarks, this._bmMap, bm.id)
+    // 新 id 通常不在映射中。直接扫描底层数组，避免为每条旧书签创建响应式代理。
+    const existingIdx = _indexOfById(toRaw(this.bookmarks), toRaw(this._bmMap), bm.id)
     if (existingIdx >= 0) {
       const entry = { ...bm }
       if (entry.parentId === entry.id || (entry.parentId && this._bmMap[entry.parentId]?.deletedAt)) {
