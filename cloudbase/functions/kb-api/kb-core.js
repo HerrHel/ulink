@@ -600,7 +600,9 @@ var HybridSearchIndex = class {
         for (let f = 0; f < rec.fields.length; f++) {
           const text = rec.fields[f];
           if (!text) continue;
-          const pos = text.indexOf(t);
+          let pos = text.indexOf(t);
+          const map = fields[f].pyOf >= 0 ? rec.pyMaps[f] : null;
+          if (map) while (pos > 0 && map[pos] === map[pos - 1]) pos = text.indexOf(t, pos + 1);
           if (pos < 0) continue;
           const s = fields[f].weight * positionBonus(text, pos, t.length);
           if (s > best) best = s;
