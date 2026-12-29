@@ -319,6 +319,15 @@ html:not([data-theme="dark"]) .share-theme-btn svg{
 .search-suggest-item.active{background:var(--surface-hover);color:var(--text)}
 .search-suggest-item:active{background:var(--surface-active);transition-duration:0.05s}
 .search-suggest-item img{width:18px;height:18px;border-radius:var(--radius-xs);flex-shrink:0}
+.search-suggest-item .ss-logo{position:relative;width:18px;height:18px;flex-shrink:0;display:flex}
+.search-suggest-item .ss-logo img{opacity:0}
+.search-suggest-item .ss-logo img[data-state="loaded"]{opacity:1}
+.search-suggest-item .ss-logo img[data-state="loaded"] + .ss-logo-fb{display:none}
+.ss-logo-fb{
+  position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  border-radius:var(--radius-xs);background:var(--card-badge-bg);color:var(--accent);
+  font-size:10px;font-weight:700;line-height:1;text-transform:uppercase;
+}
 .search-suggest-item .ss-icon{width:18px;height:18px;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--accent)}
 .search-suggest-item .ss-icon svg{width:16px;height:16px}
 .search-suggest-item .ss-name{font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

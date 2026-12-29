@@ -7,7 +7,11 @@
            role="option" :id="'searchSuggestOpt' + selectableIdxAt[idx]" :aria-selected="selectableIdxAt[idx] === activeIdx"
            @click="select(item)" @mouseenter="activeIdx = selectableIdxAt[idx]">
         <span v-if="item._isGroup" class="ss-icon" aria-hidden="true" v-html="I.note"></span>
-        <img v-else v-bind="iconOf(item)" alt="" loading="lazy" decoding="async" @error="onFaviconError($event, item.title || item.url || '')">
+        <!-- 图标没到之前先显示首字母，与书签卡片一致；加载失败就一直留着首字母 -->
+        <span v-else class="ss-logo" aria-hidden="true">
+          <img :key="iconOf(item).src" v-bind="iconOf(item)" alt="" loading="lazy" decoding="async" @load="onIconLoad" @error="onIconError">
+          <span class="ss-logo-fb">{{ displayText(item.title || item.url || '').trim().charAt(0) || '?' }}</span>
+        </span>
         <span class="ss-name" v-html="renderHighlight(item._highlights, item._isGroup ? 'name' : 'title', displayText(item._displayTitle || item.title || item.name || ''))"></span>
         <span v-if="item._semanticReason" class="ss-semantic-tag" :title="item._semanticReason">{{ item._semanticReason }}</span>
         <span class="ss-url">{{ item._isGroup ? tN('count.bookmarks', item.bookmarkIds?.length || 0) : domain(item.url || '') }}</span>
@@ -22,7 +26,7 @@ import { useUIStore } from '../../stores/ui.js'
 import { useDataStore } from '../../stores/data.js'
 import { useToastStore } from '../../stores/toast.js'
 import { useAuthStore } from '../../stores/auth.js'
-import { favicon, domain, faviconInitials, displayText, getOfficialDarkIcon, isDarkInvertSite } from '../../utils.js'
+import { favicon, domain, displayText, getOfficialDarkIcon, isDarkInvertSite } from '../../utils.js'
 import { renderHighlight } from './searchSuggestRender.js'
 import { openBookmark } from '../../composables/domain/useBookmark.js'
 import { toggleGroupFocus } from '../../composables/domain/useGroup.js'
@@ -180,14 +184,8 @@ function iconOf(item: SearchResultItem) {
   return { src, class: { 'dark-invert': !dark && isDarkInvertSite(url, src, bm?.attributes) } }
 }
 
-// favicon 加载失败时降级为首字母占位，避免破图
-function onFaviconError(e: Event, name?: string) {
-  const img = e.target as HTMLImageElement
-  if (!img.dataset.fallback) {
-    img.dataset.fallback = '1'
-    img.src = faviconInitials(name)
-  }
-}
+function onIconLoad(e: Event) { (e.target as HTMLImageElement).dataset.state = 'loaded' }
+function onIconError(e: Event) { (e.target as HTMLImageElement).dataset.state = 'error' }
 
 defineExpose({ hide, visible, activeOptionId })
 </script>

@@ -65,6 +65,12 @@ export function useSyncState() {
     if (sync.syncStatus.value === 'syncing') {
       return { level: 'syncing', dotClass: 'dot-syncing', label: t('sync.syncing'), count: 0, showBadge: false }
     }
+    // 刚改完、还没排进队列：文字会写「N 项待同步」，圆点也得跟着变，不能一边说待同步一边亮绿灯。
+    // 几秒内就会推走，不弹数字角标
+    const unqueued = sync.unqueuedCount.value
+    if (unqueued > 0) {
+      return { level: 'pending', dotClass: 'dot-pending', label: t('sync.pendingCount', { n: unqueued }), count: unqueued, showBadge: false }
+    }
     return { level: 'ok', dotClass: 'dot-ok', label: sync.syncLabel.value, count: 0, showBadge: false }
   })
 }

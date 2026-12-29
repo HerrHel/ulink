@@ -43,6 +43,7 @@ vi.mock('../../composables/domain/useCloudSync.js', () => ({
     signOutAndReset: signOutAndResetMock,
     syncStatus: ref('idle'),
     syncErrorKind: ref(null),
+    unqueuedCount: { value: 0 },
     syncLabel: ref('已就绪'),
     realtimeStatus: ref('connected'),
     pendingCount: ref(0),

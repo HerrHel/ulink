@@ -77,6 +77,7 @@ export const zh = {
     bookmark: '书签',
     note: '笔记',
     emptyTitle: '暂无书签',
+    aiFindSites: '用 AI 找相关网站',
     group: '笔记',
     unnamedGroup: '未命名笔记',
     unnamedBookmark: '未命名书签',

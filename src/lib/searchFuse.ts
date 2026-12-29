@@ -22,11 +22,12 @@ const MAX_TERMS = 6
 // 搜索建议与卡片过滤共用同一个不可变索引。只复用原始命中，正文补充、排序与截断每次单独处理。
 // 索引随数据版本、换仓或解锁重建，旧查询随旧实例回收。
 const recentTerms = new WeakMap<object, Map<string, FuseHit<unknown>[]>>()
-function searchTerm<T>(fuse: FuseLike<T>, term: string): FuseHit<T>[] {
+function searchTerm<T>(fuse: FuseLike<T>, term: string, accept?: (hit: FuseHit<T>, term: string) => boolean): FuseHit<T>[] {
   const cache = recentTerms.get(fuse)
   const cached = cache?.get(term)
   if (cached) return cached.slice() as FuseHit<T>[]
-  const hits = fuse.search(term)
+  const found = fuse.search(term)
+  const hits = accept ? found.filter(h => accept(h, term)) : found
   if (term.length <= 128 && hits.length <= 256) {
     const terms = cache ?? new Map<string, FuseHit<unknown>[]>()
     if (!cache) recentTerms.set(fuse, terms)
@@ -40,6 +41,7 @@ function searchTerm<T>(fuse: FuseLike<T>, term: string): FuseHit<T>[] {
  * Fuse 检索 + 多词 AND。
  * Fuse 把「前端 掘金」当成一个连续的词，词序不同或中间隔了字就搜不到；这里整串命中排在前面，
  * 其后补上每个词都命中的条目，与大规模引擎（searchCore/hybridIndex）的口径一致。
+ * accept：剔除 Fuse 的假命中（拼音从字的中间开始），同一个 fuse 实例须始终传同一套规则。
  * literal：Fuse 索引之外的字面命中（笔记正文），返回该词命中的条目，排在 Fuse 命中之后。
  */
 export function fuseSearch<T extends { id: string }>(
@@ -47,9 +49,10 @@ export function fuseSearch<T extends { id: string }>(
   q: string,
   limit?: number,
   literal?: (term: string) => T[],
+  accept?: (hit: FuseHit<T>, term: string) => boolean,
 ): FuseHit<T>[] {
   const lookup = (term: string): FuseHit<T>[] => {
-    const hits = searchTerm(fuse, term)
+    const hits = searchTerm(fuse, term, accept)
     const extra = literal?.(term) || []
     if (!extra.length) return hits
     const seen = new Set(hits.map(h => h.item.id))

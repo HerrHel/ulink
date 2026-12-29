@@ -121,23 +121,52 @@ export async function preloadSearchLibs(): Promise<void> {
 // 大数据集（数千条中文书签 title+notes 各算一次拼音逼近 10000）会反复触发全清，导致拼音
 // 被重复同步计算（pinyin-pro 同步 CPU 密集），CRUD 重建时主线程被同步阻塞。Map 迭代顺序即
 // 插入顺序，改为 LRU 淘汰最旧条目（删第一个 entry）而非全清。
-const _pyCache = new Map<string, string>()
+/** starts：每个字的拼音在整串里的起点，用来判断命中是不是从某个字开头 */
+interface PySyllables { py: string; starts: Set<number> }
+const _pyCache = new Map<string, PySyllables>()
+const _EMPTY_PY: PySyllables = { py: '', starts: new Set() }
 const _pyInitialCache = new Map<string, string>()
 const _PY_CACHE_MAX = 10000
 
-function _toPy(text: string): string {
-  if (!text) return ''
+function _syllables(text: string): PySyllables {
+  if (!text) return _EMPTY_PY
   let cached = _pyCache.get(text)
   if (cached !== undefined) return cached
-  if (!pinyinFn) { ensureSearchLibs(); return '' }
+  if (!pinyinFn) { ensureSearchLibs(); return _EMPTY_PY }
   // LRU 淘汰：超限时删最早插入的条目（Map 第一个 entry），而非整表清空
   if (_pyCache.size >= _PY_CACHE_MAX) {
     const oldest = _pyCache.keys().next().value
     if (oldest !== undefined) _pyCache.delete(oldest)
   }
-  cached = pinyinFn(text, { toneType: 'none', type: 'array' }).join('')
+  const starts = new Set<number>()
+  let py = ''
+  for (const s of pinyinFn(text, { toneType: 'none', type: 'array' })) { starts.add(py.length); py += s }
+  cached = { py, starts }
   _pyCache.set(text, cached)
   return cached
+}
+
+function _toPy(text: string): string {
+  return _syllables(text).py
+}
+
+/**
+ * 全拼命中必须从某个字的开头算起：整串拼音直接做子串匹配时，搜「AI」会命中「平台」（pingt·ai），
+ * 结果里混进大半无关条目。原文 / 网址 / 首字母等字段有命中就照常保留；
+ * 打错字的模糊命中没有完整子串，无从判断起点，也照常保留。
+ */
+export function _isPinyinAligned(hit: { item: unknown; matches?: ReadonlyArray<{ key?: string }> }, term: string): boolean {
+  if (!hit.matches?.length) return true
+  const q = term.toLowerCase()
+  return hit.matches.some(m => {
+    if (!m.key?.endsWith('Py')) return true
+    const { py, starts } = _syllables((hit.item as Record<string, string>)[m.key.slice(0, -2)] || '')
+    const text = py.toLowerCase()
+    let pos = text.indexOf(q)
+    if (pos < 0) return true
+    for (; pos >= 0; pos = text.indexOf(q, pos + 1)) if (starts.has(pos)) return true
+    return false
+  })
 }
 
 function _toPyInitial(text: string): string {
@@ -468,7 +497,7 @@ export function searchBookmarkIds(
   } else if (!_ensureBookmarkBase(bookmarks, customAttributes, version, needsRebuild) || !_bmFuse) {
     matchedIds = _andOfTerms(q, term => _fallbackBmIds(bookmarks, term, customAttributes))
   } else {
-    const results = _fuseLib!.fuseSearch(_bmFuse, q)
+    const results = _fuseLib!.fuseSearch(_bmFuse, q, undefined, undefined, _isPinyinAligned)
     matchedIds = new Set(results.map(r => r.item.id))
   }
 
@@ -516,7 +545,7 @@ export function searchGroupIds(
   } else if (!_ensureGroupBase(groups, bookmarkMap, customAttributes, version, needsRebuild) || !_grpFuse) {
     matchedIds = _andOfTerms(q, term => _fallbackGrpIds(groups, term, bookmarkMap, customAttributes))
   } else {
-    const results = _fuseLib!.fuseSearch(_grpFuse, q, undefined, _grpLiteral)
+    const results = _fuseLib!.fuseSearch(_grpFuse, q, undefined, _grpLiteral, _isPinyinAligned)
     matchedIds = new Set(results.map(r => r.item.id))
   }
 
@@ -676,7 +705,7 @@ export function searchWithHighlights(
       _highlights: {},
     }))
   } else {
-    const bmResults = _fuseLib!.fuseSearch(_bmFuse, q, maxResults)
+    const bmResults = _fuseLib!.fuseSearch(_bmFuse, q, maxResults, undefined, _isPinyinAligned)
     bookmarkResults = bmResults.map(r => {
       const highlights = _extractHighlights(r as unknown as FuseResult, BM_KEY_MAP)
       const bmItem = r.item as BookmarkSearchItem
@@ -699,7 +728,7 @@ export function searchWithHighlights(
 
     const needsRebuildGrp = forceRebuild || (!!_grpFuse && version !== _grpVersion)
     if (_ensureGroupBase(groups, bookmarkMap, customAttributes, version, needsRebuildGrp) && _grpFuse) {
-      const grpResults = _fuseLib!.fuseSearch(_grpFuse, q, GROUP_SUGGEST_LIMIT, _grpLiteral)
+      const grpResults = _fuseLib!.fuseSearch(_grpFuse, q, GROUP_SUGGEST_LIMIT, _grpLiteral, _isPinyinAligned)
       groupResults = grpResults.map(r => {
         const highlights = _extractHighlights(r as unknown as FuseResult, GRP_KEY_MAP)
         const grpItem = r.item as GroupSearchItem

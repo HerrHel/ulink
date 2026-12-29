@@ -19,6 +19,7 @@ let _syncErrorKind: 'network' | 'quota' | 'auth' | 'server' | null = null
 let _realtimeStatus: 'disconnected' | 'connecting' | 'connected' | 'error' = 'disconnected'
 let _pendingCount = 0
 let _pendingLockedCount = 0
+let _unqueuedCount = 0
 let _conflicts: unknown[] = []
 let _syncLabel = '已同步'
 
@@ -29,6 +30,7 @@ vi.mock('../../composables/domain/useCloudSync.js', () => ({
     realtimeStatus: ref(_realtimeStatus),
     pendingCount: ref(_pendingCount),
     pendingLockedCount: ref(_pendingLockedCount),
+    unqueuedCount: ref(_unqueuedCount),
     conflicts: ref(_conflicts),
     syncLabel: ref(_syncLabel),
   }),
@@ -53,6 +55,7 @@ function setCtx(opts: {
   realtime?: 'disconnected' | 'connecting' | 'connected' | 'error'
   pending?: number
   pendingLocked?: number
+  unqueued?: number
   conflicts?: unknown[]
 }) {
   _onLine = opts.onLine ?? true
@@ -61,6 +64,7 @@ function setCtx(opts: {
   _realtimeStatus = opts.realtime ?? 'connected'
   _pendingCount = opts.pending ?? 0
   _pendingLockedCount = opts.pendingLocked ?? 0
+  _unqueuedCount = opts.unqueued ?? 0
   _conflicts = opts.conflicts ?? []
   setOnLine(_onLine)
 }
@@ -183,5 +187,17 @@ describe('导出面：死导出 useSyncDotClass 已删除', () => {
   it('模块不再导出 useSyncDotClass，仅留 useSyncState', () => {
     expect((mod as any).useSyncDotClass).toBeUndefined()
     expect(typeof mod.useSyncState).toBe('function')
+  })
+})
+
+describe('useSyncState 刚改完、还没排进队列', () => {
+  beforeEach(() => { setActivePinia(createPinia()) })
+  afterEach(() => { setOnLine(_origOnLine) })
+
+  it('文字说待同步时圆点是待同步色，不弹角标；推走后回到正常', () => {
+    setCtx({ unqueued: 1 })
+    expect(state()).toMatchObject({ level: 'pending', dotClass: 'dot-pending', label: '1 项待同步', showBadge: false })
+    setCtx({})
+    expect(state().dotClass).toBe('dot-ok')
   })
 })

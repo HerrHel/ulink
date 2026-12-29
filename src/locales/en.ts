@@ -74,6 +74,7 @@ export const en = {
     bookmark: 'Bookmark',
     note: 'Note',
     emptyTitle: 'No bookmarks yet',
+    aiFindSites: 'Find sites with AI',
     group: 'Note',
     unnamedGroup: 'Untitled note',
     unnamedBookmark: 'Untitled bookmark',

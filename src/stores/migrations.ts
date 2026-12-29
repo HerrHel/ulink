@@ -50,6 +50,7 @@ const OLD_GUIDE_HASHES = new Set([
   '1z02pcm', 'rao7u5', '98hhn3', 'hwl9v1', 'rsjtsq', '19y4yqb', '1lv4jb0',
   '15gp490', 'ad637m', // 2026-11-25 加「看看宣传页」卡片前的中 / 英版
   '1p8q5p', // 2026-11-25 英文版导入按钮改名「Import」前（中文版未变，不追加）
+  'ouj8qd', 'juymvy', // 2026-12-29 改成手机电脑通用说法前的中 / 英版
 ])
 function guideTextHash(html: string): string {
   const s = html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim()

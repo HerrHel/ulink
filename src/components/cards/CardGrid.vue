@@ -13,7 +13,7 @@
     </template>
     <div v-else-if="isFiltered" class="empty" data-testid="lv-empty-filtered">
       <h3>{{ t('common.noResults') }}</h3>
-      <button v-if="aiSearchQ" type="button" class="empty-ai-link" data-testid="lv-empty-ai" @click="onAiSearch">{{ t('ai.searchSuggestPrompt', { q: aiSearchQ }) }}</button>
+      <button v-if="aiSearchQ" type="button" class="btn btn-secondary btn-sm empty-ai-btn" data-testid="lv-empty-ai" @click="onAiSearch">{{ t('cards.aiFindSites') }}</button>
     </div>
     <div v-else class="empty" data-testid="lv-empty">
       <div class="empty-icon" v-html="bookmarkIcon"></div>

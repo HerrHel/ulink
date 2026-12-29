@@ -377,3 +377,38 @@ describe('大库冷启动', () => {
     expect(rag.query('peach')[0].sourceId).toBe('c')
   })
 })
+
+describe('全拼只从某个字的开头命中（两套引擎同口径）', () => {
+  const rows = [
+    ['steam', 'Steam', '游戏平台'], ['tuan', '团队', ''], ['aihao', '爱好收藏', ''],
+    ['ai', 'AI 对话', ''], ['cq', '重庆旅游', ''], ['mail', 'QQ邮箱', ''], ['mix', '平台爱好', ''],
+  ] as const
+  const cases: Array<[string, string[]]> = [
+    ['ai', ['ai', 'aihao', 'mix']], // 不含「平台」（pingt·ai）；同一字段后面另有「爱」照样命中
+    ['AI', ['ai', 'aihao', 'mix']],
+    ['pingtai', ['steam', 'mix']],
+    ['tai', ['steam', 'mix']],
+    ['an', []], // 「团队」tu·an 不算
+    ['you', ['steam', 'cq', 'mail']],
+    ['youxiang', ['mail']],
+    ['youxian', ['mail']], // 边打边搜：最后一个字没打完
+    ['chongqing', ['cq']], // 多音字按词取音
+    ['yx', ['steam', 'mail']],
+  ]
+
+  it.each(cases)('大规模引擎：搜 %s', (q, want) => {
+    const idx = new HybridSearchIndex(py)
+    idx.applyPatch({ reset: true, bookmarks: rows.map(([id, title, notes]) => bm(id, title, { notes })) })
+    expect(ids(idx.search(q, { kinds: 'bm' }))).toEqual([...want].sort())
+  })
+
+  it.each(cases)('小库 Fuse：搜 %s', async (q, want) => {
+    await preloadSearchLibs()
+    clearSearchCache()
+    const list = rows.map(([id, title, notes]) => ({ id, title, notes, url: '', username: '', attributes: {} })) as unknown as Bookmark[]
+    const got = [...searchBookmarkIds(list, q, [], 1, true, false)!].sort()
+    // Fuse 允许差一两个字母（youxian ≈ youxi 游戏），长词只要求该有的都在
+    if (q === 'youxian') expect(got).toEqual(expect.arrayContaining([...want]))
+    else expect(got).toEqual([...want].sort())
+  })
+})

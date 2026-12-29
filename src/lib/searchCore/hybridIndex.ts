@@ -429,7 +429,10 @@ export class HybridSearchIndex {
         for (let f = 0; f < rec.fields.length; f++) {
           const text = rec.fields[f]
           if (!text) continue
-          const pos = text.indexOf(t)
+          let pos = text.indexOf(t)
+          // 全拼须从某个字的开头命中（搜「ai」不该命中「平台」的 pingt·ai），与小库 Fuse 路径同口径
+          const map = fields[f].pyOf >= 0 ? rec.pyMaps[f] : null
+          if (map) while (pos > 0 && map[pos] === map[pos - 1]) pos = text.indexOf(t, pos + 1)
           if (pos < 0) continue
           const s = fields[f].weight * positionBonus(text, pos, t.length)
           if (s > best) best = s

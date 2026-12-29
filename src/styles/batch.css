@@ -153,12 +153,24 @@
 .batch-btn-delete:hover{
   box-shadow:0 4px 14px var(--rose-light),inset 0 1px 0 rgba(255,255,255,0.15);
 }
-[data-theme="dark"] .batch-btn-delete{
-  background:var(--amber);
-  box-shadow:0 2px 8px var(--amber-light),inset 0 1px 0 rgba(255,255,255,0.12);
+/* 深色的 --rose 偏亮，白字压不住，用回浅色那档红 */
+[data-theme="dark"] .batch-btn-delete{background:#be123c}
+/* 一项都没选：两个按钮都收成中性灰，选中后才亮 */
+.batch-btn:disabled,
+[data-theme="dark"] .batch-btn:disabled{
+  background:var(--surface-hover);
+  color:var(--text-muted);
+  border:1px solid var(--border-light);
+  box-shadow:none;
+  opacity:.6;
+  cursor:default;
+  transform:none;
 }
-[data-theme="dark"] .batch-btn-delete:hover{
-  box-shadow:0 4px 14px var(--amber-light),inset 0 1px 0 rgba(255,255,255,0.12);
+.batch-btn:disabled::after{display:none}
+/* 宽屏不必铺满整行 */
+@media (min-width:769px){
+  .batch-actions{justify-content:center}
+  .batch-btn{flex:0 0 160px}
 }
 .batch-move-popover{
   position:fixed;bottom:70px;left:50%;

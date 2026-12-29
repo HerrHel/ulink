@@ -88,6 +88,12 @@ export function useCloudSync() {
   const lastClaim = _lastClaim
   const syncStore = useSyncStore()
 
+  /** 内存里已改、还没排进推送队列的条数（队列里的另计 pendingCount） */
+  const unqueuedCount = computed(() => {
+    const ds = useDataStore()
+    return ds._dirtyIds.size + ds._deletedIds.size + ds._newIds.size
+  })
+
   const syncLabel = computed(() => {
     if (syncStore.syncStatus === 'syncing') return t('sync.syncing')
     if (syncStore.syncStatus === 'error') {
@@ -96,9 +102,7 @@ export function useCloudSync() {
       if (syncStore.syncErrorKind === 'auth') return t('sync.authExpired')
       return t('sync.failed')
     }
-    const ds = useDataStore()
-    const pending = ds._dirtyIds.size + ds._deletedIds.size + ds._newIds.size
-    if (pending > 0) return t('sync.pendingCount', { n: pending })
+    if (unqueuedCount.value > 0) return t('sync.pendingCount', { n: unqueuedCount.value })
     if (syncStore.lastSyncAt) {
       const diff = Date.now() - syncStore.lastSyncAt
       if (diff < 60000) return t('sync.justNow')
@@ -752,7 +756,7 @@ export function useCloudSync() {
     pendingCount: toRef(syncStore, 'pendingCount'),
     pendingLockedCount: toRef(syncStore, 'pendingLockedCount'),
     realtimeStatus: toRef(syncStore, 'realtimeStatus'),
-    syncLabel,
+    syncLabel, unqueuedCount,
     lastClaim,
 
     pushToCloud: pushFromQueue, pullFromCloud: pullChanges, fullSync,
