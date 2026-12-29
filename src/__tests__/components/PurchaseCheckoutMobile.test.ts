@@ -85,6 +85,6 @@ describe('手机收银台', () => {
     expect(w.find('.pur-qr-frame').exists()).toBe(true)
     expect(w.find('.pur-direct-pay-link').attributes('href')).toBe(WAP)
     expect(w.find('[data-testid="wechat-phone-tip"]').exists()).toBe(false)
-    expect(w.text()).toContain('扫码完成支付')
+    expect(w.text()).toContain('扫描二维码完成支付')
   })
 })

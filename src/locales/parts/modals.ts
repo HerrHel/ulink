@@ -37,6 +37,9 @@ export const modalsZh = {
       aiSuggestAttrSep: '」「',
       aiFetchBtn: '智能提取',
       // 账户 / 密码字段的 E2E 提示（e2eHintText.ts）
+      accountAndPassword: '账户与密码',
+      e2eHintUnlockBoth: '点击解锁后可编辑',
+      e2eHintEnableBoth: '开启 E2E 后可存储',
       e2eHintUnlockAccount: '点击解锁后可编辑账户',
       e2eHintEnableAccount: '开启 E2E 后可存储账户',
       e2eHintUnlockPassword: '点击解锁后可编辑密码',

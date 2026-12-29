@@ -390,6 +390,8 @@
     align-items:flex-start;
     justify-content:space-between;
   }
+  /* 只有标题一行时与按钮居中对齐；有说明或报错时保持顶对齐 */
+  .sp-sync-card-row:not(:has(.sp-row-desc,.sp-sync-error-banner)){align-items:center}
 }
 .sp-sync-title-row{
   display:flex;
@@ -443,6 +445,13 @@
   gap:8px;
   margin-top:2px;
 }
+/* 很少用到的修复类操作：只留一行小字，不和主按钮抢 */
+.sp-quiet-link{
+  border:none;background:none;padding:6px 4px;
+  font-size:var(--fs-xs);color:var(--text-muted);cursor:pointer;
+}
+.sp-quiet-link:hover{color:var(--text);text-decoration:underline;text-underline-offset:3px}
+.sp-quiet-link:disabled{opacity:.5;cursor:default}
 .icon-spin{
   animation:spIconRotate 1s linear infinite;
   display:inline-block;

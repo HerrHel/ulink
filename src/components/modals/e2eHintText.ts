@@ -50,3 +50,10 @@ export function e2eHintPassword(state: E2EState): string {
     ? t('modal.bookmark.e2eHintUnlockPassword')
     : t('modal.bookmark.e2eHintEnablePassword')
 }
+
+/** 账户与密码合成一行时的 hint（新建 / 编辑书签弹窗），三态判定与上面两个相同 */
+export function e2eHintBoth(state: E2EState): string {
+  return state.enabled && !state.unlocked
+    ? t('modal.bookmark.e2eHintUnlockBoth')
+    : t('modal.bookmark.e2eHintEnableBoth')
+}

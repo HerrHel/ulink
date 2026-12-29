@@ -64,7 +64,7 @@
         <div class="form-group">
           <label class="form-label" for="bmCategoryId">{{ t('modal.bookmark.category') }}</label>
           <select class="form-select" id="bmCategoryId" v-model="bmForm.categoryId" @change="onCategoryChange">
-            <option v-for="cat in categoryOptions" :key="cat.id" :value="cat.id">{{ displayText(cat.name) }}</option>
+            <option v-for="cat in categoryOptions" :key="cat.id" :value="cat.id">{{ catLabel(cat) }}</option>
           </select>
         </div>
         <div class="bm-more-toggle-wrap">
@@ -80,12 +80,15 @@
           </button>
         </div>
         <div v-show="showMore" class="bm-more-fields" data-testid="lv-bm-more-fields">
-          <div class="form-row">
+          <!-- 加密未开启或未解锁：两个字段都填不了，只占一行 -->
+          <div v-if="!e2eFieldsOpen" class="form-group">
+            <span class="form-label">{{ t('modal.bookmark.accountAndPassword') }}</span>
+            <E2ELockOverlay disabled :hint="e2eHintBoth" @hint-click="onE2EHintClick" />
+          </div>
+          <div v-else class="form-row">
             <div class="form-group">
               <label class="form-label" for="bmUsername">{{ t('cards.account') }}</label>
-              <E2ELockOverlay :disabled="!e2eFieldsOpen" :hint="e2eHintAccount" @hint-click="onE2EHintClick">
-                <input type="text" class="form-input" id="bmUsername" v-model="bmForm.username" :placeholder="t('modal.bookmark.username')" @keydown.enter="onSave">
-              </E2ELockOverlay>
+              <input type="text" class="form-input" id="bmUsername" v-model="bmForm.username" :placeholder="t('modal.bookmark.username')" @keydown.enter="onSave">
               <div v-if="bmForm.candidateUsernames && bmForm.candidateUsernames.length > 1" class="candidate-users-row">
                 <span class="cu-hint">{{ t('modal.bookmark.multiAccounts') }}:</span>
                 <button
@@ -102,12 +105,10 @@
             </div>
             <div class="form-group">
               <label class="form-label" for="bmPassword">{{ t('cards.password') }}</label>
-              <E2ELockOverlay :disabled="!e2eFieldsOpen" :hint="e2eHintPassword" @hint-click="onE2EHintClick">
-                <div class="pw-wrap">
-                  <input :type="bmForm.showPassword ? 'text' : 'password'" class="form-input pw-input" id="bmPassword" v-model="bmForm.password" :placeholder="t('cards.password')" @keydown.enter="onSave">
-                  <button class="pw-toggle" type="button" :title="bmForm.showPassword ? t('cards.hidePassword') : t('cards.showPassword')" @click="bmForm.showPassword = !bmForm.showPassword" v-html="bmForm.showPassword ? I.eyeOff : I.eye"></button>
-                </div>
-              </E2ELockOverlay>
+              <div class="pw-wrap">
+                <input :type="bmForm.showPassword ? 'text' : 'password'" class="form-input pw-input" id="bmPassword" v-model="bmForm.password" :placeholder="t('cards.password')" @keydown.enter="onSave">
+                <button class="pw-toggle" type="button" :title="bmForm.showPassword ? t('cards.hidePassword') : t('cards.showPassword')" @click="bmForm.showPassword = !bmForm.showPassword" v-html="bmForm.showPassword ? I.eyeOff : I.eye"></button>
+              </div>
             </div>
           </div>
           <div class="form-group">
@@ -254,7 +255,7 @@
 <script setup lang="ts">
 import { computed, watch, nextTick, ref, onBeforeUnmount } from 'vue'
 import { useAppStore } from '../../stores/app.js'
-import { displayText, domain } from '../../utils.js'
+import { catLabel, displayText, domain } from '../../utils.js'
 import { bmForm, closeBmModal, saveBm, isBmSaving, loadUnreadPassword, previewIconUrl, clearIcon, autoFetchFromUrl, triggerAiFetch, applyAiCategory, applyAiAttributes, dismissAiSuggestions, deleteBookmarkWithUndo } from '../../composables/domain/useBookmark.js'
 import { I } from '../../config/icons.js'
 import { ATTR_IS_GROUP } from '../../config/constants.js'
@@ -262,7 +263,7 @@ import { useE2E } from '../../composables/domain/useE2E.js'
 import { useEntitlement } from '../../composables/domain/useEntitlement.js'
 import E2ELockOverlay from '../ui/E2ELockOverlay.vue'
 import ChildBookmarkEditModal from './ChildBookmarkEditModal.vue'
-import { e2eFieldsOpen as e2eFieldsOpenLogic, e2eHintAccount as e2eHintAccountLogic, e2eHintPassword as e2eHintPasswordLogic } from './e2eHintText.js'
+import { e2eFieldsOpen as e2eFieldsOpenLogic, e2eHintBoth as e2eHintBothLogic } from './e2eHintText.js'
 import { selectableParents, selectableChildren, sortedParents, filterParents } from './bookmarkFormFilters.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 import { createNoteAndFocus } from '../../composables/domain/useGroup.js'
@@ -277,8 +278,7 @@ const e2e = useE2E()
 // A6-004：仅「已启用且已解锁」才开放字段；hint 区分 setup / unlock
 // 三态判定+文案复用 e2eHintText 纯模块（与 ChildBookmarkEditModal 同源单一真相防漂移）
 const e2eFieldsOpen = computed(() => e2eFieldsOpenLogic({ enabled: e2e.isE2EEnabled.value, unlocked: e2e.isUnlocked.value }))
-const e2eHintAccount = computed(() => e2eHintAccountLogic({ enabled: e2e.isE2EEnabled.value, unlocked: e2e.isUnlocked.value }))
-const e2eHintPassword = computed(() => e2eHintPasswordLogic({ enabled: e2e.isE2EEnabled.value, unlocked: e2e.isUnlocked.value }))
+const e2eHintBoth = computed(() => e2eHintBothLogic({ enabled: e2e.isE2EEnabled.value, unlocked: e2e.isUnlocked.value }))
 function onE2EHintClick() {
   if (e2e.isE2EEnabled.value && !e2e.isUnlocked.value) {
     store.modals.e2eUnlock = true

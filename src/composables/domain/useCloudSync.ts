@@ -89,23 +89,23 @@ export function useCloudSync() {
   const syncStore = useSyncStore()
 
   const syncLabel = computed(() => {
-    if (syncStore.syncStatus === 'syncing') return '同步中...'
+    if (syncStore.syncStatus === 'syncing') return t('sync.syncing')
     if (syncStore.syncStatus === 'error') {
       // 配额触顶与泛失败分流：让用户第一眼看到「云端满了」而不是误以为本地同步坏了
-      if (syncStore.syncErrorKind === 'quota') return '云端空间已满'
-      if (syncStore.syncErrorKind === 'auth') return '登录已过期'
-      return '同步失败'
+      if (syncStore.syncErrorKind === 'quota') return t('sync.quotaFull')
+      if (syncStore.syncErrorKind === 'auth') return t('sync.authExpired')
+      return t('sync.failed')
     }
     const ds = useDataStore()
     const pending = ds._dirtyIds.size + ds._deletedIds.size + ds._newIds.size
-    if (pending > 0) return `${pending} 项待同步`
+    if (pending > 0) return t('sync.pendingCount', { n: pending })
     if (syncStore.lastSyncAt) {
       const diff = Date.now() - syncStore.lastSyncAt
-      if (diff < 60000) return '刚刚同步'
-      if (diff < 3600000) return `${Math.floor(diff / 60000)} 分钟前同步`
-      return `${Math.floor(diff / 3600000)} 小时前同步`
+      if (diff < 60000) return t('sync.justNow')
+      if (diff < 3600000) return t('sync.minutesAgo', { n: Math.floor(diff / 60000) })
+      return t('sync.hoursAgo', { n: Math.floor(diff / 3600000) })
     }
-    return '未同步'
+    return t('sync.never')
   })
 
   async function refreshPendingCount() {

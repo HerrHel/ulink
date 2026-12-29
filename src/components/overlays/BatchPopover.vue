@@ -7,7 +7,7 @@
         <span class="bmp-item-icon" :style="{ color: cat.color || 'var(--accent)' }">
           <span v-html="getCategoryIcon(cat.icon)"></span>
         </span>
-        <span>{{ displayText(cat.name) }}</span>
+        <span>{{ catLabel(cat) }}</span>
       </button>
       <button v-if="showVaultOption" class="bmp-item bmp-item-vault"
               @click="onMoveToVault">
@@ -32,7 +32,7 @@ import { useUIStore } from '../../stores/ui.js'
 import { useVaultStore } from '../../stores/vault.js'
 import { useBatchMoveStore } from '../../stores/overlay.js'
 import { I, getCategoryIcon } from '../../config/icons.js'
-import { addNewCategory, displayText } from '../../utils.js'
+import { addNewCategory, catLabel } from '../../utils.js'
 import { batchMoveToCat } from '../../composables/domain/useBatch.js'
 import { moveBatchAcross } from '../../lib/menuConfig.js'
 import { t } from '../../i18n/index.js'

@@ -23,8 +23,8 @@
           <span class="sp-row-title">{{ t('settings.shortcutHelp') }}</span>
         </div>
         <div class="sp-row-ctrl">
-          <button class="btn btn-secondary btn-sm" @click.stop="onOpenShortcutHelp">
-            <span>{{ t('settings.shortcutHelp') }}</span>
+          <button class="btn btn-secondary btn-sm" :aria-label="t('common.view') + ' ' + t('settings.shortcutHelp')" @click.stop="onOpenShortcutHelp">
+            {{ t('common.view') }}
           </button>
         </div>
       </div>
@@ -33,7 +33,7 @@
           <span class="sp-row-title">{{ t('settings.feedback') }}</span>
         </div>
         <div class="sp-row-ctrl">
-          <button class="btn btn-primary btn-sm" @click.stop="onFeedback">{{ t('settings.feedback') }}</button>
+          <button class="btn btn-secondary btn-sm" :aria-label="t('settings.actWrite') + ' ' + t('settings.feedback')" @click.stop="onFeedback">{{ t('settings.actWrite') }}</button>
         </div>
       </div>
     </div>

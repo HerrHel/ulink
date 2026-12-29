@@ -17,7 +17,6 @@
       <div class="pur-head">
         <div class="pur-head-main">
           <h3 class="pur-title">{{ isUserPro ? t('purchase.renewTitle') : t('purchase.title') }}</h3>
-          <p class="pur-subtitle">{{ t('purchase.subtitle') }}</p>
           <!-- 已是 PRO：说明提前续费会从到期日起顺延（settle_paid_order 叠加有效期），剩余天数不浪费 -->
           <p v-if="renewDaysLeft !== null" class="pur-renew-note" data-testid="purchase-renew-note">
             {{ t('purchase.renewCarryOver', { n: renewDaysLeft }) }}
@@ -423,11 +422,6 @@ watch(effectivePlanId, () => applyPlanSelection(plans.value))
   font-weight: 700;
   color: var(--text);
   letter-spacing: -0.01em;
-}
-.pur-subtitle {
-  margin: 0;
-  font-size: var(--fs-xs, 0.75rem);
-  color: var(--text-secondary);
 }
 .pur-pending {
   display: flex;

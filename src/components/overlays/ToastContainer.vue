@@ -3,7 +3,7 @@
     <div v-for="toast in store.toasts" :key="toast.id"
          :class="['toast', toast.ok ? 'ok' : 'err']"
          :style="{ opacity: toast.opacity, transform: toast.transform, transition: toast.transition || '' }">
-      <span aria-hidden="true" v-html="toast.ok ? I.external : I.trash" class="toast-icon"></span>
+      <span aria-hidden="true" v-html="toast.ok ? I.check : I.alert" class="toast-icon"></span>
       <span v-text="toast.msg"></span>
     </div>
   </div>

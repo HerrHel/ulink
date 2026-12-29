@@ -143,7 +143,7 @@ import { preloadSearchLibs } from '../../lib/search.js'
 const SettingsPanel = defineAsyncComponent(() => import('./SettingsPanel.vue'))
 // 只有登录后点同步状态才用到，不占首屏
 const SyncStatusPopover = defineAsyncComponent(() => import('../overlays/SyncStatusPopover.vue'))
-import { displayText } from '../../utils.js'
+import { catLabel, displayText } from '../../utils.js'
 import { isUnnamedGroupName } from '../../composables/domain/useGroup.js'
 import { t, tN } from '../../i18n/index.js'
 
@@ -234,7 +234,7 @@ const panelTitle = computed(() => {
   if (shareMode.value?.kind === 'category' && share.category) {
     return displayText(share.category.name) || t('shell.allBookmarks')
   }
-  return displayText((dataStore.categoryMap[ui.curCat] || {}).name) || t('shell.allBookmarks')
+  return catLabel(dataStore.categoryMap[ui.curCat]) || t('shell.allBookmarks')
 })
 const panelCountText = computed(() => {
   if (ui.activeView === 'ai') {

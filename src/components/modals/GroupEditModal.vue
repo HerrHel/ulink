@@ -4,7 +4,7 @@
       <div class="modal-head"><h2>{{ t('ctx.editGroup') }}</h2><button class="modal-close" @click="onClose" :title="t('common.close')" :aria-label="t('common.close')" v-html="I.close"></button></div>
       <div class="modal-body">
         <div class="form-group"><label class="form-label" for="geName">{{ t('modal.groupEdit.name') }}</label><input type="text" class="form-input" id="geName" ref="geNameRef" v-model="geForm.name" :placeholder="t('modal.groupEdit.name')"></div>
-        <div class="form-group"><label class="form-label" for="geCatId">{{ t('modal.bookmark.category') }}</label><select class="form-select" id="geCatId" v-model="geForm.catId"><option v-for="c in categoryOptions" :key="c.id" :value="c.id">{{ displayText(c.name) }}</option></select></div>
+        <div class="form-group"><label class="form-label" for="geCatId">{{ t('modal.bookmark.category') }}</label><select class="form-select" id="geCatId" v-model="geForm.catId"><option v-for="c in categoryOptions" :key="c.id" :value="c.id">{{ catLabel(c) }}</option></select></div>
         <div class="form-group">
           <label class="form-label" for="geIcon">{{ t('modal.bookmark.customIcon') }}</label>
           <input type="url" class="form-input" id="geIcon" v-model="geForm.icon" :placeholder="t('modal.bookmark.iconUrlPlaceholder')" @input="onPreviewGeIconUrl">
@@ -45,7 +45,7 @@ import { ref, computed, watch, nextTick } from 'vue'
 import { useAppStore } from '../../stores/app.js'
 import { I } from '../../config/icons.js'
 import { ATTR_IS_GROUP } from '../../config/constants.js'
-import { displayText } from '../../utils.js'
+import { catLabel, displayText } from '../../utils.js'
 import { faviconUrl, domainName } from './groupEditUrl.js'
 import { geForm, saveGroupEdit, closeGroupEdit, previewGeIconUrl, clearGeIcon } from '../../composables/domain/useGroup.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'

@@ -54,7 +54,7 @@
                   v-for="card in attachedCardsList"
                   :key="card.id"
                   class="ai-attach-pill"
-                  :class="card.type"
+                  :class="{ cat: card.type === 'cat' }"
                 >
                   <span class="pill-dot"></span>
                   <span v-if="card.type === 'cat'" class="pill-cat-icon" aria-hidden="true">
@@ -63,7 +63,7 @@
                     </svg>
                   </span>
                   <span class="pill-title">{{ displayText(card.title) }}</span>
-                  <button class="pill-close" @click.stop="ui.removeAiAttachedCard(card.id)">&times;</button>
+                  <button class="pill-close" @click.stop="ui.removeAiAttachedCard(card.id)" :aria-label="t('common.delete')" v-html="I.close"></button>
                 </div>
                 <div
                   v-for="file in ui.aiAttachedFiles"
@@ -76,7 +76,7 @@
                     </svg>
                   </span>
                   <span class="pill-title">{{ file.name }}</span>
-                  <button class="pill-close" @click.stop="ui.removeAiAttachedFile(file.id)">&times;</button>
+                  <button class="pill-close" @click.stop="ui.removeAiAttachedFile(file.id)" :aria-label="t('common.delete')" v-html="I.close"></button>
                 </div>
               </div>
             </template>
@@ -201,6 +201,7 @@
 import { ref, computed, nextTick, watch } from 'vue'
 import { useUIStore } from '../../stores/ui.js'
 import { t, isZh } from '../../i18n/index.js'
+import { I } from '../../config/icons.js'
 import ChatStream from './ChatStream.vue'
 import { createChatStreamController } from './chatStreamController.js'
 import ChatConvHeader from './ChatConvHeader.vue'
@@ -640,10 +641,15 @@ watch(aiQuery, () => {
 .ai-attach-pill .pill-close {
   background: transparent;
   border: none;
-  font-size:var(--fs-sm);
+  display: inline-flex;
   color: var(--text-muted);
   cursor: pointer;
-  padding: 0 2px;
+  padding: 3px;
+  margin-right: -3px;
+}
+.ai-attach-pill .pill-close :deep(svg) {
+  width: 11px;
+  height: 11px;
 }
 
 /* ── 最近会话轻量悬浮底座（严格单行，保留续聊能力，绝不占据主舞台） ── */

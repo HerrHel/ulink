@@ -34,7 +34,8 @@
                 <span class="sp-sync-dot" :class="syncState.dotClass"></span>{{ syncState.label }}
               </span>
             </div>
-            <span class="sp-row-desc">{{ syncDetailDesc }}</span>
+            <!-- 一切正常时旁边的状态已写明「刚刚同步」，不再重复一行 -->
+            <span v-if="syncState.level !== 'ok' || !sync.lastSyncAt.value" class="sp-row-desc">{{ syncDetailDesc }}</span>
             <!-- 异常与错误明细提示 -->
             <div v-if="syncErrorMessage" class="sp-sync-error-banner" :class="{ 'is-quota': syncState.level === 'quota' }" data-testid="lv-sync-error-banner">
               <span class="sp-error-icon" aria-hidden="true" v-html="I.alert"></span>
@@ -74,13 +75,12 @@
               {{ t('sync.viewConflicts') }}
             </button>
             <button
-              class="btn btn-ghost btn-sm"
+              class="sp-quiet-link"
               data-testid="sp-resync-all-btn"
               :disabled="isSyncing || isResyncing"
               @click.stop="onResyncAll"
               :title="t('sync.resyncAllHint')"
             >
-              <span aria-hidden="true" v-html="I.cloud"></span>
               {{ isResyncing ? t('sync.resyncing') : t('sync.resyncAll') }}
             </button>
           </div>
@@ -147,9 +147,8 @@
             <span class="sp-row-title">{{ t('settings.setPassword') }}</span>
           </div>
           <div class="sp-row-ctrl">
-            <button class="btn btn-secondary btn-sm" id="spSetPasswordBtn" @click.stop="onOpenSetPassword">
-              <span aria-hidden="true" v-html="I.password"></span>
-              {{ t('settings.setPassword') }}
+            <button class="btn btn-secondary btn-sm" id="spSetPasswordBtn" :aria-label="t('settings.setPassword')" @click.stop="onOpenSetPassword">
+              {{ t('settings.actSet') }}
             </button>
           </div>
         </div>
@@ -160,9 +159,8 @@
             <span class="sp-row-desc">{{ t('settings.signOutDesc') }}</span>
           </div>
           <div class="sp-row-ctrl">
-            <button class="btn btn-ghost btn-sm text-danger" @click.stop="onLogout">
-              <span aria-hidden="true" v-html="I.logout"></span>
-              {{ t('userPopover.signOut') }}
+            <button class="btn btn-ghost btn-sm text-danger" :aria-label="t('userPopover.signOut')" @click.stop="onLogout">
+              {{ t('settings.actSignOut') }}
             </button>
           </div>
         </div>
@@ -252,11 +250,8 @@
       </div>
     </div>
 
-    <!-- 账号注销卡片 -->
     <SettingsExtCredentialsCard />
     <SettingsExtWebAssistCard />
-
-    <SettingsDeleteAccountCard v-if="auth.isLoggedIn" />
   </div>
 
   <!-- Tab 2: 外观与视图 -->
@@ -265,7 +260,6 @@
 <script setup lang="ts">
 import SettingsExtCredentialsCard from './SettingsExtCredentialsCard.vue'
 import SettingsExtWebAssistCard from './SettingsExtWebAssistCard.vue'
-import SettingsDeleteAccountCard from './SettingsDeleteAccountCard.vue'
 /** 设置面板 ·「账号与安全（登录 / 同步状态 / 资料编辑 / 端到端加密 / 注销）」标签页。共享实例经 settingsContext 注入，见该文件说明。 */
 import { computed, ref, reactive } from 'vue'
 import { useUIStore, type E2EUnlockInitialMode } from '../../../stores/ui.js'

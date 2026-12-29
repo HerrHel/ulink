@@ -9,9 +9,9 @@
       <div v-if="!verificationId" class="sp-row-ctrl">
         <button
           type="button" class="btn btn-danger btn-sm" data-testid="lv-delete-account"
-          :disabled="busy" @click.stop="onStart"
+          :disabled="busy" :aria-label="t('settings.deleteAccount')" @click.stop="onStart"
         >
-          {{ busy ? t('modal.auth.sending') : t('settings.deleteAccount') }}
+          {{ busy ? t('modal.auth.sending') : t('settings.actDelete') }}
         </button>
       </div>
     </div>

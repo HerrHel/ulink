@@ -66,3 +66,24 @@ describe('AppNav 选中态滑块', () => {
     w.unmount()
   })
 })
+
+describe('AppNav 滑块跟随行高过渡', () => {
+  beforeEach(() => { setActivePinia(createPinia()) })
+
+  it('除侧栏外还盯住分类列表：行高过渡期间持续重测，不停在过渡前的位置', () => {
+    const seen: Element[] = []
+    const Orig = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class {
+      observe(el: Element) { seen.push(el) }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    try {
+      const w = mountNav()
+      expect(seen.some((el) => el.classList.contains('rail-nav'))).toBe(true)
+      w.unmount()
+    } finally {
+      globalThis.ResizeObserver = Orig
+    }
+  })
+})

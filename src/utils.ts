@@ -7,7 +7,7 @@ import { toast } from './lib/toast.js'
 import DOMPurify from 'dompurify'
 import { nanoid } from 'nanoid'
 import type { Bookmark, SiblingGroup, CustomAttribute, Category } from './types.js'
-import { ATTR_IS_GROUP } from './config/constants.js'
+import { ATTR_IS_GROUP, CAT_ALL, CAT_UNCATEGORIZED } from './config/constants.js'
 import { FAVICON_PROVIDER_URL } from './config/urls.js'
 import { isThreePartCipher } from './crypto.js'
 import { t } from './i18n/index.js'
@@ -63,6 +63,13 @@ export function safeIconUrl(icon?: string | null): string {
  */
 export function displayText(value: string | null | undefined): string {
   return typeof value === 'string' && isThreePartCipher(value) ? '' : (value ?? '')
+}
+
+/** 分类显示名：「全部」「未分类」随界面语言走，不用数据里存的中文名 */
+export function catLabel(cat?: { id: string; name: string } | null): string {
+  if (cat?.id === CAT_ALL) return t('cat.all')
+  if (cat?.id === CAT_UNCATEGORIZED) return t('cat.uncategorized')
+  return displayText(cat?.name)
 }
 
 /** 带内容的危险容器：整块剥离（含其文本） */

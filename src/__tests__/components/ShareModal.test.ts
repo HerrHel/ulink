@@ -155,7 +155,7 @@ describe('ShareModal.vue — 分享管理弹窗', () => {
     expect(ui.shareModalTarget).toBeNull()
   })
 
-  it('未登录时点击开关直接拦截，不调用远程 API 且开关保持未激活', async () => {
+  it('未登录时点击开启直接拦截，不调用远程 API 且仍是未分享状态', async () => {
     const auth = useAuthStore()
     auth.user = null // 模拟未登录
 
@@ -166,12 +166,12 @@ describe('ShareModal.vue — 分享管理弹窗', () => {
       global: { plugins: [pinia] }
     })
 
-    // 点击受控开关
-    await wrapper.find('.switch-toggle-btn').trigger('click')
+    // 点击开启分享
+    await wrapper.find('.share-disabled-section .btn-primary').trigger('click')
 
-    // 验证未调用远程接口，且按钮未激活
+    // 验证未调用远程接口，且仍停在未分享状态
     expect(setGroupPublicSpy).not.toHaveBeenCalled()
-    expect(wrapper.find('.switch-toggle-btn').classes()).not.toContain('active')
+    expect(wrapper.find('.share-disabled-section').exists()).toBe(true)
   })
 
   it('快速切换分享组时，旧的访问密码状态请求晚返回不覆盖新目标状态', async () => {

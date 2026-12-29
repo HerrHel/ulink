@@ -41,24 +41,14 @@
 
     <!-- 价格区域（紧随行动按钮下方，含划线原价与立省标签） -->
     <div class="pur-card-pricing">
-      <span class="pur-from-label">{{ t('purchase.fromLabel') || '起步价' }}</span>
       <div class="pur-price-main">
         <span class="pur-amount-num">{{ priceYuan(card.priceCents) }}</span>
         <span class="pur-period-tag">/ {{ card.periodLabel }}</span>
         <!-- 被比较价：按最低档（月付）订满同周期的真实合计，划掉展示 -->
         <del v-if="card.originalPrice" class="pur-original-price">¥{{ card.originalPrice }}</del>
       </div>
-      <div v-if="card.baselineNote" class="pur-baseline-note">{{ card.baselineNote }}</div>
-
-      <!-- 立省金额一眼看清 -->
-      <div v-if="card.savingsText" class="pur-savings-row">
-        <span class="pur-savings-tag">{{ card.savingsText }}</span>
-      </div>
-
-      <div class="pur-price-sub">
-        <span v-if="card.perMonthText" class="pur-sub-unit">{{ card.perMonthText }}</span>
-        <span v-else class="pur-sub-unit-empty">&nbsp;</span>
-      </div>
+      <!-- 折合月价与省额只在这里说一次，并写清和什么比 -->
+      <div class="pur-price-sub">{{ card.priceNote }}</div>
     </div>
 
     <!-- 极简细分割线 -->
@@ -81,7 +71,7 @@
     </div>
 
     <!-- 卡片底注微说明 -->
-    <div class="pur-card-footer-note">
+    <div v-if="card.footerNote" class="pur-card-footer-note">
       {{ card.footerNote }}
     </div>
   </div>
@@ -125,7 +115,6 @@ const buttonLabel = computed(() => {
   border: 1px solid var(--border);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
   cursor: pointer;
-  min-height: 480px;
 }
 .pur-tier-card:hover {
   border-color: var(--border-hover);
@@ -166,16 +155,6 @@ const buttonLabel = computed(() => {
   font-weight: 600;
   white-space: nowrap;
 }
-.pur-tier-badge.badge-recommended {
-  background: var(--accent-light);
-  border: 1px solid var(--accent);
-  color: var(--accent);
-}
-.pur-tier-badge.badge-discount {
-  background: var(--accent-light);
-  border: 1px solid var(--accent);
-  color: var(--accent);
-}
 .pur-tier-badge.badge-current {
   background: var(--bg-alt);
   border: 1px solid var(--border);
@@ -190,7 +169,6 @@ const buttonLabel = computed(() => {
   font-size: var(--fs-xs, 0.75rem);
   color: var(--text-secondary);
   line-height: 1.45;
-  min-height: 34px;
 }
 
 /* ── 行动按钮（CTA 位于价格上方，未购显示「升级」，已购显示「续费」） ── */
@@ -260,14 +238,6 @@ const buttonLabel = computed(() => {
 .pur-card-pricing {
   margin-bottom: 16px;
 }
-.pur-from-label {
-  display: block;
-  font-size: 11px;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  margin-bottom: 2px;
-}
 .pur-price-main {
   display: flex;
   align-items: baseline;
@@ -292,40 +262,12 @@ const buttonLabel = computed(() => {
   margin-left: 6px;
   font-weight: 500;
 }
-/* 立省标签 */
-.pur-savings-row {
-  margin-top: 4px;
-  min-height: 20px;
-  display: flex;
-  align-items: center;
-}
-.pur-baseline-note {
-  font-size: 10.5px;
-  line-height: 1.4;
-  color: var(--text-muted);
-  margin-top: 3px;
-}
-.pur-savings-tag {
-  display: inline-flex;
-  align-items: center;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--accent);
-  background: var(--accent-light);
-  padding: 2px 7px;
-  border-radius: var(--radius-xs, 4px);
-}
-
 .pur-price-sub {
-  margin-top: 3px;
+  margin-top: 6px;
   min-height: 16px;
-}
-.pur-sub-unit {
   font-size: 11px;
+  line-height: 1.45;
   color: var(--text-muted);
-}
-.pur-sub-unit-empty {
-  visibility: hidden;
 }
 
 .pur-card-divider {
@@ -389,4 +331,10 @@ const buttonLabel = computed(() => {
   line-height: 1.4;
 }
 
+/* 单列（手机）时 PRO 排在免费版前面：打开这页就是来看 PRO 的，不用先滑过整张免费版 */
+@media (max-width: 720px) {
+  .pur-tier-card.is-free {
+    order: 1;
+  }
+}
 </style>

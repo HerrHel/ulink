@@ -104,14 +104,15 @@ describe('按压反馈压过 hover（审计 #13）', () => {
   })
 })
 
-describe('紧凑导航强调条（审计 #20）', () => {
-  it('条移到右缘时圆角方向同时翻转', () => {
-    const css = readCode('src/styles/responsive.css')
-    const block = cssBlock(css, '.rail-active-pill::before{left:auto;right:0')
-    expect(block).not.toBe('')
-    expect(block).toContain('right:0')
-    // 右缘条的外露边在左侧：3px 0 0 3px；沿用左缘条的 0 3px 3px 0 是反的
-    expect(block).toContain('border-radius:3px 0 0 3px')
+describe('紧凑导航（只剩图标）居中对齐', () => {
+  const css = readCode('src/styles/responsive.css')
+
+  it('不画侧边竖条：选中只靠底色与图标颜色', () => {
+    expect(css).toContain('.rail-active-pill::before{display:none}')
+  })
+
+  it('图标行 gap 归零：文字字号缩成 0 仍占 flex 项，留间距会把图标推偏', () => {
+    expect(css).toMatch(/font-size:0;[^}]*justify-content:center;[^}]*gap:0/)
   })
 })
 

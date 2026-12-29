@@ -30,9 +30,8 @@
                 @click="open = false"
                 :title="t('common.close')"
                 :aria-label="t('common.close')"
-              >
-                &times;
-              </button>
+                v-html="I.close"
+              ></button>
             </div>
           </div>
 
@@ -54,9 +53,8 @@
               class="search-clear-btn"
               :aria-label="isZh ? '清除搜索' : 'Clear search'"
               @click="searchQuery = ''"
-            >
-              &times;
-            </button>
+              v-html="I.close"
+            ></button>
           </div>
 
           <!-- 会话滚动列表 -->
@@ -123,6 +121,7 @@
  */
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { t, isZh } from '../../i18n/index.js'
+import { I } from '../../config/icons.js'
 import type { AiChatSession } from '../../lib/ai/chatSessions.js'
 import { matchesSessionQuery } from '../../lib/ai/sessionSearch.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
@@ -289,13 +288,28 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
 .drawer-close-btn {
   background: transparent;
   border: none;
-  font-size:var(--fs-xl);
-  line-height: 1;
+  display: inline-flex;
   color: var(--text-muted);
   cursor: pointer;
-  padding: 2px 6px;
+  padding: 7px;
   border-radius: var(--radius-xs, 4px);
   transition: color 0.15s ease;
+}
+
+/* 焦点环画在圆角外框上，输入框自身不再套一个方框 */
+.history-drawer-search-box:focus-within {
+  border-color: var(--accent);
+}
+.history-drawer-search-box input:focus-visible {
+  box-shadow: none;
+}
+.drawer-close-btn :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+.search-clear-btn :deep(svg) {
+  width: 12px;
+  height: 12px;
 }
 
 .drawer-close-btn:hover {
@@ -337,9 +351,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
   border: none;
   color: var(--text-muted);
   cursor: pointer;
-  font-size: 1rem;
-  line-height: 1;
-  padding: 0 4px;
+  display: inline-flex;
+  padding: 4px;
 }
 
 .history-drawer-scroll {
@@ -460,6 +473,14 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
 .drawer-session-card:hover .session-card-del-btn,
 .drawer-session-card:focus-within .session-card-del-btn {
   opacity: 0.7;
+}
+/* 触屏没有悬停，删除按钮常显 */
+@media (hover: none) {
+  .session-card-del-btn {
+    opacity: 0.7;
+    padding: 10px;
+    margin-right: -6px;
+  }
 }
 /* 键盘 Tab 到删除按钮时必须看得见 */
 .session-card-del-btn:focus-visible {

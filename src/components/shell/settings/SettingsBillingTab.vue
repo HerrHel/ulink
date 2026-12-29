@@ -14,6 +14,16 @@
         <div class="sp-row-ctrl">
           <span class="sp-sync-status" data-testid="lv-entitlement-plan">{{ entitlementLabel }}</span>
           <span v-if="entitlement.isPaid && entitlement.expiresAt" class="hidden" data-testid="lv-entitlement-expiry">{{ entitlement.expiresAt }}</span>
+          <!-- 价格与套餐来自服务端 plans 表，前端不硬编码 -->
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm sp-upgrade-btn"
+            data-testid="lv-upgrade-btn"
+            :aria-label="entitlement.isPaid ? t('purchase.renewTitle') : t('purchase.title')"
+            @click="showPurchase = true"
+          >
+            {{ entitlement.isPaid ? t('purchase.renew') : t('purchase.upgrade') }}
+          </button>
         </div>
       </div>
       <!-- 免费用户：AI 终身试用剩余次数（与 AI 助手输入框标签同一数据源） -->
@@ -83,22 +93,6 @@
           <div class="sp-quota-bar" role="progressbar" :aria-valuenow="quotaPct" aria-valuemin="0" aria-valuemax="100">
             <div class="sp-quota-fill" :class="{ warn: quotaPct >= 80 }" :style="{ width: quotaPct + '%' }"></div>
           </div>
-        </div>
-      </div>
-      <!-- 在线订阅入口：价格与套餐来自服务端 plans 表，前端不硬编码 -->
-      <div class="sp-card-row">
-        <div class="sp-row-meta">
-          <span class="sp-row-title">{{ entitlement.isPaid ? t('purchase.renewTitle') : t('purchase.title') }}</span>
-        </div>
-        <div class="sp-row-ctrl">
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm sp-upgrade-btn"
-            data-testid="lv-upgrade-btn"
-            @click="showPurchase = true"
-          >
-            {{ entitlement.isPaid ? t('purchase.renew') : t('purchase.upgrade') }}
-          </button>
         </div>
       </div>
       <div class="sp-card-row">
@@ -242,6 +236,9 @@
 
     <!-- 开放接口（API / MCP）：PRO 权益，个人访问令牌自助管理 -->
     <SettingsApiTokensCard @upgrade="showPurchase = true" />
+
+    <!-- 注销账号：危险操作放整页最末 -->
+    <SettingsDeleteAccountCard v-if="auth.isLoggedIn" />
   </div>
 </template>
 
@@ -264,6 +261,7 @@ import { t, useI18n } from '../../../i18n/index.js'
 import { useSettingsContext } from './settingsContext.js'
 import { useEntitlement, changeQuotaTimezone } from '../../../composables/domain/useEntitlement.js'
 import SettingsApiTokensCard from './SettingsApiTokensCard.vue'
+import SettingsDeleteAccountCard from './SettingsDeleteAccountCard.vue'
 import { browserTimeZone, timeZoneLabel, formatLocalMoment } from '../../../lib/quotaTime.js'
 
 const { fetchTransactions, formatTxTime, prevTxPage, nextTxPage, hasNextTx, hasPrevTx, txPageSize, txPage, totalTx, loadingTx, transactions, refreshEntitlement, entitlement, auth, showPurchase, aiQuota } = useSettingsContext()

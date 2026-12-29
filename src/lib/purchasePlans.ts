@@ -28,10 +28,8 @@ export interface TierCardView extends PlanRow {
   badgeClass: string
   periodLabel: string
   originalPrice?: number
-  /** 被比较价的构成说明（例：按月订阅 12 个月合计 ¥180），避免只标一个无出处的数字 */
-  baselineNote?: string
-  savingsText?: string
-  perMonthText: string
+  /** 价格下方唯一一行说明：折合月价 + 比按月订阅省多少（写清比较基准，不只标一个数字） */
+  priceNote: string
   footerNote: string
   bullets: FeatureBullet[]
 }
@@ -141,11 +139,11 @@ function buildFreeCard(free: PlanRow, ctx: CardBuildContext): TierCardView {
     isFree: true,
     isCurrent: ctx.isCurrentFree,
     isRecommended: false,
-    badge: ctx.isCurrentFree ? t('purchase.currentPlanBadge') : '',
+    badge: '', // 按钮已写「当前方案」，不再重复徽标
     badgeClass: 'badge-current',
     periodLabel: t('purchase.card.lifetime'),
-    perMonthText: t('purchase.card.freeForever'),
-    footerNote: t('purchase.card.freeFooter'),
+    priceNote: '',
+    footerNote: '',
     bullets: [
       // 合规修订：加密范围改为仅账号字段，其余明文；已下线能力改为轻量平台解析
       { text: t('purchase.card.freeB1'), sub: t('purchase.card.freeB1Sub') },
@@ -162,8 +160,6 @@ function buildFreeCard(free: PlanRow, ctx: CardBuildContext): TierCardView {
 
 function buildPaidBullets(
   p: PlanRow,
-  kind: { isYearly: boolean; isQuarterly: boolean; isMonthly: boolean },
-  saving: { cents: number; pct: number },
   isZh: boolean,
 ): FeatureBullet[] {
   const f = p.features || {}
@@ -172,7 +168,8 @@ function buildPaidBullets(
   // n 按语言格式化：中文「780」（万字），英文「16.8M」（百万字，避免「6000k」）
   const aiChars = isZh ? aiCharsNum : `${aiCharsNum / 100}M`
 
-  const bullets: FeatureBullet[] = [
+  // 只列免费版没有的权益；价格相关的话（省多少、锁价）在价格行与底注各说一次，不再混进权益清单
+  return [
     // 合规修订：平台视频深度解析已下线，能力名统一为轻量平台解析与聊天媒体解析
     { text: t('purchase.card.b1'), sub: t('purchase.card.b1Sub'), highlight: true },
     { text: t('purchase.card.b2'), sub: t('purchase.card.b2Sub'), highlight: true },
@@ -188,30 +185,8 @@ function buildPaidBullets(
     { text: t('purchase.card.b4'), sub: t('purchase.card.b4Sub', { n: f['linkcheck.auto.max'] || 500 }), highlight: true },
     // 云端历史保留期：PRO 相对免费版的真实差异点，天数取自 plans.features
     ...(f['history.days'] ? [{ text: t('purchase.card.b7', { n: f['history.days'] }), sub: t('purchase.card.b7Sub'), highlight: true }] : []),
-    // 合规修订：加密范围如实说明为仅账号字段，其余内容明文存储
-    { text: t('purchase.card.b5'), sub: t('purchase.card.b5Sub'), highlight: false },
     { text: t('purchase.card.b6'), sub: t('purchase.card.b6Sub'), highlight: false },
   ]
-
-  if (kind.isYearly) {
-    // 合规修订：改为中性表述「订阅期内价格锁定」，不暗示限时/限量
-    bullets.unshift({
-      text: t('purchase.card.yearlyExtraTitle'),
-      sub: saving.cents > 0 ? t('purchase.card.yearlyExtraSubSaving', { price: yen(saving.cents) }) : t('purchase.card.yearlyExtraSub'),
-      highlight: true,
-    })
-  } else if (kind.isQuarterly) {
-    bullets.unshift({
-      text: saving.cents > 0
-        ? t('purchase.card.quarterlyExtraTitle', { price: yen(saving.cents), pct: saving.pct })
-        : t('purchase.card.quarterlyExtraTitleNoSaving'),
-      sub: t('purchase.card.quarterlyExtraSub', { perMonth: perMonth(p) }),
-      highlight: true,
-    })
-  } else if (kind.isMonthly) {
-    bullets.unshift({ text: t('purchase.card.monthlyExtraTitle'), sub: t('purchase.card.monthlyExtraSub'), highlight: true })
-  }
-  return bullets
 }
 
 function buildPaidCard(p: PlanRow, monthlyBaseCents: number, ctx: CardBuildContext): TierCardView {
@@ -233,48 +208,33 @@ function buildPaidCard(p: PlanRow, monthlyBaseCents: number, ctx: CardBuildConte
   if (isQuarterly && monthlyBaseCents > 0) baseCents = monthlyBaseCents * 3
   else if (isYearly && monthlyBaseCents > 0) baseCents = monthlyBaseCents * 12
   const savingCents = baseCents > p.priceCents ? baseCents - p.priceCents : 0
-  const savingYuan = Math.round(savingCents / 100)
-  const savingPct = baseCents > 0 && savingCents > 0 ? Math.round((savingCents / baseCents) * 100) : 0
   const originalPrice: number | undefined = savingCents > 0 ? Math.round(baseCents / 100) : undefined
   const baselineMonths = isYearly ? 12 : isQuarterly ? 3 : 0
-  const baselineNote = savingCents > 0 && baselineMonths > 0
-    ? t('purchase.card.baselineNote', { months: baselineMonths, price: yen(baseCents) })
-    : undefined
-  let savingsText: string | undefined
+  const perMonthText = perMonth(p)
+  const priceNote = savingCents > 0 && baselineMonths > 0
+    ? t('purchase.card.priceNote', { perMonth: perMonthText, months: baselineMonths, base: yen(baseCents), price: yen(savingCents) })
+    : perMonthText
 
   if (isYearly) {
-    // 合规修订：去限时/限量包装与硬编码月均金额；省额注明「较按月订阅同周期合计省」
     chineseName = t('purchase.card.planYearly')
-    desc = t('purchase.yearlySlogan') || '适合高频使用，订阅期内价格不变'
-    footerNote = t('purchase.earlyBirdFootnote') || '订阅期内价格锁定：开通即锁定当期价格，整个订阅期内不再调价；到期续费按届时公示价格。'
-    if (savingCents > 0) savingsText = t('purchase.card.savingYearly', { price: yen(savingCents), pct: savingPct })
+    desc = t('purchase.yearlySlogan')
+    footerNote = t('purchase.earlyBirdFootnote')
   } else if (isQuarterly) {
     chineseName = t('purchase.card.planQuarterly')
-    desc = t('purchase.quarterlySlogan') || '按季订阅，功能与其他 PRO 档位相同，折算每月更优惠'
-    footerNote = t('purchase.quarterlyFootnote') || '单次开通即刻生效，季度进阶优选，到期不自动续费。'
-    if (savingCents > 0) savingsText = t('purchase.card.savingQuarterly', { price: yen(savingCents), pct: savingPct, perMonth: perMonth(p) })
+    desc = t('purchase.quarterlySlogan')
+    footerNote = t('purchase.quarterlyFootnote')
   } else if (isMonthly) {
     chineseName = t('purchase.card.planMonthly')
-    desc = t('purchase.monthlySlogan') || '灵活按月进阶，解锁轻量平台解析与 AI 知识深加工，无续费压力。'
-    footerNote = t('purchase.monthlyFootnote') || '单次开通即刻生效，随订随用，到期不自动续费。'
+    desc = t('purchase.monthlySlogan')
+    footerNote = t('purchase.monthlyFootnote')
     // 月付即基准价，没有可对比的更高参照价——不显示划线原价与立省
   }
 
   let badge = ''
   let badgeClass = ''
-  const savingSuffix = savingYuan > 0 ? t('purchase.card.savingSuffix', { price: yen(savingCents) }) : ''
   if (isCurrent) {
     badge = t('purchase.currentPlanBadge')
     badgeClass = 'badge-current'
-  } else if (isRecommended) {
-    badge = `${t('purchase.earlyBirdBadge')}${savingSuffix}`
-    badgeClass = 'badge-recommended'
-  } else if (isQuarterly) {
-    badge = `${t('purchase.quarterlyBadge')}${savingSuffix}`
-    badgeClass = 'badge-discount'
-  } else if (isMonthly) {
-    badge = t('purchase.monthlyBadge')
-    badgeClass = 'badge-discount'
   } else if (isTest) {
     badge = t('purchase.card.testBadge')
     badgeClass = 'badge-test'
@@ -291,11 +251,9 @@ function buildPaidCard(p: PlanRow, monthlyBaseCents: number, ctx: CardBuildConte
     badge,
     badgeClass,
     originalPrice,
-    baselineNote,
-    savingsText,
+    priceNote,
     periodLabel: isYearly ? t('purchase.card.yearUnit') : isQuarterly ? t('purchase.card.quarterUnit') : isMonthly ? t('purchase.card.monthUnit') : days(d),
-    perMonthText: perMonth(p),
-    bullets: buildPaidBullets(p, { isYearly, isQuarterly, isMonthly }, { cents: savingCents, pct: savingPct }, ctx.isZh),
+    bullets: buildPaidBullets(p, ctx.isZh),
   }
 }
 

@@ -224,6 +224,11 @@ defineExpose({ textareaEl })
   overflow-y: hidden;
 }
 
+/* 手机上轮换提示常放不下，右侧渐隐代替硬截断 */
+.capsule-textarea-wrap:has(textarea:placeholder-shown) {
+  -webkit-mask-image: var(--mask-fade-right);
+  mask-image: var(--mask-fade-right);
+}
 .capsule-minimal-textarea::placeholder {
   color: var(--text-muted);
   opacity: 0.55;

@@ -72,7 +72,7 @@ describe('PurchaseModal.vue（图2新格局）', () => {
     expect(yearlyCard.text()).toContain('¥108')
     // 被比较价 = 按月订阅 12 个月合计 ¥180（真实可购方案，非虚构原价）
     expect(yearlyCard.find('del').text()).toBe('¥180')
-    expect(yearlyCard.text()).toContain('按月订阅 12 个月合计 ¥180')
+    expect(yearlyCard.text()).toContain('折合 ¥9/月，比按月订阅 12 个月（¥180）省 ¥72')
 
     wrapper.unmount()
   })
@@ -98,7 +98,7 @@ describe('PurchaseModal.vue（图2新格局）', () => {
     expect(quarterlyCard.text()).toContain('PRO 季付')
     expect(quarterlyCard.find('del').text()).toBe('¥45')
     expect(quarterlyCard.text()).toContain('省 ¥9')
-    expect(quarterlyCard.text()).toContain('按月订阅 3 个月合计 ¥45')
+    expect(quarterlyCard.text()).toContain('比按月订阅 3 个月（¥45）省 ¥9')
 
     // 包年：¥108，划线 ¥180，立省 ¥72（40%），并标推荐
     await tabs[2].trigger('click')
@@ -106,8 +106,10 @@ describe('PurchaseModal.vue（图2新格局）', () => {
     const yearlyCard = wrapper.find('[data-testid="plan-plus_yearly"]')
     expect(yearlyCard.exists()).toBe(true)
     expect(yearlyCard.text()).toContain('PRO 年付')
-    // 合规修订：徽标文案由「首发早鸟」改为「订阅期内价格锁定」（见 locales/parts/purchase.ts）
-    expect(yearlyCard.text()).toContain('订阅期内价格锁定')
+    // 锁价只在底注说一次；省额只在价格行说一次，不再有徽标 / 标签 / 权益重复
+    expect(yearlyCard.find('.pur-card-footer-note').text()).toContain('整个订阅期内不再调价')
+    expect(yearlyCard.find('.pur-tier-badge').exists()).toBe(false)
+    expect(yearlyCard.text().match(/省/g)).toHaveLength(1)
     expect(yearlyCard.find('del').text()).toBe('¥180')
     expect(yearlyCard.text()).toContain('省 ¥72')
     expect(yearlyCard.classes()).toContain('is-recommended')
@@ -219,7 +221,7 @@ describe('PurchaseModal.vue（图2新格局）', () => {
     proWrapper.unmount()
   })
 
-  it('6. 月付不显示冗余的折合单价，季付角标使用统一折扣类', async () => {
+  it('6. 月付不显示冗余的折合单价，季付省额只出现一次', async () => {
     const wrapper = mount(PurchaseModal, {
       props: { visible: true },
       attachTo: document.body,
@@ -236,8 +238,7 @@ describe('PurchaseModal.vue（图2新格局）', () => {
     await nextTick()
     const quarterlyCard = wrapper.find('[data-testid="plan-pro_quarterly"]')
     expect(quarterlyCard.text()).toContain('省 ¥9')
-    const badge = quarterlyCard.find('.pur-tier-badge')
-    expect(badge.classes()).toContain('badge-discount')
+    expect(quarterlyCard.text().match(/省/g)).toHaveLength(1)
 
     wrapper.unmount()
   })

@@ -9,7 +9,7 @@
  * SyncStatusPopover 的「上次同步时间」展示真值源，是用户可见的同步状态指示器。
  *
  * computed 承载 7 分支运行时计算：
- *   1. syncStatus==='syncing' → '同步中...'
+ *   1. syncStatus==='syncing' → '同步中…'
  *   2. syncStatus==='error' → '同步失败'
  *   3. pending = _dirtyIds.size + _deletedIds.size + _newIds.size > 0 → `${pending} 项待同步`
  *      （聚合三类 dirty id set，用户可见「N 项待同步」徽章数据源）
@@ -68,14 +68,14 @@ describe('syncLabel 7 分支护栏', () => {
     dataStore._newIds = new Set()
   }
 
-  it('分支 1：syncStatus==="syncing" → "同步中..."（优先于 pending 与 lastSyncAt）', () => {
+  it('分支 1：syncStatus==="syncing" → "同步中…"（优先于 pending 与 lastSyncAt）', () => {
     clearPending()
     // 即使有 pending 与过期 lastSyncAt，syncing 字面优先
     syncStore.setSyncStatus('syncing')
     syncStore.setLastSyncAt(1000) // 远古 lastSyncAt
     dataStore._dirtyIds = new Set(['a', 'b'])
     const { syncLabel } = useCloudSync()
-    expect(syncLabel.value).toBe('同步中...')
+    expect(syncLabel.value).toBe('同步中…')
   })
 
   it('分支 2：syncStatus==="error" → "同步失败"（优先于 pending 与 lastSyncAt）', () => {
@@ -231,7 +231,7 @@ describe('syncLabel 7 分支护栏', () => {
     expect(syncLabel.value).toBe('未同步')
 
     syncStore.setSyncStatus('syncing')
-    expect(syncLabel.value).toBe('同步中...')
+    expect(syncLabel.value).toBe('同步中…')
 
     syncStore.setSyncStatus('success')
     syncStore.setLastSyncAt(Date.now())

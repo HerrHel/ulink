@@ -10,19 +10,18 @@
           <div class="e2e-info">
             <p>{{ t('vaultModal.intro1') }}</p>
             <p>{{ t('vaultModal.intro2') }}</p>
-            <p>{{ t('vaultModal.intro3') }}</p>
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('vaultModal.setMasterPwLabel') }}</label>
             <div class="pw-input-wrap">
-              <input :type="showPw ? 'text' : 'password'" class="form-input" data-testid="lv-vault-setup-password" v-model="masterPw" :placeholder="t('e2e.pwPlaceholder')" @keydown.enter="onNext">
+              <input :type="showPw ? 'text' : 'password'" class="form-input" data-testid="lv-vault-setup-password" v-model="masterPw" :placeholder="t('vaultModal.newPwPlaceholder')" @keydown.enter="onNext">
               <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showPw = !showPw" v-html="showPw ? I.eyeOff : I.eye"></button>
             </div>
           </div>
           <div class="form-group">
-            <label class="form-label">{{ t('e2e.confirmPwLabel') }}</label>
+            <label class="form-label">{{ t('vaultModal.newPwConfirmLabel') }}</label>
             <div class="pw-input-wrap">
-              <input :type="showPw2 ? 'text' : 'password'" class="form-input" data-testid="lv-vault-setup-password2" v-model="masterPw2" :placeholder="t('e2e.confirmPwPlaceholder')" @keydown.enter="onNext">
+              <input :type="showPw2 ? 'text' : 'password'" class="form-input" data-testid="lv-vault-setup-password2" v-model="masterPw2" :placeholder="t('vaultModal.newPwConfirmPlaceholder')" @keydown.enter="onNext">
               <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showPw2 = !showPw2" v-html="showPw2 ? I.eyeOff : I.eye"></button>
             </div>
           </div>

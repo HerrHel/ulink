@@ -17,9 +17,8 @@
           <span class="sp-row-title">{{ t('settings.checkDeadLinks') }}</span>
         </div>
         <div class="sp-row-ctrl">
-          <button class="btn btn-secondary btn-sm" :class="{ checking: dlChecking }" @click.stop="onCheckDeadLinks" :disabled="dlChecking">
-            <span aria-hidden="true" v-html="I.radar"></span>
-            <span>{{ dlChecking ? t('settings.checking') : t('settings.checkDeadLinks') }}</span>
+          <button class="btn btn-secondary btn-sm" :class="{ checking: dlChecking }" :aria-label="t('settings.checkDeadLinks')" @click.stop="onCheckDeadLinks" :disabled="dlChecking">
+            <span>{{ dlChecking ? t('settings.checking') : t('settings.actCheck') }}</span>
             <span v-if="deadCount > 0" class="sp-badge">{{ deadCount }}</span>
             <span v-if="blockedCount > 0" class="sp-badge sp-badge-gfw">{{ blockedCount }}</span>
           </button>

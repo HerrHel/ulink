@@ -39,18 +39,6 @@
               <div v-if="isGroup && !isPublic" class="share-toggle-desc">{{ t('modal.share.reopenNote') }}</div>
               <div v-if="hasUploadedImage" class="share-toggle-desc">{{ t('modal.share.imageNote') }}</div>
             </div>
-            <button
-              type="button"
-              role="switch"
-              :aria-checked="isPublic"
-              class="switch-toggle-btn"
-              :class="{ active: isPublic, disabled: operating }"
-              :disabled="operating"
-              :title="isPublic ? t('modal.share.stopShare') : t('modal.share.enableShare')"
-              @click.stop="onTogglePublic"
-            >
-              <span class="switch-slider"></span>
-            </button>
           </div>
 
           <!-- 开启状态下的链接与操作 -->
@@ -563,14 +551,6 @@ async function onStopShare() {
   }
 }
 
-async function onTogglePublic() {
-  if (operating.value) return
-  if (isPublic.value) {
-    await onStopShare()
-  } else {
-    await onEnableShare()
-  }
-}
 onBeforeUnmount(() => {
   if (copyTimer) {
     clearTimeout(copyTimer)

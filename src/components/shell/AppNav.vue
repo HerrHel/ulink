@@ -47,6 +47,7 @@
         :class="{ active: uiStore.activeView === 'bookmarks' && curCat === cat.id }"
         :data-cat-id="cat.id"
         :draggable="cat.id !== CAT_ALL"
+        :title="getCatDisplayName(cat)"
         @click="selectCat(cat.id)"
       >
         <span v-html="getCategoryIcon(cat.icon)"></span>
@@ -121,7 +122,7 @@ import { useAuth } from '../../composables/domain/useAuth.js'
 import { useSyncState } from '../../composables/ui/useSyncStatus.js'
 import { t } from '../../i18n/index.js'
 import { pushNavState } from '../../composables/interaction/useKeyboardOps.js'
-import { displayText } from '../../utils.js'
+import { catLabel } from '../../utils.js'
 import { isThreePartCipher } from '../../crypto.js'
 
 const dataStore = useDataStore()
@@ -171,6 +172,10 @@ onMounted(() => {
   if (typeof ResizeObserver !== 'undefined' && navRef.value) {
     resizeObserver = new ResizeObserver(() => syncPill())
     resizeObserver.observe(navRef.value)
+    // 窗口跨过「只剩图标」断点时，条目高度有 0.2s 过渡：只盯侧栏本身会量到过渡前的位置，
+    // 高亮就停在错的行上。分类列表会随每行一起变高变矮，盯住它就能一直量到过渡结束。
+    const list = navRef.value.querySelector('.rail-nav')
+    if (list) resizeObserver.observe(list)
   }
   // 字体/图标异步就绪后条目宽度会变，而容器尺寸不变 → ResizeObserver 不触发，
   // 滑块会按加载前的旧宽度停着。字体就绪后补测一次（审计 #29）；
@@ -206,9 +211,7 @@ const categories = computed(() => {
   return [...virtual, ...restSorted]
 })
 function getCatDisplayName(cat: { id: string; name: string }): string {
-  if (cat.id === CAT_ALL) return t('cat.all')
-  if (cat.id === CAT_UNCATEGORIZED) return t('cat.uncategorized')
-  const dt = displayText(cat.name)
+  const dt = catLabel(cat)
   if (dt) return dt
   if (typeof cat.name === 'string' && isThreePartCipher(cat.name)) return '••••••'
   return cat.name || ''

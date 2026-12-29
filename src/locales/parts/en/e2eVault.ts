@@ -116,11 +116,13 @@ export const e2eVaultEn = {
     resetLostToast: 'Master password reset. Previously encrypted passwords are still unreadable; recover them under Settings → Account once you remember the old one',
   },
   vaultModal: {
+    newPwPlaceholder: 'Private space password (8+ chars)',
+    newPwConfirmLabel: 'Confirm private space password',
+    newPwConfirmPlaceholder: 'Re-enter private space password',
     // ── VaultSetupModal ──
     setupTitle: 'Set private space password',
-    intro1: 'Set a separate password to encrypt and protect your private space. You will need to unlock it each time you enter.',
-    intro2: 'The private space password is separate from your end-to-end encryption master password.',
-    intro3: 'Private space content is stored encrypted on this device and is not synced; only your private space password can open it. When you move items in, their synced copies and version history are deleted from the cloud at the next sync, but daily backups are kept for up to 30 days before being cleared.',
+    intro1: 'You will enter this password each time you open your private space. It is separate from your encryption master password.',
+    intro2: 'Private space content is stored encrypted on this device and is not synced; only your private space password can open it. When you move items in, their synced copies and version history are deleted from the cloud at the next sync, but daily backups are kept for up to 30 days before being cleared.',
     setMasterPwLabel: 'Set private space password',
     recoveryKeyIntro1: 'Save the recovery key below right away. It is the only way to reset your private space password if you forget it.',
     recoveryKeyIntro2: 'If you forget your private space password and lose this recovery key, it cannot be reset and the content in your private space will be permanently inaccessible.',

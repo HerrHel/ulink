@@ -5,7 +5,7 @@
     <div class="sp-card-row">
       <div class="sp-row-meta">
         <span class="sp-row-desc">{{ t('apiTokens.intro') }}</span>
-        <span v-if="endpoint" class="sp-row-desc">
+        <span v-if="endpoint && entitled" class="sp-row-desc">
           {{ t('apiTokens.endpoint') }} <code class="sp-api-code" data-testid="lv-api-endpoint">{{ endpoint }}/mcp</code>
         </span>
       </div>

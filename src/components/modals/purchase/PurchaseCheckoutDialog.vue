@@ -5,7 +5,6 @@
       <div class="pur-checkout-left">
         <div class="pur-checkout-head">
           <h4 class="pur-co-title">{{ t('purchase.checkoutTitle') }}</h4>
-          <p class="pur-co-subtitle">{{ t(phone ? 'purchase.checkoutSubtitlePhone' : 'purchase.checkoutSubtitle') }}</p>
         </div>
 
         <!-- 支付方式切换 Tab（微信支付 / 支付宝） -->
@@ -33,19 +32,6 @@
 
         <!-- 二维码扫码区 -->
         <div class="pur-qr-box">
-          <!-- 当前扫码渠道标识（让用户一眼分清微信 / 支付宝二维码） -->
-          <div
-            v-if="qrDataUrl && !creating"
-            class="pur-qr-brand"
-            :data-testid="`qr-brand-${channel}`"
-          >
-            <span class="pur-qr-brand-icon" :style="{ color: PAY_BRANDS[channel].color }">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path :d="PAY_BRANDS[channel].path" />
-              </svg>
-            </span>
-            <span class="pur-qr-brand-name">{{ t(`purchase.channel.${channel}`) }}</span>
-          </div>
           <!-- 微信里打开：支付宝通常被拦，引导到系统浏览器 -->
           <div v-if="phoneAlipay && inWechat" class="pur-phone-pay" data-testid="wechat-browser-tip">
             <p class="pur-phone-title">{{ t('purchase.phone.browserTitle') }}</p>
@@ -106,7 +92,7 @@
 
             <!-- 未登录 -->
             <div v-else-if="error === 'unauthorized'" class="pur-qr-state pur-qr-error-state">
-              <div class="pur-state-icon">🔒</div>
+              <div class="pur-state-icon" v-html="I.lock"></div>
               <p class="pur-state-title">{{ isZh ? '请先登录账号' : 'Please Sign In' }}</p>
               <p class="pur-state-desc">{{ isZh ? '登录后即可开通并绑定会员特权' : 'Sign in to activate and bind member privileges' }}</p>
               <button type="button" class="pur-btn-retry" @click="emit('login')">
@@ -116,7 +102,7 @@
 
             <!-- 其他错误（网络/服务暂时不可用） -->
             <div v-else-if="error" class="pur-qr-state pur-qr-error-state">
-              <div class="pur-state-icon">✕</div>
+              <div class="pur-state-icon" v-html="I.alert"></div>
               <p class="pur-state-title">{{ t(`purchase.error.${error}`) }}</p>
               <p v-if="error === 'network'" class="pur-state-desc pur-network-hint">
                 {{ t('purchase.networkHint') }}
@@ -143,7 +129,7 @@
 
           <template v-if="qrDataUrl && !creating && !phoneAlipay">
             <p v-if="phone && channel === 'wechat'" class="pur-phone-tip" data-testid="wechat-phone-tip">{{ t('purchase.phone.wechatTip') }}</p>
-            <p v-else class="pur-scan-tip">{{ t(`purchase.scan.${channel}`) }}</p>
+            <p v-else class="pur-scan-tip" :data-testid="`qr-brand-${channel}`">{{ t(`purchase.scan.${channel}`) }}</p>
             <p v-if="embedUrl && !expired" class="pur-countdown-tip">{{ t('purchase.alipaySlowHint') }}</p>
             <p class="pur-countdown-tip">
               {{ expired ? t('purchase.expired') : t('purchase.countdown', { time: countdown }) }}
@@ -196,9 +182,6 @@
           <h4 class="pur-intro-title">
             {{ isUserPro ? t('purchase.renewFor', { name: plan.chineseName || plan.name }) : t('purchase.upgradeTo', { name: plan.chineseName || plan.name }) }}
           </h4>
-          <p class="pur-intro-desc">
-            {{ plan.desc }}
-          </p>
         </div>
 
         <div class="pur-features-box">
@@ -208,7 +191,6 @@
               <span class="pur-chk-icon">✓</span>
               <div class="pur-chk-content">
                 <span class="pur-chk-text" :class="{ 'is-bold': item.highlight }">{{ item.text }}</span>
-                <span v-if="item.sub" class="pur-chk-sub">{{ item.sub }}</span>
               </div>
             </div>
           </div>
@@ -295,6 +277,7 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
 }
 
 .pur-checkout-dialog {
+  position: relative;
   display: grid;
   grid-template-columns: 1.15fr 1fr;
   width: min(860px, calc(100vw - 40px));
@@ -329,15 +312,10 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
 }
 
 .pur-co-title {
-  margin: 0;
+  margin: 0 0 14px;
   font-size: var(--fs-md, 0.95rem);
   font-weight: 700;
   color: var(--text);
-}
-.pur-co-subtitle {
-  margin: 4px 0 16px;
-  font-size: var(--fs-xs, 0.75rem);
-  color: var(--text-secondary);
 }
 
 /* 支付渠道切换标签（iOS / Linear 风格连体胶囊，消除碎杂色块） */
@@ -388,33 +366,6 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
 }
 
 /* 当前扫码渠道标识 */
-.pur-qr-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 10px;
-  padding: 4px 10px 4px 6px;
-  border-radius: 999px;
-  background: var(--surface-hover);
-  border: 1px solid var(--border-light);
-  font-size: var(--fs-xs, 0.75rem);
-  font-weight: 600;
-  color: var(--text);
-  line-height: 1;
-}
-.pur-qr-brand-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.pur-qr-brand-icon svg {
-  width: 18px;
-  height: 18px;
-  fill: currentColor;
-}
-.pur-qr-brand-name {
-  white-space: nowrap;
-}
 
 /* 二维码容器 */
 .pur-qr-box {
@@ -482,7 +433,7 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
 .pur-qr-state-text {
   margin: 0;
   font-size: var(--fs-xs, 0.75rem);
-  color: var(--text-muted);
+  color: #6e6860;
 }
 .pur-state-icon {
   width: 26px;
@@ -498,6 +449,10 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
   color: var(--text-muted);
   border: 1px solid var(--border-light);
 }
+.pur-state-icon :deep(svg) {
+  width: 14px;
+  height: 14px;
+}
 .pur-state-icon.pur-state-warn {
   background: var(--accent-light);
   color: var(--accent);
@@ -507,13 +462,13 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
   margin: 0 0 4px;
   font-size: var(--fs-xs, 0.75rem);
   font-weight: 600;
-  color: var(--text);
+  color: #2c2824; /* 二维码框恒为白底，深色主题下也要用深色字 */
   line-height: 1.4;
 }
 .pur-state-desc {
   margin: 0 0 8px;
   font-size: var(--fs-2xs, 0.7rem);
-  color: var(--text-muted);
+  color: #6e6860;
   line-height: 1.3;
 }
 .pur-btn-retry {
@@ -705,12 +660,6 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
   font-weight: 700;
   color: var(--text);
 }
-.pur-intro-desc {
-  margin: 6px 0 0;
-  font-size: var(--fs-xs, 0.75rem);
-  color: var(--text-secondary);
-  line-height: 1.45;
-}
 
 .pur-features-box {
   flex: 1;
@@ -752,11 +701,6 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
 .pur-chk-text.is-bold {
   font-weight: 600;
 }
-.pur-chk-sub {
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--text-muted);
-}
 
 .pur-checkout-footnote {
   margin-top: auto;
@@ -787,14 +731,26 @@ const otherChannel = computed<PaymentChannel>(() => (props.channel === 'wechat' 
     grid-template-columns: 1fr;
     max-height: 92vh;
     max-height: 92dvh;
+    /* 单列时整张卡片一起滚：原来外层裁切、左右两栏各自不滚，底部的协议与退款政策看不到 */
+    overflow-y: auto;
   }
   .pur-checkout-left {
     border-right: none;
     border-bottom: 1px solid var(--border-light);
     padding: 20px;
+    overflow: visible;
   }
+  /* 不作定位基准：关闭按钮改为相对整张卡片，落在右上角而不是半中间 */
   .pur-checkout-right {
+    position: static;
     padding: 20px;
+    overflow: visible;
+  }
+  .pur-checkout-head {
+    padding-right: 32px;
+  }
+  .pur-plan-intro {
+    padding-right: 0;
   }
 }
 </style>

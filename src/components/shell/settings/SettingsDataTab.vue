@@ -24,16 +24,16 @@
           <span class="sp-row-title">{{ t('settings.trash') }}</span>
         </div>
         <div class="sp-row-ctrl">
-          <button class="btn btn-secondary btn-sm" @click.stop="onOpenTrash">
-            <span aria-hidden="true" v-html="trashIcon"></span>
-            {{ t('settings.trash') }}
+          <span v-if="trashCount > 0" class="sp-row-desc">{{ trashCount }} {{ t('common.items') }}</span>
+          <button class="btn btn-secondary btn-sm" :aria-label="t('common.open') + ' ' + t('settings.trash')" @click.stop="onOpenTrash">
+            {{ t('common.open') }}
           </button>
         </div>
       </div>
       <div class="sp-card-row">
         <div class="sp-row-meta">
           <span class="sp-row-title">{{ t('settings.historyMax') }}</span>
-          <span class="sp-row-desc">{{ t('settings.historyMaxDesc', { n: uiStore.historyMax }) }}</span>
+          <span class="sp-row-desc">{{ t('settings.historyMaxDesc') }}</span>
         </div>
         <div class="sp-row-ctrl sp-range-ctrl">
           <input type="range" class="sp-range" min="5" max="30" step="1" v-model.number="uiStore.historyMax" @change="onHistoryMaxChange" />
@@ -51,8 +51,7 @@
         </div>
         <div class="sp-row-ctrl">
           <button class="btn btn-secondary btn-sm" @click.stop="onTriggerImport">
-            <span aria-hidden="true" v-html="I.import"></span>
-            {{ t('settings.import') }}
+            {{ t('settings.actChooseFile') }}
           </button>
         </div>
       </div>
@@ -112,9 +111,8 @@
         </div>
         <div class="sp-row-ctrl">
           <div class="sp-export-dropdown" @click.stop>
-            <button class="btn btn-secondary btn-sm" @click="exportMenuOpen = !exportMenuOpen">
-              <span aria-hidden="true" v-html="I.export"></span>
-              {{ t('settings.export') }}
+            <button class="btn btn-secondary btn-sm" :aria-expanded="exportMenuOpen" @click="exportMenuOpen = !exportMenuOpen">
+              {{ t('settings.actChooseFormat') }}
               <span class="sp-caret" :class="{ open: exportMenuOpen }">›</span>
             </button>
             <div v-if="exportMenuOpen" class="sp-export-menu">
@@ -199,7 +197,6 @@ const storageBarColor = computed(() => storageBarColorFor(storageInfo.value?.per
 
 const trashCount = computed(() => dataStore.trashCount)
 
-const trashIcon = computed(() => trashCount.value > 0 ? I.trashFull : I.trash)
 
 function onHistoryMaxChange() {
   uiStore.historyMax = Math.min(30, Math.max(5, uiStore.historyMax))
