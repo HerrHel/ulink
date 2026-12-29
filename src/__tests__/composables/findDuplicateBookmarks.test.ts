@@ -61,6 +61,18 @@ function resetStore() {
 describe('findDuplicateBookmarks — 去重编排层护栏', () => {
   beforeEach(resetStore)
 
+  it('缓存跟随网址变更，编辑只查同一页，循环父链会终止', () => {
+    const root = makeBm('r', 'https://a.test')
+    const child = makeBm('c', 'https://a.test/c', { parentId: 'c' })
+    setBookmarks([root, child])
+    expect(findDuplicateBookmarks('https://a.test/x', [], 'c').suffix).toBe(root)
+    root.url = 'https://b.test'
+    expect(findDuplicateBookmarks('https://a.test/x').suffix).toBeNull()
+    expect(findDuplicateBookmarks('https://b.test/x').suffix).toBe(root)
+    expect(findDuplicateBookmarks('https://b.test/x', [], undefined, true).suffix).toBeNull()
+    expect(findDuplicateBookmarks('https://b.test/?utm_source=test', [], undefined, true).exact).toBe(root)
+  })
+
   describe('基本返回形态', () => {
     it('空库 → { exact: null, suffix: null }', () => {
       setBookmarks([])

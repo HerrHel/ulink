@@ -44,12 +44,28 @@ export function _bumpSearchVersionIfDirty(state: Pick<DataState, '_searchIndexDi
   }
 }
 
+// 按实体分别缓存。Vue 追踪增删、分类变更与软删除，切换分类无需再次遍历全库。
+function byCategory<T extends Bookmark | SiblingGroup>(rows: T[]) {
+  const buckets = new Map<string, T[]>()
+  for (const row of rows) {
+    if (row.deletedAt) continue
+    const id = row.categoryId || CAT_UNCATEGORIZED
+    const list = buckets.get(id)
+    if (list) list.push(row)
+    else buckets.set(id, [row])
+  }
+  return buckets
+}
+
 export const dataGetters = {
+  bookmarksByCategory(state: DataState) { return byCategory(state.bookmarks) },
+  groupsByCategory(state: DataState) { return byCategory(state.siblingGroups) },
   /** 过滤后的书签列表（排除软删除） */
-  filteredBookmarks(state: DataState): Bookmark[] {
+  filteredBookmarks(this: DataStoreThis, state: DataState): Bookmark[] {
     const ui = useUIStore()
-    let bm = state.bookmarks.filter(b => !b.deletedAt)
-    if (ui.curCat !== CAT_ALL) bm = bm.filter(b => (b.categoryId || CAT_UNCATEGORIZED) === ui.curCat)
+    // _sortItems 会原地排序，始终传副本。全部分类保留原始交错顺序。
+    let bm = ui.curCat === CAT_ALL ? state.bookmarks.filter(b => !b.deletedAt)
+      : this.bookmarksByCategory.get(ui.curCat)?.slice() ?? []
     const q = ui.searchQuery
     if (q.trim()) {
       // 如果搜索索引脏了，直接递增 version 触发重建（重入保护见 _bumpSearchVersionIfDirty）
@@ -93,8 +109,8 @@ export const dataGetters = {
   /** 过滤后的组列表（排除软删除） */
   filteredGroups(this: DataStoreThis, state: DataState): SiblingGroup[] {
     const ui = useUIStore()
-    let groups = state.siblingGroups.filter(g => !g.deletedAt)
-    if (ui.curCat !== CAT_ALL) groups = groups.filter(g => (g.categoryId || CAT_UNCATEGORIZED) === ui.curCat)
+    let groups = ui.curCat === CAT_ALL ? state.siblingGroups.filter(g => !g.deletedAt)
+      : this.groupsByCategory.get(ui.curCat)?.slice() ?? []
     const q = ui.searchQuery
     if (q.trim()) {
       // 如果搜索索引脏了，直接递增 version 触发重建（重入保护见 _bumpSearchVersionIfDirty）

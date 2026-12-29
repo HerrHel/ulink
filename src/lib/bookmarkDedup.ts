@@ -11,8 +11,20 @@ import { isThreePartCipher } from '../crypto.js'
  * 无副作用、无 store / Vue 依赖，便于单测直测。
  */
 
-/**
- * 从现有书签列表中智能检测最匹配的父级书签（子网站 / 子页面识别）
+// 同一条记录在输入与保存时会反复参与比对。按对象弱引用，改址后立即重新解析。
+const parsed = new WeakMap<Bookmark, { raw: string; url: URL | null }>()
+const PARSE_LIMIT = 2048
+function bookmarkUrl(b: Bookmark, remember: boolean): URL | null {
+  const raw = b.url
+  const prior = parsed.get(b)
+  if (prior && prior.raw === raw) return prior.url
+  let url: URL | null = null
+  try { url = new URL(raw) } catch { /* 非绝对网址不参与后缀判断 */ }
+  if (remember && raw.length <= 2048) parsed.set(b, { raw, url })
+  return url
+}
+
+/** 从现有书签列表中智能检测最匹配的父级书签（子网站 / 子页面识别）
  *
  * 识别规则：
  * 1. 只有顶层书签（!b.parentId）且未软删除（!b.deletedAt）可作为父级候选
@@ -42,18 +54,19 @@ export function findBestParentBookmark(
   const newPath = newUrl.pathname.replace(/\/+$/, '')
   const newFull = newUrl.href
 
-  // 顶层、未删除且非自身候选（排除密文）
-  const candidates = bookmarks.filter(b => !b.parentId && !b.deletedAt && b.id !== excludeId && !isThreePartCipher(b.url || ''))
-
   let bestParent: Bookmark | null = null
   let bestScore = 0
 
-  for (const b of candidates) {
-    if (!b.url) continue
+  for (const b of bookmarks) {
+    if (b.parentId || b.deletedAt || b.id === excludeId || !b.url || isThreePartCipher(b.url)) continue
     let existUrl: URL
     try {
       const raw = b.url.trim()
-      existUrl = new URL(raw.startsWith('http') ? raw : 'https://' + raw)
+      if (raw.startsWith('http')) {
+        const cached = bookmarkUrl(b, bookmarks.length <= PARSE_LIMIT)
+        if (!cached) continue
+        existUrl = cached
+      } else existUrl = new URL('https://' + raw)
     } catch {
       continue
     }
@@ -112,32 +125,28 @@ export function findBestParentBookmark(
  */
 export function isUrlSuffixVariant(existingUrl: string, newUrl: string): boolean {
   try {
-    const existing = new URL(existingUrl)
-    const newUrlObj = new URL(newUrl)
-
-    // 域名必须相同
-    if (existing.hostname !== newUrlObj.hostname) return false
-
-    // 协议必须相同
-    if (existing.protocol !== newUrlObj.protocol) return false
-
-    // 获取路径（去除开头的斜杠）
-    const existingPath = existing.pathname.replace(/^\//, '')
-    const newPath = newUrlObj.pathname.replace(/^\//, '')
-
-    // 如果existingPath为空或根路径，则newPath是它的后缀
-    if (!existingPath || existingPath === '/') return true
-
-    // newPath必须以existingPath开头（作为前缀）
-    if (newPath.startsWith(existingPath)) {
-      // 确保existingPath后面是斜杠或者是字符串结尾
-      const rest = newPath.slice(existingPath.length)
-      return rest === '' || rest.startsWith('/')
-    }
-
-    return false
+    return isSuffix(new URL(existingUrl), new URL(newUrl))
   } catch {
-    // URL解析失败，认为不是后缀变体
     return false
   }
+}
+
+export function suffixMatcher(input: string, count: number): (b: Bookmark) => boolean {
+  try {
+    const target = new URL(input)
+    return b => {
+      const existing = bookmarkUrl(b, count <= PARSE_LIMIT)
+      return !!existing && isSuffix(existing, target)
+    }
+  } catch {
+    return () => false
+  }
+}
+
+function isSuffix(existing: URL, target: URL): boolean {
+  if (existing.hostname !== target.hostname || existing.protocol !== target.protocol) return false
+  const path = existing.pathname.replace(/^\//, '')
+  if (!path || path === '/') return true
+  const next = target.pathname.replace(/^\//, '')
+  return next === path || next.startsWith(path + '/')
 }

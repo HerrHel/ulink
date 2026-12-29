@@ -229,6 +229,8 @@ export interface DataStoreThis {
   _searchVersionTimer: ReturnType<typeof setTimeout> | null
 
   // ── getters ──
+  bookmarksByCategory: Map<string, Bookmark[]>
+  groupsByCategory: Map<string, SiblingGroup[]>
   filteredBookmarks: Bookmark[]
   filteredGroups: SiblingGroup[]
   trashedBookmarks: Bookmark[]
