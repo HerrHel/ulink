@@ -140,8 +140,11 @@ import type { DraftDiffPayload, DraftDiffItem, DiffChangeType } from '../../lib/
  * 完成提示接管焦点（审计 #19）：out-in 交接期间旧按钮被卸载，焦点会抛回
  * body。给提示 tabindex="-1" 并在挂载时 programmatic focus——不进 Tab 序，
  * 只作焦点落点，读屏可播报「已应用」。与 ChatDagPlan 同一套修法。
+ * 只在焦点无处可去时接管：交接动画期间用户可能已经点进输入框打字，抢过来字就丢了。
  */
 function focusOnDone(el: unknown) {
+  const active = document.activeElement
+  if (active && active !== document.body) return
   if (el instanceof HTMLElement) el.focus({ preventScroll: true })
 }
 
