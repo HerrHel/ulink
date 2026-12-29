@@ -627,8 +627,9 @@ export const en = {
     deleteAccountDoing: 'Deleting…',
     deleteAccountConfirm:
       'Deleting your account will immediately erase all cloud data (bookmarks, notes, images, usage records). This cannot be undone, the account can no longer be used, and your other devices will be signed out. Order records are de-identified and kept for 3 years as required by law, then deleted. Continue?',
-    deleteAccountDone: 'Cloud data deleted. The account record will be removed by us after verification.',
-    deleteAccountDoneImagesLater: 'Cloud data deleted; remaining images will be removed within a day. The account record will be removed by us after verification.',
+    deleteAccountDone: 'Account closed and cloud data deleted.',
+    deleteAccountDoneImagesLater: 'Account closed and cloud data deleted. Remaining images will be removed within a day.',
+    deleteAccountDonePending: 'Your sign-in record will be removed within 3 business days.',
     accountClosed: 'This account has been deleted and can no longer be used. Questions? Email herr@ulink.ren',
     accountClosedWipe: 'This account has been deleted and you are signed out. Erase its data from this device? Anything never uploaded (such as your private space) cannot be recovered. Choose Cancel to keep it here.',
     deleteAccountCodeSent: 'We sent a code to {email}. Your account is deleted as soon as you enter it.',

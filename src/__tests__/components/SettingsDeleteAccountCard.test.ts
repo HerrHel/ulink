@@ -52,6 +52,18 @@ describe('注销卡片', () => {
     expect(w.find(input).exists()).toBe(false)
   })
 
+  it('注销成功：登录账号没能当场删掉时才说还要几天', async () => {
+    for (const accountPendingDeletion of [false, true]) {
+      const w = await open()
+      await w.find(input).setValue('123456')
+      h.purge.mockResolvedValueOnce({ ok: true, dataDeleted: true, imagesComplete: true, accountPendingDeletion })
+      await w.find('form').trigger('submit')
+      await flushPromises()
+      expect(String(h.toast.mock.lastCall![0]).includes('3 个工作日')).toBe(accountPendingDeletion)
+      w.unmount()
+    }
+  })
+
   it('发送失败或账号没有邮箱：说明原因，不进入第二步', async () => {
     h.ask.mockResolvedValueOnce({ error: 'failed' })
     expect((await open()).find(input).exists()).toBe(false)
