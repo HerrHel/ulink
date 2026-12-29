@@ -117,7 +117,8 @@ async function onSubmit() {
   try {
     const r = await purgeAccount({ email: sentTo.value, verificationId: verificationId.value, code: code.value })
     if (r.ok) {
-      toast(t(r.imagesComplete === false ? 'settings.deleteAccountDoneImagesLater' : 'settings.deleteAccountDone'))
+      const done = t(r.imagesComplete === false ? 'settings.deleteAccountDoneImagesLater' : 'settings.deleteAccountDone')
+      toast(r.accountPendingDeletion ? `${done} ${t('settings.deleteAccountDonePending')}` : done)
       // 重新加载，确保内存里的 store 也被清空
       setTimeout(() => location.reload(), 1200)
     } else {
