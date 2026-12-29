@@ -21,7 +21,7 @@ const PLANS: PlanRow[] = [
   { planId: 'test_1d', name: '测试档', priceCents: 1, currency: 'CNY', periodDays: 1 },
 ]
 
-const ctx = { effectivePlanId: 'free', isCurrentFree: true, isZh: true, showTestTiers: false }
+const ctx = { effectivePlanId: 'free', isCurrentFree: true, showTestTiers: false }
 
 describe('purchasePlans 纯计算模型', () => {
   it('格式化：yen 去掉 .00、priceYuan 整数元不带小数、周期折算整月', () => {
@@ -75,12 +75,63 @@ describe('purchasePlans 纯计算模型', () => {
 
   it('对比表只列有对外名称的权益，内部上限与已停用的次数不出现', () => {
     const cols = buildCompareCols([{ ...PLANS[0], features: { 'history.days': 7, 'vault.items.max': 5000, 'video.deep.daily': 2, 'video.extract.daily': 1 } }])
-    expect(buildCompareGroups(cols).flatMap((g) => g.rows.map((r) => r.key))).toEqual(['history.days', 'video.extract.daily'])
+    expect(buildCompareGroups(cols).flatMap((g) => g.rows.map((r) => r.key))).toEqual(['video.extract.daily', 'history.days'])
   })
 
   it('对比表按前缀分组，未知前缀归入 sync', () => {
     const groups = buildCompareGroups(buildCompareCols(PLANS))
-    expect(groups.map((g) => g.key)).toEqual(['sync', 'ai'])
-    expect(groups[0].rows.map((r) => r.key)).toContain('history.days')
+    expect(groups.map((g) => g.key)).toEqual(['ai', 'sync'])
+    expect(groups[1].rows.map((r) => r.key)).toContain('history.days')
+  })
+
+  // 与线上 plans 的 PRO 权益同构（迁移 20261209000007 / 20261215000001 / 20261215000002 / 20261227000002）
+  const PRO = {
+    'history.days': 365, 'linkcheck.auto': 1, 'linkcheck.daily': 50, 'linkcheck.auto.max': 500, 'video.extract.daily': 10,
+    'ai.requests.monthly': 1000, 'ai.requests.daily': 100, 'ai.tokens.monthly': 6000000, 'ai.sessions.max': 50,
+    'api.access': 1, 'api.requests.daily': 2000, 'api.tokens.max': 5, 'vault.sync': 1, 'vault.items.max': 5000,
+  }
+  const FULL = PLANS.slice(0, 4).map((p) => ({ ...p, features: p.priceCents ? PRO : { 'history.days': 7, 'ai.trial.total': 10, 'linkcheck.daily': 3, 'video.extract.daily': 1 } }))
+
+  it('权益清单：名称与额度分开、数值取自 plans，三个 PRO 档完全一致且不混入价格与免费权益', () => {
+    const [free, ...paid] = buildDisplayCards(FULL, ctx)
+    const rows = paid[0].bullets.map((b) => [b.text, b.value])
+    expect(rows).toEqual([
+      ['AI 使用次数', '每月 1000 次'],
+      ['新书签自动填写', undefined],
+      ['语义搜索', undefined],
+      ['自动检查失效链接', '每周 1 次'],
+      ['手动检查失效链接', '每天 50 次'],
+      ['视频链接摘要', '每天 10 次'],
+      ['云端历史版本', '保留 365 天'],
+      ['私密空间多设备同步', undefined],
+      ['接入 Claude、Cursor 等 AI 工具', '每天 2000 次'],
+    ])
+    expect(paid[0].bullets[0].sub).toContain('单日最多 100 次')
+    for (const c of paid) expect(c.bullets).toEqual(paid[0].bullets)
+    expect(JSON.stringify(paid[0].bullets)).not.toMatch(/¥|省|purchase\./)
+    expect(free.bullets.slice(0, 4).map((b) => [b.text, b.value])).toEqual([
+      ['AI 使用次数', '共 10 次'], ['手动检查失效链接', '每天 3 次'], ['视频链接摘要', '每天 1 次'], ['云端历史版本', '保留 7 天'],
+    ])
+    // 老账号试用保底更高：按本人实际总次数显示
+    expect(buildDisplayCards(FULL, { ...ctx, aiTrialTotal: 30 })[0].bullets[0].value).toBe('共 30 次')
+  })
+
+  it('对比表：PRO 各档权益相同时合成一列，权益不同则分列', () => {
+    const cols = buildCompareCols(FULL)
+    expect(cols.map((c) => c.name)).toEqual(['基础免费版', 'PRO'])
+    expect(cols[1].planIds).toEqual(['plus_monthly', 'pro_quarterly', 'plus_yearly'])
+    const keys = buildCompareGroups(cols).flatMap((g) => g.rows.map((r) => r.key))
+    expect(keys).toEqual(expect.arrayContaining(['ai.autofill', 'ai.semantic', 'vault.sync']))
+    expect(keys).not.toContain('vault.items.max')
+    expect(buildCompareCols(PLANS.slice(0, 4))).toHaveLength(3)
+  })
+})
+
+describe('PRO 次数说法', () => {
+  it('PRO 有每月上限，任何文案都不得写成不限次', async () => {
+    const { zh } = await import('../locales/zh.js')
+    const { en } = await import('../locales/en.js')
+    expect(JSON.stringify(zh)).not.toMatch(/PRO[^"]{0,8}不限次/)
+    expect(JSON.stringify(en)).not.toMatch(/PRO (is unlimited|for unlimited)/)
   })
 })

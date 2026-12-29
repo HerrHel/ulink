@@ -100,7 +100,7 @@
             <p v-else-if="error" class="pur-note pur-note-error">{{ t(`purchase.error.${error}`) }}</p>
 
             <!-- 底部折叠区：查看完整参数对比表 -->
-            <PurchaseCompareTable :plans="plans" :current-plan-id="currentPlanId" />
+            <PurchaseCompareTable :plans="plans" :current-plan-id="effectivePlanId" :is-zh="isZh" />
           </template>
         </template>
       </div>
@@ -277,7 +277,7 @@ const displayCards = computed<TierCardView[]>(() =>
     effectivePlanId: effectivePlanId.value,
     currentPlanId: props.currentPlanId,
     isCurrentFree: isCurrentFree.value,
-    isZh: isZh.value,
+    aiTrialTotal: entService.aiQuotaView.value.kind === 'pro' ? undefined : entService.aiQuotaView.value.total,
     showTestTiers: detectTestTierEnv(),
   }),
 )
