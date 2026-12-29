@@ -90,7 +90,7 @@ describe('kb-core：MCP 协议面', () => {
     const init = await h.handle(mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }))
     expect((init.body as any).result.protocolVersion).toBe('2025-03-26')
     const init2 = await h.handle(mcp({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '1999-01-01' } }))
-    expect((init2.body as any).result.protocolVersion).toBe('2025-06-18')
+    expect((init2.body as any).result.protocolVersion).toBe('2025-11-25')
     const list = await h.handle(mcp({ jsonrpc: '2.0', id: 3, method: 'tools/list' }))
     const tools = (list.body as any).result.tools
     expect(tools.map((t: any) => t.name)).toEqual(['search', 'get_bookmark', 'get_group', 'list_categories'])
@@ -316,5 +316,67 @@ describe('kb-core：索引缓存与大库降级', () => {
 
   it('工具定义与实现一一对应', () => {
     expect(TOOLS.map((t) => t.name).sort()).toEqual(['get_bookmark', 'get_group', 'list_categories', 'search'])
+  })
+})
+
+describe('kb-core：新一代协议（2026-07-28，无握手）', () => {
+  const V = '2026-07-28'
+  const modern = (method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}, version = V) =>
+    mcp({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: { 'io.modelcontextprotocol/protocolVersion': version } } },
+      { ...auth(), 'mcp-protocol-version': version, 'mcp-method': method, ...headers })
+
+  it('server/discover 与 tools/list：带版本清单、缓存说明与 resultType，不计次', async () => {
+    const { port, state } = makePort()
+    const h = createKbHandler({ port })
+    const d = await h.handle(modern('server/discover'))
+    expect(d.status).toBe(200)
+    expect((d.body as any).result).toMatchObject({ resultType: 'complete', cacheScope: 'private', capabilities: { tools: {} } })
+    expect((d.body as any).result.supportedVersions).toEqual(expect.arrayContaining([V, '2025-06-18']))
+    const l = (await h.handle(modern('tools/list'))).body as any
+    expect(l.result.tools).toHaveLength(TOOLS.length)
+    expect(l.result.ttlMs).toBeGreaterThan(0)
+    expect(state.consumeCalls).toBe(0)
+  })
+
+  it('tools/call 不握手也能用，照常计次；中文工具参数不影响', async () => {
+    const { port, state } = makePort()
+    const r = (await createKbHandler({ port }).handle(modern('tools/call', { name: 'search', arguments: { query: '前端' } }, { 'mcp-name': 'search' }))).body as any
+    expect(r.result.resultType).toBe('complete')
+    expect(r.result.structuredContent.results.length).toBeGreaterThan(0)
+    expect(state.consumeCalls).toBe(1)
+  })
+
+  it('不认识的版本 400 / -32022 并列出可用版本；不认识的方法 404 / -32601', async () => {
+    const h = createKbHandler({ port: makePort().port })
+    const v = await h.handle(modern('tools/list', {}, {}, '2099-01-01'))
+    expect(v.status).toBe(400)
+    expect((v.body as any).error).toMatchObject({ code: -32022, data: { requested: '2099-01-01' } })
+    expect((v.body as any).error.data.supported).toContain(V)
+    const m = await h.handle(modern('ping'))
+    expect(m.status).toBe(404)
+    expect((m.body as any).error.code).toBe(-32601)
+  })
+
+  it('请求头与请求体不一致一律 400 / -32020，且不计次', async () => {
+    const { port, state } = makePort()
+    const h = createKbHandler({ port })
+    const params = { name: 'search', arguments: { query: 'x' } }
+    for (const bad of [{ 'mcp-protocol-version': '2025-06-18' }, { 'mcp-method': 'tools/list' }, { 'mcp-name': 'get_group' }] as Record<string, string>[]) {
+      const r = await h.handle(modern('tools/call', params, bad))
+      expect(r.status, JSON.stringify(bad)).toBe(400)
+      expect((r.body as any).error.code).toBe(-32020)
+    }
+    expect(state.consumeCalls).toBe(0)
+    const enc = `=?base64?${Buffer.from('search').toString('base64')}?=`
+    expect((await h.handle(modern('tools/call', params, { 'mcp-name': enc }))).status).toBe(200)
+  })
+
+  it('只有新版本请求头、请求体缺版本：400；旧版本请求头仍走旧协议', async () => {
+    const h = createKbHandler({ port: makePort().port })
+    const body = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+    expect((await h.handle(mcp(body, { ...auth(), 'mcp-protocol-version': V }))).status).toBe(400)
+    const old = await h.handle(mcp(body, { ...auth(), 'mcp-protocol-version': '2025-06-18' }))
+    expect(old.status).toBe(200)
+    expect((old.body as any).result.resultType).toBeUndefined()
   })
 })
