@@ -1,7 +1,7 @@
 /**
  * useApiTokens.ts — 开放接口（API / MCP）个人访问令牌的自助管理
  *
- * 服务端 RPC（20261209000004）：create_my_api_token / list_my_api_tokens / revoke_my_api_token，
+ * 服务端 RPC（20261209000004，写权限 20261230000001）：create_my_api_token / list_my_api_tokens / revoke_my_api_token，
  * 全部以 auth.uid() 自证身份。明文令牌只在创建成功的那一次返回，本模块**不落盘、不缓存**它：
  * 只放在调用方的一次性展示状态里，关闭即丢。
  */
@@ -85,9 +85,9 @@ export function useApiTokens() {
     }
   }
 
-  async function create(label: string, days: (typeof API_TOKEN_DAYS)[number]): Promise<CreateTokenResult> {
+  async function create(label: string, days: (typeof API_TOKEN_DAYS)[number], write = false): Promise<CreateTokenResult> {
     try {
-      const { data, error } = await dbRpc<CreateTokenResult>('create_my_api_token', { p_label: label.trim().slice(0, 40), p_days: days })
+      const { data, error } = await dbRpc<CreateTokenResult>('create_my_api_token', { p_label: label.trim().slice(0, 40), p_days: days, ...(write ? { p_write: true } : {}) })
       if (error || !data) return { ok: false, reason: 'error' }
       if (data.ok) await refresh()
       return data

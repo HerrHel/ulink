@@ -1,5 +1,5 @@
 /**
- * kb-api — 与链开放 API + 远程 MCP（P1 云轨只读）HTTP 云函数
+ * kb-api — 与链开放 API + 远程 MCP（查询；带 kb:write 的令牌可新增）HTTP 云函数
  *
  * 设计：docs/MCP_OPEN_API_DESIGN.md §2；使用说明：docs/OPEN_API.md
  * 逻辑全部在 kb-core.js（真源 cloudbase/_shared/kb-core.ts，scripts/build-fn-assets.mjs 派生，勿手改），
@@ -11,6 +11,8 @@
  *   GET  /kb-api/v1/bookmarks/:id REST：读书签
  *   GET  /kb-api/v1/groups/:id    REST：读笔记组
  *   GET  /kb-api/v1/items         REST：按分类 / 最近更新浏览
+ *   POST /kb-api/v1/bookmarks     REST：新增书签（需 kb:write）
+ *   POST /kb-api/v1/bookmarks/:id/notes  REST：追加备注（需 kb:write）
  *   GET  /kb-api/v1/categories    REST：分类与计数
  * 认证：Authorization: Bearer ulk_…（设置页创建的个人访问令牌）。不开 CORS。
  *
@@ -47,6 +49,10 @@ const port = {
   corpus: (uid, max) => rpc('api_kb_corpus', { p_uid: uid, p_max: max }),
   keywordSearch: (uid, q, limit) => rpc('api_kb_keyword_search', { p_uid: uid, p_q: q, p_limit: limit }),
   get: (uid, kind, id) => rpc('api_kb_detail', { p_uid: uid, p_kind: kind, p_id: id }),
+  addBookmark: (uid, tokenId, b) => rpc('api_kb_add_bookmark', {
+    p_uid: uid, p_token_id: tokenId, p_url: b.url, p_title: b.title, p_notes: b.notes, p_category_id: b.categoryId,
+  }),
+  appendNote: (uid, tokenId, id, text) => rpc('api_kb_append_note', { p_uid: uid, p_token_id: tokenId, p_id: id, p_text: text }),
   categories: uid => rpc('api_kb_categories', { p_uid: uid }),
 }
 

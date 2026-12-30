@@ -6,7 +6,7 @@ export const purchaseEn = {
   // ── Open API (API / MCP) token management: Settings → Membership (SettingsApiTokensCard) ──
   apiTokens: {
     title: 'Open API (API / MCP)',
-    intro: 'Give AI clients such as Claude or Cursor, or your own scripts, read-only access to your bookmarks and notes: titles, URLs, notes, group notes and categories. Usernames and passwords are never exposed through the API.',
+    intro: 'Give AI clients such as Claude or Cursor, or your own scripts, access to search your bookmarks and notes. You can also let them save bookmarks and add notes for you. Usernames and passwords are never exposed through the API.',
     endpoint: 'MCP endpoint:',
     proOnly: 'The open API is a PRO feature. Once you upgrade, you can create access tokens here.',
     freshTitle: 'New token (shown only once)',
@@ -44,6 +44,10 @@ export const purchaseEn = {
     tooMany: 'You have reached the token limit ({n}). Revoke one you no longer use first.',
     createFailed: 'Could not create the token. Please try again.',
     banned: 'Your account is restricted and cannot use the open API for now. If you have questions, send feedback in Settings.',
+    access: 'Access',
+    accessRead: 'Read only',
+    accessWrite: 'Can add',
+    safetyWrite: 'A “Can add” token can read your library, save new bookmarks and append to notes. It cannot change or delete anything you already have. Do not share it or commit it to a code repository. Bookmark content will be sent to the AI client you use.',
     safety: 'A token grants read access to your bookmark library: do not share it or commit it to a code repository. Bookmark content will be sent to the AI client you use.',
   },
   purchase: {
@@ -78,7 +82,7 @@ export const purchaseEn = {
       video: 'Video link summaries',
     },
     features: {
-      'api.access': 'Open API (API / MCP, read-only)',
+      'api.access': 'Open API (API / MCP)',
       'api.requests.daily': 'Calls per day',
       'api.tokens.max': 'Access tokens',
       'history.days': 'Cloud version history',
