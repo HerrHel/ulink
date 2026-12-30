@@ -119,6 +119,9 @@ export async function openDemo() {
       (VALUES ('visit', 40), ('first_save', 9), ('login_prompt', 6), ('auth_open', 4), ('purchase_open', 2),
       ('organize_plan', 5), ('organize_apply', 3), ('enrich_plan', 4), ('enrich_apply', 3), ('enrich_undo', 1),
       ('import_file', 3), ('import_nested', 2), ('import_nested_tags', 1)) v(e, n);
+    INSERT INTO private.active_days (user_id, day)
+      SELECT '10000' || i, (now() AT TIME ZONE 'Asia/Shanghai')::date - d FROM generate_series(1, 9) i, generate_series(0, 24) d
+       WHERE d <= i * 2 AND d % i = 0;
     INSERT INTO usage_ledger (user_id, metric, amount, period, kind) VALUES ('100001','ai.tokens.monthly',52340,'demo','settle');
     INSERT INTO usage_ledger (user_id, metric, amount, period, kind) SELECT '100001','ai.chars',3000,'demo' || i,'reserve' FROM generate_series(1, 5) i;
     CREATE TABLE IF NOT EXISTS auth.token (user_id text, user_agent text, created_at timestamptz DEFAULT now());

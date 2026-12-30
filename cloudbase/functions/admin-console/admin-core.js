@@ -754,16 +754,19 @@ function createAdminHandler(c, ports, opts = {}) {
     if ((view === "user" || view === "diag") && !data) return fail(404, "\u627E\u4E0D\u5230\u8FD9\u4E2A\u7528\u6237");
     if (data === null || typeof data !== "object") throw new Error("admin_read: unexpected result");
     if (view === "diag") {
-      const devices = summarizeDevices(await rpc("admin_devices", { p_uid: q }).catch(() => null));
-      return reply(200, { data: { ...data, alerts: diagnose(data, now()), devices } });
+      const [devices, active] = await Promise.all([
+        rpc("admin_devices", { p_uid: q }).catch(() => null),
+        rpc("admin_active", { p_uid: q }).catch(() => null)
+      ]);
+      return reply(200, { data: { ...data, alerts: diagnose(data, now()), devices: summarizeDevices(devices), active } });
     }
     if (view === "user") {
       const refunds = await rpc("admin_refund_pending", { p_uid: q }).catch(() => null);
       return reply(200, { data: { ...data, refunds: Array.isArray(refunds) ? refunds : [] }, more: false });
     }
     if (view === "overview") {
-      const funnel = await rpc("admin_funnel", {}).catch(() => null);
-      return reply(200, { data: { ...data, funnel }, more: false });
+      const [funnel, active] = await Promise.all([rpc("admin_funnel", {}).catch(() => null), rpc("admin_active", {}).catch(() => null)]);
+      return reply(200, { data: { ...data, funnel, active }, more: false });
     }
     const more = Array.isArray(data) && data.length > PAGE;
     return reply(200, { data: more ? data.slice(0, PAGE) : data, more });

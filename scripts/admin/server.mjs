@@ -106,10 +106,11 @@ export function createAdminServer(db, token) {
       }
       if (req.method === 'GET' && name === 'diag') {
         const uid = url.searchParams.get('uid')
-        // 设备读不到不影响诊断
-        const [d, devices] = await Promise.all([read(diagReads.diag(uid)), read(diagReads.devices(uid)).catch(() => null)])
+        // 设备与来访读不到不影响诊断
+        const [d, devices, active] = await Promise.all([read(diagReads.diag(uid)),
+          read(diagReads.devices(uid)).catch(() => null), read(diagReads.active(uid)).catch(() => null)])
         if (!d) return send(res, 404, { error: '找不到这个用户' })
-        return send(res, 200, { data: { ...d, alerts: diagnose(d, Date.now()), devices: summarizeDevices(devices) } })
+        return send(res, 200, { data: { ...d, alerts: diagnose(d, Date.now()), devices: summarizeDevices(devices), active } })
       }
       if (req.method === 'GET' && Object.hasOwn(reads, name)) {
         const data = await read(reads[name](Object.fromEntries(url.searchParams)))

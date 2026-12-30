@@ -14,7 +14,7 @@ import {
 } from '../_shared/admin-core'
 import { SEED_BOOKMARK_IDS } from '../../src/lib/retentionPrompts'
 import { newBookmarkId } from '../../src/lib/newId'
-import { makeUser, openDb, su } from './harness'
+import { makeUser, openDb, rpc as userRpc, su } from './harness'
 // @ts-expect-error 运维脚本为 .mjs，无类型声明
 import { reads } from '../../scripts/admin/queries.mjs'
 // @ts-expect-error 同上
@@ -195,6 +195,35 @@ describe('admin_read', () => {
     }
     await su(db, 'DELETE FROM private.funnel_daily')
   })
+  it('登录用户回访：每天一行、只认本人；满 7 天才算，内部账号不算，90 天后清掉', async () => {
+    const active = (a: J = {}) => rpc('admin_active', a) as Promise<J>
+    const today = (n = 0) => `(now() AT TIME ZONE 'Asia/Shanghai')::date - ${n}`
+    await su(db, 'DELETE FROM private.active_days')
+    expect(await active()).toMatchObject({ since: null, d7: 0, d30: 0, due: 0, back: 0 })
+    await su(db, `INSERT INTO auth.users (sub, email, created_at) SELECT 'ac' || i, 'ac' || i || '@example.test', now() - make_interval(days => d)
+      FROM (VALUES (1, 20), (2, 20), (3, 3), (4, 60), (5, 20)) v(i, d)`)
+    await su(db, `INSERT INTO private.internal_accounts (uid) VALUES ('ac5')`)
+    // 记录从 30 天前开始：ac4 的第 7 天在那之前，看不全，不算
+    await su(db, `INSERT INTO private.active_days VALUES ('ac4', ${today(30)}), ('ac1', ${today(13)}), ('ac2', ${today(14)}), ('ac3', ${today(0)}), ('ac5', ${today(1)})`)
+    const base = await active()
+    expect(base).toMatchObject({ d7: 1, d30: 3 })
+    const others = Number((await su<{ n: string }>(db, `SELECT count(*) AS n FROM auth.users u WHERE sub NOT LIKE 'ac%'
+      AND (created_at AT TIME ZONE 'Asia/Shanghai')::date + 7 BETWEEN ${today(30)} AND ${today(1)}
+      AND sub NOT IN (SELECT uid FROM private.internal_accounts) AND private.uid_hash(sub) NOT IN (SELECT uid_hash FROM private.closed_accounts)`))[0].n)
+    expect([base.due - others, base.back]).toEqual([2, 1])
+
+    for (let i = 0; i < 2; i++) expect(await userRpc(db, 'authenticated', 'ac2', 'record_my_active_day()')).toBe(true)
+    expect(await active({ p_uid: 'ac2' })).toMatchObject({ d30: 2 })
+    expect((await active()).back).toBe(2)
+    expect(await active({ p_uid: 'nobody' })).toMatchObject({ d30: 0, last: null })
+
+    await su(db, `INSERT INTO private.active_days VALUES ('ac1', ${today(90)}), ('ac1', ${today(89)})`)
+    await rpc('cleanup_expired_data', { p_error_log_days: 365, p_trash_days: 0 })
+    expect(await su(db, `SELECT ${today()} - day AS ago FROM private.active_days WHERE user_id = 'ac1' ORDER BY 1`)).toEqual([{ ago: 13 }, { ago: 89 }])
+    await su(db, 'DELETE FROM private.active_days')
+    await su(db, `DELETE FROM private.internal_accounts WHERE uid = 'ac5'`)
+    await su(db, `DELETE FROM auth.users WHERE sub LIKE 'ac%'`)
+  })
   it('按注册周统计存下自己书签的人：示例不算，超过 24 小时另计，彻底删掉的也认', async () => {
     const seedRe = (await su<{ d: string }>(db, `SELECT pg_get_functiondef('public.admin_funnel()'::regprocedure) AS d`))[0].d.match(/id !~ '([^']+)'/)![1]
     for (const id of SEED_BOOKMARK_IDS) expect(id).toMatch(new RegExp(seedRe))
@@ -318,7 +347,7 @@ describe('用户诊断', () => {
   })
 
   it('只读，普通用户无权执行', async () => {
-    for (const sig of ['public.admin_diag(text)', 'public.admin_devices(text)']) {
+    for (const sig of ['public.admin_diag(text)', 'public.admin_devices(text)', 'public.admin_active(text)']) {
       for (const [role, ok] of [['anon', false], ['authenticated', false], ['service_role', true]] as const) {
         expect((await su<J>(db, `SELECT has_function_privilege($1, $2, 'EXECUTE') AS ok`, [role, sig]))[0].ok, role).toBe(ok)
       }
