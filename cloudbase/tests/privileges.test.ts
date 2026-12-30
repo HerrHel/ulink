@@ -29,7 +29,7 @@ const AUTH_EXEC = [
   'audit_log_event(p_action text, p_object_type text, p_object_id text, p_detail jsonb)',
   'claim_legacy_identity()',
   // 开放 API 令牌自助管理（20261209000004）：全部只认 auth.uid()；创建另需 api.access 权益与数量上限
-  'create_my_api_token(p_label text, p_days integer)',
+  'create_my_api_token(p_label text, p_days integer, p_write boolean)',
   'get_my_ext_consent(p_kind text)',
   'get_my_group_share_keys()',
   'get_my_share_stats(p_days integer)',

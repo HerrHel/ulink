@@ -12,7 +12,7 @@ export const purchaseZh = {
   // ── 开放接口（API / MCP）令牌管理：设置 → 会员与权益（SettingsApiTokensCard）──
   apiTokens: {
     title: '开放接口（API / MCP）',
-    intro: '让 Claude、Cursor 等 AI 客户端或你自己的脚本只读访问你的书签与笔记：标题、网址、备注、组笔记与分类。账号与密码永远不会通过开放接口提供。',
+    intro: '让 Claude、Cursor 等 AI 客户端或你自己的脚本查询你的书签与笔记，也可以授权它帮你存书签、记备注。账号与密码永远不会通过开放接口提供。',
     endpoint: 'MCP 地址：',
     proOnly: '开放接口是 PRO 权益。开通后可在这里创建访问令牌。',
     freshTitle: '新令牌（只显示这一次）',
@@ -50,6 +50,10 @@ export const purchaseZh = {
     tooMany: '令牌数量已达上限（{n} 个），请先吊销不用的令牌',
     createFailed: '创建失败，请重试',
     banned: '账号已被限制，暂时不能使用开放接口。如有疑问请在设置里提交反馈。',
+    access: '权限',
+    accessRead: '只读',
+    accessWrite: '可新增',
+    safetyWrite: '「可新增」的令牌能读取书签库，并能新增书签、在备注末尾追加内容，但不能改写或删除已有内容。不要把令牌发给他人，也不要提交到代码仓库。书签内容会进入你所使用的 AI 客户端。',
     safety: '令牌等同于对书签库的只读访问权：不要发给他人，不要提交到代码仓库。书签内容会进入你所使用的 AI 客户端。',
   },
   purchase: {
@@ -87,7 +91,7 @@ export const purchaseZh = {
       video: '视频链接摘要',
     },
     features: {
-      'api.access': '开放接口（API / MCP，只读）',
+      'api.access': '开放接口（API / MCP）',
       'api.requests.daily': '每天调用次数',
       'api.tokens.max': '访问令牌数量',
       'history.days': '云端历史版本保留',

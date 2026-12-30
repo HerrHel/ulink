@@ -91,6 +91,24 @@ describe('SettingsApiTokensCard', () => {
     expect(w.html()).not.toContain(TOKEN)
   })
 
+  it('写权限默认关闭，主动选「可新增」才传 p_write；建完回到只读，列表标出权限', async () => {
+    const state = { rows: [] as typeof ROW[], create: { ok: true, token: TOKEN, id: 'id-1', prefix: 'ulk_ffffffff', expires_at: ROW.expires_at } }
+    rpcImpl(state)
+    const w = mount(SettingsApiTokensCard)
+    await flushPromises()
+    const access = w.find('[data-testid="lv-api-access"]')
+    expect((access.element as HTMLSelectElement).value).toBe('read')
+    const readSafety = w.find('[data-testid="lv-api-safety"]').text()
+    await access.setValue('write')
+    expect(w.find('[data-testid="lv-api-safety"]').text()).not.toBe(readSafety)
+    state.rows = [{ ...ROW, scopes: ['kb:read', 'kb:write'] }]
+    await w.find('[data-testid="lv-api-create"]').trigger('click')
+    await flushPromises()
+    expect(rpcMock).toHaveBeenCalledWith('create_my_api_token', { p_label: '', p_days: 90, p_write: true })
+    expect((access.element as HTMLSelectElement).value).toBe('read')
+    expect(w.find('[data-testid="lv-api-token-row"]').text()).toContain('可新增')
+  })
+
   it('数量上限：提示上限数字，不显示新令牌', async () => {
     rpcImpl({ rows: [ROW], create: { ok: false, reason: 'too_many_tokens', max: 5 } })
     const w = mount(SettingsApiTokensCard)

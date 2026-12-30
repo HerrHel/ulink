@@ -173,10 +173,10 @@ ulink-mcp ⇄ Native Messaging（stdio JSON） ⇄ 扩展 service worker
 | 期 | 内容 | 依赖与验证 |
 |---|---|---|
 | **P0 验证**（1～2 天） | ① ✅ `searchCore` 能否零改动打进云函数 / Node（2026-12-09 完成，结论见 §6.1，**修订了 §2.1 的内存方案**）；② Edge 上 Native Messaging + 扩展 → iframe 往返；③ offscreen 文档内嵌 `/app?mode=panel` 是否与普通标签页共享 IDB 与登录态（侧边栏已于 2026-11-23 实测成立，offscreen 未测）；④ 现有 `user_security` 行是否全为非 vault 数据 | 任一不成立就调整对应期 |
-| **P1 云轨只读** | `api_tokens` 表与迁移、`consume_api_access`、权益键、`kb-api` 只读工具、REST + `/mcp`、设置页令牌管理、`test:db` 断言（越权读、B 层不出、过期回落） | **已上线（2026-12-09）**；使用与上线顺序见 `docs/OPEN_API.md`。2026-12-29：线上 0 个令牌、1 个付费账号，还没有人用过，先降低接入门槛（一键配置、测试连接、新协议），**有真实用量前不做 P2～P4** |
+| **P1 云轨只读** | `api_tokens` 表与迁移、`consume_api_access`、权益键、`kb-api` 只读工具、REST + `/mcp`、设置页令牌管理、`test:db` 断言（越权读、B 层不出、过期回落） | **已上线（2026-12-09）**；使用与上线顺序见 `docs/OPEN_API.md`。2026-12-29：线上 0 个令牌、1 个付费账号，还没有人用过，先降低接入门槛（一键配置、测试连接、新协议），有真实用量前不做 P2、P3 与 OAuth |
 | **P2 本地 L2** | `ulink-mcp` npm 包（stdio），PAT 拉取 + 本地索引 | 分发渠道要先想清楚：`cli/` 当年就是因无分发渠道归档的（`docs/ARCHIVED_CLI.md`） |
 | **P3 本地 L1** | 扩展 `nativeMessaging`、extPanel 协议 v2、实例路由、HITL | 扩展需重新提交商店审核（新增权限），与扩展 2.1 保存网站密码方案的排期协调 |
-| **P4 写工具 + OAuth** | `kb:write`；OAuth 2.1 授权页（2026-12-29 降级：Claude 网页版 / 桌面版自定义连接器已支持直接填 API key，不再是接入前提） | 写工具的冲突与墓地语义需加 E2E 用例（`cloudbaseMock` 多设备） |
+| **P4 写工具 + OAuth** | `kb:write`：新增书签与追加备注**已实现（2026-12-30，产品决定提前做）**，刻意不含改写与删除，约束见 `docs/OPEN_API.md`；`enrich` / `check_link` 未做；OAuth 2.1 授权页（2026-12-29 降级：Claude 网页版 / 桌面版自定义连接器已支持直接填 API key，不再是接入前提） | 写工具的冲突与墓地语义需加 E2E 用例（`cloudbaseMock` 多设备） |
 
 ### 6.1 P0① 结论：searchCore 在纯 Node 下的实测（2026-12-09）
 
