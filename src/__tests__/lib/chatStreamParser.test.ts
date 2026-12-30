@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import DOMPurify from 'dompurify'
 import {
   formatLightMarkdown,
   parseTurnContentSegments,
@@ -8,6 +9,19 @@ import type { Category, CustomAttribute } from '../../types.js'
 import type { AiCandidateBookmark } from '../../types/ai.js'
 
 describe('chatStreamParser', () => {
+  it('长回复按字符预算逐出旧缓存，保留最近的排版结果', () => {
+    const sanitize = vi.spyOn(DOMPurify, 'sanitize')
+    try {
+      const text = '笔记'.repeat(14000)
+      for (let i = 0; i < 11; i++) formatLightMarkdown(text + i)
+      sanitize.mockClear()
+      formatLightMarkdown(text + 10)
+      expect(sanitize).not.toHaveBeenCalled()
+      formatLightMarkdown(text + 0)
+      expect(sanitize).toHaveBeenCalledOnce()
+    } finally { sanitize.mockRestore() }
+  })
+
   const dummyCats: Category[] = [
     { id: 'cat-1', name: '设计灵感', icon: '', color: '', order: 0 },
     { id: 'cat-2', name: '工具', icon: '', color: '', order: 1 },

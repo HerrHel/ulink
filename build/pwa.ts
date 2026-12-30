@@ -97,7 +97,8 @@ export const pwaOptions: Partial<VitePWAOptions> = {
       handler: 'CacheFirst',
       options: {
         cacheName: 'favicon-cache',
-        expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 30 }
+        // 空间耗尽时只回收可重新下载的图标，不影响应用入口与离线资源。
+        expiration: { purgeOnQuotaError: true, maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 30 }
       }
     }, {
       // 自托管字体切片（同域 /fonts/gf/*.woff2）：文件名稳定、内容不变，按需 CacheFirst

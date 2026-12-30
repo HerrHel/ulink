@@ -28,7 +28,7 @@
           <div>
             <div v-if="!geBookmarkList.length" class="text-muted-sm pt-1">{{ t('cards.emptyTitle') }}</div>
             <div v-for="bm in geBookmarkList" :key="bm.id" class="list-item ge-bm-item">
-              <img :src="bm.icon || faviconUrl(bm.url)" class="icon-xs" alt="">
+              <img :src="bm.icon || faviconUrl(bm.url)" loading="lazy" decoding="async" class="icon-xs" alt="">
               <span class="flex-1 text-sm text-ellipsis">{{ displayText(bm.title) }}</span>
               <span class="text-xs text-muted">{{ domainName(bm.url) }}</span>
             </div>

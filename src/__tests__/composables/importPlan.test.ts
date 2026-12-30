@@ -19,6 +19,20 @@ const bm = (id: string, extra: Record<string, unknown> = {}) => ({
 beforeEach(() => { setActivePinia(createPinia()) })
 
 describe('planImport', () => {
+  it('同站多账号只命中首个符合账号及密码要求的记录，批内也能去重', () => {
+    const url = 'https://login.example'
+    const local = [bm('a', { url, username: 'A' }), bm('b', { url, username: 'B', password: 'test' })]
+    const items = Array.from({ length: 500 }, (_, i) => bm('item' + i, { url, username: 'user' + i }))
+    const plan = planImport({
+      categories: [], customAttributes: [], siblingGroups: [],
+      bookmarks: [...items, bm('plain', { url }), bm('secret', { url, password: 'test' }),
+        bm('add', { url, username: 'A', password: 'test' }), bm('again', { url, username: 'A', password: 'test' }),
+        bm('last', { url, username: 'user499' })],
+    } as any, { categories: [], bookmarks: local, customAttributes: [], siblingGroups: [], nextOrder: 0 })
+    expect(plan.bookmarks.add).toHaveLength(501)
+    expect(plan.bookmarks.duplicate.map(x => x.localId)).toEqual(['a', 'b', 'add', 'item499'])
+  })
+
   it('分出新增 / 同 ID / 同网址，不改本机数据；applyImport 按计划写入', () => {
     const ds = useDataStore()
     ds.categories = [{ id: 'uncategorized', name: '未分类', icon: 'bookmark', color: '', order: 1 }] as any

@@ -7,6 +7,7 @@
  */
 import { computed, ref, onBeforeUnmount, getCurrentInstance, type Ref } from 'vue'
 import { useI18n } from '../../i18n/index.js'
+import { onLeavePrivateSpace } from '../../lib/privateSpace.js'
 import { toast } from '../../lib/toast.js'
 import { useDataStore } from '../../stores/data.js'
 import {
@@ -17,6 +18,10 @@ import {
 } from '../../lib/ai/chatStreamParser.js'
 import type { ChatTurn, AiChatSession } from '../../lib/ai/chatSessions.js'
 import { isDefaultSessionTitle, type AttachedCardMeta } from '../../lib/ai/chatSessions.js'
+
+// 静态文字消息不依赖分类或随文卡片。弱引用随会话回收，退出私密空间时立即失效。
+let completed = new WeakMap<ChatTurn, { text: string; segments: ChatContentSegment[] }>()
+onLeavePrivateSpace(() => { completed = new WeakMap() })
 
 export function useChatDisplay(chatTurns: Ref<ChatTurn[]>) {
   const { t, locale } = useI18n()
@@ -52,11 +57,13 @@ export function useChatDisplay(chatTurns: Ref<ChatTurn[]>) {
     return isDefaultSessionTitle(s.title) ? t('ai.convUntitled') : s.title
   }
 
+  const positions = computed(() => new Map(chatTurns.value.map((turn, i) => [turn.id, i])))
+
   function getTurnAttachedCards(turn: ChatTurn): AttachedCardMeta[] {
     if (turn.attachedCards && turn.attachedCards.length > 0) {
       return turn.attachedCards
     }
-    const idx = chatTurns.value.findIndex((t) => t.id === turn.id)
+    const idx = positions.value.get(turn.id) ?? -1
     if (idx > 0) {
       const prevTurn = chatTurns.value[idx - 1]
       if (prevTurn?.role === 'user' && prevTurn.attachedCards?.length) {
@@ -75,6 +82,12 @@ export function useChatDisplay(chatTurns: Ref<ChatTurn[]>) {
       return []
     }
 
+    const text = turn.content || ''
+    const canReuse = !turn.loading && !turn.candidates?.length && text.length <= 8192
+    if (canReuse) {
+      const cached = completed.get(turn)
+      if (cached?.text === text) return cached.segments
+    }
     const { segments, allCandidates } = parseTurnContentSegments(
       turn.content || '',
       ds.categories,
@@ -91,7 +104,10 @@ export function useChatDisplay(chatTurns: Ref<ChatTurn[]>) {
     // 就近插到第一次提到它的段落后，实在找不到才收到末尾
     const arranged = arrangeTurnSegments(segments, turn.candidates)
     // 占位只在生成中有意义：停止生成 / 历史会话里残留的半截卡片块不再挂一张空卡
-    return turn.loading ? arranged : arranged.filter((seg) => seg.type !== 'card-pending')
+    if (turn.loading) return arranged
+    const result = arranged.filter((seg) => seg.type !== 'card-pending')
+    if (canReuse && !allCandidates.length && !text.includes('```')) completed.set(turn, { text, segments: result })
+    return result
   }
 
   const copiedActionKey = ref<string | null>(null)

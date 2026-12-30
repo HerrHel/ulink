@@ -175,8 +175,19 @@ export function planBookmarks(
   const purged = ctx.purged ?? new Set<string>()
   // 缺陷11：与同步去重（syncDedup.normalizeSyncUrl）共用同一 URL 内容键，
   // 避免导入按 toLowerCase、同步按 URL 归一化去尾斜杠导致同一内容两套判据。
-  const existingByUrl = new Map<string, Bookmark[]>()
-  const remember = (key: string, b: Bookmark) => { existingByUrl.set(key, [...(existingByUrl.get(key) || []), b]) }
+  // 同站多账号按首次出现顺序匹配，带密码的导入项只匹配已有密码的记录。
+  type Match = { first: Bookmark; withPassword?: Bookmark }
+  const existingByUrl = new Map<string, Match & { users?: Map<string, Match> }>()
+  const remember = (key: string, b: Bookmark) => {
+    let site = existingByUrl.get(key)
+    if (!site) existingByUrl.set(key, site = { first: b })
+    if (b.password) site.withPassword ??= b
+    if (!b.username) return
+    const users = site.users ??= new Map<string, Match>()
+    let user = users.get(b.username)
+    if (!user) users.set(b.username, user = { first: b })
+    if (b.password) user.withPassword ??= b
+  }
   for (const b of local) {
     // 已被彻底删除、等着同步清掉的本机条目不参与去重
     if (!b.deletedAt && b.url && !purged.has(`bookmarks:${b.id}`)) {
@@ -206,9 +217,9 @@ export function planBookmarks(
     }
     const urlKey = normalizeSyncUrl(b.url)
     // 同网址但带着另一个账号（或本机那条没有的密码）的不是重复，跳过会丢账号
-    const existingBm = urlKey
-      ? existingByUrl.get(urlKey)?.find(e => (!b.username || b.username === e.username) && (!b.password || !!e.password))
-      : undefined
+    const site = urlKey ? existingByUrl.get(urlKey) : undefined
+    const match = b.username ? site?.users?.get(b.username) : site
+    const existingBm = b.password ? match?.withPassword : match?.first
     if (existingBm) {
       if (b.id) idMap.set(b.id, existingBm.id)
       plan.duplicate.push({ item: b, localId: existingBm.id })

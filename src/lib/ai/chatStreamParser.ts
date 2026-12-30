@@ -127,9 +127,15 @@ function _linkHtml(url: string, label: string): string {
  * 没有变化的段落直接取上次结果（最久没用到的先淘汰）。
  */
 const HTML_CACHE_MAX = 300
+// 流式回答会产生大量逐渐变长的中间版本，同时限制原文和渲染结果的总字符数。
+const HTML_CACHE_CHARS = 512 * 1024
+let cachedChars = 0
 const _htmlCache = new Map<string, string>()
 // 私密空间的对话内容不留在内存里
-onLeavePrivateSpace(() => _htmlCache.clear())
+onLeavePrivateSpace(() => {
+  _htmlCache.clear()
+  cachedChars = 0
+})
 
 /**
  * 极简、安全的轻量 Markdown 格式化（消除 ## 与 **，带来原生杂志级纸质排版）
@@ -137,10 +143,18 @@ onLeavePrivateSpace(() => _htmlCache.clear())
 export function formatLightMarkdown(raw: string): string {
   if (!raw) return ''
   let html = _htmlCache.get(raw)
-  if (html === undefined) html = _renderLightMarkdown(raw)
-  else _htmlCache.delete(raw)
+  if (html === undefined) {
+    html = _renderLightMarkdown(raw)
+    const size = raw.length + html.length
+    if (size > HTML_CACHE_CHARS / 4) return html
+    cachedChars += size
+  } else _htmlCache.delete(raw)
   _htmlCache.set(raw, html)
-  if (_htmlCache.size > HTML_CACHE_MAX) _htmlCache.delete(_htmlCache.keys().next().value as string)
+  while (_htmlCache.size > HTML_CACHE_MAX || cachedChars > HTML_CACHE_CHARS) {
+    const [key, value] = _htmlCache.entries().next().value!
+    cachedChars -= key.length + value.length
+    _htmlCache.delete(key)
+  }
   return html
 }
 

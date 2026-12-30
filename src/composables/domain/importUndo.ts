@@ -47,6 +47,20 @@ const listOf = (ds: DataStore, table: Table): Item[] => ({
   bookmarks: ds.bookmarks, sibling_groups: ds.siblingGroups,
 }[table] as unknown as Item[])
 
+// 只在同一次同步遍历内复用，避免跨写入或切换账号后引用旧数据。
+function indexTables(list: (table: Table) => Item[]) {
+  const tables = new Map<Table, Map<string, Item>>()
+  return (table: Table) => {
+    let index = tables.get(table)
+    if (!index) {
+      index = new Map()
+      for (const item of list(table)) index.set(item.id, item)
+      tables.set(table, index)
+    }
+    return index
+  }
+}
+
 const modified = (item: Item, m: Mark) =>
   !(m.u !== undefined && item.updatedAt === m.u) && fingerprint(item) !== m.fp
 
@@ -120,8 +134,10 @@ export async function recordImport(
 ): Promise<UndoRecord | null> {
   const ds = useDataStore()
   const space = useUIStore().curSpace
+  const current = indexTables(table => listOf(ds, table))
   const marks = (table: Table, ids: Array<{ id: string; deletedAt?: number }>): Mark[] => {
-    const byId = new Map(listOf(ds, table).map(x => [x.id, x]))
+    if (!ids.length) return []
+    const byId = current(table)
     return ids.flatMap(({ id, deletedAt }) => {
       const item = byId.get(id)
       return item ? [{ table, id, fp: fingerprint(item), u: item.updatedAt, deletedAt }] : []
@@ -134,9 +150,10 @@ export async function recordImport(
     ...marks('sibling_groups', plan.groups.add.map(x => ({ id: x.id }))),
   ]
   const keyOf = { categories: 'categories', custom_attributes: 'customAttributes', bookmarks: 'bookmarks', sibling_groups: 'siblingGroups' } as const
+  const original = indexTables(table => before.data[keyOf[table]] as unknown as Item[])
   const back = restored.flatMap(r => marks(r.table, [{
     id: r.id,
-    deletedAt: (before.data[keyOf[r.table]] as Array<{ id: string; deletedAt?: number }>).find(x => x.id === r.id)?.deletedAt,
+    deletedAt: original(r.table).get(r.id)?.deletedAt,
   }]))
   const replaced = plan.replaced.flatMap(r => marks(r.table, [{ id: r.id }]).map(m => ({ ...m, prev: r.prev })))
   if (!added.length && !back.length && !replaced.length) return null
@@ -174,8 +191,9 @@ export async function undoLastImport(): Promise<boolean> {
     patchItem(ds, m.table, m.id, m.prev)
     reverted++
   }
+  const addedIndex = indexTables(table => listOf(ds, table))
   for (const m of record.added) {
-    const item = find(m)
+    const item = addedIndex(m.table).get(m.id)
     if (!item) continue
     if (modified(item, m)) kept++
     else remove.set(m.id, m)

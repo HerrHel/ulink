@@ -10,7 +10,7 @@
       <!-- 书签类型 -->
       <template v-if="card.type === 'bm'">
         <div class="card-icon-box bm-icon-box">
-          <img v-if="meta.bookmarkIcon(card.id)" :src="meta.bookmarkIcon(card.id)" class="bm-favicon" alt="" />
+          <img v-if="meta.bookmarkIcon(card.id)" :src="meta.bookmarkIcon(card.id)" loading="lazy" decoding="async" class="bm-favicon" alt="" />
           <svg v-else viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
           </svg>
@@ -73,7 +73,7 @@
         v-if="file.type === 'image'"
         class="chat-attached-chip attach-card-item attach-card-thumb"
       >
-        <img v-if="file.dataUrl" :src="file.dataUrl" :alt="file.name" class="thumb-img" />
+        <img v-if="file.dataUrl" :src="file.dataUrl" :alt="file.name" loading="lazy" decoding="async" class="thumb-img" />
         <div v-else class="thumb-fallback">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>

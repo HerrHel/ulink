@@ -59,7 +59,7 @@ function inlineCardSpec(id: string): DOMOutputSpec {
       }, bm?.title || t('toolbar.deleted')]
     }
     return ['span', { class: 'group-inline-card', contenteditable: 'false', [BM_ID_ATTR]: id, draggable: 'true' },
-      ['img', { src: favicon(bm.url, bm.icon), alt: '' }],
+      ['img', { loading: 'lazy', decoding: 'async', src: favicon(bm.url, bm.icon), alt: '' }],
       ['span', { class: 'gic-name' }, bm.title],
       ['span', { class: 'gic-domain' }, domain(bm.url)],
       ['span', { class: 'gic-btn' }, t('cards.detailBtn')]
@@ -112,6 +112,8 @@ const GroupRefCard = Node.create({
     const safeIcon = g.icon ? favicon('', g.icon) : ''
     if (safeIcon) {
       const img = document.createElement('img')
+      img.loading = 'lazy'
+      img.decoding = 'async'
       img.src = safeIcon
       img.alt = ''
       span.appendChild(img)

@@ -59,6 +59,7 @@ export function buildImportPreview(data: Partial<AppData>, local: LocalData, pur
     ['sibling_groups', plan.groups.existing, local.siblingGroups],
   ] as const
   for (const [table, items, mine] of kinds) {
+    if (!items.length) continue
     const byId = new Map((mine as unknown as Item[]).map(x => [x.id, x]))
     for (const incoming of items as unknown as Item[]) {
       const own = byId.get(incoming.id)

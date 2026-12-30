@@ -23,7 +23,7 @@
           </div>
           <div v-for="b in bookmarkResults" :key="b.id" class="popover-result"
                @click="onSelectBm(b.id)">
-            <img :src="b.icon || favicon(b.url)" alt="" @error="onFaviconError($event, displayText(b.title) || displayText(b.url))">
+            <img loading="lazy" decoding="async" :src="b.icon || favicon(b.url)" alt="" @error="onFaviconError($event, displayText(b.title) || displayText(b.url))">
             <span class="pr-name">{{ displayText(b.title) }}</span>
             <span class="pr-url">{{ domain(b.url) }}</span>
           </div>
@@ -35,7 +35,7 @@
           </div>
           <div v-for="g in groupResults" :key="g.id" class="popover-result"
                @click="onSelectGroup(g.id)">
-            <img v-if="g.icon" :src="g.icon" alt="" class="pr-img">
+            <img v-if="g.icon" loading="lazy" decoding="async" :src="g.icon" alt="" class="pr-img">
             <span v-else class="pr-icon-fallback" aria-hidden="true" v-html="I.note"></span>
             <span class="pr-name">{{ displayText(g.name) || t('cards.unnamedGroup') }}</span>
             <span class="pr-meta">{{ tN('count.bookmarks', g.bookmarkIds?.length || 0) }}</span>

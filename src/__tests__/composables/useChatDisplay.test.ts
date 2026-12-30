@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { ref, defineComponent, h } from 'vue'
 import { mount } from '@vue/test-utils'
+import { setPrivateSpace } from '../../lib/privateSpace.js'
 import { useChatDisplay } from '../../composables/ui/useChatDisplay.js'
 import type { ChatTurn, AiChatSession } from '../../lib/ai/chatSessions.js'
 
@@ -36,6 +37,32 @@ function mountWith(turns: ChatTurn[]) {
   mount(Comp)
   return api
 }
+
+it('离开私密空间时清除已完成消息的排版', () => {
+  const turn = makeTurn({ content: '临时回复' })
+  const api = mountWith([turn])
+  setPrivateSpace(true)
+  try {
+    const first = api.getTurnSegments(turn)
+    expect(api.getTurnSegments(turn)).toBe(first)
+    setPrivateSpace(false)
+    expect(api.getTurnSegments(turn)).not.toBe(first)
+  } finally { setPrivateSpace(false) }
+})
+
+it('完成的普通回复复用排版，流式内容、修改及追加候选立即更新', () => {
+  const turn = makeTurn({ content: '这是之前的回复' })
+  const api = mountWith([turn])
+  const first = api.getTurnSegments(turn)
+  expect(api.getTurnSegments(turn)).toBe(first)
+  turn.loading = true
+  expect(api.getTurnSegments(turn)).not.toBe(first)
+  turn.loading = false
+  turn.content = '更新了正文'
+  expect(api.getTurnSegments(turn)[0]).toMatchObject({ rawText: turn.content })
+  turn.candidates = [{ url: 'https://example.org', title: 'example' }] as ChatTurn['candidates']
+  expect(api.getTurnSegments(turn).length).toBeGreaterThan(1)
+})
 
 beforeEach(() => {
   toastSpy.mockClear()

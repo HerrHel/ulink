@@ -21,7 +21,7 @@
           :class="`pill-file-${f.type}`"
           :title="`${f.name} (${f.sizeFormatted})`"
         >
-          <img v-if="f.type === 'image' && f.dataUrl" :src="f.dataUrl" :alt="f.name" class="user-file-thumb" />
+          <img v-if="f.type === 'image' && f.dataUrl" :src="f.dataUrl" :alt="f.name" loading="lazy" decoding="async" class="user-file-thumb" />
           <span v-else class="pill-badge file-badge" aria-hidden="true" v-html="f.type === 'image' ? I.image : (f.type === 'video' ? I.link : I.note)"></span>
           <span class="pill-text">{{ f.name }}</span>
           <span class="pill-filesize">{{ f.sizeFormatted }}</span>

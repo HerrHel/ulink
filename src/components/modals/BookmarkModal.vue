@@ -233,7 +233,7 @@
             <label class="form-label">{{ t('modal.bookmark.childCount', { n: childBookmarks.length }) }}</label>
             <div class="child-bookmarks-list">
               <span v-for="child in childBookmarks" :key="child.id" class="group-inline-card">
-                <img v-if="child.icon" :src="child.icon" alt="">
+                <img loading="lazy" decoding="async" v-if="child.icon" :src="child.icon" alt="">
                 <span class="gic-name" :title="displayText(child.title) || child.url">{{ displayText(child.title) || child.url }}</span>
                 <span class="gic-edit-btn" :title="t('modal.bookmark.editChildBm')" @click.stop="onEditChild(child.id)" v-html="I.edit"></span>
                 <span class="gic-remove" :title="t('modal.bookmark.deleteChildBm')" @click.stop="onDeleteChild(child.id)" v-html="I.trash"></span>
