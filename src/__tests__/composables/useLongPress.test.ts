@@ -65,6 +65,23 @@ describe('useLongPress pointer handler 核心契约护栏 (H17 fired-ref + E3-00
     document.body.innerHTML = ''
   })
 
+  it('切到后台、卡片移除和双指操作均不弹出旧菜单', async () => {
+    const { w } = await setup()
+    const first = makeCard('card')
+    first.press()
+    window.dispatchEvent(new Event('blur'))
+    vi.advanceTimersByTime(600)
+    first.press()
+    first.card.remove()
+    vi.advanceTimersByTime(600)
+    const second = makeCard('card')
+    second.press()
+    second.trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', isPrimary: false }))
+    vi.advanceTimersByTime(600)
+    expect(showActionSheetMock).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
   it('非 mobile 守卫：直接 return，不设长按定时器不触发 showActionSheet', async () => {
     isMobileHolder.fn = () => false
     const { w, fired } = await setup()

@@ -209,7 +209,7 @@ describe('shouldExpandQuery：只为「找自己库里的东西」多花一次�
       '推荐 3 个开源免费的密码管理工具。',
       '你都能帮我做什么？',
       '帮我收藏 https://www.zcool.com.cn ，放到合适的分类里',
-      '你好',
+      '你好', '帮我写一封邮件', '请翻译下面这段文字', 'Please explain recursion', 'Hello!',
     ]) {
       expect(shouldExpandQuery(q), q).toBe(false)
     }
@@ -217,7 +217,7 @@ describe('shouldExpandQuery：只为「找自己库里的东西」多花一次�
 
   it('模糊的找东西说法：照常改写', async () => {
     const { shouldExpandQuery } = await freshModule()
-    for (const q of ['找个能做旅行攻略的地方', '我之前存的那个画流程图的网站叫什么', '我收藏过哪些设计相关的网站？', '有没有能查快递的']) {
+    for (const q of ['帮我写一篇关于我的收藏的总结', '翻译工具在哪找', '找个能做旅行攻略的地方', '我之前存的那个画流程图的网站叫什么', '我收藏过哪些设计相关的网站？', '有没有能查快递的']) {
       expect(shouldExpandQuery(q), q).toBe(true)
     }
   })

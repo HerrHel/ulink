@@ -38,7 +38,7 @@ export function useLongPress(getActions: (card: HTMLElement) => ActionItem[] | n
     // 防上一个 pointerdown 的 pointerup 丢失（系统手势抢占/拖出窗口）时旧定时器残留，
     // 500ms 后突然弹出上一张卡片的操作菜单。
     cancel()
-    if (useUIStore().batchMode) return
+    if ((e.pointerType === 'touch' && !e.isPrimary) || useUIStore().batchMode) return
     if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable="true"]')) return
     // 分类（rail-item）长按优先：rail-item 自身是 <button>，须在 button 排除前命中。
     // 仅带 data-cat-id 的真实分类（全部/未分类虚拟项由调用方 getActions 过滤）。
@@ -50,6 +50,7 @@ export function useLongPress(getActions: (card: HTMLElement) => ActionItem[] | n
         _startY = e.clientY
         _timer = setTimeout(() => {
           _timer = null
+          if (!rail.isConnected || useUIStore().batchMode) return
           fired.value = true
           const actions = getActions(rail)
           if (actions) showActionSheet(actions)
@@ -66,6 +67,7 @@ export function useLongPress(getActions: (card: HTMLElement) => ActionItem[] | n
     _startY = e.clientY
     _timer = setTimeout(() => {
       _timer = null
+      if (!card.isConnected || useUIStore().batchMode) return
       fired.value = true
       const actions = getActions(card)
       if (actions) {
@@ -97,6 +99,8 @@ export function useLongPress(getActions: (card: HTMLElement) => ActionItem[] | n
   }
 
   onMounted(() => {
+    window.addEventListener('blur', onPtrCancel)
+    document.addEventListener('visibilitychange', onPtrCancel)
     document.addEventListener('pointerdown', onPtrDown, { passive: true })
     document.addEventListener('pointermove', onPtrMove, { passive: true })
     document.addEventListener('pointerup', onPtrUp, { passive: true })
@@ -106,6 +110,8 @@ export function useLongPress(getActions: (card: HTMLElement) => ActionItem[] | n
   onUnmounted(() => {
     cancel()
     if (_resetTimer) { clearTimeout(_resetTimer); _resetTimer = null }
+    window.removeEventListener('blur', onPtrCancel)
+    document.removeEventListener('visibilitychange', onPtrCancel)
     document.removeEventListener('pointerdown', onPtrDown)
     document.removeEventListener('pointermove', onPtrMove)
     document.removeEventListener('pointerup', onPtrUp)

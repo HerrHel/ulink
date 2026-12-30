@@ -169,6 +169,17 @@ describe('TagCooccurrenceGraph', () => {
 })
 
 describe('RagCore 增量一致性', () => {
+  it('短列表与全量排序截断一致，包含同分和组提权', () => {
+    const rag = new RagCore()
+    rag.applyPatch({
+      bookmarks: Array.from({ length: 160 }, (_, i) => bm('b' + i, '设计工具' + i)),
+      groups: Array.from({ length: 30 }, (_, i) => grp('g' + i, '设计工具', [])),
+    })
+    const all = rag.query('设计工具', 500)
+    expect(all.length).toBeGreaterThan(128)
+    for (const n of [1, 5, 10, 32]) expect(rag.query('设计工具', n)).toEqual(all.slice(0, n))
+  })
+
   it('同分时仅前五个来源提权，重复查询不会污染原始切片', () => {
     const rag = new RagCore()
     rag.applyPatch({ groups: ['z', 'y', 'x', 'w', 'v', 'a'].map(id =>

@@ -138,12 +138,14 @@ export class RagCore {
     if (!name && !plainNotes) { this.dropSource(`g:${g.id}`); return }
     const category = g.categoryName || '未分类'
     const tags = g.attrNames.slice()
-    const memberSummary = g.bookmarkIds
-      .map(id => this.bms.get(id))
-      .filter((b): b is SlimBookmark => !!b)
-      .slice(0, 8)
-      .map(b => `${b.title || ''} (${hostOf(b.url || '')})`)
-      .join('、')
+    const members: string[] = []
+    for (const id of g.bookmarkIds) {
+      const b = this.bms.get(id)
+      if (!b) continue
+      members.push(`${b.title || ''} (${hostOf(b.url || '')})`)
+      if (members.length === 8) break
+    }
+    const memberSummary = members.join('、')
     const noteChunks = chunkNoteText(plainNotes)
     const out: RagChunk[] = []
     if (noteChunks.length === 0) {
@@ -321,7 +323,21 @@ export class RagCore {
     for (const s of scored) {
       if (s.chunk.sourceType === 'group_note' && topSourceIds.has(s.chunk.sourceId)) s.rank += 2.0
     }
-    scored.sort((a, b) => b.rank - a.rank || (a.chunk.id < b.chunk.id ? -1 : 1))
+    type Hit = typeof scored[number]
+    const compare = (a: Hit, b: Hit) => b.rank - a.rank || (a.chunk.id < b.chunk.id ? -1 : 1)
+    // 对话通常只取前十条。大结果集只维护有序前缀，避免整表排序和排序临时数组。
+    if (Number.isInteger(maxChunks) && maxChunks > 0 && maxChunks <= 32 && scored.length > maxChunks * 4) {
+      const best: Hit[] = []
+      for (const hit of scored) {
+        if (best.length === maxChunks && compare(hit, best[maxChunks - 1]) >= 0) continue
+        let i = best.length
+        while (i && compare(hit, best[i - 1]) < 0) i--
+        best.splice(i, 0, hit)
+        if (best.length > maxChunks) best.pop()
+      }
+      scored.length = 0
+      scored.push(...best)
+    } else scored.sort(compare)
     // 只复制最终命中的切片并生成理由，展示分数仍为提权前的原分。
     return scored.slice(0, maxChunks).map(s => ({
       ...s.chunk, score: Math.round(s.score * 10) / 10, matchedReason: s.reasons.join(' · '),

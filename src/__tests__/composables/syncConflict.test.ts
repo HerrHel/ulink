@@ -78,6 +78,7 @@ describe('resolveAllConflicts', () => {
     sync.addConflict({ id: 'b', type: 'group', local: {}, remote: {} })
     resolveAllConflicts(true)
     expect(sync.conflicts).toHaveLength(0)
+    expect(saveAppData).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -303,8 +304,26 @@ describe('resolveAllConflicts slice 防跳项编排', () => {
     expect(ds.categoryMap['all-cat']?.name).toBe('远端分类')
     expect(ds.attributeMap['all-attr']?.name).toBe('远端属性')
     expect(sync.conflicts).toHaveLength(0)
-    // 每个冲突 keepLocal=false 调一次 saveAppData → 4 次
-    expect(saveAppData).toHaveBeenCalledTimes(4)
+    expect(saveAppData).toHaveBeenCalledTimes(1)
+    resolveAllConflicts(false)
+    expect(saveAppData).toHaveBeenCalledTimes(1)
+  })
+
+  it('批处理中断也会保存已解决的条目，剩余冲突可重试', () => {
+    const sync = useSyncStore()
+    for (const id of ['one', 'two']) sync.addConflict({ id, type: 'bookmark', local: {}, remote: {} })
+    const get = sync.getConflict.bind(sync)
+    const spy = vi.spyOn(sync, 'getConflict').mockImplementation((id, type) => {
+      if (id === 'two') throw Error('interrupted')
+      return get(id, type)
+    })
+    try {
+      expect(() => resolveAllConflicts(true)).toThrow('interrupted')
+      expect(saveAppData).toHaveBeenCalledTimes(1)
+      expect(sync.conflicts.map(c => c.id)).toEqual(['two'])
+    } finally { spy.mockRestore() }
+    expect(resolveAllConflicts(true)).toBe(true)
+    expect(sync.conflicts).toHaveLength(0)
   })
 
   it('防跳项不可漏：多个冲突逐个移除不跳过任一项（若误用直接遍历会跳中途项）', () => {

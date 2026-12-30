@@ -187,7 +187,8 @@ export function useMobileDragReorder<T>(
 
   // ── rAF 循环：统一更新卡片位置 + 边缘滚动 ──
   function scrollLoop() {
-    if (!drag) { scrollRaf = null; return }
+    scrollRaf = null
+    if (!drag) return
 
     // 1. 设置卡片位置（只跟手指，不跟滚动）
     const cardTop = drag.initialTop + (drag.lastY - drag.startY)
@@ -197,7 +198,7 @@ export function useMobileDragReorder<T>(
     // 使用缓存的 allCards（已排除拖拽元素与占位符），避免每帧 DOM 查询 + filter
     ensureMids(_cachedItems)
     // 列表 Y：领边越过 midY 即插入点
-    const draggingDown = drag.lastY > _prevY
+    const draggingDown = drag.lastY === _prevY ? drag.lastY > drag.startY : drag.lastY > _prevY
     _prevY = drag.lastY
     const leadEdge = draggingDown ? cardTop + drag.itemHeight : cardTop
     let newIndex = _cachedItems.length
@@ -236,21 +237,21 @@ export function useMobileDragReorder<T>(
       }
 
       if (delta) {
+        const before = scrollEl.scrollTop
         scrollEl.scrollTop += delta
+        if (scrollEl.scrollTop !== before) startScroll()
         // 滚动后卡片 mid 相对视口变化
         invalidateMids()
       }
     }
-
-    scrollRaf = requestAnimationFrame(scrollLoop)
   }
 
   function startScroll() {
-    if (!scrollRaf) scrollRaf = requestAnimationFrame(scrollLoop)
+    if (scrollRaf === null) scrollRaf = requestAnimationFrame(scrollLoop)
   }
 
   function stopScroll() {
-    if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = null }
+    if (scrollRaf !== null) { cancelAnimationFrame(scrollRaf); scrollRaf = null }
   }
 
   /**
@@ -278,6 +279,7 @@ export function useMobileDragReorder<T>(
       else d.originalParent.appendChild(d.el)
     }
     d.placeholder.remove()
+    _cachedItems = []
     _cachedMids = []
     _midsDirty = true
     _scrollRect = null
@@ -397,6 +399,7 @@ export function useMobileDragReorder<T>(
     d.el.style.margin = ''
     d.el.style.zIndex = ''
     d.el.style.transition = ''
+    _cachedItems = []
     _cachedMids = []
     _midsDirty = true
     _scrollRect = null
@@ -471,6 +474,8 @@ export function useMobileDragReorder<T>(
   }
 
   onMounted(() => {
+    window.addEventListener('blur', cleanupDragState)
+    document.addEventListener('visibilitychange', cleanupDragState)
     document.addEventListener('pointerdown', onPointerDown, { passive: false })
     document.addEventListener('pointermove', onPointerMove, { passive: false })
     document.addEventListener('pointerup', onPointerUp)
@@ -484,6 +489,8 @@ export function useMobileDragReorder<T>(
     // 否则若组件在拖拽中销毁（如切视图/退出批量模式），drag.el 仍 fixed 漂在
     // viewport 上、drag.placeholder 仍占位，形成幽灵节点直到容器被整体移除。
     cleanupDragState()
+    window.removeEventListener('blur', cleanupDragState)
+    document.removeEventListener('visibilitychange', cleanupDragState)
     document.removeEventListener('pointerdown', onPointerDown)
     document.removeEventListener('pointermove', onPointerMove)
     document.removeEventListener('pointerup', onPointerUp)

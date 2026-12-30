@@ -50,6 +50,10 @@ export function _applyRemoteToLocal(type: EntityType, id: string, remote: Record
  * 本模块不引用 useCloudSync（避免循环依赖），界面一律走 facade，不要直接调这里。
  */
 export function resolveConflict(idOrKey: string, keepLocal: boolean, type?: EntityType): boolean {
+  return applyConflict(idOrKey, keepLocal, type, _safeSave)
+}
+
+function applyConflict(idOrKey: string, keepLocal: boolean, type: EntityType | undefined, save: () => void): boolean {
   const store = useSyncStore()
   const conflict = store.getConflict(idOrKey, type)
   if (!conflict) return false
@@ -117,7 +121,7 @@ export function resolveConflict(idOrKey: string, keepLocal: boolean, type?: Enti
     forgetDeadUpsert(entityTypeToTable[conflict.type], id)
   }
   // #26: 两个分支都要落盘。推送由调用方按返回值触发，否则刷新回退 / 本地版本永不上云。
-  _safeSave()
+  save()
   // 用户已看过云端这一版：之后的成员合并以它为基准（采用云端时两份一致，基准随之清除）
   const remoteIds = conflict.type === 'group' ? remote.bookmarkIds : null
   if (Array.isArray(remoteIds)) settleGroupBase(id, remoteIds as string[], ds.groupMap[id]?.bookmarkIds || [])
@@ -132,8 +136,15 @@ export function resolveConflict(idOrKey: string, keepLocal: boolean, type?: Enti
 export function resolveAllConflicts(keepLocal: boolean): boolean {
   const store = useSyncStore()
   let needsPush = false
-  for (const c of store.conflicts.slice()) {
-    if (resolveConflict(c.id, keepLocal, c.type)) needsPush = true
+  // 同步批次只保存最终快照。中途异常也要保存已解决的条目。
+  let changed = false
+  const markChanged = () => { changed = true }
+  try {
+    for (const c of store.conflicts.slice()) {
+      if (applyConflict(c.id, keepLocal, c.type, markChanged)) needsPush = true
+    }
+  } finally {
+    if (changed) _safeSave()
   }
   return needsPush
 }

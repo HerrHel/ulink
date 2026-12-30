@@ -141,7 +141,15 @@ describe('useMobileDragReorder 跨越置顶 toast 提示', () => {
     card1.getBoundingClientRect = () => ({ top: 160, left: 10, width: 200, height: 50, bottom: 210, right: 210 } as any)
 
     handle0.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, button: 0, clientY: 100, bubbles: true }))
-    document.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientY: 200, bubbles: true }))
+    const frame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(42)
+    try {
+      for (const clientY of [150, 180, 200]) {
+        document.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientY, bubbles: true }))
+      }
+      expect(frame).toHaveBeenCalledTimes(1)
+      frame.mock.calls[0][0](0)
+      expect(frame).toHaveBeenCalledTimes(1)
+    } finally { frame.mockRestore() }
     document.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY: 200, bubbles: true }))
 
     expect(toastSpy).toHaveBeenCalledWith('已开启笔记置顶', false)
@@ -232,6 +240,14 @@ describe('useMobileDragReorder 跨越置顶 toast 提示', () => {
     handle0.getBoundingClientRect = () => ({ top: 100, left: 10, width: 200, height: 50, bottom: 150, right: 210 } as any)
     card0.getBoundingClientRect = () => ({ top: 100, left: 10, width: 200, height: 50, bottom: 150, right: 210 } as any)
     card1.getBoundingClientRect = () => ({ top: 160, left: 10, width: 200, height: 50, bottom: 210, right: 210 } as any)
+
+    // 切走应用时取消拖拽，恢复后可以立即再拖。
+    handle0.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 4, button: 0, clientY: 100, bubbles: true }))
+    expect(card0.style.position).toBe('fixed')
+    window.dispatchEvent(new Event('blur'))
+    expect(card0.style.position).toBe('')
+    expect(container.children).toHaveLength(2)
+    expect(toastSpy).not.toHaveBeenCalled()
 
     handle0.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 3, button: 0, clientY: 100, bubbles: true }))
     document.dispatchEvent(new PointerEvent('pointermove', { pointerId: 3, clientY: 200, bubbles: true }))

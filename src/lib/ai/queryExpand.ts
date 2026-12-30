@@ -143,6 +143,8 @@ export function shouldExpandQuery(query: string): boolean {
   // 「库里有重复帮我合并」是操作不是检索：操作词优先于「我的 / 库里」
   if (OPERATION_INTENT_RE.test(q) && !retrieval) return false
   if (OWN_LIBRARY_RE.test(q)) return true
+  // 直接写作、翻译和寒暄不需要串行改写。明确要求检索或提到个人库时仍保留。
+  if (!retrieval && /^(?:(?:请|麻烦)?(?:帮我|给我)?(?:翻译|润色|改写|写一|写个|解释一下|总结以下|总结这段)|(?:please\s+)?(?:translate|rewrite|proofread|write|summarize|explain)\b|(?:你好|您好|谢谢|hello|thanks)[！!。,.，\s]*$)/i.test(q)) return false
   if (GENERAL_ASK_RE.test(q) && !retrieval) return false
   return true
 }
