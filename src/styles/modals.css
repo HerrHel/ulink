@@ -318,6 +318,9 @@
 .e2e-warn .sp-icon{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;margin-right:4px}
 .e2e-warn .sp-icon svg,.modal .sp-icon svg{width:18px;height:18px;display:inline-block;vertical-align:middle}
 .e2e-error{color:var(--danger);font-size:var(--fs-sm);padding:8px;background:rgba(239,68,68,0.06);border-radius:var(--radius-sm)}
+.pw-hint{margin-top:6px;color:var(--danger);font-size:var(--fs-xs);line-height:1.5}
+.e2e-saved{display:flex;align-items:center;gap:8px;padding:8px 0;font-size:var(--fs-sm);color:var(--text);cursor:pointer}
+.e2e-saved input{width:18px;height:18px;margin:0;flex-shrink:0;accent-color:var(--accent);cursor:pointer}
 .e2e-link{font-size:var(--fs-sm);color:var(--accent);cursor:pointer;text-align:center;padding:2px 0;margin-top:4px}
 .e2e-link:hover{text-decoration:underline}
 .e2e-success{text-align:center;padding:24px 0}

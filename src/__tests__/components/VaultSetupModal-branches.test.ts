@@ -7,7 +7,7 @@
  *
  * 锁定真实行为契约（非刷行数）：
  *  - onNext：<8 位拒 + 不一致拒 + 成功生成 recoveryKey 推 step=2 + generateRecoveryKey 抛错降级（Error/非 Error）
- *  - step1 动态提示：masterPw 0<len<8 显示「还需 N 位」；0 位不显示；error 优先于动态提示
+ *  - step1 动态提示：masterPw 0<len<8 显示「还需 N 位」；0 位不显示；有 error 时照常显示提示
  *  - showPw/showPw2 切换：input type 在 text/password 间切换
  *  - downloadPDF：转发 recoveryKey 给 generateRecoveryKeyPDF
  *  - copyKey：clipboard 成功→toast true / 失败→toast false
@@ -254,15 +254,13 @@ describe('VaultSetupModal step1 动态提示与密码可见切换', () => {
     w.unmount()
   })
 
-  it('error 优先于动态提示（有 error 时 v-if 胜出 v-else-if 不渲染）', async () => {
-    // 精确测 v-if/v-else-if 互斥：masterPw 同时满足 v-else-if 触发条件(0<len<8)，
-    // 但 error 已设 → v-if 胜出，v-else-if「还需 N 位」不应渲染。
+  it('有 error 时输入框下的提示照常显示', async () => {
     const w = mountComp(true)
-    w.vm.masterPw = 'abc' // 3 位（同时满足 v-else-if 0<len<8）
+    w.vm.masterPw = 'abc'
     w.vm.error = '预设错误' // 直接设 error（不经 onNext 早退）
     await nextTick()
     expect(w.html()).toContain('预设错误')
-    expect(w.html()).not.toContain('还需') // v-if error 胜出，v-else-if 被压制不渲染
+    expect(w.html()).toContain('还需 5 位')
     w.unmount()
   })
 

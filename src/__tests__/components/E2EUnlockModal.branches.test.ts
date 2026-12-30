@@ -153,13 +153,13 @@ describe('E2EUnlockModal 三态模板渲染分支', () => {
   })
 })
 
-describe('E2EUnlockModal 动态「还需 N 位」提示与 error 互斥', () => {
+describe('E2EUnlockModal 输入框下的「还需 N 位」提示', () => {
   it('reset 模式 newPw 1-7 位 → 显示「还需 N 位」非 error', async () => {
     const w = mountComp('reset', true)
     await flush()
     w.vm.newPw = '123' // 3 位 → 还需 5
     await nextTick()
-    const hint = w.findAll('.e2e-error').find((e) => /还需 5 位/.test(e.text()))
+    const hint = w.findAll('.pw-hint').find((e) => /还需 5 位/.test(e.text()))
     expect(hint, '3 位应提示还需 5 位').toBeTruthy()
     w.unmount()
   })
@@ -169,12 +169,12 @@ describe('E2EUnlockModal 动态「还需 N 位」提示与 error 互斥', () => 
     await flush()
     w.vm.newPw = '12345'
     await nextTick()
-    const hint = w.findAll('.e2e-error').find((e) => /还需 3 位/.test(e.text()))
+    const hint = w.findAll('.pw-hint').find((e) => /还需 3 位/.test(e.text()))
     expect(hint, '5 位应提示还需 3 位').toBeTruthy()
     w.unmount()
   })
 
-  it('error 优先于动态提示：error 非空时不显示「还需 N 位」', async () => {
+  it('有 error 时输入框下的提示照常显示：两者说的不是一件事', async () => {
     const w = mountComp('reset', true)
     await flush()
     w.vm.newPw = '123'
@@ -184,9 +184,7 @@ describe('E2EUnlockModal 动态「还需 N 位」提示与 error 互斥', () => 
     const errs = w.findAll('.e2e-error')
     const hasErr = errs.some((e) => /恢复密钥错误/.test(e.text()))
     expect(hasErr).toBe(true)
-    // error 与「还需 N 位」互斥：不应同时有「还需 5 位」
-    const hasHint = errs.some((e) => /还需 5 位/.test(e.text()))
-    expect(hasHint, 'error 优先时不应同时显示动态提示').toBe(false)
+    expect(w.find('.pw-hint').text()).toContain('还需 5 位')
     w.unmount()
   })
 })
