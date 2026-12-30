@@ -70,6 +70,10 @@ test.describe('AI 对话与个人记忆多端同步', () => {
 
     // 设备 A 删除该会话并同步 → 设备 B 同步后该会话亦从 B 消失
     await a.page.locator('.chat-session-dropdown-btn').click()
+    // 等弹层完成入场再定位鼠标，否则移动中的菜单会丢失 hover，删除按钮随之隐藏。
+    await a.page.locator('.session-dropdown-popover').evaluate(async menu => {
+      await Promise.all(menu.getAnimations().map(animation => animation.finished))
+    })
     await a.page.locator('.session-item').first().hover()
     await expect(a.page.locator('.session-item-del').first()).toBeVisible({ timeout: 5000 })
     await a.page.locator('.session-item-del').first().click()
