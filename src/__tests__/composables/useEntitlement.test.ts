@@ -20,6 +20,26 @@ describe('useEntitlement (会员权益与功能分层门控)', () => {
     clear()
   })
 
+  it('并发额度读取只发一次，换账号或额度耗尽后旧响应不能覆盖新状态', async () => {
+    const ent = useEntitlement()
+    let resolve!: (a: ReturnType<typeof TRIAL>) => void
+    mockFetchMyAiAccess.mockReturnValueOnce(new Promise(done => { resolve = done }))
+    const old = Array.from({ length: 12 }, () => useEntitlement().refreshAiAccess())
+    expect(mockFetchMyAiAccess).toHaveBeenCalledTimes(1)
+    ent.clear()
+    mockFetchMyAiAccess.mockResolvedValueOnce(TRIAL(3))
+    await ent.refreshAiAccess()
+    resolve(TRIAL(20))
+    await Promise.all(old)
+    expect(ent.checkAiEnrichQuota().remaining).toBe(3)
+    mockFetchMyAiAccess.mockResolvedValueOnce(TRIAL(2))
+    const pending = ent.refreshAiAccess()
+    ent.markAiTrialExhausted()
+    await pending
+    expect(ent.checkAiEnrichQuota().remaining).toBe(0)
+    expect(mockFetchMyAiAccess).toHaveBeenCalledTimes(3)
+  })
+
   it('1. 默认未登录/免费版用户 isPaid 与 isPro 为 false', () => {
     const { isPaid, isPro, planId } = useEntitlement()
     expect(isPaid.value).toBe(false)

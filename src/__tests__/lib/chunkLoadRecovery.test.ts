@@ -132,6 +132,19 @@ describe('installChunkLoadRecovery', () => {
     expect(reload).not.toHaveBeenCalled()
   })
 
+  it('动态导入失败只清理错误中明确指出的本站分包，跳过外站', async () => {
+    const { host, emit } = makeHost()
+    const clearCaches = vi.fn().mockResolvedValue(undefined)
+    const reload = vi.fn()
+    installChunkLoadRecovery({ sameOrigin: SAME_ORIGIN, window: host, clearCaches, reload, storage: makeStorage(), warn: () => {} })
+    const fail = (url: string) => emit('vite:preloadError', { payload: new Error('Failed to fetch dynamically imported module: ' + url) })
+    fail('https://other.example/assets/old.js')
+    expect(clearCaches).not.toHaveBeenCalled()
+    fail('https://ulink.ren/assets/old.js')
+    expect(clearCaches).toHaveBeenCalledWith('https://ulink.ren/assets/old.js')
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  })
+
   it('vite:preloadError → 自愈并 preventDefault（避免未捕获错误冒到全局）', async () => {
     const { host, emit, has } = makeHost()
     const reload = vi.fn()

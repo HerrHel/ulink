@@ -7,12 +7,20 @@ async function cacheEntry() {
   const path = location.pathname
   if (!['/', '/app', '/app.html', '/index.html'].includes(path)) return
   const cache = await caches.open('pages-cache')
-  const response = await fetch(path, { credentials: 'omit', redirect: 'error', cache: 'no-cache' })
-  if (response.status >= 500 || response.status === 408) throw Error('入口暂不可用')
-  const entry = document.querySelector<HTMLScriptElement>('script[type="module"][src^="/assets/app-"]')
-  if (!entry || response.status !== 200 || !response.headers.get('content-type')?.includes('text/html')) return
-  if (/private|no-store/i.test(response.headers.get('cache-control') || '')) return
-  if ((await response.clone().text()).includes(new URL(entry.src).pathname)) await cache.put(path, response)
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), 12000)
+  try {
+    const response = await fetch(path, { credentials: 'omit', redirect: 'error', cache: 'no-cache', signal: controller.signal })
+    if (response.status >= 500 || response.status === 408) throw Error('入口暂不可用')
+    const entry = document.querySelector<HTMLScriptElement>('script[type="module"][src^="/assets/app-"]')
+    if (!entry || response.status !== 200 || /private|no-store/i.test(response.headers.get('cache-control') || '')) return
+    // 弱网中断、认证页或版本切换都可能返回 200，不能把未验证的响应当成已补齐。
+    if (!response.headers.get('content-type')?.includes('text/html') ||
+        !(await response.clone().text()).includes(new URL(entry.src).pathname)) throw Error('未取得当前版本入口')
+    await cache.put(path, response)
+  } finally {
+    window.clearTimeout(timeout)
+  }
 }
 
 let controlled = !!navigator.serviceWorker.controller

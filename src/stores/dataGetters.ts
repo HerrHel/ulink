@@ -64,8 +64,8 @@ export const dataGetters = {
   filteredBookmarks(this: DataStoreThis, state: DataState): Bookmark[] {
     const ui = useUIStore()
     // _sortItems 会原地排序，始终传副本。全部分类保留原始交错顺序。
-    let bm = ui.curCat === CAT_ALL ? state.bookmarks.filter(b => !b.deletedAt)
-      : this.bookmarksByCategory.get(ui.curCat)?.slice() ?? []
+    const category = ui.curCat === CAT_ALL ? undefined : this.bookmarksByCategory.get(ui.curCat)
+    let bm = ui.curCat === CAT_ALL ? state.bookmarks.filter(b => !b.deletedAt) : category ?? []
     const q = ui.searchQuery
     if (q.trim()) {
       // 如果搜索索引脏了，直接递增 version 触发重建（重入保护见 _bumpSearchVersionIfDirty）
@@ -91,10 +91,12 @@ export const dataGetters = {
       if (matchIds) {
         // 子书签没有自己的卡片：命中时把上级卡片带出来，否则下拉有结果、列表却显示「无匹配」
         const parents = new Set<string>()
-        for (const b of state.bookmarks) {
-          if (!b.parentId || b.deletedAt || !matchIds.has(b.id)) continue
+        const byId = this.bookmarkMap
+        for (const id of matchIds) {
+          const b = byId[id]
+          if (!b?.parentId || b.deletedAt) continue
           let pid: string | undefined = b.parentId
-          while (pid && !parents.has(pid)) { parents.add(pid); pid = state._bmMap[pid]?.parentId || undefined }
+          while (pid && !parents.has(pid)) { parents.add(pid); pid = byId[pid]?.parentId || undefined }
         }
         bm = bm.filter(b => matchIds.has(b.id) || parents.has(b.id))
       }
@@ -102,6 +104,7 @@ export const dataGetters = {
     bm = _filterAttrs(bm, ui)
     // 与 filteredGroups / useCombinedList 统一用 updatedAt：同一「新→旧」排序
     // 不能因书签网格用 createdAt 而与合并列表顺序不一致。
+    if (bm === category) bm = bm.slice()
     _sortItems(bm, ui, 'title', 'updatedAt')
     return bm
   },
@@ -109,8 +112,8 @@ export const dataGetters = {
   /** 过滤后的组列表（排除软删除） */
   filteredGroups(this: DataStoreThis, state: DataState): SiblingGroup[] {
     const ui = useUIStore()
-    let groups = ui.curCat === CAT_ALL ? state.siblingGroups.filter(g => !g.deletedAt)
-      : this.groupsByCategory.get(ui.curCat)?.slice() ?? []
+    const category = ui.curCat === CAT_ALL ? undefined : this.groupsByCategory.get(ui.curCat)
+    let groups = ui.curCat === CAT_ALL ? state.siblingGroups.filter(g => !g.deletedAt) : category ?? []
     const q = ui.searchQuery
     if (q.trim()) {
       // 如果搜索索引脏了，直接递增 version 触发重建（重入保护见 _bumpSearchVersionIfDirty）
@@ -123,6 +126,7 @@ export const dataGetters = {
       if (matchIds) groups = groups.filter(g => matchIds.has(g.id))
     }
     groups = _filterAttrs(groups, ui)
+    if (groups === category) groups = groups.slice()
     _sortItems(groups, ui, 'name', 'updatedAt')
     return groups
   },

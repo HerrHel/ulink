@@ -107,6 +107,7 @@ export const useAppStore = defineStore('app', () => {
   const _lastSavedFp: Record<'main' | 'vault', string> = { main: '', vault: '' }
 
   // 连续输入最多等待 5 秒触发一次保存。到期再检查静默时间，避免每个按键都重建定时器。
+  let batchDeadline = 0
   let noteDeadline = 0
   let saveDue = 0
   let wakeAt = 0
@@ -348,14 +349,17 @@ export const useAppStore = defineStore('app', () => {
     debouncedSave(delayMs = 300, note = false) {
       const d = ds()
       const now = performance.now()
-      if (!d._saveTimer) noteDeadline = 0
+      if (!d._saveTimer) {
+        batchDeadline = now + 5000
+        noteDeadline = 0
+      }
       // 普通编辑和笔记共用一次落盘，两种保存交错时保留较早的期限。
       if (note && !noteDeadline) {
         noteDeadline = Math.min(now + 5000, d._saveTimer ? saveDue : Infinity)
       } else if (!note && noteDeadline) {
         noteDeadline = Math.min(noteDeadline, saveDue, now + delayMs)
       }
-      saveDue = Math.min(now + delayMs, noteDeadline || Infinity)
+      saveDue = Math.min(now + delayMs, noteDeadline || batchDeadline, batchDeadline)
       if (d._saveTimer && wakeAt <= saveDue) return
       if (d._saveTimer) clearTimeout(d._saveTimer)
       const wake = () => {

@@ -52,6 +52,20 @@ function finite(value: unknown): number {
 
 export function _sortItems<T extends SortableItem>(items: T[], { sortMode, sortDir }: { sortMode: SortMode; sortDir: SortDir }, nameKey: keyof T, dateKey: keyof T): void {
   const d = sortDir === 'asc' ? 1 : -1
+  // 大列表排序时先提取一次响应式字段，避免比较器反复读取代理对象。
+  if (items.length >= 64) {
+    const direction = sortMode === 'dateDesc' ? -1 : sortMode === 'dateAsc' ? 1 : d
+    const ranked = items.map(item => ({
+      item, pin: item.pinnedAt ? 1 : 0,
+      key: sortMode === 'title' ? String(item[nameKey] ?? '')
+        : sortMode === 'useCount' ? finite(item.useCount)
+          : sortMode === 'dateAsc' || sortMode === 'dateDesc' ? finite(item[dateKey]) : finite(item.order),
+    }))
+    ranked.sort((a, b) => b.pin - a.pin || direction * (typeof a.key === 'string'
+      ? a.key.localeCompare(b.key as string) : a.key - (b.key as number)))
+    for (let i = 0; i < items.length; i++) items[i] = ranked[i].item
+    return
+  }
   items.sort((a, b) => {
     // 置顶优先：pinnedAt 存在的项排最前，置顶项之间按当前排序模式排序
     const aPin = a.pinnedAt ? 1 : 0

@@ -108,6 +108,19 @@ let serverVerifiedPaid = false
  * 付费权益）写回缓存并覆盖内存态，造成「已登出却残留会员缓存」的竞态。
  */
 let refreshGeneration = 0
+let quotaRevision = 0
+let pendingQuota: { gen: number; revision: number; request: Promise<MyAiAccess> } | undefined
+
+// 仅合并同一登录周期、同一次额度变化后的在途读取，不缓存完成结果。
+function readQuota() {
+  const gen = refreshGeneration
+  const revision = quotaRevision
+  if (pendingQuota?.gen === gen && pendingQuota.revision === revision) return pendingQuota
+  const request = fetchMyAiAccess().finally(() => {
+    if (pendingQuota?.request === request) pendingQuota = undefined
+  })
+  return pendingQuota = { gen, revision, request }
+}
 
 /** 校验会员截止时间戳是否仍在有效期内（长驻页面跨到期时间点自动失效，不残留 PRO 状态） */
 function isNotExpired(expiresAt: string | null | undefined): boolean {
@@ -178,6 +191,7 @@ export function useEntitlement() {
         if (gen === refreshGeneration) {
           serverVerifiedPaid = false
           // AI 访问镜像同样不得沿用上一次的 pro（#36 fail-closed 同口径）
+          quotaRevision++
           aiAccess.value = { ...UNKNOWN_AI_ACCESS }
         }
         throw err
@@ -203,6 +217,8 @@ export function useEntitlement() {
 
   function clear(): void {
     ++refreshGeneration
+    if (_refreshSoonTimer) clearTimeout(_refreshSoonTimer)
+    _refreshSoonTimer = null
     if (_expiryTimer) {
       clearTimeout(_expiryTimer)
       _expiryTimer = null
@@ -227,8 +243,9 @@ export function useEntitlement() {
     const gen = refreshGeneration
     // 旧版按天计数（lv_ai_enrich_YYYY-MM-DD）已废弃：传空串把历史键全部清掉
     pruneOldAiEnrichKeys('')
-    const a = await fetchMyAiAccess()
-    if (gen === refreshGeneration) {
+    const { revision, request } = readQuota()
+    const a = await request
+    if (gen === refreshGeneration && revision === quotaRevision) {
       aiAccess.value = a
       void reportInitialTimezone(a, gen)
     }
@@ -258,6 +275,7 @@ export function useEntitlement() {
     const a = aiAccess.value
     if (a.tier !== 'trial') return true
     if (a.remaining <= 0) return false
+    quotaRevision++
     aiAccess.value = { ...a, used: a.used + 1, remaining: a.remaining - 1 }
     return true
   }
@@ -266,6 +284,7 @@ export function useEntitlement() {
   function markAiTrialExhausted(): void {
     serverVerifiedPaid = false
     const a = aiAccess.value
+    quotaRevision++
     aiAccess.value = { tier: 'trial', used: a.limit || a.used, limit: a.limit, remaining: 0 }
   }
 
@@ -426,14 +445,16 @@ let _refreshSoonTimer: ReturnType<typeof setTimeout> | null = null
  * 800ms 内多次调用只发一次请求。
  */
 export function refreshAiAccessSoon(): void {
+  quotaRevision++
   if (_refreshSoonTimer) clearTimeout(_refreshSoonTimer)
   _refreshSoonTimer = setTimeout(() => {
     _refreshSoonTimer = null
     const gen = refreshGeneration
-    void fetchMyAiAccess()
+    const { request, revision } = readQuota()
+    void request
       .then((a) => {
         // unknown = 拉取失败：保留现有镜像，不把已知次数刷成「未知」
-        if (gen === refreshGeneration && a.tier !== 'unknown') aiAccess.value = a
+        if (gen === refreshGeneration && revision === quotaRevision && a.tier !== 'unknown') aiAccess.value = a
       })
       .catch(() => {})
   }, 800)

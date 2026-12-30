@@ -43,21 +43,22 @@ test('已缓存的应用断网重开后可以新增、刷新和搜索', async ({
   await info.attach('offline-ready', { body: JSON.stringify({ offlineReadyMs }), contentType: 'application/json' })
 })
 
-test('首次补缓存遇到临时故障后自动补齐，断网可重开', async ({ page, context }) => {
+for (const fault of ['断流', '错误页面']) test(`首次补缓存遇到${fault}后自动补齐，断网可重开`, async ({ page, context }) => {
   test.skip(!isProd, '需要生产构建的 Service Worker')
   test.setTimeout(60000)
   // SW 已接管的请求不会经过 Playwright route，直接在当前页面中断第一次入口 fetch。
-  await page.addInitScript(() => {
+  await page.addInitScript(mode => {
     const fetchEntry = window.fetch.bind(window)
     let attempts = 0
     window.fetch = (input, init) => {
       if (input === '/app' && init?.cache === 'no-cache') {
         Object.assign(window, { entryAttempts: ++attempts })
+        if (attempts === 1 && mode === '错误页面') return Promise.resolve(new Response('<html>portal</html>', { headers: { 'content-type': 'text/html' } }))
         if (attempts === 1) return Promise.reject(new TypeError('connection lost'))
       }
       return fetchEntry(input, init)
     }
-  })
+  }, fault)
   await page.goto('/app', { waitUntil: 'domcontentloaded' })
   await waitOfflineReady(page)
   await expect.poll(() => page.evaluate(async () => {
