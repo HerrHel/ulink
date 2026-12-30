@@ -106,7 +106,13 @@ test.describe('浅层反馈与工作区留存提示', () => {
     const banner = page.getByTestId('lv-retention-banner')
     await expect(banner).toHaveAttribute('data-kind', 'coldStartImport', { timeout: 15000 })
     await importLinks(page, 6)
-    await expect(banner).toHaveAttribute('data-kind', 'guestLocalSync', { timeout: 10000 })
+    // 第一天先教在网页上直接存；关掉后本次不接着弹，下次打开才提醒登录
+    await expect(banner).toHaveAttribute('data-kind', 'webSave', { timeout: 10000 })
+    await expect(banner).toContainText('6 个书签已导入')
+    await page.getByTestId('lv-retention-dismiss').click()
+    await expect(banner).toBeHidden({ timeout: 5000 })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(banner).toHaveAttribute('data-kind', 'guestLocalSync', { timeout: 15000 })
     await expect(banner).toContainText('6 个书签只存在这个浏览器里')
 
     await page.getByTestId('lv-retention-login').click()
@@ -120,6 +126,48 @@ test.describe('浅层反馈与工作区留存提示', () => {
     await expect(banner).toBeHidden()
   })
 
+  test('存下第一个后教用书签栏按钮；从别的网页存成后，原页面显示完成', async ({ page, context }) => {
+    await page.goto('/app', { waitUntil: 'domcontentloaded' })
+    const banner = page.getByTestId('lv-retention-banner')
+    await expect(banner).toHaveAttribute('data-kind', 'coldStartImport', { timeout: 15000 })
+    await page.getByTestId('lv-retention-url').fill('https://first.example.com/')
+    await page.getByTestId('lv-retention-add').click()
+    await expect(banner).toHaveAttribute('data-kind', 'webSave', { timeout: 10000 })
+
+    // 真实拖动：浏览器放进书签栏的就是这个网址和名字
+    const drag = page.getByTestId('lv-web-save-drag')
+    await page.evaluate(() => {
+      document.addEventListener('dragstart', (e) => {
+        const d = e.dataTransfer!
+        ;(window as never as { __drag: string[] }).__drag = [d.getData('text/uri-list'), String(e.defaultPrevented)]
+      })
+    })
+    await drag.hover()
+    await page.mouse.down()
+    await page.mouse.move(400, 300, { steps: 5 })
+    await page.mouse.up()
+    const [code, prevented] = await page.evaluate(() => (window as never as { __drag: string[] }).__drag)
+    expect(code).toMatch(/^javascript:void/)
+    expect(prevented).toBe('false')
+
+    await drag.click()
+    await expect(banner).toContainText('拖到浏览器的书签栏')
+
+    await context.route('https://other.example.com/**', (r) => r.fulfill({ contentType: 'text/html; charset=utf-8', body: '<title>别处的网页</title>hi' }))
+    const other = await context.newPage()
+    await other.goto('https://other.example.com/a?x=1&y=2')
+    const [saved] = await Promise.all([
+      context.waitForEvent('page'),
+      other.evaluate((c) => { new Function(c)() }, (await drag.getAttribute('href'))!.replace(/^javascript:/, '')),
+    ])
+    await expect(saved.getByText('别处的网页').first()).toBeVisible({ timeout: 20000 })
+    await expect(banner).toContainText('存好了，以后看到想留的就这样存', { timeout: 10000 })
+    await page.getByTestId('lv-retention-dismiss').click()
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('lv-card-grid')).toBeAttached({ timeout: 15000 })
+    await expect(page.locator('[data-kind="webSave"]')).toHaveCount(0)
+  })
+
   test('关掉 AI 整理提示后不紧接着提醒登录，下次打开才提醒', async ({ page }) => {
     await page.goto('/app', { waitUntil: 'domcontentloaded' })
     const banner = page.getByTestId('lv-retention-banner')
@@ -129,6 +177,9 @@ test.describe('浅层反馈与工作区留存提示', () => {
     await page.getByTestId('lv-retention-dismiss').click()
     await expect(banner).toBeHidden({ timeout: 5000 })
 
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(banner).toHaveAttribute('data-kind', 'webSave', { timeout: 15000 })
+    await page.getByTestId('lv-retention-dismiss').click()
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(banner).toHaveAttribute('data-kind', 'guestLocalSync', { timeout: 15000 })
   })

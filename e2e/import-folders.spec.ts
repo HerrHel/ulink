@@ -77,7 +77,7 @@ test('导入带文件夹的书签文件：按文件夹分类，刷新后仍在�
   await expect(page.getByText('书签栏', { exact: true })).toHaveCount(0)
   await expect(page.getByText('烘焙', { exact: true })).toHaveCount(0)
   // 只剩 2 个未分类，不到 AI 整理提示的门槛
-  await expect(page.getByTestId('lv-retention-banner')).toHaveAttribute('data-kind', 'guestLocalSync')
+  await expect(page.getByTestId('lv-retention-banner')).toHaveAttribute('data-kind', 'webSave')
 
   await page.reload({ waitUntil: 'domcontentloaded' })
   await nav.getByRole('button', { name: '旅行计划 4' }).click({ timeout: 15000 })

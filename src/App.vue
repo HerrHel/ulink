@@ -179,6 +179,12 @@ import {
   organizeRunningState,
   snoozeGuestSyncPrompt,
   syncRetentionFromStorage,
+  dismissWebSaveGuide,
+  markWebSaved,
+  markWebSaveGuideShown,
+  markWebSaveReady,
+  webSaveGuideStage,
+  webSaveSnoozedState,
 } from './lib/retentionPrompts.js'
 import { getDataOwner, GUEST_OWNER, isSyncAllowedFor } from './lib/dataOwner.js'
 import { toast } from './lib/toast.js'
@@ -377,8 +383,13 @@ const retentionPrompt = computed(() => pickWorkspacePrompt({
   organizeCount: organizePendingState.value && !organizeRunningState.value ? countUncategorized(dataStore.bookmarks) : 0,
   guestLocalCount: guestLocalCount.value,
   coldImportDismissed: coldImportDismissedState.value,
+  touch: uiStore.touchUi,
+  // AI 整理进行中不插进来
+  webSave: organizeRunningState.value ? 'off' : webSaveGuideStage(),
+  webSaveSnoozed: webSaveSnoozedState.value,
 }))
 useFunnelStats(() => retentionPrompt.value?.kind)
+watch(() => retentionPrompt.value?.kind === 'webSave', (shown) => { if (shown) markWebSaveGuideShown() }, { immediate: true })
 watch(() => retentionPrompt.value?.kind === 'coldStartImport' || retentionPrompt.value?.kind === 'keepSaving', (v) => { coldImportBannerVisible.value = v }, { immediate: true })
 
 // 访客点「AI 整理」：AI 试用次数记在账号上，先登录，登录弹窗关闭后接着整理；中途取消则作罢、提示保留
@@ -410,7 +421,9 @@ function onRetentionDismiss() {
   } else if (kind === 'aiOrganizeImport') {
     clearOrganizePending()
     snoozeGuestSyncPrompt()
-  } else if (kind === 'guestLocalSync') dismissGuestSyncPrompt()
+    webSaveSnoozedState.value = true
+  } else if (kind === 'webSave') dismissWebSaveGuide()
+  else if (kind === 'guestLocalSync') dismissGuestSyncPrompt()
   else if (kind === 'coldStartImport' || kind === 'keepSaving') dismissColdImportPrompt()
 }
 
@@ -509,7 +522,8 @@ onMounted(async () => {
     const cleanUrl = window.location.origin + window.location.pathname
     window.history.replaceState(null, '', cleanUrl)
     whenDataReady().then(() => {
-      saveFromExtension(incomingUrl, incomingTitle, incomingText)
+      if (saveFromExtension(incomingUrl, incomingTitle, incomingText)) markWebSaved()
+      else markWebSaveReady()
     })
   }
 })

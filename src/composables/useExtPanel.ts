@@ -21,6 +21,7 @@ import {
 import { getParentOrigin, postToExtension as post, setParentOrigin } from './extPanelChannel.js'
 import { findDuplicateBookmarks, askSamePage, openBmModal, bmForm, autoFetchFromUrl } from './domain/useBookmark.js'
 import { whenDataReady } from '../lib/dataReady.js'
+import { markWebSaved, markWebSaveReady } from '../lib/retentionPrompts.js'
 import { cleanWebTitle } from '../lib/webTitle.js'
 
 let _installed = false
@@ -95,6 +96,8 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
   if (!active) return false
 
   try { sessionStorage.setItem(PANEL_MODE_SESSION_KEY, '1') } catch { /* 存储受限时仅本次有效 */ }
+  // 侧边栏能打开就说明扩展已装好，主页面不再引导安装
+  markWebSaveReady()
   setParentOrigin(guessParentOrigin(env.ancestorOrigins ?? window.location.ancestorOrigins))
 
   const onMessage = (e: MessageEvent) => {
@@ -141,6 +144,8 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
       store.matchedId = exact ? exact.id : null
       const key = url ? url + '|' + (exact ? '1' : '0') : ''
       if (url && key !== _lastMatchedKey) {
+        // 同一页由未收藏变为已收藏：刚在侧边栏存成了
+        if (exact && _lastMatchedKey === url + '|0') markWebSaved()
         _lastMatchedKey = key
         post({ type: 'matched', url, saved: !!exact })
       }

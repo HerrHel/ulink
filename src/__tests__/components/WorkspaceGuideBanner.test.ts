@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import WorkspaceGuideBanner from '../../components/shell/WorkspaceGuideBanner.vue'
 import { setLocale } from '../../i18n/index.js'
 import { EDGE_ADDON_URL } from '../../config/urls.js'
+import { webSaveBookmarklet } from '../../lib/webSaveBookmarklet.js'
 import { useDataStore } from '../../stores/data.js'
 
 const quickSaveUrl = vi.hoisted(() => vi.fn())
@@ -146,6 +147,50 @@ describe('WorkspaceGuideBanner', () => {
     expect(w.find('[data-testid="lv-retention-add"]').text()).toBe('正在存…')
     done({ status: 'saved', id: 'x' })
     w.unmount()
+  })
+
+  it('webSave（Edge）：装扩展是唯一主操作，点过后换成试一次的说明', async () => {
+    mockUA(`${CHROME} Edg/149.0.0.0`)
+    const w = mount(WorkspaceGuideBanner, { props: { prompt: { kind: 'webSave' }, edgeUrl: EDGE_ADDON_URL } })
+    expect(w.text()).toContain('以后在网页上直接存')
+    expect(w.findAll('kbd').map((k) => k.text())).toEqual(['Ctrl', 'Shift', 'S'])
+    expect(w.text()).not.toContain('{key}')
+    expect(w.find('[data-testid="lv-web-save-drag"]').exists()).toBe(false)
+    const cta = w.find('[data-testid="lv-web-save-edge"]')
+    expect(cta.attributes('href')).toBe(EDGE_ADDON_URL)
+    await cta.trigger('click')
+    expect(w.text()).toContain('装好后，打开任意网页试一次')
+    await w.setProps({ prompt: { kind: 'webSave', done: true } })
+    expect(w.text()).toContain('存好了')
+    expect(w.find('.ws-guide-actions a').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('webSave（其他浏览器）：给可拖的按钮，点它不跳转、改为说明怎么拖', async () => {
+    mockUA(CHROME)
+    const w = mount(WorkspaceGuideBanner, { props: { prompt: { kind: 'webSave' }, edgeUrl: EDGE_ADDON_URL } })
+    expect(w.text()).not.toContain('扩展')
+    const drag = w.find('[data-testid="lv-web-save-drag"]')
+    expect(drag.text()).toBe('存到与链')
+    expect(drag.attributes('href')).toMatch(/^javascript:/)
+    const ev = new MouseEvent('click', { bubbles: true, cancelable: true })
+    drag.element.dispatchEvent(ev)
+    await w.vm.$nextTick()
+    expect(ev.defaultPrevented).toBe(true)
+    expect(w.findAll('kbd').map((k) => k.text())).toEqual(['Ctrl', 'Shift', 'B'])
+    w.unmount()
+  })
+
+  it('书签栏按钮的代码打开主站保存入口，网址与标题正确转义', () => {
+    const open = vi.fn()
+    const code = webSaveBookmarklet('https://ulink.ren').replace(/^javascript:/, '')
+    new Function('open', 'location', 'document', code)(open, { href: 'https://a.com/?q=1&b=中#x' }, { title: 'A & B' })
+    const [url, target, features] = open.mock.calls[0]
+    const u = new URL(url)
+    expect(u.origin + u.pathname).toBe('https://ulink.ren/app')
+    expect(u.searchParams.get('ext_save_url')).toBe('https://a.com/?q=1&b=中#x')
+    expect(u.searchParams.get('ext_save_title')).toBe('A & B')
+    expect([target, features]).toEqual(['_blank', 'noopener'])
   })
 
   it('非 Edge 浏览器不给扩展入口', () => {

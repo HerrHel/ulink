@@ -53,6 +53,8 @@ test('手机分享 / 扩展退回保存：提示里点「仍然保存」，随�
 })
 
 test('首页粘贴网址：提示已在列表里，可仍然保存', async ({ page }) => {
+  // 关过「在网页上直接存」的引导，存下后留在输入框里接着存
+  await page.addInitScript(() => localStorage.setItem('lv_web_save_guide', '{"off":true}'))
   await page.goto('/app', { waitUntil: 'domcontentloaded' })
   const url = page.getByTestId('lv-retention-url')
   await url.fill('dup.example/x', { timeout: 15000 })

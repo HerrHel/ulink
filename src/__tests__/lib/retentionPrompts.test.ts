@@ -24,6 +24,13 @@ import {
   syncRetentionFromStorage,
   type WorkspacePromptContext,
   SEED_BOOKMARK_IDS,
+  dismissWebSaveGuide,
+  markWebSaved,
+  markWebSaveGuideShown,
+  markWebSaveReady,
+  WEB_SAVE_GUIDE_KEY,
+  webSaveGuideStage,
+  webSaveSnoozedState,
 } from '../../lib/retentionPrompts.js'
 import { isUncategorized } from '../../lib/ai/localClustering.js'
 import { parseInboxIntent } from '../../lib/ai/siteIntents.js'
@@ -46,6 +53,9 @@ function baseCtx(overrides: Partial<WorkspacePromptContext> = {}): WorkspaceProm
     organizeCount: 0,
     guestLocalCount: 0,
     coldImportDismissed: false,
+    touch: false,
+    webSave: 'off',
+    webSaveSnoozed: false,
     ...overrides,
   }
 }
@@ -152,6 +162,76 @@ describe('retentionPrompts', () => {
     expect(pickWorkspacePrompt(baseCtx({ customCount: 5 }))).toBeNull()
     expect(pickWorkspacePrompt(baseCtx({ customCount: 1, coldImportDismissed: true }))).toBeNull()
     expect(pickWorkspacePrompt(baseCtx({ customCount: 2, guestLocalCount: 2 }))?.kind).toBe('guestLocalSync')
+  })
+
+  it('webSave：电脑上存过书签才教；第一天先于登录提醒，之后让位；AI 整理始终在前', () => {
+    const own = { customCount: 1, webSave: 'first' as const }
+    expect(pickWorkspacePrompt(baseCtx(own))).toEqual({ kind: 'webSave' })
+    expect(pickWorkspacePrompt(baseCtx({ ...own, isLoggedIn: true }))).toEqual({ kind: 'webSave' })
+    expect(pickWorkspacePrompt(baseCtx({ ...own, coldImportDismissed: true }))).toEqual({ kind: 'webSave' })
+    expect(pickWorkspacePrompt(baseCtx({ ...own, guestLocalCount: 6 }))?.kind).toBe('webSave')
+    expect(pickWorkspacePrompt(baseCtx({ ...own, webSave: 'later', guestLocalCount: 6 }))?.kind).toBe('guestLocalSync')
+    expect(pickWorkspacePrompt(baseCtx({ ...own, webSave: 'later' }))?.kind).toBe('webSave')
+    expect(pickWorkspacePrompt(baseCtx({ ...own, organizeCount: 12 }))?.kind).toBe('aiOrganizeImport')
+    expect(pickWorkspacePrompt(baseCtx({ ...own, customCount: 0 }))?.kind).toBe('coldStartImport')
+    expect(pickWorkspacePrompt(baseCtx({ ...own, touch: true }))?.kind).toBe('keepSaving')
+    for (const o of [{ isFiltered: true }, { focusedGroupId: 'g1' }, { startupSettled: false }]) {
+      expect(pickWorkspacePrompt(baseCtx({ ...own, ...o }))).toBeNull()
+    }
+  })
+
+  it('webSave：存成一次给完成提示；关掉后本次打开不接着弹别的', () => {
+    expect(pickWorkspacePrompt(baseCtx({ customCount: 1, webSave: 'done', guestLocalCount: 6 }))).toEqual({ kind: 'webSave', done: true })
+    expect(pickWorkspacePrompt(baseCtx({ customCount: 1, webSaveSnoozed: true, guestLocalCount: 6 }))).toBeNull()
+  })
+
+  it('webSaveGuideStage：最多出现 3 天，同一天反复打开只算一天', () => {
+    const day = (n: number) => new Date(2026, 11, n, 9)
+    expect(webSaveGuideStage(day(1))).toBe('first')
+    markWebSaveGuideShown(day(1))
+    markWebSaveGuideShown(day(1))
+    expect(webSaveGuideStage(day(1))).toBe('first')
+    expect(webSaveGuideStage(day(5))).toBe('later')
+    markWebSaveGuideShown(day(5))
+    markWebSaveGuideShown(day(9))
+    expect(webSaveGuideStage(day(9))).toBe('later')
+    expect(webSaveGuideStage(day(10))).toBe('off')
+  })
+
+  it('webSaveGuideStage：装好扩展即收起，随后存成给完成提示；刷新后不再出现', () => {
+    markWebSaveGuideShown()
+    markWebSaveReady()
+    expect(webSaveGuideStage()).toBe('off')
+    markWebSaved()
+    expect(webSaveGuideStage()).toBe('done')
+    dismissWebSaveGuide()
+    expect(webSaveGuideStage()).toBe('off')
+    expect(webSaveSnoozedState.value).toBe(true)
+    __resetRetentionPromptsForTest()
+    expect(webSaveGuideStage()).toBe('off')
+  })
+
+  it('没看过引导或已关掉引导的人，从网页存下时不弹完成提示', () => {
+    markWebSaved()
+    expect(webSaveGuideStage()).toBe('off')
+    localStorage.clear()
+    __resetRetentionPromptsForTest()
+    markWebSaveGuideShown()
+    dismissWebSaveGuide()
+    markWebSaved()
+    expect(webSaveGuideStage()).toBe('off')
+  })
+
+  it('别的标签页存成后，本页靠 storage 事件更新；坏值按没引导过处理', () => {
+    markWebSaveGuideShown()
+    localStorage.setItem(WEB_SAVE_GUIDE_KEY, JSON.stringify({ days: [new Date().toDateString()], saved: true }))
+    window.dispatchEvent(new StorageEvent('storage', { key: WEB_SAVE_GUIDE_KEY }))
+    expect(webSaveGuideStage()).toBe('done')
+    for (const bad of ['{', '1', '{"days":5}']) {
+      localStorage.setItem(WEB_SAVE_GUIDE_KEY, bad)
+      __resetRetentionPromptsForTest()
+      expect(webSaveGuideStage()).toBe('first')
+    }
   })
 
   it('countCustomBookmarks：示例与软删不计，数到上限即停', () => {

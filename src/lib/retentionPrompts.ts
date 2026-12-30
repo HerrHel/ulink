@@ -5,9 +5,11 @@
  *   1. guestShareSync：未登录访客刚从分享页存下内容 → 提醒绑定邮箱跨设备同步防丢
  *   2. aiOrganizeImport：批量导入过书签、且仍有 >= 10 个未分类 → 引导用 AI 整理；标记落盘，刷新后仍在，
  *      一轮没整理完会带着剩余数量再出现，关掉才作罢
- *   3. guestLocalSync：从没登录过的访客自己存了书签（满 5 个，或隔天再来）→ 提醒登录防丢，关掉后不再出现
- *   4. coldStartImport：仍只有默认示例书签（访客与已登录都算）→ 引导导入收藏夹，电脑上另给 Edge 扩展
- *   5. keepSaving：刚存了头几个（不足 5 个）→ 请他接着存；与上一条共用「已关闭」标记，关掉就不再引导
+ *   3. webSave：电脑上存过书签、但还没从别的网页存过 → 教一种在网页上直接存的办法（Edge 装扩展，其他浏览器拖书签栏按钮）；
+ *      最多出现 3 天，关掉或用上就不再出现。访客从第二天起先提醒登录（下一条），免得数据丢了
+ *   4. guestLocalSync：从没登录过的访客自己存了书签（满 5 个，或隔天再来）→ 提醒登录防丢，关掉后不再出现
+ *   5. coldStartImport：仍只有默认示例书签（访客与已登录都算）→ 引导导入收藏夹，电脑上另给 Edge 扩展
+ *   6. keepSaving：刚存了头几个（不足 5 个）→ 请他接着存；与上一条共用「已关闭」标记，关掉就不再引导
  */
 import { ref } from 'vue'
 import { safeGetItem, safeRemoveItem, safeSetItem } from './storageSafe.js'
@@ -18,6 +20,9 @@ export const COLD_IMPORT_DISMISSED_KEY = 'lv_cold_import_dismissed'
 export const GUEST_SYNC_DISMISSED_KEY = 'lv_guest_sync_dismissed'
 /** 批量导入后待整理；随书签数据走，已登记进 dataOwner 的 ACCOUNT_SCOPED_KEYS */
 export const ORGANIZE_PENDING_KEY = 'lv_organize_pending'
+/** 「在网页上直接存」引导的进度。扩展和书签栏按钮都装在浏览器里，所以不随账号走 */
+export const WEB_SAVE_GUIDE_KEY = 'lv_web_save_guide'
+export const WEB_SAVE_GUIDE_MAX_DAYS = 3
 export const BULK_IMPORT_AI_THRESHOLD = 10
 /** 访客自建书签满这个数就提醒登录；不足时隔天再来也提醒 */
 export const GUEST_SYNC_THRESHOLD = 5
@@ -28,7 +33,7 @@ export const SEED_BOOKMARK_IDS = new Set([
   'bm_ulink_home', 'bm_ulink_landing', 'bm_ulink_app', 'bm_ulink_edge_ext',
 ])
 
-export type WorkspacePromptKind = 'guestShareSync' | 'aiOrganizeImport' | 'guestLocalSync' | 'coldStartImport' | 'keepSaving'
+export type WorkspacePromptKind = 'guestShareSync' | 'aiOrganizeImport' | 'webSave' | 'guestLocalSync' | 'coldStartImport' | 'keepSaving'
 
 export interface WorkspacePrompt {
   kind: WorkspacePromptKind
@@ -36,6 +41,8 @@ export interface WorkspacePrompt {
   uncatCount?: number
   /** guestLocalSync：只存在本机的书签数；keepSaving：已存数量 */
   localCount?: number
+  /** webSave：刚从别的网页存成一次，换成完成提示 */
+  done?: boolean
 }
 
 export interface WorkspacePromptContext {
@@ -57,6 +64,36 @@ export interface WorkspacePromptContext {
   /** 该提醒访客登录时的本机书签数；0 = 不提醒（见 guestSyncReminderCount） */
   guestLocalCount: number
   coldImportDismissed: boolean
+  /** 触屏设备：扩展和书签栏按钮都用不了 */
+  touch: boolean
+  webSave: WebSaveGuideStage
+  /** 本次打开关掉过 webSave 或 AI 整理：先不接着弹排在后面的提示 */
+  webSaveSnoozed: boolean
+}
+
+/** first：第一天，排在登录提醒前；later：之后几天，让位于登录提醒；done：刚存成一次；off：不再出现 */
+export type WebSaveGuideStage = 'first' | 'later' | 'done' | 'off'
+
+interface WebSaveGuide {
+  /** 出现过的日期 */
+  days: string[]
+  /** 手动关闭 */
+  off: boolean
+  /** 已装扩展 / 用过书签栏按钮 */
+  ready: boolean
+  /** 从别的网页成功存过 */
+  saved: boolean
+}
+
+function readWebSaveGuide(): WebSaveGuide {
+  let v: Partial<WebSaveGuide> | null = null
+  try { v = JSON.parse(safeGetItem(WEB_SAVE_GUIDE_KEY) || 'null') } catch { /* 坏值按没引导过处理 */ }
+  return {
+    days: Array.isArray(v?.days) ? v.days.filter((d) => typeof d === 'string') : [],
+    off: v?.off === true,
+    ready: v?.ready === true,
+    saved: v?.saved === true,
+  }
 }
 
 export const guestShareSavedState = ref(safeGetItem(GUEST_SHARE_SAVED_KEY) === '1')
@@ -67,6 +104,12 @@ export const organizePendingState = ref(safeGetItem(ORGANIZE_PENDING_KEY) === '1
 export const organizeRunningState = ref(false)
 /** 本次打开先不提醒访客登录：刚关掉 AI 整理提示，紧接着再弹一条太烦 */
 export const guestSyncSnoozedState = ref(false)
+const webSaveGuideState = ref(readWebSaveGuide())
+/** 引导出现过之后才存成的那一次：显示一次完成提示，刷新后不再显示 */
+const webSaveJustDone = ref(false)
+export const webSaveSnoozedState = ref(false)
+/** 本次打开导入了多少书签，只用于引导标题 */
+export const lastImportCount = ref(0)
 /** 引导横幅正在显示（App.vue 写入）：上手指南卡片据此收起自己的导入按钮，避免两个入口挨在一起 */
 export const coldImportBannerVisible = ref(false)
 
@@ -92,6 +135,56 @@ export function syncRetentionFromStorage(): void {
   organizePendingState.value = safeGetItem(ORGANIZE_PENDING_KEY) === '1'
 }
 
+function applyWebSaveGuide(next: WebSaveGuide): void {
+  const prev = webSaveGuideState.value
+  if (next.saved && !prev.saved && !prev.off && prev.days.length > 0) webSaveJustDone.value = true
+  webSaveGuideState.value = next
+}
+
+function updateWebSaveGuide(patch: Partial<WebSaveGuide>): void {
+  const next = { ...readWebSaveGuide(), ...patch }
+  safeSetItem(WEB_SAVE_GUIDE_KEY, JSON.stringify(next))
+  applyWebSaveGuide(next)
+}
+
+/** 扩展侧边栏和书签栏按钮都在别的页面里存，已打开的主页面靠 storage 事件得知 */
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === WEB_SAVE_GUIDE_KEY) applyWebSaveGuide(readWebSaveGuide())
+  })
+}
+
+export function webSaveGuideStage(now = new Date()): WebSaveGuideStage {
+  if (webSaveJustDone.value) return 'done'
+  const { days, off, ready, saved } = webSaveGuideState.value
+  const today = now.toDateString()
+  if (off || ready || saved || (days.length >= WEB_SAVE_GUIDE_MAX_DAYS && !days.includes(today))) return 'off'
+  return !days.length || days[0] === today ? 'first' : 'later'
+}
+
+/** 引导显示出来时记下日期，满 3 天不再出现 */
+export function markWebSaveGuideShown(now = new Date()): void {
+  const { days } = readWebSaveGuide()
+  const today = now.toDateString()
+  if (!days.includes(today)) updateWebSaveGuide({ days: [...days, today] })
+}
+
+/** 扩展侧边栏打开过，或用过书签栏按钮：已经会了，不再引导 */
+export function markWebSaveReady(): void {
+  if (!readWebSaveGuide().ready) updateWebSaveGuide({ ready: true })
+}
+
+/** 从别的网页存成一次 */
+export function markWebSaved(): void {
+  if (!readWebSaveGuide().saved) updateWebSaveGuide({ saved: true })
+}
+
+export function dismissWebSaveGuide(): void {
+  webSaveJustDone.value = false
+  webSaveSnoozedState.value = true
+  updateWebSaveGuide({ off: true })
+}
+
 export function markGuestShareSaved(): void {
   safeSetItem(GUEST_SHARE_SAVED_KEY, '1')
   guestShareSavedState.value = true
@@ -103,6 +196,7 @@ export function clearGuestShareSaved(): void {
 }
 
 export function markOrganizePending(importedBookmarks: number): void {
+  lastImportCount.value = importedBookmarks
   if (importedBookmarks < BULK_IMPORT_AI_THRESHOLD) return
   safeSetItem(ORGANIZE_PENDING_KEY, '1')
   organizePendingState.value = true
@@ -187,13 +281,17 @@ export function pickWorkspacePrompt(ctx: WorkspacePromptContext): WorkspacePromp
   if (!ctx.focusedGroupId && ctx.aiEnabled && ctx.organizeCount >= BULK_IMPORT_AI_THRESHOLD) {
     return { kind: 'aiOrganizeImport', uncatCount: ctx.organizeCount }
   }
-  if (!ctx.focusedGroupId && !ctx.isFiltered && ctx.startupSettled && !ctx.isLoggedIn && ctx.guestLocalCount > 0) {
+  const calm = !ctx.focusedGroupId && !ctx.isFiltered && ctx.startupSettled
+  if (calm && !ctx.touch && ctx.webSave === 'done') return { kind: 'webSave', done: true }
+  if (ctx.webSaveSnoozed) return null
+  const canGuideWebSave = calm && !ctx.touch && ctx.customCount > 0
+  if (canGuideWebSave && ctx.webSave === 'first') return { kind: 'webSave' }
+  if (calm && !ctx.isLoggedIn && ctx.guestLocalCount > 0) {
     return { kind: 'guestLocalSync', localCount: ctx.guestLocalCount }
   }
+  if (canGuideWebSave && ctx.webSave === 'later') return { kind: 'webSave' }
   if (
-    !ctx.focusedGroupId
-    && !ctx.isFiltered
-    && ctx.startupSettled
+    calm
     && !ctx.coldImportDismissed
     && ctx.customCount < GUEST_SYNC_THRESHOLD
   ) {
@@ -210,5 +308,9 @@ export function __resetRetentionPromptsForTest(): void {
   guestSyncSnoozedState.value = false
   coldImportBannerVisible.value = false
   importGuideOpen.value = false
+  webSaveJustDone.value = false
+  webSaveSnoozedState.value = false
+  lastImportCount.value = 0
+  webSaveGuideState.value = readWebSaveGuide()
   syncRetentionFromStorage()
 }

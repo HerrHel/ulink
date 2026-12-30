@@ -9,7 +9,8 @@
     <span class="ws-guide-icon" aria-hidden="true" v-html="iconSvg"></span>
     <div class="ws-guide-copy" role="status">
       <strong class="ws-guide-title">{{ titleText }}</strong>
-      <span class="ws-guide-desc">{{ descText }}</span>
+      <!-- 说明里的 {key} 位置放按键样式 -->
+      <span class="ws-guide-desc">{{ descParts[0] }}<template v-if="descParts.length > 1"><kbd v-for="k in descKeys" :key="k">{{ k }}</kbd>{{ descParts[1] }}</template></span>
     </div>
     <div class="ws-guide-actions">
       <template v-if="prompt.kind === 'guestShareSync' || prompt.kind === 'guestLocalSync'">
@@ -27,6 +28,27 @@
           data-testid="lv-retention-ai"
           @click="$emit('ai-organize')"
         >{{ t('retention.aiOrganizeCta') }}</button>
+      </template>
+      <template v-else-if="prompt.kind === 'webSave'">
+        <template v-if="!prompt.done && onEdge">
+          <a
+            :class="webSaveTried ? 'ws-guide-link' : 'btn btn-primary btn-xs'"
+            data-testid="lv-web-save-edge"
+            :href="edgeUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            @click="webSaveTried = true"
+          >{{ t(webSaveTried ? 'retention.webSaveEdgeAgain' : 'retention.webSaveEdgeCta') }}</a>
+        </template>
+        <!-- 只供拖到书签栏；在本页点它没有意义，改为提示怎么拖 -->
+        <a
+          v-else-if="!prompt.done"
+          class="ws-guide-drag"
+          data-testid="lv-web-save-drag"
+          draggable="true"
+          :href="bookmarklet"
+          @click.prevent="webSaveTried = true"
+        >{{ t('retention.webSaveButton') }}</a>
       </template>
       <!-- 冷启动 / 继续存：存网址直接在下方输入框完成，这里只留次要入口 -->
       <template v-else>
@@ -94,6 +116,8 @@ import { computed, ref } from 'vue'
 import { I } from '../../config/icons.js'
 import { useI18n } from '../../i18n/index.js'
 import { isDesktopEdge } from '../../lib/browserEnv.js'
+import { webSaveBookmarklet } from '../../lib/webSaveBookmarklet.js'
+import { lastImportCount } from '../../lib/retentionPrompts.js'
 import { quickSaveUrl } from '../../composables/domain/quickSave.js'
 import { useDataStore } from '../../stores/data.js'
 import type { WorkspacePrompt } from '../../lib/retentionPrompts.js'
@@ -117,7 +141,13 @@ defineEmits<{
 const { t, tN } = useI18n()
 
 /** 扩展只上架了 Edge 商店，其他浏览器装不了，不给入口 */
-const showEdge = computed(() => props.prompt.kind === 'coldStartImport' && !props.touch && isDesktopEdge())
+const onEdge = isDesktopEdge()
+const showEdge = computed(() => props.prompt.kind === 'coldStartImport' && !props.touch && onEdge)
+
+const bookmarklet = webSaveBookmarklet()
+/** 点过安装 / 点过（而不是拖动）书签栏按钮：换成下一步说明 */
+const webSaveTried = ref(false)
+const isMac = /Macintosh/.test(navigator.userAgent)
 
 const canSave = computed(() => props.prompt.kind === 'coldStartImport' || props.prompt.kind === 'keepSaving')
 const inputEl = ref<HTMLInputElement | null>(null)
@@ -167,7 +197,7 @@ async function submit(force = false) {
 const iconSvg = computed(() => {
   if (props.prompt.kind === 'guestShareSync' || props.prompt.kind === 'guestLocalSync') return I.cloud
   if (props.prompt.kind === 'aiOrganizeImport') return I.sparkles
-  return props.prompt.kind === 'keepSaving' ? I.check : I.link
+  return props.prompt.kind === 'keepSaving' || props.prompt.kind === 'webSave' ? I.check : I.link
 })
 
 const titleText = computed(() => {
@@ -175,6 +205,12 @@ const titleText = computed(() => {
   if (props.prompt.kind === 'guestLocalSync') return tN('retention.guestLocalTitle', props.prompt.localCount ?? 0)
   if (props.prompt.kind === 'aiOrganizeImport') {
     return tN('retention.aiOrganizeTitle', props.prompt.uncatCount ?? 0)
+  }
+  if (props.prompt.kind === 'webSave') {
+    if (props.prompt.done) return t('retention.webSaveDoneTitle')
+    if (onEdge && webSaveTried.value) return t('retention.webSaveEdgeNextTitle')
+    if (lastSavedTitle.value) return t('retention.keepSavingJustSaved', { title: lastSavedTitle.value })
+    return lastImportCount.value > 0 ? tN('retention.webSaveImported', lastImportCount.value) : t('retention.webSaveTitle')
   }
   if (props.prompt.kind === 'keepSaving') {
     return lastSavedTitle.value
@@ -188,10 +224,21 @@ const descText = computed(() => {
   if (props.prompt.kind === 'guestShareSync') return t('retention.guestShareDesc')
   if (props.prompt.kind === 'guestLocalSync') return t('retention.guestLocalDesc')
   if (props.prompt.kind === 'aiOrganizeImport') return t(props.guest ? 'retention.aiOrganizeDescGuest' : 'retention.aiOrganizeDesc')
+  if (props.prompt.kind === 'webSave') {
+    if (props.prompt.done) return t('retention.webSaveDoneDesc')
+    if (onEdge) return t(webSaveTried.value ? 'retention.webSaveEdgeNextDesc' : 'retention.webSaveEdgeDesc')
+    return t(webSaveTried.value ? 'retention.webSaveDragHint' : 'retention.webSaveDragDesc')
+  }
   if (props.prompt.kind === 'keepSaving') {
     return t(props.touch && props.guest ? 'retention.keepSavingDescGuest' : 'retention.keepSavingDesc')
   }
   return t(props.touch ? 'retention.coldStartDescTouch' : 'retention.coldStartDesc')
+})
+
+const descParts = computed(() => descText.value.split('{key}'))
+const descKeys = computed(() => {
+  const last = onEdge ? 'S' : 'B'
+  return isMac ? ['⌘', '⇧', last] : ['Ctrl', 'Shift', last]
 })
 </script>
 
@@ -239,6 +286,31 @@ const descText = computed(() => {
 .ws-guide-desc {
   font-size: var(--fs-xs);
   color: var(--text-secondary);
+}
+/* 书签名可能很长，电脑引导固定为上下两行 */
+.ws-guide-banner[data-kind='webSave'] .ws-guide-copy { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 2px; }
+.ws-guide-banner[data-kind='webSave'] .ws-guide-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-guide-desc kbd {
+  margin: 0 1px;
+  padding: 1px 5px;
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.ws-guide-drag {
+  padding: 5px 12px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius-base);
+  background: var(--accent-light);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: grab;
 }
 .ws-guide-actions {
   display: flex;
