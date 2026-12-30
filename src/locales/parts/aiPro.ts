@@ -194,6 +194,7 @@ export const aiZh = {
     videoSourceX: 'X（推特）',
     videoSourceGeneric: '通用网页',
     videoDegradedNotice: '已降级为网页正文（平台接口暂不可用或受风控限制，可能缺少字幕/评论，内容完整度下降）',
+    mediaRetrying: 'AI 这次没读成，正在自动重试…',
     serviceFailed: 'AI 服务这次没能处理请求（{status}），请稍后重试。',
     videoReadFailed: '解析失败：没能读到这个链接的内容（平台限制访问或网络超时），所以没有给出任何网站。可以把视频文件直接发给我，或把简介、评论里的文字粘贴过来。',
     videoFromOpenTab: '以下内容来自你当前打开的视频页面《{title}》，只有标题和网页简介，没有字幕和评论。如果不是这个视频，请刷新视频页后重发。',

@@ -9,6 +9,7 @@ import type { Category, CustomAttribute } from '../../types.js'
 import type { AiCandidateBookmark } from '../../types/ai.js'
 import { t } from '../../i18n/index.js'
 import { ULINK_AGENT_TOOLS } from './tools.js'
+import { cleanToolArgs } from './toolArgs.js'
 import { edgeFnUrl } from '../cloudbase.js'
 import { getApiToken } from '../authDriver.js'
 import { buildUlinkSystemPrompt, fitSystemPromptBudget, wrapUntrustedData, type DynamicContextSlice } from './llmPrompt.js'
@@ -652,7 +653,7 @@ export async function askLlmStream(
       let argsParseFailed = false
       try {
         if (item.argumentsStr) {
-          argsObj = JSON.parse(item.argumentsStr)
+          argsObj = cleanToolArgs(JSON.parse(item.argumentsStr))
         }
       } catch {
         // 参数损坏：标记为解析失败，不得静默置 {} 照常执行（防空参数误触发副作用），

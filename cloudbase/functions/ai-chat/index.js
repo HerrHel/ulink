@@ -69,6 +69,12 @@ const UPSTREAM_TIMEOUT_MS = parseInt(process.env.AI_CHAT_TIMEOUT_MS || '115000',
  */
 const MAX_AUDIO_FETCH_BYTES = parseInt(process.env.AI_CHAT_MAX_AUDIO_BYTES || '10485760', 10)
 const AUDIO_FETCH_TIMEOUT_MS = parseInt(process.env.AI_CHAT_AUDIO_FETCH_TIMEOUT_MS || '25000', 10)
+/**
+ * 视频关键帧同样由函数代拉后内联。原先把十几个地址交给模型端逐个去拉，任何一张拉不到
+ * 整个请求就被打回；这里拉不到的保留原地址，不会比原来更差。
+ */
+const MAX_IMAGE_FETCH_BYTES = 400 * 1024
+const IMAGE_FETCH_TIMEOUT_MS = 8000
 /** 允许代拉的存储域名（防 SSRF：客户端给的 URL 不得指向任意/内网主机） */
 const AUDIO_URL_HOSTS = ['tcloudbasegateway.com', 'tcb.qcloud.la', 'myqcloud.com', 'tencentcloudbase.com']
 /**
@@ -304,8 +310,7 @@ function audioFormatFromMime(mime) {
  * 都逐跳重新过 isAllowedAudioUrl（强制 https + 白名单主机 + 拒绝私网），防止白名单域名
  * （myqcloud.com / tcb.qcloud.la）302 到内网地址；最多跟 2 跳，超限即拒。
  */
-async function fetchAsDataUrl(url) {
-  const signal = AbortSignal.timeout(AUDIO_FETCH_TIMEOUT_MS)
+async function fetchAsDataUrl(url, signal = AbortSignal.timeout(AUDIO_FETCH_TIMEOUT_MS), maxBytes = MAX_AUDIO_FETCH_BYTES) {
   let current = url
   for (let hop = 0; hop <= MAX_AUDIO_REDIRECTS; hop++) {
     // 循环开头复核：入口 URL 与上一跳的 Location 都在此逐跳校验
@@ -319,9 +324,9 @@ async function fetchAsDataUrl(url) {
     }
     if (!resp.ok) throw new Error('media fetch failed (' + resp.status + ')')
     const declared = Number(resp.headers.get('content-length') || 0)
-    if (declared > MAX_AUDIO_FETCH_BYTES) throw new Error('audio too large')
+    if (declared > maxBytes) throw new Error('audio too large')
     const buf = Buffer.from(await resp.arrayBuffer())
-    if (buf.length > MAX_AUDIO_FETCH_BYTES) throw new Error('audio too large')
+    if (buf.length > maxBytes) throw new Error('audio too large')
     const mime = (resp.headers.get('content-type') || 'audio/mpeg').split(';')[0].trim()
     return { data: 'data:' + mime + ';base64,' + buf.toString('base64'), mime }
   }
@@ -358,6 +363,35 @@ async function materializeAudioUrls(messages) {
     }),
   )
   return targets.length
+}
+
+/** 把关键帧的存储地址换成内联图片；返回 { inlined, failed }，从不抛错 */
+async function materializeImageUrls(messages) {
+  const targets = messages
+    .flatMap((m) => (Array.isArray(m?.content) ? m.content : []))
+    .filter((p) => p?.type === 'image_url' && isAllowedAudioUrl(p.image_url?.url))
+    .map((p) => p.image_url)
+  if (!targets.length) return { inlined: 0, failed: 0 }
+  const signal = AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS)
+  const load = async (image) => {
+    const { data, mime } = await fetchAsDataUrl(image.url, signal, MAX_IMAGE_FETCH_BYTES)
+    if (!mime.startsWith('image/')) throw new Error('not an image')
+    image.url = data
+  }
+  const done = await Promise.allSettled(targets.map((image) => load(image).catch(() => load(image))))
+  const failed = done.filter((r) => r.status === 'rejected').length
+  return { inlined: targets.length - failed, failed }
+}
+
+/** 上游错误正文写进日志前脱敏：去掉密钥、网址（含用户标识）与内联素材，限长 */
+function redactUpstreamError(text) {
+  return String(text || '')
+    .split(LLM_API_KEY || '\0').join('[key]')
+    .replace(/\b(?:sk|tp)-[\w-]+/gi, '[key]')
+    .replace(/Bearer\s+\S+/gi, '[key]')
+    .replace(/data:[^\s"']+/gi, '[data]')
+    .replace(/https?:\/\/[^\s"'<>]+/gi, '[url]')
+    .slice(0, 300)
 }
 
 const server = http.createServer(async (req, res) => {
@@ -725,7 +759,11 @@ const server = http.createServer(async (req, res) => {
 
     // ── 音频物化（URL → base64）：必须在转发上游前完成 ──
     try {
-      const n = await materializeAudioUrls(guard.value.messages || [])
+      const messages = guard.value.messages || []
+      const [n, images] = await Promise.all([materializeAudioUrls(messages), materializeImageUrls(messages)])
+      if (images.inlined || images.failed) {
+        logEvent(images.failed ? 'warn' : 'info', 'images_materialized', { ...images, errorKind: images.failed ? 'image_fetch_failed' : null })
+      }
       if (n > 0) logEvent('info', 'audio_materialized', { parts: n })
     } catch (e) {
       const msg = String((e && e.message) || e)
@@ -816,15 +854,15 @@ const server = http.createServer(async (req, res) => {
         Authorization: 'Bearer ' + LLM_API_KEY,
       },
       body: JSON.stringify(guard.value),
-      signal: AbortSignal.any([upstreamAbort.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)]),
+      signal: AbortSignal.any([upstreamAbort.signal, AbortSignal.timeout(Math.max(10000, UPSTREAM_TIMEOUT_MS - (Date.now() - startedAt)))]),
     })
     if (await bailIfDisconnected()) return
 
     if (!upstream.ok) {
       // S11：不透传上游原始错误体（可能含 key 片段），只回状态码；
       // 但仍要读空 body 释放 undici 连接，否则高频 502 会耗尽连接池。
-      await upstream.text().catch(() => '')
-      logEvent('error', 'upstream_failed', { status: 502, errorKind: 'upstream_non_2xx', upstreamStatus: upstream.status })
+      const detail = redactUpstreamError(await upstream.text().catch(() => ''))
+      logEvent('error', 'upstream_failed', { status: 502, errorKind: 'upstream_non_2xx', upstreamStatus: upstream.status, upstreamError: detail })
       // 先退还次数、冲正预扣再回应：前端收到 400 会马上用同一提问标识重发，晚退会被当成新提问再扣一次
       await finalize('upstream_failed', { status: 502, errorKind: 'upstream_non_2xx' })
       sendJson(res, 502, { error: 'AI 服务请求失败 (' + upstream.status + ')' }, cors)
@@ -867,7 +905,7 @@ const server = http.createServer(async (req, res) => {
     } else if (kind === 'upstream_timeout') {
       logEvent('error', 'upstream_timeout', { status, errorKind: 'upstream_timeout' })
     } else {
-      logEvent('error', 'internal_error', { status, errorKind: kind, error: String((error && error.message) || error) })
+      logEvent('error', 'internal_error', { status, errorKind: kind, error: String((error && error.message) || error), cause: error?.cause?.code ?? null })
     }
     await finalize('request_error', { status, errorKind: kind })
     if (!res.headersSent) {

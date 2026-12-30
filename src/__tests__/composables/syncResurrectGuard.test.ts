@@ -74,6 +74,7 @@ import {
   useCloudSync, setSyncRemotePort, createMemorySyncPort, __resetInitialSync,
 } from '../../composables/domain/useCloudSync.js'
 import { pullChanges } from '../../composables/domain/syncPull.js'
+import { enqueueDirtyAsOps, pushFromQueue } from '../../composables/domain/syncPush.js'
 import { CAT_UNCATEGORIZED } from '../../config/constants.js'
 
 function makeBm(partial: Record<string, unknown> = {}) {
@@ -437,5 +438,50 @@ describe('bumpBookmarkUseCount 静默计数（R-RESURRECT 修复6）', () => {
     expect(() => ds.bumpBookmarkUseCount('cycle-a')).not.toThrow()
     expect(ds.bookmarkMap['cycle-a']?.useCount).toBe(2)
     expect(ds.bookmarkMap['cycle-b']?.useCount).toBe(3)
+  })
+})
+
+describe('新建还在推送时就彻底删除', () => {
+  it('新建的推送返回后删除仍留在队列并推上云，期间拉取不会把它插回来', async () => {
+    const port = createMemorySyncPort({ sinceRows: { bookmarks: [remoteAliveRow('bm-race', 3000)] } })
+    const upsert = port.upsert.bind(port)
+    let release!: () => void
+    const started = new Promise<void>((ok) => {
+      port.upsert = async (table, row) => {
+        ok()
+        await new Promise<void>((r) => { release = r })
+        return upsert(table, row)
+      }
+    })
+    setSyncRemotePort(port)
+    const ds = useDataStore()
+    ds.addBookmark(makeBm({ id: 'bm-race' }) as any)
+    await enqueueDirtyAsOps()
+    const pushing = pushFromQueue()
+    await started
+
+    ds.permanentDeleteBookmark('bm-race')
+    await enqueueDirtyAsOps()
+    release()
+    await pushing
+
+    expect(_ops.map(o => [o.action, o.itemId])).toEqual([['delete', 'bm-race']])
+    await pullChanges()
+    expect(ds.bookmarks.some(b => b.id === 'bm-race')).toBe(false)
+    await pushFromQueue()
+    expect(port.deletes).toEqual([{ table: 'bookmarks', id: 'bm-race' }])
+    expect(_ops).toEqual([])
+  })
+
+  it('只调 store 方法、不保存：删除没有入队，pendingCount 看不出来', async () => {
+    setSyncRemotePort(createMemorySyncPort())
+    const ds = useDataStore()
+    ds.addBookmark(makeBm({ id: 'bm-nosave' }) as any)
+    await enqueueDirtyAsOps()
+    await pushFromQueue()
+    ds.permanentDeleteBookmark('bm-nosave')
+    expect(useSyncStore().pendingCount).toBe(0)
+    expect(useCloudSync().unqueuedCount.value).toBe(1)
+    expect(_ops).toEqual([])
   })
 })

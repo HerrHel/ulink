@@ -260,6 +260,15 @@ describe('llmClient', () => {
       }
     })
 
+    it('工具参数里混入的标记残留在返回前清掉', async () => {
+      const args = JSON.stringify({ action: 'add', title: 'Coolors</url>', url: 'https://coolors.co' })
+      const chunk = { choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'manage_bookmarks', arguments: args } }] } }] }
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(`data: ${JSON.stringify(chunk)}\n\n`))
+      const res = await askLlmStream('存一下', { categories: dummyCats, customAttributes: dummyAttrs })
+      fetchSpy.mockRestore()
+      expect(res.toolCalls?.[0].arguments).toEqual({ action: 'add', title: 'Coolors', url: 'https://coolors.co' })
+    })
+
     it('正确解析 SSE 中的 delta.tool_calls 并结构化返回', async () => {
       const sseChunks = [
         'data: {"choices":[{"delta":{"content":"正在为你体检资产"}}]}' + String.fromCharCode(10) + String.fromCharCode(10),
