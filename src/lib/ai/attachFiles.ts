@@ -8,6 +8,7 @@ import { useUIStore } from '../../stores/ui.js'
 import { toast } from '../toast.js'
 import { t } from '../../i18n/index.js'
 import { processFileForAi } from './attachmentHelper.js'
+import { holdReload } from '../chunkLoadRecovery.js'
 import { MAX_VIDEO_BYTES } from './deepMediaUpload.js'
 
 /** 单个附件大小上限：与视频直传上限一致（200MB） */
@@ -29,7 +30,7 @@ export async function attachFilesToAi(files: FileList | File[] | null | undefine
       continue
     }
     try {
-      const processed = await processFileForAi(f)
+      const processed = await holdReload(() => processFileForAi(f))
       ui.attachFileToAi(processed)
       added++
       lastName = f.name

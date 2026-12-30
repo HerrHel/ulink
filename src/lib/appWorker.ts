@@ -1,7 +1,5 @@
 import { registerSW } from 'virtual:pwa-register'
-import { flushSaveAppData } from '../stores/app.js'
-import { whenDataReady } from './dataReady.js'
-import { hasActiveEdit } from './chunkLoadRecovery.js'
+import { refreshWhenSafe } from './safeRefresh.js'
 
 // 首次访问尚未受 SW 控制，NetworkFirst 看不到这次导航。只补当前构建的公开入口，
 // 不保存分享页、查询参数、重定向、用户渲染后的 DOM 或错误页面。
@@ -19,15 +17,6 @@ async function cacheEntry() {
 
 let controlled = !!navigator.serviceWorker.controller
 let refreshing = false
-async function refreshWhenSafe() {
-  await whenDataReady()
-  if (hasActiveEdit() || !navigator.onLine) {
-    window.setTimeout(() => { void refreshWhenSafe().catch(() => {}) }, 1500)
-    return
-  }
-  if (await flushSaveAppData() && !hasActiveEdit() && navigator.onLine) location.reload()
-}
-
 navigator.serviceWorker.addEventListener('controllerchange', () => {
   if (!controlled) {
     controlled = true

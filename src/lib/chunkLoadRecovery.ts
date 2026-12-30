@@ -71,9 +71,27 @@ export interface ChunkRecoveryDeps {
   sameOrigin?: (url: string) => boolean
 }
 
+let _reloadHolds = 0
+
+/** 有没有刷新就会丢的后台工作（AI 正在处理附件 / 上传 / 生成 / 执行操作） */
+export function isReloadHeld(): boolean {
+  return _reloadHolds > 0
+}
+
+/** 在 run 结束（成功、失败、中止都算）之前，推迟新版本刷新与自愈刷新 */
+export async function holdReload<T>(run: () => Promise<T>): Promise<T> {
+  _reloadHolds++
+  try {
+    return await run()
+  } finally {
+    _reloadHolds--
+  }
+}
+
 export function hasActiveEdit(): boolean {
   if (typeof document === 'undefined') return false
-  if (document.querySelector('.modal-mask.open')) return true
+  // 已挂上、还没发出的 AI 附件只在内存里，刷新就没了
+  if (document.querySelector('.modal-mask.open') || document.querySelector('.chat-attached-chip,.ai-attach-pill')) return true
   const el = document.activeElement as HTMLElement | null
   if (el?.isContentEditable || el?.matches('input:not([type]),input[type=text],input[type=url],input[type=email],input[type=password],input[type=search],textarea')) return true
   return Array.from(document.querySelectorAll<HTMLTextAreaElement>('.chat-textarea,.ai-minimal-textarea')).some(t => t.value.length > 0)
@@ -121,7 +139,14 @@ export function installChunkLoadRecovery(deps: ChunkRecoveryDeps = {}): () => vo
 
   let recovering = false
 
+  let waiting: ReturnType<typeof setTimeout> | undefined
+
   function recover(reason: string): void {
+    // AI 处理期间先记下，结束后再走一遍下面的检查；直接放弃的话，坏掉的分包要等下次出错才会自愈
+    if (isReloadHeld()) {
+      waiting ??= setTimeout(() => { waiting = undefined; recover(reason) }, 1500)
+      return
+    }
     // 离线时无法重新下载静态资源，不能把仍可用的离线应用一起清掉。
     if ((typeof navigator !== 'undefined' && navigator.onLine === false) || hasActiveEdit()) return
     if (recovering) return
@@ -170,6 +195,7 @@ export function installChunkLoadRecovery(deps: ChunkRecoveryDeps = {}): () => vo
   host.addEventListener('vite:preloadError', onPreloadError as EventListener)
 
   return () => {
+    clearTimeout(waiting)
     host.removeEventListener('error', onError as EventListener, true)
     host.removeEventListener('vite:preloadError', onPreloadError as EventListener)
   }

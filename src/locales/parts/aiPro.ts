@@ -323,6 +323,8 @@ export const aiZh = {
     emptyReply: 'AI 这次没有返回内容，请重试或换个说法。',
     hitlAwaitConfirm: '这一步会删除、移动或清空数据，已经为您生成确认卡片：核对无误后点卡片上的按钮才会执行，不点就什么都不会改。',
     emptyReplyAfterTools: '操作已执行，但 AI 没有生成说明文字；可展开上方步骤查看详情，或说「撤销」回退。',
+    writeNotApplied: '⚠️ 核对结果：这次没有改动你的书签库，上面说的操作没有生效。',
+    writeRetryStep: '核对发现操作没有真正执行，已让 AI 重新处理',
     newSession: '新建会话',
     alreadyNewSession: '当前已是新会话',
     turnRailTitle: '对话导航',

@@ -7,6 +7,7 @@ import { replyDisplayContent } from '../../../lib/ai/llmReply.js'
 import { pickImageUrls } from '../../../lib/ai/imageParts.js'
 import { updateSession, type AiChatSession, type ChatTurn } from '../../../lib/ai/chatSessions.js'
 import { inferToolExecStatus, formatToolResultForModel, allResultsHitlGated } from '../../../lib/ai/toolResult.js'
+import { checkWriteClaim } from '../../../lib/ai/claimCheck.js'
 import type { AiChatEnv, AiChatUiHooks } from '../aiChatContract.js'
 import type { AgentToolRunner, AskLlmContext, BranchOutcome, LlmToolCall, SubmitRun, ToolResultRecord } from './types.js'
 
@@ -66,6 +67,30 @@ export function buildMultimodalUserContent(run: SubmitRun): LlmChatMessage['cont
   return [{ type: 'text', text: run.promptWithCards }, ...imageParts, ...roundMediaParts]
 }
 
+/**
+ * 模型没调工具就说「已保存」时，补一条「调用未执行」的结果让它重来。
+ * 必须以 role:'tool' 收尾：服务端按最后一条消息归类，换成新的 user 消息会被当成另一个提问再扣一次
+ * （cloudbase/_shared/turn-billing.ts）。只写事实、不写指令：工具结果在提示词里属于不可信内容。
+ * 这条调用是程序补的，不写进会话的 toolCalls。
+ */
+export function missedWriteCall(isZh: boolean): { calls: LlmToolCall[]; results: ToolResultRecord[] } {
+  const id = `call_check_${Date.now().toString(36)}`
+  return {
+    calls: [{ id, name: 'manage_bookmarks', arguments: {} }],
+    results: [{
+      id,
+      name: 'manage_bookmarks',
+      status: 'not_executed',
+      resultText: isZh
+        ? '未执行：缺少 action、url、title 等参数。本轮没有任何写操作落地，书签、分类、标签和笔记组都没有变化，用户的要求还没有完成。'
+        : 'Not executed: action, url, title and other arguments are missing. No write has been applied in this turn; bookmarks, categories, tags and workspaces are unchanged, and the user\'s request is still unfinished.',
+    }],
+  }
+}
+
+/** 补发时带回的原回复上限：chat-guard 单条 4000 字 */
+export const CLAIM_REPLAY_MAX = 2000
+
 export interface AgentLoopDeps extends Pick<AiChatEnv, 'ds' | 't'> {
   isZh: ComputedRef<boolean>
   chatTurns: Ref<ChatTurn[]>
@@ -88,6 +113,7 @@ export function createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessi
       profilePrompt: string
       requestTraceId: string
       runner: AgentToolRunner
+      previousTurnWrote?: boolean
     },
   ): Promise<BranchOutcome> {
     const { assistantTurn, controller, onStreamStall } = run
@@ -100,6 +126,14 @@ export function createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessi
     let pendingResults = first.results
     let pendingReply = first.reply
     let followUpDone = false
+    // 首轮就是补调用时，不再补第二次
+    let nudged = first.results.some((r) => r.id.startsWith('call_check_'))
+    const checkClaim = (reply: string) => checkWriteClaim({
+      userText: run.raw,
+      reply,
+      results: assistantTurn.toolResults,
+      previousTurnWrote: shared.previousTurnWrote,
+    })
 
     // 本轮工具全被确认门槛拦下（只出了确认卡）：续轮只会说「请点卡片确认」，
     // 却要多等一次首字、多扣一次 AI 次数 —— 直接固定提示收束（2026-11-29 审计）
@@ -166,11 +200,26 @@ export function createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessi
         }
 
         // 模型不再请求工具：多步链收束
-        if (!followUpRes.toolCalls?.length) break
+        if (!followUpRes.toolCalls?.length) {
+          const claim = checkClaim(followUpRes.reply)
+          if (!claim) break
+          assistantTurn.content += `\n\n${t('ai.writeNotApplied')}`
+          // 下一轮若已是禁用工具的收束轮，补了也调不了
+          if (claim !== 'retry' || nudged || round + 1 >= MAX_AGENT_ROUNDS - 1) break
+          nudged = true
+          ;(assistantTurn.steps ||= []).push({ text: t('ai.writeRetryStep'), done: true })
+          const missed = missedWriteCall(isZh.value)
+          pendingCalls = missed.calls
+          pendingResults = missed.results
+          pendingReply = followUpRes.reply.slice(0, CLAIM_REPLAY_MAX)
+          continue
+        }
 
         // 模型继续请求工具：执行后下一轮以 role:'tool' 回传，形成完整多步链
         pendingCalls = followUpRes.toolCalls
         pendingReply = followUpRes.reply || ''
+        // 补调用真的发出来了：上一版「没有改动」的标注作废，不能留到操作完成之后
+        if (nudged && !pendingReply.trim()) assistantTurn.content = ''
         pendingResults = []
         for (const call of followUpRes.toolCalls) {
           // 「停止生成」后不再执行后续工具副作用（与首轮一致；已执行的照常持久化）
@@ -199,7 +248,7 @@ export function createAgentLoop({ ds, t, isZh, chatTurns, sessions, currentSessi
         break
       }
     }
-    if (followUpDone) (assistantTurn.steps ||= []).push({ text: t('ai.toolFollowUpStep'), done: true })
+    if (followUpDone && assistantTurn.toolResults?.length) (assistantTurn.steps ||= []).push({ text: t('ai.toolFollowUpStep'), done: true })
     // 兜底 B：工具确实执行了（有真实副作用），但模型没能给出总结时也不能留白，
     // 否则用户既看不到结果说明、也不知道刚才改了什么。提示里给出撤销入口。
     if (!assistantTurn.content.trim()) {
