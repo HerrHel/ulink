@@ -1,3 +1,4 @@
+import { createServer, get } from 'node:http'
 import { test, expect } from '@playwright/test'
 import { card, createBookmark, grid, isProd, openCtx, waitOfflineReady } from './helpers/cloudbaseDevice'
 
@@ -104,4 +105,46 @@ test.describe('离线缓存没装好就断网', () => {
     await page.waitForTimeout(1500)
     expect(await page.evaluate(() => (window as unknown as { samePage?: boolean }).samePage)).toBe(true)
   })
+})
+
+test('弱网刷新时先用已验证入口，网络恢复后更新页面缓存', async ({ page, baseURL }) => {
+  test.skip(!isProd, '需要生产构建的 Service Worker')
+  test.setTimeout(60000)
+  // 浏览器的 navigation preload 不经过 Playwright route。在本地预览服务器前拦住 HTML 响应。
+  const upstream = new URL(baseURL!)
+  let delayed = false
+  let release!: () => void
+  const hold = new Promise<void>(done => { release = done })
+  let pending = 0
+  const server = createServer(async (req, res) => {
+    const slow = delayed && req.url === '/app'
+    if (slow) {
+      pending++
+      await hold
+    }
+    get({ hostname: upstream.hostname, port: upstream.port, path: req.url }, response => {
+      if (slow) res.setHeader('X-Test-Recovered', '1')
+      res.writeHead(response.statusCode ?? 502, response.headers)
+      response.pipe(res)
+    }).on('error', () => { res.destroy() })
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  try {
+    const port = (server.address() as import('node:net').AddressInfo).port
+    await page.goto('http://127.0.0.1:' + port + '/app', { waitUntil: 'domcontentloaded' })
+    await waitOfflineReady(page)
+    await page.waitForFunction(async () => !!await (await caches.open('pages-cache')).match(location.href))
+    delayed = true
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 8500 })
+    await expect(grid(page).locator('[data-id]').first()).toBeVisible()
+    expect(pending).toBe(1)
+    release()
+    await page.waitForFunction(async () =>
+      (await (await caches.open('pages-cache')).match(location.href))?.headers.get('X-Test-Recovered') === '1',
+    null, { timeout: 7000 })
+  } finally {
+    release()
+    server.close()
+    server.closeAllConnections()
+  }
 })

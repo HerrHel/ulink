@@ -52,6 +52,28 @@ describe('reloadFromOtherInstance', () => {
     expect(persist.loadData).toHaveBeenCalledTimes(1)
   })
 
+  it('读库过程中连续收到通知只补读一次，旧结果不进入列表', async () => {
+    const ds = useDataStore()
+    const first = reloadFromOtherInstance()
+    for (let i = 0; i < 30; i++) void reloadFromOtherInstance()
+    await first
+    expect(persist.loadData).toHaveBeenCalledTimes(1)
+    expect(ds.bookmarks.some(b => b.id === 'b-new')).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(persist.loadData).toHaveBeenCalledTimes(2)
+    expect(ds.bookmarks.map(b => b.id)).toEqual(['b-new'])
+  })
+
+  it('读库期间开始同步，不应用过时快照', async () => {
+    const first = reloadFromOtherInstance()
+    useSyncStore().setSyncStatus('syncing')
+    await first
+    expect(useDataStore().bookmarks.some(b => b.id === 'b-new')).toBe(false)
+    useSyncStore().setSyncStatus('idle')
+    await vi.advanceTimersByTimeAsync(900)
+    expect(useDataStore().bookmarks.map(b => b.id)).toEqual(['b-new'])
+  })
+
   it('云同步进行中时推迟', async () => {
     useSyncStore().setSyncStatus('syncing')
     await reloadFromOtherInstance()

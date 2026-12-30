@@ -49,6 +49,25 @@ describe('installChunkLoadRecovery', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
+  it('只清明确失败的同源分包，保留已下载的其他资源及页面缓存', async () => {
+    const { host, emit } = makeHost()
+    const remove = vi.fn(async () => true)
+    const open = vi.fn(async () => ({ delete: remove }))
+    const reload = vi.fn()
+    vi.stubGlobal('caches', { keys: async () => ['pages-cache', 'workbox-precache-v2-app', 'other'], open })
+    const dispose = installChunkLoadRecovery({ window: host, storage: makeStorage(), reload, warn: () => {} })
+    try {
+      const asset = location.origin + '/assets/test-xyz.js'
+      emit('error', assetError('SCRIPT', asset))
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+      expect(open.mock.calls).toEqual([['workbox-precache-v2-app']])
+      expect(remove.mock.calls).toEqual([[asset, { ignoreSearch: true }]])
+    } finally {
+      dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('css（LINK）失效同样自愈', async () => {
     const { host, emit } = makeHost()
     const clearCaches = vi.fn().mockResolvedValue(undefined)

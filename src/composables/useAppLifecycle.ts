@@ -43,6 +43,12 @@ import { captureNavState } from './interaction/navState.js'
 
 let _reloadRetryTimer: ReturnType<typeof setTimeout> | null = null
 const RELOAD_RETRY_MS = 800
+let readingOther = false
+let readAgain = false
+function retryRead(delay = RELOAD_RETRY_MS) {
+  if (_reloadRetryTimer !== null) clearTimeout(_reloadRetryTimer)
+  _reloadRetryTimer = setTimeout(() => { void reloadFromOtherInstance() }, delay)
+}
 /**
  * 本页保存时与别的标签页合并过。未登录时重新载入要带上对方的待同步标记，免得下次保存弄丢、
  * 以后登录漏推；已登录时对方很快会自己入队上传，本页接管反而会把同一条误判成冲突。
@@ -57,6 +63,10 @@ let _merged = false
  */
 export async function reloadFromOtherInstance(): Promise<void> {
   if (_reloadRetryTimer) { clearTimeout(_reloadRetryTimer); _reloadRetryTimer = null }
+  if (readingOther) {
+    readAgain = true
+    return
+  }
   if (!isDataHydrated()) return
   // 对方实例已按账号换仓：本实例内存是上一个账号的数据，直接整页重载（而不是把新账号的
   // 数据载进一个仍以旧账号身份运行的实例）
@@ -65,17 +75,35 @@ export async function reloadFromOtherInstance(): Promise<void> {
   const ui = useUIStore()
   if (ui.shareMode || ui.curSpace !== 'main') return
   if (ds._saveTimer || isSavingMain() || useSyncStore().syncStatus === 'syncing') {
-    _reloadRetryTimer = setTimeout(() => { void reloadFromOtherInstance() }, RELOAD_RETRY_MS)
+    retryRead()
     return
   }
+  // 一次只读一份快照。读取期间收到的任意多条通知，只需再取一次最新数据。
   const undoBase = holdBase()
-  const loaded = await loadData('main')
-  // await 期间可能切了空间或产生了新编辑：放弃本次，交给下一次通知 / 重试
-  if (ui.curSpace !== 'main' || ds._saveTimer || isSavingMain()) {
+  const saves = ds._saveCount
+  readingOther = true
+  let loaded: Awaited<ReturnType<typeof loadData>>
+  try {
+    loaded = await loadData('main')
+  } catch (error) {
     undoBase()
-    if (ui.curSpace === 'main') _reloadRetryTimer = setTimeout(() => { void reloadFromOtherInstance() }, RELOAD_RETRY_MS)
+    console.warn('[crossInstance] 读取失败，保留当前数据', error)
+    return
+  } finally {
+    readingOther = false
+    if (readAgain) {
+      readAgain = false
+      retryRead(0)
+    }
+  }
+  if (!isWriteAllowed()) { undoBase(); requestReload(); return }
+  if (ui.curSpace !== 'main' || ui.shareMode || !isDataHydrated()) { undoBase(); return }
+  if (ds._saveTimer || isSavingMain() || saves !== ds._saveCount || useSyncStore().syncStatus === 'syncing') {
+    undoBase()
+    retryRead()
     return
   }
+  if (_reloadRetryTimer !== null) { undoBase(); return }
   ds.categories = loaded.categories
   ds.bookmarks = loaded.bookmarks
   ds.customAttributes = loaded.customAttributes
@@ -242,6 +270,8 @@ export function useAppLifecycle() {
   })
 
   onUnmounted(() => {
+    if (_reloadRetryTimer !== null) clearTimeout(_reloadRetryTimer)
+    _reloadRetryTimer = null
     cleanups.forEach(fn => fn())
     cleanups.length = 0
     destroyCardTags()

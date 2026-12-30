@@ -6,7 +6,7 @@
  * 于是脚本 404 → 页面白屏，用户只能手动清缓存。
  *
  * 处理：监听资源加载失败（capture 阶段，资源错误不冒泡）与 Vite 的
- * `vite:preloadError`；确认是本站 `/assets/` 产物后，清掉 Workbox 缓存并整页刷新一次。
+ * `vite:preloadError`；确认是本站 `/assets/` 产物后，只清对应的资源并整页刷新一次。
  * 60 秒内只自愈一次，避免「资源真的缺失 → 无限刷新」把页面刷成死循环。
  *
  * 依赖注入是为了能在单测里跑：不碰真实 location / caches / sessionStorage。
@@ -62,8 +62,8 @@ export interface ChunkRecoveryDeps {
   window?: Pick<Window, 'addEventListener' | 'removeEventListener'> | null
   now?: () => number
   reload?: () => void
-  /** 清缓存（默认删掉 workbox-* 缓存，不动同源其它缓存） */
-  clearCaches?: () => Promise<void>
+  /** 只清已定位到的失效分包，未知地址保留缓存。 */
+  clearCaches?: (url?: string) => Promise<void>
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null
   /** 诊断输出（默认 console.warn） */
   warn?: (message: string) => void
@@ -105,11 +105,16 @@ function defaultSameOrigin(url: string): boolean {
   } catch { return false }
 }
 
-/** 只清 Workbox 自己的缓存，避免误删同源其它 Cache Storage 数据 */
-async function clearWorkboxCaches(): Promise<void> {
-  if (typeof caches === 'undefined') return
+/** 预缓存键可能带 Workbox revision，只匹配同源、同路径的失败文件。 */
+async function clearWorkboxAsset(url?: string): Promise<void> {
+  if (!url || !defaultSameOrigin(url) || typeof caches === 'undefined') return
+  const asset = new URL(url, location.href)
+  if (!/^\/assets\/[^/]+\.(js|css)$/.test(asset.pathname)) return
   const names = await caches.keys()
-  await Promise.all(names.filter((n) => n.startsWith('workbox-')).map((n) => caches.delete(n)))
+  await Promise.all(names.filter(n => n.startsWith('workbox-precache-')).map(async name => {
+    const cache = await caches.open(name)
+    await cache.delete(asset.href, { ignoreSearch: true })
+  }))
 }
 
 function safeSessionStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
@@ -133,7 +138,7 @@ export function installChunkLoadRecovery(deps: ChunkRecoveryDeps = {}): () => vo
   const now = deps.now ?? (() => Date.now())
   const storage = deps.storage === undefined ? safeSessionStorage() : deps.storage
   const warn = deps.warn ?? ((m: string) => console.warn(m))
-  const clearCaches = deps.clearCaches ?? clearWorkboxCaches
+  const clearCaches = deps.clearCaches ?? clearWorkboxAsset
   const sameOrigin = deps.sameOrigin ?? defaultSameOrigin
   const reload = deps.reload ?? (() => { if (typeof window !== 'undefined') window.location.reload() })
 
@@ -141,10 +146,10 @@ export function installChunkLoadRecovery(deps: ChunkRecoveryDeps = {}): () => vo
 
   let waiting: ReturnType<typeof setTimeout> | undefined
 
-  function recover(reason: string): void {
+  function recover(reason: string, url?: string): void {
     // AI 处理期间先记下，结束后再走一遍下面的检查；直接放弃的话，坏掉的分包要等下次出错才会自愈
     if (isReloadHeld()) {
-      waiting ??= setTimeout(() => { waiting = undefined; recover(reason) }, 1500)
+      waiting ??= setTimeout(() => { waiting = undefined; recover(reason, url) }, 1500)
       return
     }
     // 离线时无法重新下载静态资源，不能把仍可用的离线应用一起清掉。
@@ -162,10 +167,10 @@ export function installChunkLoadRecovery(deps: ChunkRecoveryDeps = {}): () => vo
       storage?.setItem(GUARD_KEY, String(now()))
     } catch { /* 隐私模式写不进去也不影响自愈 */ }
     warn(`[chunkRecovery] 检测到旧构建产物加载失败，清理缓存后刷新：${reason}`)
-    void clearCaches()
+    void clearCaches(url)
       .catch(() => { /* 清缓存失败仍尝试刷新 */ })
       .then(() => {
-        reload()
+        if (!hasActiveEdit() && !isReloadHeld() && navigator.onLine !== false) reload()
         // 真实场景这里页面已经卸载；只有「刷新被浏览器拦住 / 单测」时才会继续往下走，
         // 此时放开重入标记，交给上面的 60s 时间窗兜底防循环。
         recovering = false
@@ -181,7 +186,7 @@ export function installChunkLoadRecovery(deps: ChunkRecoveryDeps = {}): () => vo
     if (OPTIONAL_ASSET_RE.test(url)) return
     // 必须先判同源：第三方 CDN 的 `.../assets/x.js` 加载失败不该清空本站离线缓存
     if (!ASSET_RE.test(url) || !sameOrigin(url)) return
-    recover(`${tag} ${url}`)
+    recover(`${tag} ${url}`, url)
   }
 
   // Vite 动态 import 预加载失败专用事件：occurrence 时 chunk 已经拿不到

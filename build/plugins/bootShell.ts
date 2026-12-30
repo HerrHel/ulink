@@ -20,8 +20,11 @@ export function moveStylesheetAfterShell(html: string): string {
   if (!html.includes(BOOT_CSS_MARKER)) return html;
   const links = html.match(STYLESHEET_RE) ?? [];
   if (links.length === 0) throw new Error('[boot-shell] app.html 中找不到主样式表，无法移到骨架之后');
+  // 用同样的 crossorigin 提前请求主样式，仍在骨架之后应用，首访弱网不必等整页解析完。
+  const hints = links.map(l => l.trim().replace('rel="stylesheet"', 'rel="preload" as="style"')).join('\n');
   return html
     .replace(STYLESHEET_RE, '')
+    .replace(/<meta charset="UTF-8">/i, tag => tag + '\n' + hints)
     .replace(BOOT_CSS_MARKER, () => links.map((l) => l.trim()).join('\n'));
 }
 

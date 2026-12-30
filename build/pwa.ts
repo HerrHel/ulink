@@ -47,6 +47,8 @@ export const pwaOptions: Partial<VitePWAOptions> = {
     },
   },
   workbox: {
+    // 浏览器可在唤醒 SW 的同时请求页面，NetworkFirst 会直接消费预加载响应。
+    navigationPreload: true,
     // HTML 不 precache：precache 旧 index.html 会让已装 PWA 的用户在部署后
     // 首刷命中旧版（autoUpdate 需等 SW 换代才切新）。改为导航请求 NetworkFirst
     // （网络优先，离线回退 pages-cache），部署后刷新即拿新 HTML —— 一次刷新即新。
@@ -63,7 +65,7 @@ export const pwaOptions: Partial<VitePWAOptions> = {
     navigateFallback: undefined,
     runtimeCaching: [{
       // 导航（页面跳转/刷新）网络优先：网络返回新 HTML 并更新 pages-cache；
-      // 网络失败（离线）回退最近缓存的页面。10s 内网络无响应也回退缓存（慢网保护）。
+      // 网络失败（离线）回退最近缓存的页面。3s 内网络无响应也回退缓存（慢网保护）。
       // 排除 /s/*：分享页响应带 `Cache-Control: private, no-store`（含验密后的私密内容），
       // Workbox 的 NetworkFirst 只按 status 200 落盘、不读 Cache-Control，若不排除，
       // 已撤销/已加密码的分享会在同一浏览器残留，离线时可被回放。
@@ -74,7 +76,7 @@ export const pwaOptions: Partial<VitePWAOptions> = {
       // 10 条，把可回放窗口压到最短（不代表根除：离线且恰好跨部署仍可能白屏）。
       // 2026-11-14 补充：白屏不再只靠缩短 TTL 兜。`src/lib/chunkLoadRecovery.ts`
       // 监听 /assets/ 产物的加载失败（capture 阶段）与 Vite 的 vite:preloadError，
-      // 命中即清 workbox-* 缓存并整页刷新一次（60s 内只救一次，防刷新死循环）。
+      // 命中时只移除明确失效的资源并刷新一次（60s 内只救一次，防刷新死循环）。
       // 这比「在 SW 里做 revision 比对」更直接：真正会在意的就是「资源拿不到 → 白屏」，
       // 而 injectManifest 自写路由的改造面远大于此。TTL 收敛仍保留，减少触发概率。
       //
@@ -83,9 +85,13 @@ export const pwaOptions: Partial<VitePWAOptions> = {
       handler: 'NetworkFirst',
       options: {
         cacheName: 'pages-cache',
-        networkTimeoutSeconds: 10,
+        networkTimeoutSeconds: 3,
         expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 }
       }
+    }, {
+      // 分享页仅消费导航预加载，不写入页面缓存，避免预加载后再请求一遍。
+      urlPattern: ({ request, url }) => request.mode === 'navigate' && url.pathname.startsWith('/s/'),
+      handler: 'NetworkOnly'
     }, {
       urlPattern: /^https:\/\/api\.xinac\.net\/icon\//i,
       handler: 'CacheFirst',

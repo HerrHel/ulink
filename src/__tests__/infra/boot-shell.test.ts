@@ -28,6 +28,9 @@ describe('app.html 静态首屏', () => {
     const link = '<link rel="stylesheet" crossorigin href="/assets/app-x.css">'
     const out = moveStylesheetAfterShell(`<head>\n  ${link}\n</head><body><i></i>${BOOT_CSS_MARKER}</body>`)
     expect(out).toBe(`<head>\n</head><body><i></i>${link}</body>`)
+    const preload = moveStylesheetAfterShell(`<head><meta charset="UTF-8">${link}</head><body>${BOOT_CSS_MARKER}</body>`)
+    expect(preload).toContain('<link rel="preload" as="style" crossorigin href="/assets/app-x.css">')
+    expect(preload.indexOf('rel="stylesheet"')).toBeGreaterThan(preload.indexOf('<body>'))
     expect(moveStylesheetAfterShell(`<head>${link}</head>`)).toBe(`<head>${link}</head>`)
     expect(() => moveStylesheetAfterShell(BOOT_CSS_MARKER)).toThrow()
   })

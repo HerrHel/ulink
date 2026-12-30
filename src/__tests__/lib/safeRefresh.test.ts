@@ -19,6 +19,27 @@ describe('refreshWhenSafe', () => {
   })
   afterEach(() => { vi.clearAllTimers(); vi.useRealTimers() })
 
+  it('后台且离线时不轮询，重新可见并联网后只刷新一次', async () => {
+    const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    try {
+      await refreshWhenSafe(reload)
+      expect(vi.getTimerCount()).toBe(0)
+      online.mockReturnValue(true)
+      window.dispatchEvent(new Event('online'))
+      expect(flush).not.toHaveBeenCalled()
+      visible.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new Event('online'))
+      await vi.advanceTimersByTimeAsync(1)
+      expect(flush).toHaveBeenCalledTimes(1)
+      expect(reload).toHaveBeenCalledTimes(1)
+    } finally {
+      online.mockRestore()
+      visible.mockRestore()
+    }
+  })
+
   it('空闲时直接刷新', async () => {
     await refreshWhenSafe(reload)
     expect(reload).toHaveBeenCalledTimes(1)

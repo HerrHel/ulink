@@ -23,11 +23,20 @@ function countLoads(page: Page) {
 for (const [name, pattern] of [['脚本', '**/assets/vue-vendor-*.js'], ['主样式表', '**/assets/app-*.css']] as const) {
   test(`首屏${name}中断几次后恢复：自动重试并打开，只刷新一次`, async ({ page }) => {
     const n = countLoads(page)
+    const retried = new Set<string>()
+    page.on('request', req => {
+      const path = new URL(req.url()).pathname
+      if (req.resourceType() === 'fetch' && path.startsWith('/assets/')) retried.add(path)
+    })
     let fails = 3
     await page.route(pattern, (r) => (fails-- > 0 ? r.abort('connectionclosed') : r.continue()))
     await open(page)
     await expect(tip(page)).toContainText('正在重试')
     await expect.poll(() => n.loads, { timeout: 20000 }).toBe(2)
+    // 入口和实际失败的模块可能都报告 error，其他文件不能跟着再下载一次。
+    expect(retried.size).toBeGreaterThan(0)
+    expect(retried.size).toBeLessThanOrEqual(2)
+    expect([...retried].some(path => path.includes('/dexie-'))).toBe(false)
     await expect(cards(page).first()).toBeVisible({ timeout: 15000 })
     await expect(page.locator('.boot')).toHaveCount(0)
     await expect(tip(page)).toHaveCount(0)
