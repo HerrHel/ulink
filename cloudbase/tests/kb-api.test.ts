@@ -238,6 +238,96 @@ describe('只读数据 RPC：凭证不出库、只看本人', () => {
   })
 })
 
+describe('写入（20261230000001）：只能新增，不能改写', () => {
+  const W = 'kb-writer'
+  let writeId = '', readId = ''
+  const add = (tok: string, url: string, extra: { uid?: string; title?: string; notes?: string; cat?: string | null } = {}) =>
+    rpc<{ ok: boolean; reason?: string; created?: boolean; item: { id: string } }>(db, 'service_role', null,
+      `api_kb_add_bookmark($1, $2::uuid, $3, $4, $5, $6)`, [extra.uid ?? W, tok, url, extra.title ?? '标题', extra.notes ?? '', extra.cat ?? null])
+  const note = (tok: string, id: string, text: string, uid = W) =>
+    rpc<{ ok: boolean; reason?: string; appended?: boolean }>(db, 'service_role', null, `api_kb_append_note($1, $2::uuid, $3, $4)`, [uid, tok, id, text])
+  const row = async (id: string) => (await su<Record<string, any>>(db, `SELECT * FROM bookmarks WHERE user_id = $1 AND id = $2`, [W, id]))[0]
+
+  beforeAll(async () => {
+    await makeUser(db, W)
+    await grantPro(W)
+    await su(db, `INSERT INTO categories (user_id, id, name) VALUES ($1, 'w-cat', '设计'), ($2, 'other-cat', '别人的')`, [W, PRO2])
+    const r = await rpc<{ id: string; scopes: string[] }>(db, 'authenticated', W, `create_my_api_token(p_label => '只读', p_days => 30)`)
+    expect(r.scopes).toEqual(['kb:read'])
+    const w = await rpc<{ id: string; scopes: string[] }>(db, 'authenticated', W, `create_my_api_token(p_label => '可写', p_days => 30, p_write => true)`)
+    expect(w.scopes).toEqual(['kb:read', 'kb:write'])
+    readId = r.id
+    writeId = w.id
+  })
+
+  it('只读令牌、别人的令牌、已吊销的令牌都不能写', async () => {
+    expect(await add(readId, 'https://no.example')).toMatchObject({ ok: false, reason: 'insufficient_scope' })
+    expect(await add(writeId, 'https://no.example', { uid: PRO2 })).toMatchObject({ ok: false, reason: 'insufficient_scope' })
+    await su(db, `UPDATE private.api_tokens SET revoked_at = now() WHERE id = $1`, [writeId])
+    expect(await add(writeId, 'https://no.example')).toMatchObject({ ok: false, reason: 'insufficient_scope' })
+    await su(db, `UPDATE private.api_tokens SET revoked_at = NULL WHERE id = $1`, [writeId])
+    expect(await su(db, `SELECT 1 FROM bookmarks WHERE url = 'https://no.example'`)).toHaveLength(0)
+  })
+
+  it('新增：能被增量同步取回；同网址再存返回原有那条', async () => {
+    const before = (await su<{ t: string }>(db, `SELECT (now() - interval '1 second')::text t`))[0].t
+    const a = await add(writeId, 'https://remove.bg/', { title: '抠图', notes: '去背景', cat: 'w-cat' })
+    expect(a).toMatchObject({ ok: true, created: true, item: { title: '抠图', categoryName: '设计' } })
+    const r = await row(a.item.id)
+    expect(r).toMatchObject({ category_id: 'w-cat', username: '', password: '', deleted_at: null, parent_id: null })
+    expect(Math.abs(Number(r.updated_at_num) - Date.now())).toBeLessThan(120_000)
+    const delta = await rpc<{ bookmarks: Array<{ id: string }> }>(db, 'authenticated', W, `sync_delta_v1($1::timestamptz, '{}')`, [before])
+    expect(delta.bookmarks.map((b) => b.id)).toContain(a.item.id)
+    expect(await add(writeId, 'https://remove.bg', { title: '另一个名字' })).toMatchObject({ ok: true, created: false, item: { id: a.item.id, title: '抠图' } })
+    expect(await su(db, `SELECT 1 FROM bookmarks WHERE user_id = $1`, [W])).toHaveLength(1)
+  })
+
+  it('分类必须是本人的；网址只收 http(s)', async () => {
+    expect(await add(writeId, 'https://c.example', { cat: 'other-cat' })).toMatchObject({ ok: false, reason: 'category_not_found' })
+    for (const u of ['javascript:alert(1)', 'https://a b', '']) expect(await add(writeId, u)).toMatchObject({ ok: false, reason: 'bad_args' })
+  })
+
+  it('追加备注：原文不动、时间推进、重试不重复；密文与他人、回收站的书签不写', async () => {
+    const id = (await su<{ id: string }>(db, `SELECT id FROM bookmarks WHERE user_id = $1`, [W]))[0].id
+    await su(db, `UPDATE bookmarks SET updated_at_num = 9000000000000 WHERE user_id = $1`, [W])
+    expect(await note(writeId, id, '每天免费 1 张')).toMatchObject({ ok: true, appended: true })
+    expect(await note(writeId, id, '每天免费 1 张')).toMatchObject({ ok: true, appended: false })
+    expect(await row(id)).toMatchObject({ notes: '去背景\n每天免费 1 张' })
+    expect(Number((await row(id)).updated_at_num)).toBe(9000000000001)
+    expect(await note(writeId, 'kb-b1', 'x')).toMatchObject({ ok: false, reason: 'not_found' })
+    const cipher = 'A'.repeat(43) + '=.' + 'B'.repeat(16) + '.' + 'C'.repeat(24)
+    await su(db, `INSERT INTO bookmarks (user_id, id, notes, deleted_at) VALUES ($1, 'w-cipher', $2, NULL), ($1, 'w-gone', '', now())`, [W, cipher])
+    expect(await note(writeId, 'w-cipher', 'x')).toMatchObject({ ok: false, reason: 'encrypted' })
+    expect((await row('w-cipher')).notes).toBe(cipher)
+    expect(await note(writeId, 'w-gone', 'x')).toMatchObject({ ok: false, reason: 'not_found' })
+  })
+
+  it('每日写入上限；重复项不占次数', async () => {
+    await su(db, `UPDATE entitlements SET feature_overrides = feature_overrides || '{"api.writes.daily": 4}' WHERE user_id = $1`, [W])
+    for (const n of [1, 2]) expect(await add(writeId, `https://q${n}.example`)).toMatchObject({ created: true })
+    expect(await add(writeId, 'https://q3.example')).toMatchObject({ ok: false, reason: 'writes_exceeded' })
+    expect(await add(writeId, 'https://q1.example')).toMatchObject({ ok: true, created: false })
+  })
+
+  it('会员到期、封禁、已注销都不能写', async () => {
+    await su(db, `UPDATE entitlements SET expires_at = now() - interval '1 day' WHERE user_id = $1`, [W])
+    expect(await add(writeId, 'https://e.example')).toMatchObject({ ok: false, reason: 'not_entitled' })
+    await su(db, `INSERT INTO user_security (user_id, banned_until) VALUES ($1, now() + interval '1 day') ON CONFLICT (user_id) DO UPDATE SET banned_until = EXCLUDED.banned_until`, [W])
+    expect(await add(writeId, 'https://e.example')).toMatchObject({ ok: false, reason: 'banned' })
+    await su(db, `UPDATE user_security SET banned_until = NULL WHERE user_id = $1`, [W])
+    await su(db, `INSERT INTO private.closed_accounts (uid_hash) VALUES (private.uid_hash($1))`, [W])
+    expect(await note(writeId, 'x', 'x')).toMatchObject({ ok: false, reason: 'banned' })
+  })
+
+  it('写入函数对 anon / authenticated 不可达', async () => {
+    for (const role of ['anon', 'authenticated'] as const) {
+      for (const c of [`api_kb_add_bookmark('${W}', '${writeId}'::uuid, 'https://x.example', 'x')`, `api_kb_append_note('${W}', '${writeId}'::uuid, 'x', 'x')`]) {
+        expect((await run(db, role, W, `SELECT ${c}`)).error?.code).toBe('42501')
+      }
+    }
+  })
+})
+
 describe('套餐权益（20261209000007）', () => {
   it('三个 PRO 档开通开放接口；免费档不开通', async () => {
     const rows = await su<{ id: string; a: string | null; d: string | null; m: string | null }>(db, `

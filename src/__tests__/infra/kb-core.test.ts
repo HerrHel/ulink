@@ -5,7 +5,7 @@
  * REST 路由、输出清洗（密文字段置空、密钥脱敏、不可信说明）、大库降级、索引缓存失效与 LRU。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { createKbHandler, hashToken, TOOLS, type KbPort, type Corpus, type KbRequest } from '../../../cloudbase/_shared/kb-core'
+import { createKbHandler, hashToken, TOOLS, WRITE_TOOLS, type KbPort, type Corpus, type KbRequest } from '../../../cloudbase/_shared/kb-core'
 
 const TOKEN = 'ulk_' + 'a'.repeat(64)
 const TOKEN_B = 'ulk_' + 'b'.repeat(64)
@@ -43,6 +43,8 @@ function makePort(over: Partial<KbPort> = {}) {
       if (!row) return null
       return { ...row, categoryName: '开发', ...(kind === 'group' ? { bookmarks: [c.bookmarks[0]] } : {}) }
     }),
+    addBookmark: vi.fn(async (_u: string, _t: string, b: { url: string; title: string; notes: string }) => ({ ok: true as const, created: true, item: { id: 'new', categoryId: null, ...b } })),
+    appendNote: vi.fn(async (_u: string, _t: string, id: string, text: string) => ({ ok: true as const, appended: true, item: { ...corpus().bookmarks[0], id, notes: text } })),
     ...over,
   }
   return { port, state }
@@ -316,6 +318,80 @@ describe('kb-core：索引缓存与大库降级', () => {
 
   it('工具定义与实现一一对应', () => {
     expect(TOOLS.map((t) => t.name).sort()).toEqual(['get_bookmark', 'get_group', 'list_categories', 'list_items', 'search'])
+  })
+})
+
+describe('kb-core：写入（kb:write）', () => {
+  const writer = (over: Partial<KbPort> = {}) => {
+    const made = makePort({
+      resolveToken: vi.fn(async () => ({ ok: true as const, uid: 'u1', token_id: 't1', scopes: ['kb:read', 'kb:write'] })), ...over,
+    })
+    return { ...made, h: createKbHandler({ port: made.port }) }
+  }
+  const res = (r: any) => r.body.result
+  const rest = (path: string, body: unknown): KbRequest => ({ method: 'POST', path: '/kb-api/v1' + path, headers: auth(), body })
+
+  it('只读令牌看不到写工具；硬调也拒绝，且不碰写端口', async () => {
+    const { port } = makePort()
+    const h = createKbHandler({ port })
+    const list = await h.handle(mcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))
+    expect(res(list).tools).toHaveLength(TOOLS.length)
+    const r = res(await h.handle(call('add_bookmark', { url: 'https://a.example', title: 'A' })))
+    expect(r.isError).toBe(true)
+    expect(r.content[0].text).toContain('只读')
+    expect((await h.handle(rest('/bookmarks', { url: 'https://a.example', title: 'A' }))).status).toBe(403)
+    expect((await h.handle(rest('/bookmarks/b1/notes', { text: 'x' }))).status).toBe(403)
+    expect(port.addBookmark).not.toHaveBeenCalled()
+    expect(port.appendNote).not.toHaveBeenCalled()
+  })
+
+  it('可写令牌：工具清单带上两个写工具，都不标只读也不标破坏性', async () => {
+    const { h } = writer()
+    const tools = res(await h.handle(mcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))).tools
+    expect(tools.map((t: any) => t.name).slice(-2)).toEqual(['add_bookmark', 'append_note'])
+    expect(WRITE_TOOLS.every((t) => !t.annotations.readOnlyHint && !t.annotations.destructiveHint)).toBe(true)
+    const init = await h.handle(mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }))
+    expect(res(init).instructions).toContain('add_bookmark')
+  })
+
+  it('新增：身份只取自令牌，文本原样传下去，标题留空用域名', async () => {
+    const { h, port, state } = writer()
+    const out = res(await h.handle(call('add_bookmark', { url: ' https://Remove.bg ', title: '抠图\n工具', notes: '一行\r\n二行', category_id: 'c1', user_id: 'u2' })))
+    expect(port.addBookmark).toHaveBeenCalledWith('u1', 't1', { url: 'https://remove.bg/', title: '抠图 工具', notes: '一行\n二行', categoryId: 'c1' })
+    expect(out.structuredContent).toMatchObject({ created: true, untrusted: true, item: { id: 'new' } })
+    expect(state.consumeCalls).toBe(1)
+    expect((await h.handle(rest('/bookmarks', { url: 'https://b.example/x', title: '' }))).status).toBe(200)
+    expect(port.addBookmark).toHaveBeenLastCalledWith('u1', 't1', expect.objectContaining({ title: 'b.example', categoryId: null }))
+  })
+
+  it('危险或残缺的网址、过长的文本一律拒绝，不截断', async () => {
+    const { h, port } = writer()
+    const bad = ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'example.com', '', 'https://me:pw@a.example', 'https://a.example/' + 'x'.repeat(2100), 5]
+    for (const url of bad) expect((await h.handle(rest('/bookmarks', { url, title: 'x' }))).status, String(url)).toBe(400)
+    expect((await h.handle(rest('/bookmarks', { url: 'https://a.example', title: 'x', notes: 'n'.repeat(5001) }))).status).toBe(400)
+    expect((await h.handle(rest('/bookmarks', [1]))).status).toBe(400)
+    expect((await h.handle(rest('/bookmarks/b1/notes', { text: '  ' }))).status).toBe(400)
+    expect(port.addBookmark).not.toHaveBeenCalled()
+    expect(port.appendNote).not.toHaveBeenCalled()
+  })
+
+  it('数据库的拒绝原因映射为清楚的提示与状态码', async () => {
+    const cases: Array<[string, number]> = [['writes_exceeded', 429], ['insufficient_scope', 403], ['not_found', 404], ['encrypted', 409], ['note_too_long', 409], ['bad_args', 400], ['banned', 403]]
+    for (const [reason, status] of cases) {
+      const { h } = writer({ appendNote: vi.fn(async () => ({ ok: false as const, reason })) })
+      expect((await h.handle(rest('/bookmarks/b1/notes', { text: 'x' }))).status, reason).toBe(status)
+    }
+    const { h } = writer({ addBookmark: vi.fn(async () => ({ ok: false as const, reason: 'category_not_found' })) })
+    const r = res(await h.handle(call('add_bookmark', { url: 'https://a.example', title: 'A', category_id: 'nope' })))
+    expect(r.isError).toBe(true)
+    expect(r.content[0].text).toContain('分类不存在')
+  })
+
+  it('方法不对仍是 405：没有修改与删除入口', async () => {
+    const { h } = writer()
+    for (const [method, path] of [['DELETE', '/v1/bookmarks/b1'], ['PUT', '/v1/bookmarks/b1'], ['PATCH', '/v1/bookmarks/b1'], ['POST', '/v1/bookmarks/b1'], ['GET', '/v1/bookmarks']]) {
+      expect((await h.handle({ method, path, headers: auth(), body: {} })).status, method + path).toBe(405)
+    }
   })
 })
 

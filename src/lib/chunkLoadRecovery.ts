@@ -192,8 +192,11 @@ export function installChunkLoadRecovery(deps: ChunkRecoveryDeps = {}): () => vo
   // Vite 动态 import 预加载失败专用事件：occurrence 时 chunk 已经拿不到
   const onPreloadError = (event: Event): void => {
     if (isOptionalChunkLoading()) return
+    const payload = (event as Event & { payload?: { message?: string } }).payload
+    const url = payload?.message?.match(/https?:\/\/[^\s"'<>]+/i)?.[0]
+    if (url && (!ASSET_RE.test(url) || OPTIONAL_ASSET_RE.test(url) || !sameOrigin(url))) return
     event.preventDefault?.()
-    recover('vite:preloadError')
+    recover('vite:preloadError', url)
   }
 
   host.addEventListener('error', onError as EventListener, true)

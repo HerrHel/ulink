@@ -122,6 +122,8 @@ describe('开放接口：数据库 → kb-api', () => {
     keywordSearch: (u, q, n) => svc(`api_kb_keyword_search($1, $2, $3)`, [u, q, n]),
     get: (u, k, id) => svc(`api_kb_detail($1, $2, $3)`, [u, k, id]),
     categories: u => svc(`api_kb_categories($1)`, [u]),
+    addBookmark: (u, t, b) => svc(`api_kb_add_bookmark($1, $2::uuid, $3, $4, $5, $6)`, [u, t, b.url, b.title, b.notes, b.categoryId]),
+    appendNote: (u, t, id, text) => svc(`api_kb_append_note($1, $2::uuid, $3, $4)`, [u, t, id, text]),
   }
   const api = createKbHandler({ port })
   const get = (path: string, token?: string) => api.handle({ method: 'GET', path, headers: token ? { authorization: `Bearer ${token}` } : {}, body: null })

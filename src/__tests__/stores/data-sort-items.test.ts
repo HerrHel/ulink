@@ -18,6 +18,29 @@ const idsOf = <T extends { id: string }>(arr: T[]): string[] => arr.map((x) => x
 type Item = { id: string; title: string; name: string; createdAt: number; updatedAt: number; useCount: number; order: number; pinnedAt?: number }
 
 describe('_sortItems 排序核护栏', () => {
+  it('大列表各模式与逐对比较一致，置顶和同值保持稳定', () => {
+    const rows: Item[] = Array.from({ length: 150 }, (_, i) => ({
+      id: String(i), title: '标题' + i % 8, name: '', createdAt: i, updatedAt: i % 6,
+      useCount: i % 4, order: i % 19, pinnedAt: i % 7 === 0 ? 10 : undefined,
+    }))
+    for (const sortMode of ['order', 'title', 'useCount', 'dateAsc', 'dateDesc'] as const) {
+      for (const sortDir of ['asc', 'desc'] as const) {
+        const options = { sortMode, sortDir }
+        const actual = rows.slice()
+        _sortItems(actual, options, 'title', 'updatedAt')
+        const expected = rows.slice().sort((a, b) => {
+          const pair = [a, b]
+          _sortItems(pair, options, 'title', 'updatedAt')
+          if (pair[0] === b) return 1
+          pair.reverse()
+          _sortItems(pair, options, 'title', 'updatedAt')
+          return pair[0] === a ? -1 : 0
+        })
+        expect(idsOf(actual)).toEqual(idsOf(expected))
+      }
+    }
+  })
+
   it('pinnedAt 分区恒优先：置顶项排最前，与 sortMode 无关', () => {
     const items: Item[] = [
       { id: 'a', name: 'aaa', title: 'aaa', createdAt: 100, updatedAt: 100, useCount: 0, order: 5 },

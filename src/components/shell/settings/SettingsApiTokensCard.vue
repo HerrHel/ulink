@@ -57,6 +57,7 @@
         <div class="sp-row-meta">
           <span class="sp-row-title"><code class="sp-api-code">{{ tk.prefix }}…</code> {{ tk.label || t('apiTokens.unnamed') }}</span>
           <span class="sp-row-desc">
+            {{ t(tk.scopes?.includes('kb:write') ? 'apiTokens.accessWrite' : 'apiTokens.accessRead') }} ·
             {{ t('apiTokens.expires', { date: fmt(tk.expires_at) }) }} ·
             {{ tk.last_used_at ? t('apiTokens.lastUsed', { date: fmt(tk.last_used_at) }) : t('apiTokens.neverUsed') }}
           </span>
@@ -74,6 +75,10 @@
         <div class="sp-row-ctrl sp-api-create">
           <input v-model="label" class="form-input sp-api-label" maxlength="40" data-testid="lv-api-label"
                  :placeholder="t('apiTokens.labelPlaceholder')" @keydown.enter.prevent="onCreate">
+          <select v-model="access" class="form-input sp-api-days" data-testid="lv-api-access" :aria-label="t('apiTokens.access')">
+            <option value="read">{{ t('apiTokens.accessRead') }}</option>
+            <option value="write">{{ t('apiTokens.accessWrite') }}</option>
+          </select>
           <select v-model.number="days" class="form-input sp-api-days" data-testid="lv-api-days" :aria-label="t('apiTokens.validity')">
             <option v-for="d in API_TOKEN_DAYS" :key="d" :value="d">{{ t('apiTokens.days', { n: d }) }}</option>
           </select>
@@ -81,7 +86,7 @@
         </div>
       </div>
       <div class="sp-card-row">
-        <span class="sp-row-desc">{{ t('apiTokens.safety') }}</span>
+        <span class="sp-row-desc" data-testid="lv-api-safety">{{ t(access === 'write' ? 'apiTokens.safetyWrite' : 'apiTokens.safety') }}</span>
       </div>
     </template>
   </div>
@@ -103,6 +108,8 @@ const emit = defineEmits<{ upgrade: [] }>()
 const entitled = computed(() => features.value?.['api.access'] === true || features.value?.['api.access'] === 1)
 const label = ref('')
 const days = ref<(typeof API_TOKEN_DAYS)[number]>(90)
+/** 默认只读；写权限每次创建都要主动选 */
+const access = ref<'read' | 'write'>('read')
 const busy = ref(false)
 /** 刚创建的明文令牌：只在本组件内存里、只显示一次，不落盘 */
 const fresh = ref('')
@@ -123,10 +130,11 @@ async function onCreate() {
   if (busy.value) return
   busy.value = true
   try {
-    const r = await api.create(label.value, days.value)
+    const r = await api.create(label.value, days.value, access.value === 'write')
     if (r.ok) {
       fresh.value = r.token
       label.value = ''
+      access.value = 'read'
       return
     }
     const key = r.reason === 'too_many_tokens' ? 'apiTokens.tooMany'
@@ -184,6 +192,7 @@ watch(entitled, (v) => { if (v) void api.refresh() })
 .sp-api-create { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; }
 .sp-api-label { flex: 1 1 160px; min-width: 0; }
 .sp-api-days { flex: 0 0 auto; width: auto; }
+@media (max-width: 768px) { .sp-api-label { flex-basis: 100%; } }
 .sp-api-connect-row { flex-wrap: wrap; }
 .sp-api-connect-row > .sp-row-meta { flex: 1 1 220px; }
 .sp-api-connect { display: flex; gap: 8px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; max-width: 100%; }

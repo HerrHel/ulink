@@ -258,6 +258,20 @@ describe('debouncedSave / flushDebouncedSave', () => {
     vi.advanceTimersByTime(300)
     expect(saveSpy).toHaveBeenCalledTimes(1)
   })
+  it('普通编辑持续不断时最晚每五秒触发保存，下一批重新计时', () => {
+    vi.useFakeTimers()
+    const store = useAppStore()
+    makeDirty()
+    for (let i = 0; i < 25; i++) {
+      store.debouncedSave()
+      vi.advanceTimersByTime(200)
+    }
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    makeDirty()
+    store.debouncedSave()
+    vi.advanceTimersByTime(300)
+    expect(saveSpy).toHaveBeenCalledTimes(2)
+  })
   it('debouncedSave 自定义 delayMs', () => {
     vi.useFakeTimers()
     const store = useAppStore()

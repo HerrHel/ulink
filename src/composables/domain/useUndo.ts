@@ -3,6 +3,7 @@
  * 从 group.js 迁移：performUndo, performRedo, restoreSnapshot, updateUndoRedoButtons
  * 使用 useUndoStore 替代 LV.undoStacks / LV.undoTimers
  */
+import { toRaw } from 'vue'
 import { useDataStore, _indexOfById } from '../../stores/data.js'
 import { debouncedSaveAppData } from '../../stores/app.js'
 import { useUndoStore, type UndoSnapshot } from '../../stores/undo.js'
@@ -26,16 +27,17 @@ function snapSize(s: UndoSnapshot): number { return (s.notes ? s.notes.length * 
  *  改为每次实算，记账与 stacks 真相永远单一同步。 */
 function totalUndoBytes(): number {
   const undo = useUndoStore()
+  const stacks = toRaw(undo.stacks)
   let total = 0
-  for (const gid in undo.stacks) {
-    const st = undo.stacks[gid]
+  for (const gid in stacks) {
+    const st = stacks[gid]
     if (st.undo) for (const s of st.undo) total += snapSize(s)
     if (st.redo) for (const s of st.redo) total += snapSize(s)
   }
   return total
 }
 
-function evictOldestUndo(): boolean {
+function evictOldestUndo(): number | undefined {
   // 按「全局最久远的 undo 项」逐条驱逐，而非按 gid 字典序选组——
   // gid 形如 'g'+ts.toString(36)+random，含随机段，字典序与 push 时间序不等价，
   // 旧实现 `gid < oldestGid` 会误驱逐时间较新但字典序较小的组，丢失近期编辑的撤销能力。
@@ -50,11 +52,11 @@ function evictOldestUndo(): boolean {
       if (at < oldestAt) { oldestAt = at; targetGid = gid }
     }
   }
-  if (!targetGid) return false
+  if (!targetGid) return undefined
   const st = undo.stacks[targetGid]
-  st.undo.shift()
+  const removed = st.undo.shift()!
   if (!st.undo.length && !st.redo.length) delete undo.stacks[targetGid]
-  return true
+  return snapSize(removed)
 }
 
 export function pushUndo(gid: string) {
@@ -76,8 +78,12 @@ export function pushUndo(gid: string) {
     // 旧实现守卫 `stack.undo.length > 1` 用的是当前 push 组的栈深度，但 evict 驱逐的是
     // 全局最老组——当前组刚首次 push（undo 仅 1 条）时即便全局字节超限也不驱逐，
     // 超限状态无法靠这条 push 修复；且旧 evict 按字典序选组可能驱逐错组。改纯按字节达标驱动。
-    while (totalUndoBytes() > MAX_UNDO_BYTES) {
-      if (!evictOldestUndo()) break
+    // 每次入栈重新实算一次，连续驱逐只减去本轮刚移除的快照。
+    let bytes = totalUndoBytes()
+    while (bytes > MAX_UNDO_BYTES) {
+      const removed = evictOldestUndo()
+      if (removed === undefined) break
+      bytes -= removed
     }
   }
   undo.timers[gid] = setTimeout(function () { delete undo.timers[gid] }, UNDO_WINDOW)
