@@ -26,6 +26,22 @@ function isUpstreamBadRequest(err: unknown): boolean {
   return e?.status === 502 && /\(400\)/.test(e.code || '')
 }
 
+/** 重发前的等待：给上游一点恢复时间 */
+const MEDIA_RETRY_DELAY_MS = 1500
+
+/**
+ * 带云端素材（音轨、关键帧）的提问被上游打回，值得原样再发一次：同一段素材时好时坏
+ * （2026-12-30 实测 56.9 秒视频 3 次里 2 次 502），不是内容本身不合格。
+ * 鉴权、限流、体积类状态重发也没用；504 已经等满近两分钟，也不再重发。
+ */
+function isRetryableMediaFailure(err: unknown, media: SubmitRun['unifiedMedia']): boolean {
+  const remote = media.mediaParts?.some((p) => p.type === 'input_audio') || media.images?.some((u) => /^https:/i.test(u))
+  const e = err as { status?: number; code?: string } | null
+  if (!remote || e?.status !== 502) return false
+  const upstream = Number(/\((\d{3})\)/.exec(e.code || '')?.[1] || 0)
+  return !upstream || upstream === 400 || upstream === 408 || upstream >= 500
+}
+
 export interface LlmBranchDeps extends AiChatEnv {
   isZh: ComputedRef<boolean>
   chatTurns: Ref<ChatTurn[]>
@@ -177,9 +193,26 @@ export function createLlmBranch(deps: LlmBranchDeps) {
             onStall: onStreamStall,
           },
         )
+        // 服务端回 502 前已退还次数；重发沿用同一 turnId 与同样的内容，整句话仍只扣一次
+        const askWithRetry = async () => {
+          try {
+            return await askFirstRound()
+          } catch (err) {
+            if (controller.signal.aborted || !isRetryableMediaFailure(err, unifiedMedia)) throw err
+            console.warn('[ulink AI] media request failed, retrying once:', err)
+            assistantTurn._progressText = t('ai.mediaRetrying')
+            try {
+              await new Promise((r) => setTimeout(r, MEDIA_RETRY_DELAY_MS))
+              controller.signal.throwIfAborted()
+              return await askFirstRound()
+            } finally {
+              assistantTurn._progressText = undefined
+            }
+          }
+        }
         let llmRes: Awaited<ReturnType<typeof askLlmStream>>
         try {
-          llmRes = await askFirstRound()
+          llmRes = await askWithRetry()
         } catch (firstErr) {
           if (!run.degradeVideo || controller.signal.aborted || !isUpstreamBadRequest(firstErr)) throw firstErr
           // 整段视频被上游拒收：拆成音轨和画面重发一次（同一 turnId，失败那次不计次数）
@@ -190,7 +223,7 @@ export function createLlmBranch(deps: LlmBranchDeps) {
           query = promptWithCards
           if (userTurn) userTurn.promptContent = promptWithCards
           recordSendSummary()
-          llmRes = await askFirstRound()
+          llmRes = await askWithRetry()
         }
 
         if (controller.signal.aborted) return 'stop'

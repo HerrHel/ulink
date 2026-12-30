@@ -130,6 +130,60 @@ describe('useAiChat — 整段直传视频被拒后降级', () => {
     expect(streamMock).toHaveBeenCalledTimes(1)
   })
 
+  describe('已拆成音轨和画面的长视频', () => {
+    const long = () => vi.mocked(prepareUnifiedMedia).mockResolvedValueOnce({
+      images: ['https://x.tcb.qcloud.la/f1.webp'], mediaParts: [{ type: 'input_audio', input_audio: { url: 'https://x.tcb.qcloud.la/a.mp3', format: 'mp3' } }],
+      extraPrompt: '拆解说明', directVideo: false,
+    })
+
+    it.each([400, 500])('上游 %i：同一 turnId、同样内容自动重发一次，不重新拆解', async (status) => {
+      long()
+      streamMock.mockRejectedValueOnce(rejected(status))
+      const ai = await submitVideo()
+      expect(streamMock).toHaveBeenCalledTimes(2)
+      const [first, second] = streamMock.mock.calls
+      expect(second[1].turnId).toBe(first[1].turnId)
+      expect(second[0]).toBe(first[0])
+      expect(second[1].images).toEqual(first[1].images)
+      expect(second[1].mediaParts).toEqual(first[1].mediaParts)
+      expect(prepareUnifiedMedia).toHaveBeenCalledTimes(1)
+      const last = ai.chatTurns.value[ai.chatTurns.value.length - 1]
+      expect(last?.content).toBe('回答')
+      expect(last?._progressText).toBeUndefined()
+    })
+
+    it('重发仍失败就如实报错，不再继续', async () => {
+      long()
+      streamMock.mockRejectedValueOnce(rejected(500)).mockRejectedValueOnce(rejected(500))
+      await submitVideo()
+      expect(streamMock).toHaveBeenCalledTimes(2)
+    })
+
+    it.each([
+      [502, 'AI 服务请求失败 (429)'],
+      [429, 'quota_exceeded'],
+      [504, 'AI 服务响应超时，请稍后重试'],
+    ])('重发无用的错误（%i %s）不重发', async (status, code) => {
+      long()
+      streamMock.mockRejectedValueOnce(Object.assign(new Error('失败'), { status, code }))
+      await submitVideo()
+      expect(streamMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('等待重发时点停止，不再发出', async () => {
+      long()
+      streamMock.mockRejectedValueOnce(rejected(500))
+      mockState.aiAttachedFiles = [{ id: 'f1', name: 'a.mp4', type: 'video', size: 1, mimeType: 'video/mp4' }]
+      const ai = useAiChat()
+      ai.aiQuery.value = '有哪些网站'
+      const done = ai.handleAiSubmit()
+      await vi.waitFor(() => expect(ai.chatTurns.value[ai.chatTurns.value.length - 1]?._progressText).toBeTruthy())
+      ai.handleStopGenerating()
+      await done
+      expect(streamMock).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('其他错误不重发', async () => {
     streamMock.mockRejectedValueOnce(rejected(500))
     await submitVideo()

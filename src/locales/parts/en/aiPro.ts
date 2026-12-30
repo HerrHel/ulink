@@ -197,6 +197,7 @@ export const aiEn = {
     videoSourceX: 'X (Twitter)',
     videoSourceGeneric: 'Generic web page',
     videoDegradedNotice: 'Degraded to plain page text (platform API unavailable or rate-limited; subtitles/comments may be missing, so content may be incomplete)',
+    mediaRetrying: 'The AI could not read it this time. Retrying…',
     serviceFailed: 'The AI service could not handle this request ({status}). Please try again later.',
     videoReadFailed: 'Could not read this link (the platform blocked access or the request timed out), so no websites are listed. You can send me the video file instead, or paste the text from its description or comments.',
     videoFromOpenTab: 'This comes from the video page you have open, "{title}": title and page description only, no subtitles or comments. If that is not the video, reload the page and send the link again.',

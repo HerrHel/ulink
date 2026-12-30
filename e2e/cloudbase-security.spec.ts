@@ -232,10 +232,12 @@ test.describe('CloudBase 加密与私密空间（仅 prod 构建）', () => {
       await a.page.getByTestId('lv-vault-unlock-submit').click()
     }
     await expect(a.page.getByTestId('btnBackToMain')).toBeVisible({ timeout: 15000 })
-    const menu = await openCtx(a.page, TITLE)
-    const item = menu.locator('[data-action="moveToSpace"]')
-    await expect(item).toHaveText('移回主页')
-    await item.click()
+    // 刚切进私密空间时布局还在变，滚动 / 尺寸变化会按设计收起右键菜单；菜单没了就重新右键，别干等到超时
+    await expect(async () => {
+      const item = (await openCtx(a.page, TITLE)).locator('[data-action="moveToSpace"]')
+      await expect(item).toHaveText('移回主页', { timeout: 2000 })
+      await item.click({ timeout: 2000 })
+    }).toPass({ timeout: 15000 })
     await expect(a.page.getByText('把 1 个书签、0 个笔记移回主页？')).toBeVisible()
     await a.page.locator('.modal-mask.open').getByRole('button', { name: /^(确定|确认)$/ }).click()
     await expect(card(a.page, TITLE)).toHaveCount(0, { timeout: 10000 })
