@@ -83,8 +83,10 @@ export async function openCtx(page: Page, title: string) {
 }
 
 export async function renameBookmark(page: Page, oldTitle: string, newTitle: string) {
-  const menu = await openCtx(page, oldTitle)
-  await menu.locator('[data-action="edit"]').click()
+  // 刚切进私密空间等时刻布局还在变，滚动 / 尺寸变化会按设计收起右键菜单；菜单没了就重新右键，别干等到超时
+  await expect(async () => {
+    await (await openCtx(page, oldTitle)).locator('[data-action="edit"]').click({ timeout: 2000 })
+  }).toPass({ timeout: 15000 })
   const modal = page.getByTestId('lv-bm-modal')
   await expect(modal).toBeVisible({ timeout: 5000 })
   await page.getByTestId('lv-bm-title').fill(newTitle)
