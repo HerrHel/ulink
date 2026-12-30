@@ -235,20 +235,28 @@ export function useAppLifecycle() {
     }
     const onSaveUI = () => ui.saveUIState()
     const onClearSel = () => window.getSelection()?.removeAllRanges()
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        // 先同步 LS 兜底，再 await IDB flush（hidden 生命周期内尽量完成）
-        keepSnapshot()
-        void flushSaveAppData()
-        // A4-005：切后台/杀进程前落盘 UI 偏好
-        ui.saveUIState()
-      }
+    // 手机浏览器可能只有 pagehide。两个事件连发时避免重复序列化整库。
+    let hiddenSaveCount: number | undefined
+    const onPageHide = () => {
+      if (hiddenSaveCount === ds._saveCount && !ds._saveTimer && !isSavingMain()) return
+      hiddenSaveCount = ds._saveCount
+      flushAndSave()
+      onSaveUI()
     }
+    const onPageShow = () => { hiddenSaveCount = undefined }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') onPageHide()
+      else onPageShow()
+    }
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
     window.addEventListener('beforeunload', flushAndSave)
     window.addEventListener('beforeunload', onSaveUI)
     window.addEventListener('beforeunload', onClearSel as EventListener)
     document.addEventListener('visibilitychange', onVisibilityChange)
     cleanups.push(() => {
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
       window.removeEventListener('beforeunload', flushAndSave)
       window.removeEventListener('beforeunload', onSaveUI)
       window.removeEventListener('beforeunload', onClearSel as EventListener)

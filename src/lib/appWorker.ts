@@ -71,9 +71,18 @@ registerSW({
         next = performance.now() + 5000
       }).finally(() => { pending = false })
     }
+    const interval = Number(import.meta.env.VITE_SW_UPDATE_INTERVAL) || 30 * 60 * 1000
+    let timer: number | undefined
+    const schedule = () => {
+      window.clearInterval(timer)
+      timer = undefined
+      if (document.visibilityState === 'visible' && navigator.onLine) timer = window.setInterval(check, interval)
+    }
+    const resume = () => { schedule(); check() }
     window.addEventListener('focus', check)
-    document.addEventListener('visibilitychange', check)
-    window.addEventListener('online', check)
-    setInterval(check, Number(import.meta.env.VITE_SW_UPDATE_INTERVAL) || 30 * 60 * 1000)
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('online', resume)
+    window.addEventListener('offline', schedule)
+    schedule()
   },
 })

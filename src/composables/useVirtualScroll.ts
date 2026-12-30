@@ -111,10 +111,10 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
   function measure() {
     const el = listRef.value
     if (!enabled.value || !scrollEl || !el?.parentElement) return
+    // 隐藏面板可能同时报告高度和滚动位置为零，保留切换前的窗口。
+    if (!el.offsetHeight) return
     viewHeight.value = scrollEl.clientHeight || containerHeight
     scrollTop.value = scrollEl.scrollTop
-    // 面板隐藏或尚未布局时量不到尺寸，沿用上次的值
-    if (!el.offsetHeight) return
     listTop.value = el.parentElement.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop
     const cs = getComputedStyle(el)
     const gap = parseFloat(cs.rowGap) || 0
@@ -155,7 +155,7 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
   }
 
   function schedule() {
-    if (rafId) return
+    if (rafId || !enabled.value) return
     rafId = requestAnimationFrame(() => {
       rafId = 0
       if (needMeasure) measure()
@@ -171,6 +171,9 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
   /** 重新观察并立即测量（容器重建、启用虚拟化时，赶在绘制前算对） */
   function rebind() {
     ro?.disconnect()
+    if (rafId) cancelAnimationFrame(rafId)
+    rafId = 0
+    needMeasure = false
     if (!enabled.value || !scrollEl) return
     if (listRef.value) ro?.observe(listRef.value)
     ro?.observe(scrollEl)

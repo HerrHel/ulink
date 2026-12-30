@@ -122,10 +122,9 @@ export async function preloadSearchLibs(): Promise<void> {
 // 被重复同步计算（pinyin-pro 同步 CPU 密集），CRUD 重建时主线程被同步阻塞。Map 迭代顺序即
 // 插入顺序，改为 LRU 淘汰最旧条目（删第一个 entry）而非全清。
 /** starts：每个字的拼音在整串里的起点，用来判断命中是不是从某个字开头 */
-interface PySyllables { py: string; starts: Set<number> }
+interface PySyllables { py: string; initials: string; starts: Set<number> }
 const _pyCache = new Map<string, PySyllables>()
-const _EMPTY_PY: PySyllables = { py: '', starts: new Set() }
-const _pyInitialCache = new Map<string, string>()
+const _EMPTY_PY: PySyllables = { py: '', initials: '', starts: new Set() }
 const _PY_CACHE_MAX = 10000
 
 function _syllables(text: string): PySyllables {
@@ -140,14 +139,16 @@ function _syllables(text: string): PySyllables {
   }
   const starts = new Set<number>()
   let py = ''
-  for (const s of pinyinFn(text, { toneType: 'none', type: 'array' })) { starts.add(py.length); py += s }
-  cached = { py, starts }
+  let initials = ''
+  for (const s of pinyinFn(text, { toneType: 'none', type: 'array' })) {
+    starts.add(py.length)
+    py += s
+    // 非汉字按原码点保留，包括代理对。
+    initials += s.length > 1 && s.codePointAt(0)! <= 0xffff ? s[0] : s
+  }
+  cached = { py, initials: initials.toLowerCase(), starts }
   _pyCache.set(text, cached)
   return cached
-}
-
-function _toPy(text: string): string {
-  return _syllables(text).py
 }
 
 /**
@@ -167,20 +168,6 @@ export function _isPinyinAligned(hit: { item: unknown; matches?: ReadonlyArray<{
     for (; pos >= 0; pos = text.indexOf(q, pos + 1)) if (starts.has(pos)) return true
     return false
   })
-}
-
-function _toPyInitial(text: string): string {
-  if (!text) return ''
-  let cached = _pyInitialCache.get(text)
-  if (cached !== undefined) return cached
-  if (!pinyinFn) { ensureSearchLibs(); return '' }
-  if (_pyInitialCache.size >= _PY_CACHE_MAX) {
-    const oldest = _pyInitialCache.keys().next().value
-    if (oldest !== undefined) _pyInitialCache.delete(oldest)
-  }
-  cached = pinyinFn(text, { pattern: 'first', toneType: 'none', type: 'array' }).join('').toLowerCase()
-  _pyInitialCache.set(text, cached)
-  return cached
 }
 
 // ── Fuse.js 配置 ──
@@ -273,6 +260,8 @@ export function _buildBookmarkSearchItems(
   return bookmarks.map(b => {
     const title = _plain(b.title || '')
     const notes = _plain(b.notes || '')
+    const titlePy = _syllables(title)
+    const notesPy = _syllables(notes)
     return {
       id: b.id,
       title,
@@ -280,10 +269,10 @@ export function _buildBookmarkSearchItems(
       notes,
       username: _plain(b.username || ''),
       attrNames: _attrsToAttrNames(b.attributes, attrNameMap),
-      titlePy: _toPy(title),
-      titlePyInitial: _toPyInitial(title),
-      notesPy: _toPy(notes),
-      notesPyInitial: _toPyInitial(notes),
+      titlePy: titlePy.py,
+      titlePyInitial: titlePy.initials,
+      notesPy: notesPy.py,
+      notesPyInitial: notesPy.initials,
     }
   })
 }
@@ -303,16 +292,18 @@ export function _buildGroupSearchItems(
     }
     const ct = childTitles.join(' ')
     const name = _plain(g.name || '')
+    const namePy = _syllables(name)
+    const childTitlePy = _syllables(ct)
     return {
       id: g.id,
       name,
       attrNames: _attrsToAttrNames(g.attributes, attrNameMap),
       childTitle: ct,
       childUrl: childUrls.join(' '),
-      namePy: _toPy(name),
-      namePyInitial: _toPyInitial(name),
-      childTitlePy: _toPy(ct),
-      childTitlePyInitial: _toPyInitial(ct),
+      namePy: namePy.py,
+      namePyInitial: namePy.initials,
+      childTitlePy: childTitlePy.py,
+      childTitlePyInitial: childTitlePy.initials,
       // D2-2：透传原 bookmarkIds（g 无此字段时 undefined），供 searchWithHighlights O(1) 取用。
       bookmarkIds: g.bookmarkIds,
     }
@@ -802,7 +793,6 @@ export function clearSearchCache(): void {
   largeScaleSearch.reset()
   _fuseLib?.clearNoteTextCache()
   _pyCache.clear()
-  _pyInitialCache.clear()
   _bmBaseRef = null; _bmBaseItems = []; _bmBaseAttrs = null; _bmFuse = null; _bmVersion = -1
   _grpBaseRef = null; _grpBaseItems = []; _grpBaseMap = null; _grpBaseAttrs = null; _grpFuse = null; _grpVersion = -1; _grpLiteral = undefined
 }

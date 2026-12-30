@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, beforeAll } from 'vitest'
-import { searchBookmarkIds, searchGroupIds, searchWithHighlights, clearSearchCache, preloadSearchLibs } from '../lib/search.js'
+import { pinyin } from 'pinyin-pro'
+import { noteBodyMatcher } from '../lib/searchFuse.js'
+import { _buildBookmarkSearchItems, searchBookmarkIds, searchGroupIds, searchWithHighlights, clearSearchCache, preloadSearchLibs } from '../lib/search.js'
 import type { Bookmark, SiblingGroup, CustomAttribute } from '../types.js'
 
 beforeAll(async () => {
@@ -20,6 +22,27 @@ const SAMPLE_GROUPS: SiblingGroup[] = [
 ]
 
 const BOOKMARK_MAP: Record<string, Bookmark> = Object.fromEntries(SAMPLE_BOOKMARKS.map(b => [b.id, b]))
+
+it('全拼与首字母一次转换，混排、代理对和多音字与原词库一致', () => {
+  for (const title of ['重庆音乐', '设计Vue3 · 文档🌍', '𠮷野家', 'GitHub / 中国', '女儿绿茶']) {
+    const [row] = _buildBookmarkSearchItems([{ ...SAMPLE_BOOKMARKS[0], title }], [])
+    expect(row.titlePy).toBe(pinyin(title, { toneType: 'none', type: 'array' }).join(''))
+    expect(row.titlePyInitial).toBe(pinyin(title, { pattern: 'first', toneType: 'none', type: 'array' }).join('').toLowerCase())
+  }
+})
+
+it('正文连续输入、退格、切换关键词和重建索引不漏结果', () => {
+  const groups = SAMPLE_GROUPS.map((g, i) => ({ ...g, notes: i ? '设计指南' : '设计工具' }))
+  const find = noteBodyMatcher(groups)
+  expect([...find('设')]).toEqual(['g1', 'g2'])
+  expect([...find('设计工')]).toEqual(['g1'])
+  expect([...find('设计工具包')]).toEqual([])
+  expect([...find('设计')]).toEqual(['g1', 'g2'])
+  find('设计').clear()
+  expect([...find('设计指')]).toEqual(['g2'])
+  expect([...find('工具')]).toEqual(['g1'])
+  expect([...noteBodyMatcher([{ ...groups[1], notes: '工具' }])('工具')]).toEqual(['g2'])
+})
 
 describe('searchBookmarkIds', () => {
   beforeEach(() => clearSearchCache())

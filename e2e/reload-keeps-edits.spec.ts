@@ -23,6 +23,20 @@ async function blockWrites(page: Page) {
 const saved = (page: Page, text: string) =>
   expect.poll(() => page.evaluate(() => localStorage.getItem('linkvault_v2') ?? '')).toContain(text)
 
+test('仅收到 pagehide 时也能在写锁释放前保留未落库的编辑', async ({ page }) => {
+  await page.goto('/app')
+  await expect(grid(page)).toBeAttached({ timeout: 15000 })
+  await createBookmark(page, '离开页面前', 'https://pagehide.example.com/')
+  await saved(page, '离开页面前')
+  await blockWrites(page)
+  await renameBookmark(page, '离开页面前', '离开页面后')
+  const snapshot = await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+    return localStorage.getItem('lv_unsaved_v1')
+  })
+  expect(snapshot).toContain('离开页面后')
+})
+
 test('保存还没写完就刷新：改名和新建的书签都在，再刷新一次仍在', async ({ page }) => {
   await page.goto('/app')
   await expect(grid(page)).toBeAttached({ timeout: 15000 })

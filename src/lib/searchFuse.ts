@@ -99,12 +99,19 @@ export function noteBodyMatcher(groups: SiblingGroup[]): (term: string) => Set<s
     texts.set(g.id, cached.text)
   }
   for (const id of _noteText.keys()) if (!texts.has(id)) _noteText.delete(id)
+  // 仅在同一份正文索引内复用上次命中。退格、改词时重新查全部笔记。
+  let previous = ''
+  let hits = new Set<string>()
   return (term) => {
     const t = term.toLowerCase()
+    if (/^[\x00-\x7f]?$/.test(t)) return new Set()
+    if (previous === t) return new Set(hits)
+    const candidates = previous && t.startsWith(previous) ? hits : texts.keys()
     const out = new Set<string>()
-    if (/^[\x00-\x7f]?$/.test(t)) return out
-    for (const [id, text] of texts) if (text.includes(t)) out.add(id)
-    return out
+    for (const id of candidates) if (texts.get(id)!.includes(t)) out.add(id)
+    previous = t
+    hits = out
+    return new Set(out)
   }
 }
 

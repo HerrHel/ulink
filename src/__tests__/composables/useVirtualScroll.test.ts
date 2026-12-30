@@ -259,6 +259,22 @@ describe('useVirtualScroll 行高随内容变化（小宫格）', () => {
 })
 
 describe('useVirtualScroll 滚动、数据变化与生命周期', () => {
+  it('隐藏时忽略归零的尺寸和位置，停用后不再安排滚动帧', async () => {
+    const { vs, enabled } = await setup()
+    await scrollTo(9000)
+    const first = vs.startIndex.value
+    expect(first).toBeGreaterThan(0)
+    layout.visible = false
+    panel().scrollTop = 0
+    resizeCb!()
+    flushRaf()
+    expect(vs.startIndex.value).toBe(first)
+    enabled.value = false
+    await nextTick()
+    panel().dispatchEvent(new Event('scroll'))
+    expect(rafQueue.size).toBe(0)
+  })
+
   it('同一帧内多次滚动只排一次 rAF，执行时取最新位置', async () => {
     const { vs } = await setup()
     for (const y of [1000, 5000, 9000]) {
