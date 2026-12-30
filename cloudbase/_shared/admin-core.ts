@@ -630,8 +630,9 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     if (data === null || typeof data !== 'object') throw new Error('admin_read: unexpected result')
     if (view === 'diag') {
       // 设备单独取：取不到时诊断照常显示
-      const devices = summarizeDevices(await rpc('admin_devices', { p_uid: q }).catch(() => null))
-      return reply(200, { data: { ...data, alerts: diagnose(data as unknown as Diag, now()), devices } })
+      const [devices, active] = await Promise.all([
+        rpc('admin_devices', { p_uid: q }).catch(() => null), rpc('admin_active', { p_uid: q }).catch(() => null)])
+      return reply(200, { data: { ...data, alerts: diagnose(data as unknown as Diag, now()), devices: summarizeDevices(devices), active } })
     }
     // 没确认结果的退款单独取：取不到时详情照常显示
     if (view === 'user') {
@@ -640,8 +641,8 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     }
     // 转化统计单独取：取不到（如迁移还没应用）时概览照常显示
     if (view === 'overview') {
-      const funnel = await rpc('admin_funnel', {}).catch(() => null)
-      return reply(200, { data: { ...data, funnel }, more: false })
+      const [funnel, active] = await Promise.all([rpc('admin_funnel', {}).catch(() => null), rpc('admin_active', {}).catch(() => null)])
+      return reply(200, { data: { ...data, funnel, active }, more: false })
     }
     const more = Array.isArray(data) && data.length > PAGE
     return reply(200, { data: more ? data.slice(0, PAGE) : data, more })

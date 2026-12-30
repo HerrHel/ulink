@@ -47,6 +47,8 @@ async function seedEverything(uid: string) {
   await su(db, `INSERT INTO private.api_tokens (user_id, token_hash, token_prefix, expires_at) VALUES ($1, encode(sha256(convert_to($1 || '-tok','UTF8')),'hex'), 'ulk_test', now() + interval '1 day')`, [uid])
   // 20261210000001：扩展「保存网站密码」的同意记录
   await rpc(db, 'authenticated', uid, `record_my_ext_consent('site_credentials', true, '2026-12-10', '2.1.0')`)
+  // 20261230000002：按天记录的来访
+  await rpc(db, 'authenticated', uid, `record_my_active_day()`)
   await svc(`consume_daily_feature_quota($1, 'linkcheck.daily', 'x')`, [uid])
   await su(db, `INSERT INTO private.deep_quota_refunds (job_id, uid) VALUES ('job-' || $1, $1)`, [uid])
   await su(db, `INSERT INTO legacy_identity_map (legacy_uuid, email, cb_sub) VALUES ('legacy-' || $1, $1 || '@x.test', $1)`, [uid])
@@ -185,6 +187,7 @@ describe('注销后的账号', () => {
       [`INSERT INTO data_history (user_id, item_id, item_type, data) VALUES ('closed-1', 'b', 'bookmark', '{}')`],
       [`INSERT INTO user_security (user_id, master_canary) VALUES ('closed-1', '{}')`],
       [`SELECT record_my_ext_consent('site_credentials', true, '1', '1')`],
+      [`SELECT record_my_active_day()`],
     ]) expect((await run(db, 'authenticated', 'closed-1', sql)).error?.message, sql).toContain('account_closed')
     expect(await closed('keep-me')).toBe(false)
     expect((await bookmark('keep-me')).error).toBeNull()

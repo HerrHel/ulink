@@ -45,6 +45,8 @@ const AUTH_EXEC = [
   'my_plain_history(p_after bigint, p_limit integer)',
   'seal_my_history(p_items jsonb)',
   // 扩展「保存网站密码」单独同意（20261210000001）：只认 auth.uid()，只追加
+  // 按天记录来访（20261230000002）：只认 auth.uid()，不收任何参数
+  'record_my_active_day()',
   'record_my_ext_consent(p_kind text, p_granted boolean, p_policy_version text, p_ext_version text)',
   'queue_group_image_delete(p_group_id text)',
   'record_share_fork(p_kind text, p_share_id text)',

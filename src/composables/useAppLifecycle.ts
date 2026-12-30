@@ -38,6 +38,7 @@ import { useAuth } from './domain/useAuth.js'
 import { useEntitlement } from './domain/useEntitlement.js'
 import { useCloudSync } from './domain/useCloudSync.js'
 import { prepareSession } from './domain/prepareSession.js'
+import { recordActiveDay } from '../lib/activeDay.js'
 import { updateCardTagsOverflow, initCardTags, destroyCardTags } from './ui/useUI.js'
 import { captureNavState } from './interaction/navState.js'
 
@@ -323,7 +324,10 @@ export function registerAuthRecoverListeners(deps: AuthRecoverListenerDeps): () 
   }
   let disposed = false
   // 两个窗口并排时切换不触发 visibilitychange，另听 focus
-  const onFocus = () => { void auth.refreshProfile?.().catch(() => {}) }
+  const onFocus = () => {
+    void auth.refreshProfile?.().catch(() => {})
+    if (auth.isLoggedIn && !ui.shareMode) void recordActiveDay(auth.user?.id)
+  }
   const onAuthRecoverTrigger = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return

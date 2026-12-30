@@ -203,7 +203,8 @@ const card = (title, ...c) => h('section', { class: 'card' }, h('h3', {}, title)
 /** tools：页面顶部的搜索 / 筛选，只建一次，刷新时不动它，正在输入的字不会丢 */
 const pages = {
   overview: { name: '概览', view: async () => {
-    const [{ data: d }, health, f] = await Promise.all([api('overview'), api('health').then(r => r.data, () => null), api('funnel').then((r) => r.data, () => null)])
+    const quiet = (name) => api(name).then((r) => r.data, () => null)
+    const [{ data: d }, health, f, a] = await Promise.all([api('overview'), quiet('health'), quiet('funnel'), quiet('active')])
     badge('orders', d.unfulfilled)
     const warn = (text, act) => h('div', { class: 'error line' }, h('span', {}, text), act)
     return h('div', {},
@@ -237,6 +238,11 @@ const pages = {
             table([['注册那周（周一起）', (c) => c.week], ['注册', (c) => num(c.registered), 'num'],
               ['24 小时内存过', (c) => `${num(c.own_day1)}（${Math.round(c.own_day1 / c.registered * 100)}%）`, 'num'], ['至今存过', (c) => num(c.own_ever), 'num']], f.cohorts),
             h('p', { class: 'muted small' }, '不算自带的示例书签；最近一天注册的人还没满 24 小时，数字会再涨')),
+          // 口径见迁移 20261230000002_active_days.sql
+          a?.since && card('登录用户回访', h('dl', {},
+            fact('近 7 天来过', `${num(a.d7)} 人`), fact('近 30 天来过', `${num(a.d30)} 人`),
+            fact('注册 7 天后还回来', a.due ? `${num(a.back)} / ${num(a.due)}（${Math.round(a.back / a.due * 100)}%）` : '还没有注册满 7 天的人')),
+            h('p', { class: 'muted small' }, `从 ${a.since} 开始记，只记哪天来过；没登录的访客不在内`)),
           f?.d7?.organize_plan != null && card('AI 结果采纳',
             table([['近 7 天 / 近 30 天', (r) => r[1]], ...[['plan', '出了方案'], ['apply', '应用'], ['undo', '撤销']]
               .map(([k, label]) => [label, (r) => `${num(f.d7[`${r[0]}_${k}`])} / ${num(f.d30[`${r[0]}_${k}`])}`, 'num'])], ADOPTION),
@@ -408,6 +414,7 @@ function diagView(d) {
       stat('有备注', rate(d.noted), `${num(d.noted)} 条`),
       stat('有标签', rate(d.tagged), `${num(d.tagged)} 条`),
       stat('近 7 天报错', num(d.errors7), '次')),
+    d.active?.since && [h('h3', {}, '来访'), h('dl', {}, fact('近 30 天来过', d.active.last ? `${num(d.active.d30)} 天，最近 ${d.active.last}` : `${d.active.since} 起没来过`))],
     d.devices && [h('h3', {}, '登录过的设备'), d.devices.length
       ? h('dl', {}, d.devices.map((x) => fact(x.name, ['最近登录 ', ago(x.at)]))) : h('p', { class: 'muted' }, '没有查到，可能登录已过期')])
 }

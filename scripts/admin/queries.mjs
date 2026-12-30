@@ -68,6 +68,8 @@ export const reads = {
   health: () => healthSql,
   /** 转化统计：口径在数据库函数里，与手机后台同源 */
   funnel: () => 'SELECT public.admin_funnel()::text AS j',
+  /** 登录用户回访：口径见迁移 20261230000002 */
+  active: () => 'SELECT public.admin_active()::text AS j',
 
   overview: () => one(`
     SELECT
@@ -176,6 +178,7 @@ export const reads = {
 export const diagReads = {
   diag: (uid) => `SELECT public.admin_diag(${id(uid, '用户 ID')})::text AS j`,
   devices: (uid) => `SELECT public.admin_devices(${id(uid, '用户 ID')})::text AS j`,
+  active: (uid) => `SELECT public.admin_active(${id(uid, '用户 ID')})::text AS j`,
 }
 
 /** 刚创建的兑换码明文：只在创建成功的那次响应里返回 */

@@ -77,6 +77,8 @@ export const ACCOUNT_SCOPED_KEYS: readonly string[] = [
   'lv_pay_pending',
   // 批量导入后待整理的提示（针对该账号的书签）
   'lv_organize_pending',
+  // 今天是否已记过「来过」
+  'lv_active_day',
 ]
 export const ACCOUNT_SCOPED_PREFIXES: readonly string[] = ['lv_hist:', 'lv_ai_enrich_']
 
