@@ -91,7 +91,7 @@ test('保险柜完整链路：设置 → 解锁 → 切换 → 返回 → 存储
 
   // Step 2b：勾选"已保存 Recovery Key" → 确认开启（触发 PBKDF2 600K）
   // checkbox input 被 CSS 隐藏（appearance:none;width:0），点击 label 容器触发
-  await page.locator('.check-chip').filter({ hasText: '我已保存恢复密钥' }).click()
+  await page.getByRole('checkbox', { name: '我已保存恢复密钥' }).check()
   await page.getByTestId('lv-vault-setup-confirm').click()
 
   // Step 2c：完成页可见

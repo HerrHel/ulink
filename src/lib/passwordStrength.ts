@@ -6,6 +6,10 @@
  * 解锁与跟随其他设备时不检查，免得把老用户挡在外面。
  */
 const MIN_BITS = 40
+/** 字母加数字的组合放宽一点：lihua123 这类最常见的写法不该被拦 */
+const MIN_BITS_MIXED = 36
+/** 只有数字：约等于 12 位没有规律的数字，手机号和日期不够 */
+const MIN_BITS_DIGITS = 39
 
 // 小写、按还原后的形式写（p@ssw0rd → password）
 const COMMON = [
@@ -28,8 +32,16 @@ function follows(a: string, b: string): boolean {
   })
 }
 
-/** 粗略估算猜中需要多少次（以 2 为底的对数） */
-export function guessBits(password: string): number {
+interface Guess {
+  /** 猜中大约需要多少次（以 2 为底的对数） */
+  bits: number
+  /** 含常见词 */
+  common: boolean
+  /** 有连号、重复或键盘相邻的一串 */
+  sequence: boolean
+}
+
+function guess(password: string): Guess {
   let rest = password.toLowerCase()
   let plain = [...rest].map((c) => LEET[c] ?? c).join('')
   if (plain.length !== rest.length) plain = rest
@@ -51,21 +63,31 @@ export function guessBits(password: string): number {
   const unit = /^(.+?)\1+$/s.exec(rest)?.[1] ?? rest
   let prev = ''
   let run = 1
+  let sequence = unit !== rest
   for (const c of unit) {
     run = prev && prev !== ' ' && follows(prev, c) ? run + 1 : 1
     // 连着 3 个起才算顺手按的，两个相邻可能只是碰巧
+    if (run > 2) sequence = true
     bits += c === ' ' ? 0 : run > 2 ? 1 : perChar
     prev = c
   }
-  return bits
+  return { bits, common: seen.size > 0, sequence }
 }
 
-/** 够长但太容易猜（长度不足由各处的「至少 8 位」提示） */
-export function isWeakPassword(password: string): boolean {
-  return password.length >= 8 && guessBits(password) < MIN_BITS
+/** 太容易猜的原因：只有数字 / 含常见词 / 连号重复 / 种类太少又不够长 */
+export type WeakReason = 'digits' | 'common' | 'sequence' | 'short'
+
+/** 够长但太容易猜时返回原因（长度不足由「还需几位」提示） */
+export function weakReason(password: string): WeakReason | null {
+  if (password.length < 8) return null
+  const { bits, common, sequence } = guess(password)
+  if (/^\d+$/.test(password)) return bits < MIN_BITS_DIGITS ? 'digits' : null
+  const min = /[a-z]/i.test(password) && /\d/.test(password) ? MIN_BITS_MIXED : MIN_BITS
+  if (bits >= min) return null
+  return common ? 'common' : sequence ? 'sequence' : 'short'
 }
 
 /** 能不能用作新主密码 */
 export function isUsablePassword(password: string): boolean {
-  return password.length >= 8 && !isWeakPassword(password)
+  return password.length >= 8 && !weakReason(password)
 }

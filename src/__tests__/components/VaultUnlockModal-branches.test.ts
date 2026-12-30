@@ -249,6 +249,7 @@ describe('VaultUnlockModal onReset 三校验早退 + 成功/失败两端', () =>
     newPasswordMismatchErrorMock.mockReturnValue('两次新主密码不一致')
     const w = mountComp(true)
     await w.vm.enterReset()
+    w.vm.newPw = 'new-pw-12345'
     await w.vm.onReset()
     expect(w.vm.error).toBe('两次新主密码不一致')
     expect(resetVaultWithRecoveryKeyMock).not.toHaveBeenCalled()

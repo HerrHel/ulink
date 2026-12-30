@@ -22,6 +22,7 @@
               <input :type="showPw ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-setup-password" v-model="masterPw" :placeholder="t('e2e.pwPlaceholder')" @keydown.enter="onNext">
               <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showPw = !showPw" v-html="showPw ? I.eyeOff : I.eye"></button>
             </div>
+            <NewPasswordHint :password="masterPw" />
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('e2e.confirmPwLabel') }}</label>
@@ -31,8 +32,6 @@
             </div>
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>
-          <div v-else-if="masterPw.length > 0 && masterPw.length < 8" class="e2e-error" style="background:transparent;padding:4px 8px;font-size:0.75rem">{{ t('e2e.pwRemaining', { n: 8 - masterPw.length }) }}</div>
-          <div v-else-if="isWeakPassword(masterPw)" class="e2e-error" data-testid="lv-master-pw-weak">{{ t('e2e.pwTooWeak') }}</div>
         </div>
 
         <div v-else-if="step === 2" class="e2e-step">
@@ -49,7 +48,7 @@
             <button class="btn btn-ghost" @click="copyKey"><span class="sp-icon" v-html="I.copy"></span> {{ t('common.copy') }}</button>
           </div>
           <div class="form-group" style="margin-top:16px">
-            <label class="check-chip">
+            <label class="e2e-saved">
               <input type="checkbox" data-testid="lv-e2e-setup-saved" v-model="saved"> {{ t('e2e.iSavedRecoveryKey') }}
             </label>
           </div>
@@ -90,7 +89,8 @@ import { useE2E } from '../../composables/domain/useE2E.js'
 import { generateRecoveryKeyPDF } from '../../lib/recoveryKeyPDF.js'
 import { toast } from '../../lib/toast.js'
 import { t } from '../../i18n/index.js'
-import { isUsablePassword, isWeakPassword } from '../../lib/passwordStrength.js'
+import { isUsablePassword } from '../../lib/passwordStrength.js'
+import NewPasswordHint from './NewPasswordHint.vue'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 
 const props = defineProps<{ open: boolean }>()
@@ -141,7 +141,7 @@ watch(() => props.open, (isOpen) => {
 function onNext() {
   error.value = ''
   if (masterPw.value.length < 8) { error.value = t('e2e.masterPwTooShort'); return }
-  if (isWeakPassword(masterPw.value)) { error.value = t('e2e.pwTooWeak'); return }
+  if (!isUsablePassword(masterPw.value)) return // 原因已显示在输入框下面
   if (masterPw.value !== masterPw2.value) { error.value = t('e2e.pwMismatch'); return }
   try {
     recoveryKey.value = e2e.generateRecoveryKey()

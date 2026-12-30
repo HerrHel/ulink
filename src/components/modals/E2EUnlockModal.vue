@@ -54,6 +54,7 @@
               <input :type="showPw ? 'text' : 'password'" class="form-input" v-model="newPw" :placeholder="t('e2e.newMasterPwPlaceholder')" @keydown.enter="onReset">
               <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showPw = !showPw" v-html="showPw ? I.eyeOff : I.eye"></button>
             </div>
+            <NewPasswordHint :password="newPw" />
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('e2e.confirmNewPwLabel') }}</label>
@@ -63,8 +64,6 @@
             </div>
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>
-          <div v-else-if="newPw.length > 0 && newPw.length < 8" class="e2e-error" style="background:transparent;padding:4px 8px;font-size:0.75rem">{{ t('e2e.pwRemaining', { n: 8 - newPw.length }) }}</div>
-          <div v-else-if="isWeakPassword(newPw)" class="e2e-error" data-testid="lv-master-pw-weak">{{ t('e2e.pwTooWeak') }}</div>
           <div class="e2e-link" @click="enterUnlock">← {{ t('e2e.backToUnlock') }}</div>
         </template>
 
@@ -105,6 +104,7 @@
               <input :type="showPw ? 'text' : 'password'" class="form-input" data-testid="lv-e2e-changepw-new" v-model="newPw" :placeholder="t('e2e.newMasterPwPlaceholder')" @keydown.enter="onChangePw">
               <button class="pw-toggle" type="button" :aria-label="t('cards.showPassword')" @click="showPw = !showPw" v-html="showPw ? I.eyeOff : I.eye"></button>
             </div>
+            <NewPasswordHint :password="newPw" />
           </div>
           <div class="form-group">
             <label class="form-label">{{ t('e2e.confirmNewPwLabel') }}</label>
@@ -114,8 +114,6 @@
             </div>
           </div>
           <div v-if="error" class="e2e-error">{{ error }}</div>
-          <div v-else-if="newPw.length > 0 && newPw.length < 8" class="e2e-error" style="background:transparent;padding:4px 8px;font-size:0.75rem">{{ t('e2e.pwRemaining', { n: 8 - newPw.length }) }}</div>
-          <div v-else-if="isWeakPassword(newPw)" class="e2e-error" data-testid="lv-master-pw-weak">{{ t('e2e.pwTooWeak') }}</div>
           <div class="e2e-link" @click="enterUnlock">← {{ t('e2e.backToUnlock') }}</div>
         </template>
       </div>
@@ -147,7 +145,8 @@ import { useE2E, clearCanaryQueryError } from '../../composables/domain/useE2E.j
 import { showConfirm, toast, toastWithAction } from '../../lib/toast.js'
 import { recoveryKeyEmptyError, newPasswordLengthError, newPasswordMismatchError, oldPasswordEmptyError } from './validatePwResetInput.js'
 import { t } from '../../i18n/index.js'
-import { isUsablePassword, isWeakPassword } from '../../lib/passwordStrength.js'
+import { isUsablePassword } from '../../lib/passwordStrength.js'
+import NewPasswordHint from './NewPasswordHint.vue'
 import { useE2EStore } from '../../stores/e2e.js'
 import { useUIStore, type E2EUnlockInitialMode } from '../../stores/ui.js'
 import { safeGetItem, safeSetItem } from '../../lib/storageSafe.js'
@@ -287,8 +286,9 @@ async function onReset() {
   error.value = ''
   const rkErr = recoveryKeyEmptyError(recoveryKey.value)
   if (rkErr) { error.value = rkErr; return }
-  const pwLenErr = newPasswordLengthError(newPw.value) || (isWeakPassword(newPw.value) ? t('e2e.pwTooWeak') : null)
+  const pwLenErr = newPasswordLengthError(newPw.value)
   if (pwLenErr) { error.value = pwLenErr; return }
+  if (!isUsablePassword(newPw.value)) return // 原因已显示在输入框下面
   const pwMismatchErr = newPasswordMismatchError(newPw.value, newPw2.value)
   if (pwMismatchErr) { error.value = pwMismatchErr; return }
   // 代际 token 防跨取消 await 窗口 orphan emit（重置路径含云端 upsert，弱网数秒 awaiting 窗口）
@@ -329,8 +329,9 @@ async function onChangePw() {
     const oldErr = oldPasswordEmptyError(oldPw.value)
     if (oldErr) { error.value = oldErr; return }
   }
-  const pwLenErr = newPasswordLengthError(newPw.value) || (isWeakPassword(newPw.value) ? t('e2e.pwTooWeak') : null)
+  const pwLenErr = newPasswordLengthError(newPw.value)
   if (pwLenErr) { error.value = pwLenErr; return }
+  if (!isUsablePassword(newPw.value)) return // 原因已显示在输入框下面
   const pwMismatchErr = newPasswordMismatchError(newPw.value, newPw2.value)
   if (pwMismatchErr) { error.value = pwMismatchErr; return }
   // 代际 token 防跨取消 await 窗口 orphan emit（changeMasterPassword 重加密本机全部数据 + 推新 key 密文到云，弱网数秒 awaiting 窗口）
