@@ -64,7 +64,7 @@
         </div>
         <BackToTop v-if="uiStore.activeView !== 'ai'" />
       </div>
-      <BatchPopover v-if="!uiStore.shareMode" />
+      <BatchPopover v-if="moveReady && !uiStore.shareMode" />
       <EdgeStagingSidebar v-if="!uiStore.shareMode && !uiStore.isMobile" />
       <!-- 分享只读态没有暂存架，速览卡片单独挂载：笔记里点「详」照样能看完整卡片 -->
       <CornerInspectorCard v-if="uiStore.shareMode || (uiStore.isMobile && previewReady)" :is-dock-visible="false" :dock-panel-style="{ top: '72px', bottom: 'auto' }" />
@@ -107,9 +107,9 @@
 </ErrorBoundary>
 
 <ErrorBoundary name="Overlays">
-<ContextMenu /><ActionSheet /><FormatToolbar /><MentionDropdown />
+<ContextMenu /><ActionSheet v-if="sheetReady" /><FormatToolbar /><MentionDropdown />
 <AddPopover />
-<DeadLinksPopover />
+<DeadLinksPopover v-if="linksReady" />
 <SyncConflictBanner />
 <RenewalReminderBanner />
 <CommandPalette />
@@ -151,6 +151,8 @@ import { useVault } from './composables/domain/useVault.js'
 import { useEntitlement } from './composables/domain/useEntitlement.js'
 import { useE2EStore } from './stores/e2e.js'
 import { useVaultStore } from './stores/vault.js'
+import { useActionSheetStore } from './stores/actionSheet.js'
+import { useBatchMoveStore } from './stores/overlay.js'
 import { useUIStore } from './stores/ui.js'
 import { useDataStore } from './stores/data.js'
 import { K_SESSION_HINT, useAuthStore } from './stores/auth.js'
@@ -315,6 +317,11 @@ const cloudSync = useCloudSync()
 const vault = useVault()
 const vaultStore = useVaultStore()
 const uiStore = useUIStore()
+const sheet = useActionSheetStore()
+const move = useBatchMoveStore()
+const sheetReady = onceNeeded(() => !uiStore.isMobile || sheet.visible)
+const moveReady = onceNeeded(() => !uiStore.isMobile || move.open)
+const linksReady = onceNeeded(() => !uiStore.isMobile || store.overlays.deadLinks)
 // 第一次需要时才挂载，关闭后保留草稿和退出过渡。转到桌面时仍会装上宽度调整手柄。
 function onceNeeded(needed: () => boolean) {
   const ready = ref(needed())

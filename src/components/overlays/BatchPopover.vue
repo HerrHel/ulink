@@ -93,7 +93,7 @@ watch(() => bmStore.open, (open) => {
   } else {
     document.removeEventListener('click', _closeOnOutsideClick)
   }
-})
+}, { immediate: true })
 
 onUnmounted(() => {
   document.removeEventListener('click', _closeOnOutsideClick)

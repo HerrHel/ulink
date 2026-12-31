@@ -13,6 +13,31 @@ test.use({ serviceWorkers: 'block', locale: 'zh-CN' })
 const tip = (page: Page) => page.locator('#bootTip')
 const cards = (page: Page) => page.getByTestId('lv-card-grid').locator('[data-id]')
 const open = (page: Page) => page.goto('/app', { waitUntil: 'commit' })
+
+test('重试连接无响应时主动中止，再次请求后打开', async ({ page }) => {
+  const n = countLoads(page)
+  let attempts = 0
+  await page.route('**/assets/app-*.css', r => {
+    if (++attempts === 1) return r.abort('connectionclosed')
+    if (attempts === 2) return
+    return r.continue()
+  })
+  await open(page)
+  await expect.poll(() => n.loads, { timeout: 25000 }).toBe(2)
+  await expect(cards(page).first()).toBeVisible({ timeout: 15000 })
+  expect(attempts).toBeGreaterThanOrEqual(3)
+})
+
+test('资源拒绝访问时停止自动重试', async ({ page }) => {
+  let attempts = 0
+  await page.route('**/assets/app-*.css', r => {
+    attempts++
+    return r.fulfill({ status: 403 })
+  })
+  await open(page)
+  await expect(tip(page).getByRole('button', { name: '重试' })).toBeVisible()
+  expect(attempts).toBe(2)
+})
 /** 统计整页加载次数（首次打开也算一次） */
 function countLoads(page: Page) {
   const n = { loads: 0 }

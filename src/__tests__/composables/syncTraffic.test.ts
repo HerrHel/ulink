@@ -4,6 +4,31 @@ import { createSyncTraffic, isBusy } from '../../composables/domain/syncTraffic'
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 const ok = async () => ({ error: null })
 
+it('增量读超时只补一次，迟到的旧响应不会覆盖新缓存', async () => {
+  vi.useFakeTimers()
+  const gate = createSyncTraffic()
+  const batch = (tag: string) => ({ data: { owner: 'u', tag, bookmarks: [] }, error: null })
+  let late!: (value: ReturnType<typeof batch>) => void
+  const rpc = vi.fn().mockImplementationOnce(() => new Promise(resolve => { late = resolve }))
+    .mockResolvedValue(batch('new'))
+  const read = () => gate.delta({ rpc } as never, {} as never, ['bookmarks'], 'u', 1)
+  const request = read()
+  await vi.advanceTimersByTimeAsync(17000)
+  await expect(request).resolves.toEqual([{ data: [], error: null }])
+  expect(rpc).toHaveBeenCalledTimes(2)
+  late(batch('old'))
+  await vi.advanceTimersByTimeAsync(1)
+  await read()
+  expect(rpc.mock.calls[2][1].p_known).toBe('new')
+  expect(gate.snapshot().active).toBe(0)
+})
+
+it.each(['403 timeout', '429 timeout', 'permission denied'])('鉴权及限流不补发 %s', async message => {
+  const rpc = vi.fn().mockResolvedValue({ error: { message } })
+  await expect(createSyncTraffic().delta({ rpc } as never, {} as never, ['bookmarks'], 'u', 1)).rejects.toThrow(message)
+  expect(rpc).toHaveBeenCalledTimes(1)
+})
+
 it('8 个并发位满时，写后确认和写入优先于后台核对，同级保持顺序', async () => {
   const gate = createSyncTraffic()
   let release!: () => void

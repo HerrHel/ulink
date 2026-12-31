@@ -62,7 +62,7 @@ watch(() => [store.visible, store.mode], ([visible, mode]) => {
       if (list) list.scrollTop = list.scrollHeight
     })
   }
-})
+}, { immediate: true })
 
 function onAddNewCat() {
   const cat = addNewCategory(store.newCatName, useAppStore())

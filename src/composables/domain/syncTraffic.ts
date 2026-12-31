@@ -1,6 +1,17 @@
 import type { RdbClient } from '../../lib/cloudbase.js'
 import type { SyncRemotePort, SyncTable, SyncPortError, SyncPortResult } from './syncPortCore.js'
 import { isBusy } from './syncBusy.ts'
+import { classifySyncError } from './syncCircuit.js'
+
+// SDK 没有取消接口，只对只读增量查询限定等待时间。迟到的结果不能更新缓存。
+async function boundedDelta<T>(send: () => PromiseLike<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([send(), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(Error('同步连接超时')), 15000)
+    })])
+  } finally { clearTimeout(timer) }
+}
 
 // 每个 CloudBase 端口一条队列。只调整尚未发送的不同请求，不重试已经发出的写入。
 const priority = { confirm: 0, write: 1, pull: 2, inventory: 3 }
@@ -84,9 +95,20 @@ export function createSyncTraffic() {
     const previous = cached
     port.slowPoll = true
     if (!unsupported) {
-      const { data, error } = await run('pull', () => db.rpc<Record<string, unknown>>('sync_delta_v1', {
+      const read = () => run('pull', () => boundedDelta(() => db.rpc<Record<string, unknown>>('sync_delta_v1', {
         p_since: new Date(since).toISOString(), p_known: previous?.tag ?? null,
-      }))
+      })))
+      const online = () => globalThis.navigator?.onLine !== false
+      const { data, error } = await read().then(r => {
+        if (r.error && classifySyncError(r.error.message) === 'network') throw r.error
+        return r
+      }).catch(async (e: unknown) => {
+        const message = String((e as { message?: string })?.message ?? e)
+        if (!online() || isBusy(e) || classifySyncError(message) !== 'network') throw e
+        await new Promise(resolve => setTimeout(resolve, 400 + Math.random() * 400))
+        if (!online()) throw e
+        return read()
+      })
       if (!error) {
         if (data?.owner !== uid) throw Error('同步账户不匹配')
         const batch: Record<string, unknown> = previous && data.unchanged === previous.tag

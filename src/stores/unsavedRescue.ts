@@ -29,6 +29,17 @@ interface Unsaved extends SaveMeta {
   items?: Items
 }
 
+function readMarks(raw?: string): DirtyShape {
+  const value = safeJsonParse<Partial<DirtyShape> | null>(raw, null)
+  return {
+    revision: typeof value?.revision === 'string' ? value.revision : undefined,
+    dirty: Array.isArray(value?.dirty) ? value.dirty : [],
+    added: Array.isArray(value?.added) ? value.added : [],
+    deleted: Array.isArray(value?.deleted) ? value.deleted.filter(Array.isArray) : [],
+    fields: Array.isArray(value?.fields) ? value.fields.filter(Array.isArray) : [],
+  }
+}
+
 export function metaOf(raw: unknown): SaveMeta {
   const d = (raw || {}) as { _savedAt?: number; _writeSeq?: number; _savedBy?: string }
   return { at: d._savedAt || 0, seq: d._writeSeq || 0, by: d._savedBy }
@@ -41,7 +52,7 @@ export function writeUnsaved(stamped: AppData, base: SaveMeta | null, pending: s
   for (const t of TABLES) items[t] = (stamped[t] as Items[typeof t]).filter(i => (i.updatedAt || 0) >= since)
   const rec: Unsaved = { ...metaOf(stamped), by: INSTANCE_ID, base, pending }
   // 库太大时整份快照放不进 localStorage，靠 items 兜底；反之 items 太大（刚导入一批）就只留快照
-  const full = safeSetItem(lsKey, JSON.stringify(stamped))
+  const full = safeSetItem(lsKey, JSON.stringify({ ...stamped, _savedBy: INSTANCE_ID }))
   if (!safeSetItem(K_UNSAVED, JSON.stringify({ ...rec, items })) && full) safeSetItem(K_UNSAVED, JSON.stringify(rec))
 }
 
@@ -63,24 +74,31 @@ export function recoverUnsaved(
   if (!rec || typeof rec.pending !== 'string' || (mine && stored.seq >= rec.seq)) { done(); return null }
 
   const untouched = mine || (rec.base?.at === stored.at && rec.base.seq === stored.seq && rec.base.by === stored.by)
+  const theirs = readMarks(rec.pending)
   if (untouched) {
     const snap = safeJsonParse<AppData | null>(safeGetItem(lsKey), null)
     const meta = metaOf(snap)
-    if (snap && meta.at === rec.at && meta.seq === rec.seq) {
+    // 旧版未盖实例戳，只有整份快照是唯一副本时才沿用旧判据。
+    const sameWriter = meta.by === rec.by || (!meta.by && !rec.items)
+    if (snap && sameWriter && meta.at === rec.at && meta.seq === rec.seq) {
       const parsed = AppDataSchema.safeParse(snap)
-      if (parsed.success) return { data: parsed.data as AppData, pending: rec.pending, done }
+      if (parsed.success) return { data: parsed.data as AppData, pending: JSON.stringify(theirs), done }
     }
   }
 
-  const theirs = safeJsonParse<Partial<DirtyShape>>(rec.pending, {})
+  const ours = readMarks(storedPending)
+  const tables = { bookmarks: 'bookmarks', categories: 'categories', siblingGroups: 'sibling_groups', customAttributes: 'custom_attributes' }
+  const removed = new Map(ours.deleted)
   const next = { ...data } as AppData & Items
   const applied = new Set<string>()
   // 彻底删除只在没人动过库时重放：否则可能删掉别的标签页刚改过的条目
   const deleted = new Map(untouched ? theirs.deleted : [])
   for (const t of TABLES) {
     const list = new Map((data[t] as Items[typeof t]).map(i => [i.id, i]))
-    for (const id of deleted.keys()) if (list.delete(id)) applied.add(id)
-    for (const item of rec.items?.[t] ?? []) {
+    for (const [id, table] of deleted) if (table === tables[t] && list.delete(id)) applied.add(id)
+    const items = rec.items?.[t]
+    for (const item of Array.isArray(items) ? items : []) {
+      if (!item?.id || (!untouched && removed.get(item.id) === tables[t])) continue
       const cur = list.get(item.id)
       if (cur && (cur.updatedAt || 0) >= (item.updatedAt || 0)) continue
       list.set(item.id, item)
@@ -91,10 +109,9 @@ export function recoverUnsaved(
   const parsed = applied.size ? AppDataSchema.safeParse(next) : null
   if (!parsed?.success) { done(); return null }
 
-  const ours = safeJsonParse<Partial<DirtyShape>>(storedPending ?? null, {})
   const only = (ids: string[] = []) => ids.filter(id => applied.has(id))
+  // 合并后的标记不能由任一旧快照的入队确认清除。
   const pending: DirtyShape = {
-    revision: theirs.revision,
     dirty: [...new Set([...(ours.dirty || []), ...only(theirs.dirty)])],
     added: [...new Set([...(ours.added || []), ...only(theirs.added)])],
     deleted: [...(ours.deleted || []), ...[...deleted].filter(([id]) => applied.has(id))],

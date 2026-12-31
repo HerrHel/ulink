@@ -38,7 +38,7 @@ test('弱网冷启动后操作书签与首次打开侧栏', async ({ page }) => 
   })
   const { files, ...metrics } = result
   console.log('MOBILE', JSON.stringify(metrics))
-  expect(files).not.toContain('DetailPanel')
+  for (const name of ['DetailPanel', 'DeadLinksPopover', 'ActionSheet', 'BatchPopover']) expect(files).not.toContain(name)
   await expect(page.getByTestId('lv-search-input')).toBeEditable()
   await page.getByTestId('lv-search-input').fill('zzzz-unmatched')
   await expect(page.getByTestId('lv-card-grid').locator('[data-id]')).toHaveCount(0, { timeout: 15000 })

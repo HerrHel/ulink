@@ -66,6 +66,44 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('未写完的保存在刷新后找回', () => {
+  it('升级前仅有无实例戳的完整副本，局部标记损坏也能恢复编辑', async () => {
+    await editAndUnload(page, data(bm('a', '旧版')), marks(['a']))
+    const snap = JSON.parse(localStorage.getItem(KEY)!)
+    const rec = JSON.parse(localStorage.getItem(MARK)!)
+    delete snap._savedBy
+    delete rec.items
+    rec.pending = JSON.stringify({ dirty: ['a'], deleted: {}, fields: [null] })
+    localStorage.setItem(KEY, JSON.stringify(snap))
+    localStorage.setItem(MARK, JSON.stringify(rec))
+    const { p, loaded } = await reopen()
+    expect(titles(loaded)).toEqual(['旧版'])
+    expect(marksOf(p, loaded)._dirtyIds.has('a')).toBe(true)
+  })
+
+  it('另一页同毫秒同序号的缓存不能替代本页恢复记录', async () => {
+    await editAndUnload(page, data(bm('a', '本页')), marks(['a']))
+    const snap = JSON.parse(localStorage.getItem(KEY)!)
+    localStorage.setItem(KEY, JSON.stringify({ ...snap, _savedBy: 'other', bookmarks: [bm('a', '另一页')] }))
+    const { loaded } = await reopen()
+    expect(titles(loaded)).toContain('本页')
+  })
+
+  it('增量恢复只删除指定表的条目，保留另一页的彻底删除和待推送修改', async () => {
+    const { recoverUnsaved } = await import('../../stores/unsavedRescue.js')
+    const base = { at: 2, seq: 1, by: 'other' }
+    const rec = { at: 3, seq: 2, by: 'mine', base, pending: marks(['a'], [], ['uncategorized']),
+      items: { bookmarks: [bm('a'), bm('gone')], categories: {} } }
+    localStorage.setItem(MARK, JSON.stringify(rec))
+    const d = data(bm('uncategorized'))
+    const first = recoverUnsaved(d, base, marks([]), KEY)!
+    expect(first.data.categories).toHaveLength(1)
+    expect(titles(first.data)).not.toContain('uncategorized')
+    const next = recoverUnsaved(d, { ...base, seq: 3 }, marks(['other'], [], ['gone']), KEY)!
+    expect(titles(next.data)).toEqual(['uncategorized', 'a'])
+    expect(JSON.parse(next.pending).dirty).toEqual(['other', 'a'])
+    expect(JSON.parse(next.pending).revision).toBeUndefined()
+  })
+
   it('改名、新建、彻底删除都在，待同步标记一并恢复，并写回数据库', async () => {
     await editAndUnload(page, data(bm('a', '改名'), bm('n', '新建')), marks(['a', 'n'], ['n'], ['b']))
     const { p, loaded } = await reopen()

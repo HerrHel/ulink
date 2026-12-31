@@ -156,6 +156,15 @@ afterEach(async () => {
 //   isLocalAlive.bookmark 闭包；group/category/attribute 三闭包全未触达。
 //   守则只锁现状：每类正常活跃项被正常软删、dirty/pending 项被守门保留。
 // ───────────────────────────────────────────────────────────────
+it.each(['selectSince', 'selectSoftDeleted', 'selectAllIds'] as const)('%s 返回 null 时保留原同步游标', async method => {
+  const sync = useSyncStore()
+  sync.setLastSyncAt(9000)
+  const port = createMemorySyncPort()
+  setSyncRemotePort({ ...port, versionedIds: method === 'selectAllIds', [method]: async () => ({ data: null, error: null }) })
+  expect(await useCloudSync().pullFromCloud(method === 'selectAllIds')).toBe(false)
+  expect(sync.lastSyncAt).toBe(9000)
+})
+
 it('增量正文含墓碑时只读四张表，保留软删语义', async () => {
   const ds = useDataStore()
   ds.addGroup(makeGroup({ id: 'grp-inline' }) as any)

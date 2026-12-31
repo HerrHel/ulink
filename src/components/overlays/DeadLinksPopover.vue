@@ -153,7 +153,7 @@ watch(() => store.overlays.deadLinks, (v) => {
   } else {
     visible.value = false
   }
-})
+}, { immediate: true })
 
 function switchTab(t: 'dead' | 'blocked') {
   tab.value = t

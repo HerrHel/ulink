@@ -56,7 +56,9 @@ if(!box){box=d.createElement('div');box.id='bootTip';box.setAttribute('role','st
 box.textContent=zh?a:b;
 if(btn){var x=d.createElement('button');x.type='button';x.textContent=zh?'重试':'Retry';x.style.cssText='margin-left:12px;padding:4px 14px;border:0;border-radius:6px;background:#fff;color:#122E8A;font:inherit;cursor:pointer';x.onclick=function(){start(1)};box.appendChild(x)}
 d.body.appendChild(box)}
-function get(u,n){return fetch(u).then(function(r){if(r.status===404)return;if(!r.ok)throw 0;return r.arrayBuffer()}).catch(function(){if(n>3)throw 0;return new Promise(function(ok){setTimeout(ok,1000<<n)}).then(function(){return get(u,n+1)})})}
+function get(u,n){
+var c=new AbortController(),t=setTimeout(function(){c.abort()},10000);
+return fetch(u,{signal:c.signal}).then(function(r){if(r.status===404)return;if(!r.ok)throw r.status;return r.arrayBuffer()}).finally(function(){clearTimeout(t)}).catch(function(e){if(n>3||e>=400&&e<500&&e!==408&&e!==429)throw 0;return new Promise(function(ok){setTimeout(ok,1000<<n)}).then(function(){return get(u,n+1)})})}
 function fail(){busy=0;failed=1;say('加载失败，请检查网络后重试','Failed to load. Check your connection and retry.',1)}
 function start(manual){
 if(busy)return;

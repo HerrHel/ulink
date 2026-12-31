@@ -67,8 +67,11 @@ export async function pullChanges(full = false): Promise<boolean> {
         : Promise.resolve(null),
     ])
     const receivedMono = performance.now()
+    // 空表必须明确返回 []。缺表或 null 不能作为推进同步游标的依据。
+    if (sinceResults.length !== SYNC_ENTITY_ORDER.length) throw Error('同步响应不完整')
     for (const r of sinceResults) {
       if (r.error) throw new Error(r.error.message)
+      if (!Array.isArray(r.data)) throw Error('同步响应不完整')
     }
     // #2: 软删批次任一表查询失败必须整轮中止。旧实现只在逐表循环里
     // `console.warn + continue`，末尾仍 setLastSyncAt / recordSyncSuccess —— 该表的
@@ -77,6 +80,7 @@ export async function pullChanges(full = false): Promise<boolean> {
     // 且在任何本地 merge / 入队之前拦下，避免留下半轮写入。
     for (const r of softDelResults) {
       if (r.error) throw new Error(r.error.message)
+      if (!Array.isArray(r.data)) throw Error('同步响应不完整')
     }
 
     const ds = useDataStore()
@@ -90,6 +94,7 @@ export async function pullChanges(full = false): Promise<boolean> {
       c && c !== CAT_ALL && c !== CAT_UNCATEGORIZED && !knownCats.has(c) && !ds.categoryMap[c]))) {
       const again = await port.selectSince('categories', userId, since)
       if (again.error) throw new Error(again.error.message)
+      if (!Array.isArray(again.data)) throw Error('同步响应不完整')
       sinceResults[catIdx] = again
     }
 
@@ -98,12 +103,14 @@ export async function pullChanges(full = false): Promise<boolean> {
       for (const [i, type] of SYNC_ENTITY_ORDER.entries()) {
         const manifest = reconcileQueries[i]
         if (manifest.error) throw Error(manifest.error.message)
+        if (!Array.isArray(manifest.data)) throw Error('同步响应不完整')
         if (sameVersions(sinceResults[i].data, manifest.data)) continue
         const table = entityTypeToTable[type]
         const [rows, ids] = await Promise.all([
           port.selectSince(table, userId, 0), port.selectAllIds(table, userId, true),
         ])
-        if (rows.error || ids.error || !sameVersions(rows.data, ids.data)) throw Error('同步期间云端数据发生变化，请重试')
+        if (rows.error || ids.error || !Array.isArray(rows.data) || !Array.isArray(ids.data)
+          || !sameVersions(rows.data, ids.data)) throw Error('同步期间云端数据发生变化，请重试')
         sinceResults[i] = rows
         reconcileQueries[i] = ids
       }
