@@ -105,6 +105,47 @@ describe('顶栏搜索框', () => {
 })
 
 describe('命令面板', () => {
+  it('回车打开搜到的书签（含拼音首字母），没搜到或以「/」开头才交给 AI；高亮行就是执行行', async () => {
+    await preloadSearchLibs()
+    clearSearchCache()
+    opened.length = 0
+    const ds = useDataStore()
+    ds.bookmarks = [bm('bili', '哔哩哔哩'), bm('sync', '同步盘')] as never
+    ds.siblingGroups = [{ id: 'g1', name: '同步笔记', categoryId: '', order: 0, bookmarkIds: [], attributes: {}, notes: '' }] as never
+    const ask = vi.spyOn(useUIStore(), 'openAiAssistant').mockImplementation(() => undefined as never)
+    const w = mount(CommandPalette)
+    const input = w.find('input.cmd-input')
+    const enter = async (q: string, downs = 0) => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
+      await nextTick()
+      await input.setValue(q)
+      for (let i = 0; i < downs; i++) { press(input.element, 'ArrowDown'); await nextTick() }
+      const active = w.find('.cmd-item.active').text()
+      const labels = w.findAll('.cmd-item').map((i) => i.text())
+      press(input.element, 'Enter')
+      await nextTick()
+      return { active, labels }
+    }
+
+    const hit = await enter('blbl')
+    expect(hit.active).toContain('哔哩哔哩')
+    expect(hit.labels[hit.labels.length - 1]).toContain('blbl')
+    expect(opened).toEqual(['bili'])
+    expect(ask).not.toHaveBeenCalled()
+
+    // 书签 → 笔记 → 命令 → 问 AI；按到最后一行执行的也是最后一行
+    const mixed = await enter('同步', 3)
+    expect(mixed.labels.map((x) => ['同步盘', '同步笔记', '同步到云端', 'AI'].find((k) => x.includes(k)))).toEqual(['同步盘', '同步笔记', '同步到云端', 'AI'])
+    expect(mixed.active).toBe(mixed.labels[3])
+    expect(ask).toHaveBeenLastCalledWith('同步')
+
+    await enter('zzqqxx')
+    expect(ask).toHaveBeenLastCalledWith('zzqqxx')
+    expect((await enter('/health')).active).toContain('/health')
+    expect(opened).toEqual(['bili'])
+    w.unmount()
+  })
+
   it('刚新增的书签马上能搜到；输入法选词的回车不触发', async () => {
     await preloadSearchLibs()
     clearSearchCache()

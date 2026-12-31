@@ -180,19 +180,27 @@ const filtered = computed<CommandItem[]>(() => {
         }
       },
     }))
-  return [...aiItems, ...matchedCmds, ...matchedGroups, ...matchedBms]
+  // 回车执行第一项：自己存的内容排在前面，都没搜到才轮到问 AI；「/」开头是明确要用 AI 指令
+  const own = [...matchedBms, ...matchedGroups, ...matchedCmds]
+  return q.startsWith('/') ? [...aiItems, ...own] : [...own, ...aiItems]
 })
 
+// 键写成字面量：文案按需拆包靠它识别要注入哪些命名空间
+const sectionLabels = computed<Record<CommandItem['section'], string>>(() => ({
+  ai: t('ai.sidebarTitle'),
+  command: t('cmd.sectionCommands'),
+  group: t('group.group'),
+  bookmark: t('search.bookmarks'),
+}))
+
+// 分组顺序直接取自 filtered（同类项在其中必须相邻），否则高亮的那行和回车执行的会对不上
 const grouped = computed(() => {
-  const sections: { label: string; items: CommandItem[] }[] = []
-  const bySection: Record<string, CommandItem[]> = { ai: [], command: [], group: [], bookmark: [] }
+  const sections: { key: CommandItem['section']; label: string; items: CommandItem[] }[] = []
   for (const item of filtered.value) {
-    bySection[item.section]?.push(item)
+    const last = sections[sections.length - 1]
+    if (last?.key === item.section) last.items.push(item)
+    else sections.push({ key: item.section, label: sectionLabels.value[item.section], items: [item] })
   }
-  if (bySection.ai?.length) sections.push({ label: t('ai.sidebarTitle'), items: bySection.ai })
-  if (bySection.command.length) sections.push({ label: t('cmd.sectionCommands'), items: bySection.command })
-  if (bySection.group.length) sections.push({ label: t('group.group'), items: bySection.group })
-  if (bySection.bookmark.length) sections.push({ label: t('search.bookmarks'), items: bySection.bookmark })
   return sections
 })
 
