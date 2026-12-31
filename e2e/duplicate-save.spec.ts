@@ -100,6 +100,8 @@ test('AI 合并重复：先出可勾选的预览，账号不同的留着，「�
   test.setTimeout(60000)
   const cb = await installCloudBaseSession(page)
   await gotoAppSignedIn(page, cb)
+  // 登录弹窗关闭时首轮同步可能还在补推示例书签。等初始数据到达模拟云端再生成导入预览。
+  await expect.poll(() => cb.liveFor('bookmarks', cb.user.sub).length, { timeout: 20000 }).toBeGreaterThan(0)
   const rows = await importDuplicates(page)
   const before = await rows()
   await page.locator('#btnToggleDetail').click()
