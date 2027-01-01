@@ -46,7 +46,7 @@ for (const [device, viewport] of [['pc', { width: 1280, height: 800 }], ['phone'
     await page.keyboard.press('Escape') // 只收起下拉
     await shot(page, `${device}-scope`)
     await search.fill('ilovepdf')
-    await expect(page.locator('.search-suggest-item').first()).toBeVisible()
+    await expect(page.locator('.search-suggest-item').filter({ hasText: 'PDF' }).first()).toBeVisible()
     await page.keyboard.press('Escape')
     await page.getByTestId('lv-scope-cat').click()
     await shot(page, `${device}-scope-cat`)
@@ -59,5 +59,34 @@ for (const [device, viewport] of [['pc', { width: 1280, height: 800 }], ['phone'
     await shot(page, `${device}-duplicate`)
     await page.getByTestId('lv-toast-extra').click()
     await expect(page.getByTestId('lv-bm-title')).toHaveValue('论文检索')
+  })
+}
+
+for (const [device, viewport] of [['pc', { width: 1280, height: 800 }], ['phone', { width: 375, height: 720 }]] as const) {
+  test(`${device}：几百条书签里搜完清空，回到搜索前看的地方`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/app', { waitUntil: 'domcontentloaded' })
+    await page.getByTestId('lv-card-grid').waitFor({ state: 'attached', timeout: 15000 })
+    const bookmarks = Array.from({ length: 300 }, (_, i) => ({
+      id: `m${i}`, title: `条目${i}`, url: `https://many${i}.example/`, username: '', password: '', notes: '', icon: '', categoryId: 'uncategorized',
+      parentId: null, order: i, useCount: 0, attributes: {}, isExpanded: false, createdAt: i + 1, updatedAt: 1,
+    }))
+    await page.locator('#importFile').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ bookmarks, siblingGroups: [], categories: [], customAttributes: [] })) })
+    await page.getByTestId('lv-import-confirm').click()
+    await expect(page.locator('.panel-count')).toContainText('30')
+    const top = () => page.locator('#panelContent').evaluate((el) => Math.round(el.scrollTop))
+    await page.locator('#panelContent').evaluate((el) => { el.scrollTop = 6000 })
+    await expect.poll(top).toBe(6000)
+    if (device === 'phone') await page.locator('#searchToggleBtn').click()
+    const search = page.getByTestId('lv-search-input')
+    await search.click()
+    await search.fill('条目7')
+    await expect(page.locator('#cardGrid .card-hl').first()).toBeVisible() // 真正开始搜了（下拉里先出现的是最近收藏）
+    expect(await top()).toBeLessThan(100)
+    await page.getByTestId('lv-search-clear').click()
+    if (device === 'phone') await search.blur()
+    await expect.poll(async () => Math.abs(await top() - 6000)).toBeLessThan(300)
+    await expect(page.locator('#cardGrid [data-id]').first()).toBeVisible()
+    await shot(page, `${device}-scroll-back`)
   })
 }

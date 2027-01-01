@@ -9,7 +9,7 @@ import { parseSharedLink } from '../../lib/sharedLink.js'
 import { useAuthStore } from '../../stores/auth.js'
 
 import { toast, toastWithUndo, toastWithAction, showConfirm, showChoice } from '../../lib/toast.js'
-import { savedMessage, savedWhere } from '../../lib/saveNotice.js'
+import { savedMessage, savedWhere, undoSave } from '../../lib/saveNotice.js'
 import { t } from '../../i18n/index.js'
 import { collectDescendantIds } from '../../lib/collectSubIds.js'
 import { bookmarkDefaults } from '../../lib/bookmarkDefaults.js'
@@ -1052,11 +1052,7 @@ export function saveFromExtension(url: string, title?: string, notes?: string, f
 
   if (ds.addBookmark(newBm) === false) return false
   saveAppData()
-  toastWithUndo(savedMessage(newBm.categoryId), () => {
-    ds.deleteBookmark(newBm.id)
-    debouncedSaveAppData()
-    toast(t('msg.undone'))
-  }, undefined, { label: t('msg.editSaved'), run: () => { void openBmModal(newBm.id) } })
+  toastWithUndo(savedMessage(newBm.categoryId), undoSave(newBm.id).run, undefined, { label: t('msg.editSaved'), run: () => { void openBmModal(newBm.id) } })
 
   return true
 }

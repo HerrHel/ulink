@@ -18,7 +18,7 @@ import { isDataHydrated } from '../../lib/dataReady.js'
 import { isAiEnabled } from '../../lib/ai/aiEnabled.js'
 import { isPrivateUrl } from '../../lib/ai/urlGuard.js'
 import { toast, toastWithUndo } from '../../lib/toast.js'
-import { savedMessage, savedWhere } from '../../lib/saveNotice.js'
+import { savedMessage, savedWhere, undoSave } from '../../lib/saveNotice.js'
 import { t } from '../../i18n/index.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
 import { findDuplicateBookmarks, loadBookmarkAssist, openBmModal } from './useBookmark.js'
@@ -47,13 +47,13 @@ async function knownTitle(url: string): Promise<string> {
 const TITLE_WAIT_MS = 1200
 
 /** 存下之后补标题：先是迟到的站点名，再是网页真实标题；用户自己改过名就不再动 */
-async function refineTitle(saved: Bookmark, lateTitle: Promise<string> | null, readPage: boolean): Promise<void> {
+async function refineTitle(saved: Bookmark, lateTitle: Promise<string> | null, readPage: boolean, autoEdit: (fn: () => void) => void): Promise<void> {
   const ds = useDataStore()
   let last = saved.title
   const apply = (title: string | undefined) => {
     const bm = ds.bookmarkMap[saved.id]
     if (!title || title === last || !bm || bm.deletedAt || bm.title !== last || bm.url !== saved.url) return
-    ds.updateBookmark(saved.id, { title })
+    autoEdit(() => ds.updateBookmark(saved.id, { title }))
     last = title
     debouncedSaveAppData()
   }
@@ -103,15 +103,12 @@ export async function quickSaveUrl(input: string, force = false): Promise<QuickS
   }
   if (ds.addBookmark(bm) === false) return { status: 'failed' }
   saveAppData()
-  toastWithUndo(savedMessage(bm.categoryId), () => {
-    ds.deleteBookmark(bm.id)
-    debouncedSaveAppData()
-    toast(t('msg.undone'))
-  }, undefined, { label: t('msg.editSaved'), run: () => { void openBmModal(bm.id) } })
+  const undo = undoSave(bm.id)
+  toastWithUndo(savedMessage(bm.categoryId), undo.run, undefined, { label: t('msg.editSaved'), run: () => { void openBmModal(bm.id) } })
 
   // 读网页的接口只对登录用户开放；分享文字里的标题通常比网页标题准
   const readPage = !!known && ui.smartFillEnabled && isAiEnabled() && useAuthStore().isLoggedIn && !isPrivateUrl(url)
   const late = quick === null ? known : null
-  if (late || readPage) void refineTitle(bm, late, readPage)
+  if (late || readPage) void refineTitle(bm, late, readPage, undo.autoEdit)
   return { status: 'saved', id: bm.id }
 }

@@ -2347,6 +2347,7 @@ describe('saveFromExtension 扩展端一键静默保存书签编排', () => {
   it('H：undo 撤销回调——mockToastWithUndo.undoFn() 触发 deleteBookmark(addedId)+debouncedSaveAppData()+toast「已撤销」', async () => {
     __testMarkDataReady()
     const { toast } = await import('../../lib/toast.js')
+    mockData.addBookmark.mockImplementationOnce(((b: any) => { mockData.bookmarkMap[b.id] = b }) as any)
     saveFromExtension('https://undo.example', 'H')
     const addedId = (mockData.addBookmark.mock.calls[0][0] as any).id
     expect(mockData.deleteBookmark).not.toHaveBeenCalled()

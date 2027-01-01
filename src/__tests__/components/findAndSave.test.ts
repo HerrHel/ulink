@@ -7,7 +7,7 @@ import { useDataStore } from '../../stores/data.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { useToastStore } from '../../stores/toast.js'
 import { preloadSearchLibs, clearSearchCache } from '../../lib/search.js'
-import { savedMessage, savedWhere } from '../../lib/saveNotice.js'
+import { savedMessage, savedWhere, undoSave } from '../../lib/saveNotice.js'
 import { agoText } from '../../lib/agoText.js'
 import AppHeader from '../../components/shell/AppHeader.vue'
 import SearchScope from '../../components/shell/SearchScope.vue'
@@ -121,6 +121,63 @@ describe('搜索范围', () => {
   })
 })
 
+describe('标签筛选与浏览位置', () => {
+  it('选了标签时下拉与列表一致，不列被排除的', async () => {
+    const ui = useUIStore()
+    const w = show(AppHeader)
+    ui.activeAttrs = ['free']
+    ui.searchQuery = '苹果'
+    await nextTick()
+    expect(w.findAll('.ss-name').map(x => x.text())).toEqual(['苹果'])
+    ui.activeAttrs = []
+    ui.excludedAttrs = ['free']
+    await nextTick()
+    expect(w.findAll('.ss-name').map(x => x.text())).toEqual(['苹果派'])
+  })
+
+  it('符合标签的排在很后面也列得出来', async () => {
+    setBms([...Array.from({ length: 80 }, (_, i) => bm(`x${i}`, '苹果', 'tools')), bm('last', '很长的标题里才提到苹果这个词', 'tools', { attributes: { free: true } })])
+    clearSearchCache()
+    const ui = useUIStore()
+    const w = show(AppHeader)
+    ui.activeAttrs = ['free']
+    ui.searchQuery = '苹果'
+    await nextTick()
+    expect(w.findAll('.ss-name')).toHaveLength(1)
+  })
+
+  it('清空搜索回到原位置；途中换了分类就不跳；手机等离开输入框再回', async () => {
+    const box = document.body.appendChild(document.createElement('div'))
+    box.id = 'panelContent'
+    const ui = useUIStore()
+    ui.isMobile = false
+    const w = show(AppHeader)
+    const search = async (top: number, during?: () => void) => {
+      box.scrollTop = top
+      ui.searchQuery = '苹果'
+      await nextTick()
+      expect(box.scrollTop).toBe(0)
+      during?.()
+      ui.searchQuery = ''
+      await nextTick(); await nextTick()
+    }
+    await search(300)
+    expect(box.scrollTop).toBe(300)
+    await search(300, () => { ui.curCat = 'mail' })
+    expect(box.scrollTop).toBe(0)
+
+    ui.isMobile = true
+    const input = w.find('.search-input').element as HTMLInputElement
+    input.focus()
+    await search(200)
+    expect(box.scrollTop).toBe(0)
+    input.blur()
+    await nextTick(); await nextTick()
+    expect(box.scrollTop).toBe(200)
+    box.remove()
+  })
+})
+
 describe('最近收藏', () => {
   const press = (el: Element, key: string) => el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
 
@@ -189,6 +246,24 @@ describe('保存去向', () => {
   it('已有书签写明分类和多久前存的', () => {
     expect(savedWhere({ categoryId: 'tools', createdAt: NOW - 100 * DAY })).toBe('工具 · 3个月前')
     expect(savedWhere({ categoryId: 'tools', createdAt: 0 })).toBe('工具')
+  })
+
+  it('撤回：没改过直接删；程序补标题不算改；用户改过先问', async () => {
+    const ds = useDataStore()
+    const ask = vi.spyOn(useToastStore(), 'showConfirm').mockResolvedValue(false)
+    const undo = undoSave('apple')
+    undo.autoEdit(() => ds.updateBookmark('apple', { title: '苹果官网' }))
+    ds.updateBookmark('apple', { notes: '自己补的' })
+    undo.autoEdit(() => ds.updateBookmark('apple', { title: '又补一次' }))
+    await undo.run()
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(ds.bookmarkMap.apple.deletedAt).toBeFalsy()
+
+    const clean = undoSave('applepie')
+    clean.autoEdit(() => ds.updateBookmark('applepie', { title: '派' }))
+    await clean.run()
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(ds.bookmarkMap.applepie.deletedAt).toBeTruthy()
   })
 
   it('时间：昨天按日历日算', () => {

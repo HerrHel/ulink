@@ -10,6 +10,7 @@
  * E3-002：setup 期 immediate attach 时 #panelContent 尚未 mount，真机冷启动
  * isMobile 已为 true 会静默失败且不再触发。改为 nextTick + 失败时 rAF 再试。
  */
+import { rememberBeforeSearch } from '../ui/searchScroll.js'
 import { watch, onUnmounted, nextTick } from 'vue'
 import { useUIStore } from '../../stores/ui.js'
 
@@ -59,6 +60,7 @@ export function useScrollHeader() {
   }
 
   function onSearchToggle() {
+    rememberBeforeSearch()
     wrapper?.classList.remove('scrolled-search', 'scrolled-header')
     if (content) content.scrollTop = 0
     // focus 定时器受管清理：detach 后不再聚焦到已卸载的输入框

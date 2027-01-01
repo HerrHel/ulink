@@ -70,18 +70,35 @@ function recentItems(): SuggestItem[] {
   ]
 }
 
+const GROUPS_MAX = 3
+/** 只留列表里有的；排名靠后没取到的从列表补上，不会出现列表有、下拉没有 */
+function narrowToList(ranked: SuggestItem[]): SuggestItem[] {
+  const pick = (kept: SuggestItem[], rest: SuggestItem[], max: number) => {
+    const ids = new Set(kept.map(i => i.id))
+    return [...kept, ...rest.filter(i => !ids.has(i.id))].slice(0, max)
+  }
+  const bms = dataStore.filteredBookmarks, groups = dataStore.filteredGroups
+  const bmIds = new Set(bms.map(b => b.id)), groupIds = new Set(groups.map(g => g.id))
+  const topGroups = pick(ranked.filter(i => i._isGroup && groupIds.has(i.id)),
+    groups.slice(0, GROUPS_MAX * 2).map(g => ({ id: g.id, name: g.name, _isGroup: true, bookmarkIds: g.bookmarkIds, _highlights: {} })), GROUPS_MAX)
+  return [...topGroups, ...pick(ranked.filter(i => !i._isGroup && bmIds.has(i.id)),
+    bms.slice(0, MAX_SUGGESTIONS * 2).map(b => ({ id: b.id, title: displayText(b.title), url: displayText(b.url), _highlights: {} })), MAX_SUGGESTIONS - topGroups.length)]
+}
+
 const results = computed<SuggestItem[]>(() => {
   if (ui.focusedGroupId) return []
   const q = (ui.searchQuery || '').trim()
   if (!q) return open.value ? recentItems() : []
 
-  const items = searchWithHighlights(
+  // 选了标签或「只看该分类」时，下拉与列表同一范围
+  const narrowed = ui.searchInCat || ui.activeAttrs.length > 0 || ui.excludedAttrs.length > 0
+  let items: SuggestItem[] = searchWithHighlights(
     dataStore.bookmarks,
     dataStore.siblingGroups,
     q,
     dataStore.bookmarkMap,
     dataStore.customAttributes,
-    MAX_SUGGESTIONS,
+    narrowed ? MAX_SUGGESTIONS * 6 : MAX_SUGGESTIONS,
     // 传 _searchVersion 让 Fuse 基准仅在 CRUD（version bump）时重建；
     // 旧调用不传 version（默认 -1）→ 每个键击重建 Fuse。基准用全量 bookmarks/siblingGroups
     //（稳定引用，CRUD 才变），软删/分类过滤推到下方结果层。与 data.ts filteredBookmarks 共享同一份缓存。
@@ -92,6 +109,8 @@ const results = computed<SuggestItem[]>(() => {
     if (r._isGroup) return !dataStore.groupMap[r.id]?.deletedAt
     return !dataStore.bookmarkMap[r.id]?.deletedAt
   })
+
+  if (narrowed) items = narrowToList(items)
 
   // 在组和书签之间插入分隔线
   const firstBmIdx = items.findIndex(i => !i._isGroup)

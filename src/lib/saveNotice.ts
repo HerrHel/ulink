@@ -5,8 +5,11 @@ import { useDataStore } from '../stores/data.js'
 import { useUIStore } from '../stores/ui.js'
 import { useAuthStore } from '../stores/auth.js'
 import { getDataOwner, GUEST_OWNER } from './dataOwner.js'
-import { catLabel } from '../utils.js'
+import { catLabel, displayText } from '../utils.js'
 import { agoText } from './agoText.js'
+import { itemFingerprint } from './itemFingerprint.js'
+import { showConfirm, toast } from './toast.js'
+import { debouncedSaveAppData } from '../stores/app.js'
 import { t } from '../i18n/index.js'
 import type { Bookmark } from '../types.js'
 
@@ -33,4 +36,29 @@ export function savedMessage(categoryId: string | undefined): string {
 export function savedWhere(bm: Pick<Bookmark, 'categoryId' | 'createdAt'>): string {
   const ago = agoText(bm.createdAt)
   return ago ? `${catName(bm.categoryId)} · ${ago}` : catName(bm.categoryId)
+}
+
+/**
+ * 提示里的「撤回」：刚存下就反悔直接删；存下后用户又补过内容的先问，免得连补的一起没了。
+ * autoEdit 包住程序自己的补写（后台读到网页标题），不算用户改过。
+ */
+export function undoSave(id: string): { run: () => Promise<void>; autoEdit: (fn: () => void) => void } {
+  const ds = useDataStore()
+  const print = () => { const bm = ds.bookmarkMap[id]; return bm ? itemFingerprint(bm) : 0 }
+  let saved = print()
+  return {
+    autoEdit(fn) {
+      const untouched = print() === saved
+      fn()
+      if (untouched) saved = print()
+    },
+    async run() {
+      const bm = ds.bookmarkMap[id]
+      if (!bm || bm.deletedAt) return
+      if (print() !== saved && !await showConfirm(t('msg.confirmDeleteBookmark', { title: displayText(bm.title) }), true)) return
+      ds.deleteBookmark(id)
+      debouncedSaveAppData()
+      toast(t('msg.undone'))
+    },
+  }
 }

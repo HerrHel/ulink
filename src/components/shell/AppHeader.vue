@@ -129,6 +129,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useDataStore } from '../../stores/data.js'
+import { onSearchStart, onSearchEnd } from '../../composables/ui/searchScroll.js'
 import { listScope } from '../../stores/dataGetters.js'
 import { CAT_ALL } from '../../config/constants.js'
 import { useUIStore } from '../../stores/ui.js'
@@ -203,7 +204,11 @@ watch(localQuery, (val) => {
 })
 // 搜索中换了分类就只看新分类；搜索词清空后复位，下次仍从全部书签搜起
 watch(() => ui.curCat, (cat) => { ui.searchInCat = !!ui.searchQuery.trim() && cat !== CAT_ALL }, { flush: 'sync' })
-watch(() => !!ui.searchQuery.trim(), (on) => { if (!on) ui.searchInCat = false }, { flush: 'sync' })
+watch(() => !!ui.searchQuery.trim(), (on) => {
+  if (on) { onSearchStart(); return }
+  ui.searchInCat = false
+  void onSearchEnd()
+}, { flush: 'sync' })
 // store 被外部清空时（如退出聚焦），取消待执行的防抖并同步本地值
 watch(() => ui.searchQuery, (val) => {
   if (val !== localQuery.value) {
