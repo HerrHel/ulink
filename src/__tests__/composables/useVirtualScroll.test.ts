@@ -216,6 +216,15 @@ describe('useVirtualScroll 行高随内容变化（小宫格）', () => {
   const height = (row: number) => (row % 3 === 1 ? 116 : 100)
   const exactTop = (row: number) => Array.from({ length: row }, (_, r) => height(r) + GAP).reduce((a, b) => a + b, 0)
 
+  it('滚动到等高的新窗口，每个可见卡片只读取一次位置', async () => {
+    layout.cols = 4
+    const { vs } = await setup({ n: 10000, vary: true })
+    const positions = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get')
+    positions.mockClear()
+    await scrollTo(6000)
+    expect(positions).toHaveBeenCalledTimes(vs.visibleItems.value.length)
+  })
+
   it('逐行滚过之后，上占位等于各行真实高度之和', async () => {
     layout.cols = 4
     layout.rowHeight = first => height(first / 4)

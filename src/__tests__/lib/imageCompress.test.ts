@@ -1,10 +1,42 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
+  compressImage,
   computeScale,
   pickOutputMime,
   fileExtension,
   baseName,
 } from '../../lib/imageCompress.js'
+
+it.each(['success', 'drawError', 'noContext', 'fallback'])('图片压缩释放位图和画布 %s', async mode => {
+  const bitmap = { width: 4000, height: 2000, close: vi.fn() }
+  vi.stubGlobal('createImageBitmap', async () => bitmap)
+  const canvas = document.createElement('canvas')
+  const create = document.createElement.bind(document)
+  vi.spyOn(document, 'createElement').mockImplementation(tag => tag === 'canvas' ? canvas : create(tag))
+  const drawImage = () => { if (mode === 'drawError') throw Error('draw failed') }
+  canvas.getContext = vi.fn(() => mode === 'noContext' ? null : { drawImage }) as unknown as typeof canvas.getContext
+  const encoded = new Blob(['x'], { type: 'image/jpeg' })
+  const sizes: number[] = []
+  canvas.toBlob = (cb, type) => {
+    sizes.push(canvas.width)
+    cb(mode === 'fallback' && type === 'image/webp' ? null : encoded)
+  }
+  const file = new Blob(['source'], { type: 'image/jpeg' })
+  try {
+    const task = compressImage(file)
+    if (mode === 'drawError') await expect(task).rejects.toThrow('draw failed')
+    else if (mode === 'noContext') expect(await task).toMatchObject({ width: 4000, height: 2000, blob: file })
+    else {
+      expect((await task).blob).toBe(encoded)
+      expect(sizes).toEqual(mode === 'fallback' ? [1280, 1280] : [1280])
+    }
+    expect(bitmap.close).toHaveBeenCalledTimes(1)
+    expect([canvas.width, canvas.height]).toEqual([0, 0])
+  } finally {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  }
+})
 
 describe('imageCompress 纯函数', () => {
   describe('computeScale', () => {

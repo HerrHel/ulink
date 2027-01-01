@@ -192,7 +192,12 @@ const localQuery = ref(ui.searchQuery)
 let _searchTimer: ReturnType<typeof setTimeout> | null = null
 watch(localQuery, (val) => {
   if (_searchTimer) clearTimeout(_searchTimer)
-  _searchTimer = setTimeout(() => { ui.searchQuery = val }, 150)
+  _searchTimer = null
+  if (val === ui.searchQuery) return
+  if (!val) { ui.searchQuery = ''; return }
+  // 小库停顿时更早显示结果，大库保留原来的合并窗口，避免连续派发检索。
+  const small = dataStore.bookmarks.length + dataStore.siblingGroups.length * 4 < 300
+  _searchTimer = setTimeout(flushSearch, small ? 70 : 150)
 })
 // store 被外部清空时（如退出聚焦），取消待执行的防抖并同步本地值
 watch(() => ui.searchQuery, (val) => {

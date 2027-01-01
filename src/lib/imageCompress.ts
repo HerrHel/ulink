@@ -98,19 +98,25 @@ export async function compressImage(file: File | Blob, opts: CompressOptions = {
   }
 
   const { width, height } = computeScale(bitmap.width, bitmap.height, maxSize)
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) {
-    bitmap.close()
-    return { blob: file, name: originalName, width: bitmap.width, height: bitmap.height }
-  }
-  ctx.drawImage(bitmap, 0, 0, width, height)
-  bitmap.close()
-
   const mime = pickOutputMime(type, format)
-  const blob = (await canvasToBlob(canvas, mime, quality)) ?? (await canvasToBlob(canvas, 'image/jpeg', quality))
+  let canvas: HTMLCanvasElement | undefined
+  let blob: Blob | null
+  try {
+    try {
+      canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return { blob: file, name: originalName, width: bitmap.width, height: bitmap.height }
+      ctx.drawImage(bitmap, 0, 0, width, height)
+    } finally {
+      bitmap.close()
+    }
+    blob = (await canvasToBlob(canvas, mime, quality)) ?? (await canvasToBlob(canvas, 'image/jpeg', quality))
+  } finally {
+    // 编码完成后立即释放像素缓冲，批量粘贴时不等下一轮 GC。
+    if (canvas) canvas.width = canvas.height = 0
+  }
   if (!blob) {
     return { blob: file, name: originalName, width, height }
   }

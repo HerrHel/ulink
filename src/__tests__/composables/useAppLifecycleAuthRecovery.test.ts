@@ -54,14 +54,31 @@ describe('useAppLifecycle registerAuthRecoverListeners', () => {
       auth: { isLoggedIn: true, authModalOpen: false, user: { id: 'A' }, ensureFreshSession: vi.fn(async () => false), refreshProfile },
       ui: { shareMode: false }, subscribeRealtime: vi.fn(), bootstrapSignedInSession: vi.fn(),
     })
-    window.dispatchEvent(new Event('focus'))
-    expect(refreshProfile).toHaveBeenCalledTimes(1)
-    document.dispatchEvent(new Event('visibilitychange'))
-    await flushMicrotasks()
-    expect(refreshProfile).toHaveBeenCalledTimes(2)
-    cleanup()
-    window.dispatchEvent(new Event('focus'))
-    expect(refreshProfile).toHaveBeenCalledTimes(2)
+    vi.useFakeTimers()
+    try {
+      window.dispatchEvent(new Event('focus'))
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(50)
+      expect(refreshProfile).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(50)
+      expect(refreshProfile).toHaveBeenCalledTimes(1)
+      window.dispatchEvent(new Event('focus'))
+      setVisibility('hidden')
+      await vi.advanceTimersByTimeAsync(120)
+      expect(refreshProfile).toHaveBeenCalledTimes(1)
+      setVisibility('visible')
+      window.dispatchEvent(new Event('focus'))
+      await vi.advanceTimersByTimeAsync(120)
+      expect(refreshProfile).toHaveBeenCalledTimes(2)
+      window.dispatchEvent(new Event('focus'))
+      cleanup()
+      window.dispatchEvent(new Event('focus'))
+      await vi.advanceTimersByTimeAsync(120)
+      expect(refreshProfile).toHaveBeenCalledTimes(2)
+    } finally {
+      cleanup()
+      vi.useRealTimers()
+    }
   })
 
   it('联网恢复（online）从启动断网状态接回登录后，触发 bootstrap 与 subscribeRealtime', async () => {

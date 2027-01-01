@@ -127,9 +127,14 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
     const key = vary ? `${columns.value}|${el.offsetWidth}` : ''
     const reset = key !== varyKey
     varyKey = key
-    const tall = cards.filter((card, i) => (vary
-      ? card.offsetTop !== cards[i - 1]?.offsetTop
-      : card.matches('.card-expanded,.group-expanded')))
+    let lastTop: number | undefined
+    const tall = cards.filter(card => {
+      if (!vary) return card.matches('.card-expanded,.group-expanded')
+      const top = card.offsetTop
+      if (top === lastTop) return false
+      lastTop = top
+      return true
+    })
     // 与高卡片同一行的普通卡片会被拉高，不能拿来量普通行
     const tallTops = vary ? null : new Set(tall.map(card => card.offsetTop))
     // 小宫格以首次量到的行为基准，之后不变，其余行都记与它的差
@@ -141,7 +146,10 @@ export function useVirtualScroll<T extends { data: { id: string } }>(items: Ref<
     for (const card of tall) {
       const extra = outer(card) - stride.value
       const id = card.dataset.id || card.dataset.groupId || ''
-      if (next.get(id) !== extra) {
+      // 小宫格未记录的行默认等高。新出现的等高行无需重算整份累计高度。
+      if (vary && extra === 0) {
+        if (next.delete(id)) changed = true
+      } else if (next.get(id) !== extra) {
         next.set(id, extra)
         changed = true
       }

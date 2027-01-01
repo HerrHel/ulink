@@ -324,9 +324,16 @@ export function registerAuthRecoverListeners(deps: AuthRecoverListenerDeps): () 
   }
   let disposed = false
   // 两个窗口并排时切换不触发 visibilitychange，另听 focus
+  let profileTimer: ReturnType<typeof setTimeout> | undefined
   const onFocus = () => {
-    void auth.refreshProfile?.().catch(() => {})
-    if (auth.isLoggedIn && !ui.shareMode) void recordActiveDay(auth.user?.id)
+    if (profileTimer !== undefined || disposed || !auth.isLoggedIn) return
+    // focus 和 visibilitychange 常连发。给首帧让路，不推迟会话续期与同步。
+    profileTimer = setTimeout(() => {
+      profileTimer = undefined
+      if (disposed || !auth.isLoggedIn || document.visibilityState === 'hidden' || navigator.onLine === false) return
+      void auth.refreshProfile?.().catch(() => {})
+      if (!ui.shareMode) void recordActiveDay(auth.user?.id)
+    }, 100)
   }
   const onAuthRecoverTrigger = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
@@ -361,6 +368,7 @@ export function registerAuthRecoverListeners(deps: AuthRecoverListenerDeps): () 
   return () => {
     if (retryTimer) clearTimeout(retryTimer)
     disposed = true
+    clearTimeout(profileTimer)
     window.removeEventListener('online', onAuthRecoverTrigger)
     window.removeEventListener('focus', onFocus)
     document.removeEventListener('visibilitychange', onAuthRecoverTrigger)

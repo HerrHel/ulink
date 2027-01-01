@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -11,6 +11,33 @@ describe('AppHeader 笔记聚焦模式下书签计数与光标交互', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     localStorage.clear()
+  })
+
+  it('小库连续输入只提交末次，删除到空立即清除，外部切换不回填旧查询', async () => {
+    const ui = useUIStore()
+    const w = mount(AppHeader)
+    const input = w.get('#searchInput')
+    vi.useFakeTimers()
+    try {
+      await input.setValue('a')
+      vi.advanceTimersByTime(40)
+      await input.setValue('ab')
+      vi.advanceTimersByTime(40)
+      expect(ui.searchQuery).toBe('')
+      vi.advanceTimersByTime(30)
+      expect(ui.searchQuery).toBe('ab')
+      await nextTick()
+      await input.setValue('')
+      expect(ui.searchQuery).toBe('')
+      await input.setValue('abc')
+      ui.searchQuery = 'external'
+      await nextTick()
+      vi.advanceTimersByTime(200)
+      expect(ui.searchQuery).toBe('external')
+    } finally {
+      w.unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('笔记没有书签时，顶栏不显示 0 个书签的计数徽标', async () => {
