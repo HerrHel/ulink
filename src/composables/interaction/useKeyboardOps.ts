@@ -56,11 +56,9 @@ export function restoreNavState(prev: NavState) {
       return false
     },
     () => {
-      // detail 面板开合是 OR 语义（panels.detail || detailCards），关闭必须两者同清，
-      // 否则后退只置 panels.detail=false 而 detailCards 残留 → 面板关不掉
-      if (!prev.detailPanelOpen && (ui.panels.detail || (ui.detailCards?.length ?? 0) > 0)) {
+      // 只管 AI 侧栏。暂存搁架的内容是用户攒的，后退不得清空，也不占用这一次后退
+      if (!prev.detailPanelOpen && ui.panels.detail) {
         ui.panels.detail = false
-        ui.detailCards?.splice(0)
         return true
       }
       return false
@@ -284,11 +282,9 @@ export function _onGlobalKeydown(e: KeyboardEvent) {
     if (ui.overlays.deadLinks) ui.overlays.deadLinks = false
     if (ui.panels.history) ui.panels.history = false
     if (ui.panels.rail) ui.panels.rail = false
-    // detail 面板（AI 窗口/暂存卡）：OR 语义两态同清，防 detailCards 残留把面板留在半开态
-    if (ui.panels.detail || (ui.detailCards?.length ?? 0) > 0) {
-      ui.panels.detail = false
-      ui.detailCards?.splice(0)
-    }
+    if (ui.panels.detail) ui.panels.detail = false
+    // 暂存搁架：只收起，不清空里面的内容
+    ui.stagingCollapseSeq++
     if (useAttrDropdownStore().open) useAttrDropdownStore().close()
     if (useBatchMoveStore().open) useBatchMoveStore().hide()
     if (useMfbStore().open) useMfbStore().hide()

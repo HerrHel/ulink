@@ -192,6 +192,29 @@ describe('captureNavState / restoreNavState 含 settings/trash/deadLinks/shortcu
   })
 })
 
+describe('暂存搁架的内容不被 Esc / 后退清空', () => {
+  beforeEach(() => {
+    mockUI.detailCards = ['b1', 'group:g1']
+    mockUI.panels.detail = false
+    mockUI.stagingCollapseSeq = 0
+  })
+
+  it('Esc：条目保留，只请求收起', () => {
+    _onGlobalKeydown(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(mockUI.detailCards).toEqual(['b1', 'group:g1'])
+    expect(mockUI.stagingCollapseSeq).toBe(1)
+  })
+
+  it('后退：条目保留，并且照常回到上一个分类', () => {
+    const prev = captureNavState()
+    const from = mockUI.curCat
+    mockUI.curCat = 'other-cat'
+    restoreNavState(prev)
+    expect(mockUI.detailCards).toEqual(['b1', 'group:g1'])
+    expect(mockUI.curCat).toBe(from)
+  })
+})
+
 describe('_onGlobalKeydown 批量模式 Backspace/Delete 输入焦点守卫', () => {
   beforeEach(() => {
     mockUI.batchMode = true

@@ -171,6 +171,8 @@ export interface UIState {
   quickLookBmId: string | null
   quickLookHistory: string[]
   isDraggingCard: boolean
+  /** 每加一次，暂存搁架收起一次（Esc 用；是否收起由搁架自己保存） */
+  stagingCollapseSeq: number
   /** 拖拽附加到 AI 对话框的卡片列表 */
   aiAttachedCards: AiAttachedCardRef[]
   /** 添加或粘贴附加到 AI 对话框的文件/图片/视频列表 */
@@ -272,6 +274,7 @@ export const useUIStore = defineStore('ui', {
       quickLookBmId: null,
       quickLookHistory: [] as string[],
       isDraggingCard: false,
+      stagingCollapseSeq: 0,
       aiAttachedCards: [] as AiAttachedCardRef[],
       aiAttachedFiles: [] as AttachedMediaFile[],
     }

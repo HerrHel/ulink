@@ -338,6 +338,11 @@ function collapseShelf() {
   }
 }
 
+// Esc 兜底层请求收起
+watch(() => ui.stagingCollapseSeq, () => {
+  if (isDockVisible.value) collapseShelf()
+})
+
 // 统一推导目标物理 Top 坐标：
 // 1. 展开态：双飞窗 1:1 绝对贴手跟手移动，上限受制于两者中较高者（杜绝底部穿透与非线性减速滞后）；
 // 2. 收起态：手柄移动范围大，详情卡片按平滑过渡曲线贴靠底部安全边距。

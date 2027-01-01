@@ -53,6 +53,25 @@ describe('EdgeStagingSidebar — 右侧智能边缘侧边栏交互与渲染测�
     wrapper.unmount()
   })
 
+  it('Esc 请求收起：面板变成带数量的手柄，条目还在', async () => {
+    const ui = useUIStore()
+    const ds = useDataStore()
+    ds.addBookmark({ id: 'esc1', title: '示例', url: 'https://example.com', order: 0 } as unknown as Bookmark)
+    localStorage.removeItem('ulink_staging_collapsed')
+    ui.detailCards = ['esc1']
+    const wrapper = mount(EdgeStagingSidebar)
+    await flushPromises()
+    expect(wrapper.find('.edge-staging-dock-panel').exists()).toBe(true)
+
+    ui.stagingCollapseSeq++
+    await flushPromises()
+    expect(wrapper.find('.edge-staging-dock-panel').exists()).toBe(false)
+    expect(wrapper.find('.handle-badge').text()).toBe('1')
+    expect(ui.detailCards).toEqual(['esc1'])
+    wrapper.unmount()
+    localStorage.removeItem('ulink_staging_collapsed')
+  })
+
   it('2. 拖拽唤出 [+] 放置区：当拖拽卡片时，右边缘滑出带加号的放置靶点', async () => {
     const ui = useUIStore()
     ui.detailCards = []
