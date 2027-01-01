@@ -213,9 +213,16 @@ describe('admin_read', () => {
     expect([base.due - others, base.back]).toEqual([2, 1])
 
     for (let i = 0; i < 2; i++) expect(await userRpc(db, 'authenticated', 'ac2', 'record_my_active_day()')).toBe(true)
-    expect(await active({ p_uid: 'ac2' })).toMatchObject({ d30: 2 })
+    const { at, ...seen } = await active({ p_uid: 'ac2' })
+    expect(seen).toMatchObject({ d30: 2 })
+    expect(Math.abs(Date.now() - new Date(String(at)).getTime())).toBeLessThan(60_000)
+    // 只留最后一次的时间：昨天那行的时间在今天再来时抹掉
+    await su(db, `INSERT INTO private.active_days (user_id, day, seen_at) VALUES ('ac2', ${today(1)}, now() - interval '1 day')`)
+    await userRpc(db, 'authenticated', 'ac2', 'record_my_active_day()')
+    expect(await su(db, `SELECT count(*)::int AS n FROM private.active_days WHERE user_id = 'ac2' AND seen_at IS NOT NULL`)).toEqual([{ n: 1 }])
+    await su(db, `DELETE FROM private.active_days WHERE user_id = 'ac2' AND day = ${today(1)}`)
     expect((await active()).back).toBe(2)
-    expect(await active({ p_uid: 'nobody' })).toMatchObject({ d30: 0, last: null })
+    expect(await active({ p_uid: 'nobody' })).toMatchObject({ d30: 0, last: null, at: null })
 
     await su(db, `INSERT INTO private.active_days VALUES ('ac1', ${today(90)}), ('ac1', ${today(89)})`)
     await rpc('cleanup_expired_data', { p_error_log_days: 365, p_trash_days: 0 })

@@ -1,4 +1,4 @@
-/** 登录用户按天记录来访：每天一次、不带任何参数、失败不刷屏、换账号不串 */
+/** 登录用户来访记录：10 分钟内只记一次、不带任何参数、失败不刷屏、换账号不串 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const rpc = vi.hoisted(() => vi.fn())
@@ -27,7 +27,19 @@ beforeEach(async () => {
 })
 
 describe('recordActiveDay', () => {
-  it('同一天只记一次，北京时间过零点后再记；请求里没有任何内容', async () => {
+  it('隔 10 分钟再来会更新最后时间；旧版存下的天数不挡新记录', async () => {
+    localStorage.setItem(mod.ACTIVE_DAY_KEY, '20817')
+    await mod.recordActiveDay('A')
+    vi.setSystemTime(new Date('2026-12-30T15:09:00Z'))
+    await mod.recordActiveDay('A')
+    expect(rpc).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(new Date('2026-12-30T15:11:00Z'))
+    await mod.recordActiveDay('A')
+    expect(rpc).toHaveBeenCalledTimes(2)
+  })
+
+  it('刚记过不重复记，北京时间过零点后立刻再记；请求里没有任何内容', async () => {
+    vi.setSystemTime(new Date('2026-12-30T15:55:00Z'))
     await mod.recordActiveDay('A')
     await mod.recordActiveDay('A')
     expect(rpc.mock.calls).toEqual([['record_my_active_day']])

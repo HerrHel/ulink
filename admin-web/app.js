@@ -314,13 +314,13 @@ function cohortBox(f) {
     small('存过 = 注册后 24 小时内存下至少 1 个，不算自带的示例书签；最近一天注册的人还没满 24 小时，数字会再涨'))
 }
 
-/** 登录用户有没有再回来（口径见迁移 20261230000002_active_days.sql） */
+/** 登录用户有没有再回来（口径见迁移 20270102000001_last_seen_at.sql） */
 function activeBox(a) {
   if (!a?.since) return h('div', { class: 'box' }, small(a ? '还没有数据' : '暂时读不到'))
   return h('div', {}, h('div', { class: 'rows' },
     row('近 7 天来过', `${num(a.d7)} 人`), row('近 30 天来过', `${num(a.d30)} 人`),
     row('注册 7 天后还回来', a.due ? `${num(a.back)} / ${num(a.due)}（${Math.round(a.back / a.due * 100)}%）` : '还没有注册满 7 天的人')),
-  h('p', { class: 'muted small' }, `从 ${a.since} 开始记，只记哪天来过；没登录的访客不在内`))
+  h('p', { class: 'muted small' }, `从 ${a.since} 开始记；没登录的访客不在内`))
 }
 
 /** 还没绑指纹时在概览顶部提醒一次，点「以后再说」后不再出现（底部仍可设置） */
@@ -513,7 +513,8 @@ async function loadDiag(uid, box) {
       tile('有备注', rate(d.noted), `${num(d.noted)} 条`),
       tile('有标签', rate(d.tagged), `${num(d.tagged)} 条`),
       tile('近 7 天报错', num(d.errors7), '次')),
-    ...(d.active?.since ? [h('h2', {}, '来访'), h('div', { class: 'rows' }, row('近 30 天来过', small(d.active.last ? `${num(d.active.d30)} 天，最近 ${d.active.last}` : `${d.active.since} 起没来过`)))] : []),
+    ...(d.active?.since ? [h('h2', {}, '来访'), h('div', { class: 'rows' }, d.active.at && row('最后一次来', small(time(d.active.at), Date.now() - new Date(d.active.at) < 6048e5 && ['，', ago(d.active.at)])),
+      row('近 30 天来过', small(d.active.last ? `${num(d.active.d30)} 天${d.active.at ? '' : `，最近 ${d.active.last}`}` : `${d.active.since} 起没来过`)))] : []),
     // 只有大致的设备与浏览器名，来自登录记录；仅供排查故障
     ...(d.devices ? [h('h2', {}, '登录过的设备'), d.devices.length
       ? h('div', { class: 'rows' }, d.devices.map((x) => row(x.name, small(`最近登录 ${ago(x.at)}`))))
