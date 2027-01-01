@@ -231,6 +231,9 @@ export interface DataStoreThis {
   // ── getters ──
   bookmarksByCategory: Map<string, Bookmark[]>
   groupsByCategory: Map<string, SiblingGroup[]>
+  searchBookmarkHits: Set<string> | null
+  searchGroupHits: Set<string> | null
+  searchScopeCounts: { all: number; cat: number; untagged: number }
   filteredBookmarks: Bookmark[]
   filteredGroups: SiblingGroup[]
   trashedBookmarks: Bookmark[]

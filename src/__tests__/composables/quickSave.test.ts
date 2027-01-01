@@ -108,7 +108,7 @@ describe('quickSaveUrl', () => {
     }
     await quickSaveUrl('dup.example.com')
     const n = useDataStore().bookmarks.length
-    expect(await quickSaveUrl('https://dup.example.com')).toEqual({ status: 'duplicate', title: 'dup.example.com' })
+    expect(await quickSaveUrl('https://dup.example.com')).toEqual({ status: 'duplicate', id: expect.any(String), title: 'dup.example.com', where: '未分类 · 刚刚' })
     vi.mocked(isDataHydrated).mockReturnValue(false)
     expect(await quickSaveUrl('late.example.com')).toEqual({ status: 'failed' })
     expect(useDataStore().bookmarks).toHaveLength(n)

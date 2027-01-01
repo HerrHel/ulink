@@ -189,7 +189,7 @@ export const shareAppEn = {
     savingUrl: 'Saving…',
     urlEmpty: 'Paste a link first',
     urlInvalid: 'That doesn’t look like a link. Paste the full address',
-    urlDuplicate: '“{title}” is already in your list',
+    urlDuplicate: 'Already saved: “{title}” ({where})',
     urlFailed: 'Couldn’t save. Check your connection and try again',
     keepSavingTitle: '{n} saved. Add a few more you use often',
     keepSavingJustSaved: 'Saved: {title}',

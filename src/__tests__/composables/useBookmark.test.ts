@@ -16,6 +16,7 @@ const mockData = {
   childrenMap: {} as any,
   categories: [] as any[],
   customAttributes: [] as any[],
+  categoryMap: {} as Record<string, any>,
   nextBookmarkOrder: vi.fn(() => mockData.bookmarks.reduce((m: number, b: any) => b.order > m ? b.order : m, -1) + 1),
   addBookmark: vi.fn(),
   updateBookmark: vi.fn((id: string, changes: any) => {
@@ -854,7 +855,7 @@ describe('useBookmark', () => {
       expect(pw).not.toBe(btoa('pw-recur'))
       // 弹窗已关闭（保存成功后 closeBmModal）
       expect(bmForm.isOpen).toBe(false)
-      expect(toast).toHaveBeenCalledWith('书签已添加')
+      expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^已(存|保存)到.*「未分类」$/))
     }, 15000)
 
     it('title 空时回退 domain(url) 作为标题', async () => {
@@ -866,7 +867,7 @@ describe('useBookmark', () => {
       const newBm = mockData.addBookmark.mock.calls[0][0]
       // utils.domain 被 mock 为去协议取 host，块 locked 验回退链（bmForm.title.trim()||domain(url)）
       expect(newBm.title).toBe('fallback-domain.com')
-      expect(toast).toHaveBeenCalledWith('书签已添加')
+      expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^已(存|保存)到.*「未分类」$/))
     })
   })
 
@@ -2232,7 +2233,7 @@ describe('visit 卡片点击分流到 openBookmark', () => {
 // d1-83：saveFromExtension 扩展端「一键静默保存书签」入口编排护栏。
 // useBookmark.ts:545-597 编排链：E1-001 dataHydrated 守卫闭门闩 → S2 fixUrl 危险scheme 拒存
 // → exact 重复去重 → newBookmarkId + order=nextBookmarkOrder 防抖动 → addBookmark + saveAppData
-// → toastWithUndo「已保存到书签」撤销编排（撤销时 deleteBookmark + debouncedSaveAppData + toast「已撤销」）。
+// → toastWithUndo「存到哪个分类」撤销编排（撤销时 deleteBookmark + debouncedSaveAppData + toast「已撤销」）。
 // 既有 coverage：dataIO.test.ts:184 仅 1 用例锁 order 唯一性 happy path，安全面/守卫/去重/撤销编排零护栏。
 // 依赖 lib/dataReady.js 模块级门闩（未 mock，测真实 isDataHydrated 语义）+ lib/newId.js 真实 newBookmarkId。
 // mockToastWithUndo.undoFn 捕获撤销回调（同 d1-80/d1-71 既有范本，toast.js mock 第 100 行）。
@@ -2285,12 +2286,12 @@ describe('saveFromExtension 扩展端一键静默保存书签编排', () => {
     expect(res).toBe(false)
     expect(mockData.addBookmark).not.toHaveBeenCalled()
     const [msg, label, run] = vi.mocked(toastWithAction).mock.lastCall!
-    expect([msg, label]).toEqual(['该网址已存在书签「已存在」', '仍然保存'])
+    expect([msg, label]).toEqual(['已经存过「已存在」（未分类）', '仍然保存'])
     run()
     expect(mockData.addBookmark).toHaveBeenCalledTimes(1)
   })
 
-  it('D：正路径合法 https——return true + addBookmark(url=safeUrl) + saveAppData + toastWithUndo「已保存到书签」+ undo 回调注册', async () => {
+  it('D：正路径合法 https——return true + addBookmark(url=safeUrl) + saveAppData + toastWithUndo「存到哪个分类」+ undo 回调注册', async () => {
     __testMarkDataReady()
     const { saveAppData } = await import('../../stores/app.js')
     const { toastWithUndo } = await import('../../lib/toast.js')
@@ -2302,7 +2303,7 @@ describe('saveFromExtension 扩展端一键静默保存书签编排', () => {
     expect(typeof added.id).toBe('string')
     expect(added.id).toBeTruthy()
     expect(saveAppData).toHaveBeenCalledTimes(1)
-    expect(toastWithUndo).toHaveBeenCalledWith('已保存到书签', expect.any(Function))
+    expect(toastWithUndo).toHaveBeenCalledWith(expect.stringContaining('「未分类」'), expect.any(Function), undefined, { label: '修改', run: expect.any(Function) })
     expect(mockToastWithUndo.undoFn).not.toBeNull()
   })
 

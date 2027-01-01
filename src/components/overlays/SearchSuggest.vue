@@ -14,7 +14,8 @@
         </span>
         <span class="ss-name" v-html="renderHighlight(item._highlights, item._isGroup ? 'name' : 'title', displayText(item._displayTitle || item.title || item.name || ''))"></span>
         <span v-if="item._semanticReason" class="ss-semantic-tag" :title="item._semanticReason">{{ item._semanticReason }}</span>
-        <span class="ss-url">{{ item._isGroup ? tN('count.bookmarks', item.bookmarkIds?.length || 0) : domain(item.url || '') }}</span>
+        <span v-if="item._ago" class="ss-ago">{{ item._ago }}</span>
+        <span v-else class="ss-url">{{ item._isGroup ? tN('count.bookmarks', item.bookmarkIds?.length || 0) : domain(item.url || '') }}</span>
       </div>
     </template>
   </div>
@@ -35,7 +36,10 @@ import { I } from '../../config/icons.js'
 import { MAX_SUGGESTIONS } from '../../config/constants.js'
 import { isProUser } from '../../composables/domain/useEntitlement.js'
 import { t, tN } from '../../i18n/index.js'
+import { agoText } from '../../lib/agoText.js'
+import { SEED_BOOKMARK_IDS } from '../../lib/retentionPrompts.js'
 import type { SearchResultItem } from '../../lib/search.js'
+import type { Bookmark } from '../../types.js'
 
 const ui = useUIStore()
 const dataStore = useDataStore()
@@ -44,10 +48,32 @@ const authStore = useAuthStore()
 const open = ref(false)
 const activeIdx = ref(-1)
 
-const results = computed<SearchResultItem[]>(() => {
+type SuggestItem = SearchResultItem & { _ago?: string }
+
+const RECENT_MAX = 5
+/** 没输入关键词：列最近收藏的几条。按收藏时间，不按修改时间——改个标题不该让旧书签冒上来 */
+function recentItems(): SuggestItem[] {
+  const top: Bookmark[] = []
+  for (const b of dataStore.bookmarks) {
+    if (b.deletedAt || !(b.createdAt > 0) || SEED_BOOKMARK_IDS.has(b.id)) continue
+    if (top.length === RECENT_MAX && b.createdAt <= top[RECENT_MAX - 1].createdAt) continue
+    // 加密未解锁的没有可读的名字，列出来也认不得
+    if (!displayText(b.title) && !displayText(b.url)) continue
+    const at = top.findIndex(x => x.createdAt < b.createdAt)
+    top.splice(at < 0 ? top.length : at, 0, b)
+    if (top.length > RECENT_MAX) top.pop()
+  }
+  if (!top.length) return []
+  return [
+    { id: '__recent', _divider: t('search.recent'), _highlights: {} },
+    ...top.map(b => ({ id: b.id, title: displayText(b.title) || domain(b.url), url: b.url, _highlights: {}, _ago: agoText(b.createdAt) })),
+  ]
+}
+
+const results = computed<SuggestItem[]>(() => {
   if (ui.focusedGroupId) return []
   const q = (ui.searchQuery || '').trim()
-  if (!q) return []
+  if (!q) return open.value ? recentItems() : []
 
   const items = searchWithHighlights(
     dataStore.bookmarks,
@@ -87,7 +113,8 @@ const visible = computed(() => open.value && results.value.length > 0)
 const activeOptionId = computed(() => (visible.value && activeIdx.value >= 0 ? `searchSuggestOpt${activeIdx.value}` : undefined))
 
 function updateVisibility() {
-  open.value = !!ui.searchQuery?.trim() && !ui.focusedGroupId
+  // 搜索词为空时，只有光标在搜索框里才列最近收藏
+  open.value = !ui.focusedGroupId && (!!ui.searchQuery?.trim() || !!document.activeElement?.matches('.search-input'))
   activeIdx.value = -1
   enterQueued = false
 }
@@ -104,8 +131,8 @@ watch(results, () => {
 watch(() => ui.searchQuery, updateVisibility, { flush: 'sync' })
 
 function select(item: SearchResultItem) {
-  open.value = false
   ui.searchQuery = ''
+  open.value = false // 放在清空之后：清空会触发 updateVisibility，光标还在框里时又会展开
   if (item._isGroup) {
     toggleGroupFocus(item.id)
   } else {
@@ -116,7 +143,11 @@ function select(item: SearchResultItem) {
 
 function hide() { open.value = false; enterQueued = false }
 
-function onDocClick(e: MouseEvent) { if (!(e.target as HTMLElement).closest('.search-wrapper')) hide() }
+function onDocClick(e: MouseEvent) {
+  const el = e.target as HTMLElement
+  if (!el.closest('.search-wrapper')) hide()
+  else if (!open.value && el.matches('.search-input')) updateVisibility() // 光标本来就在框里，再点一下重新展开
+}
 
 function onFocusIn(e: FocusEvent) {
   const el = e.target as HTMLElement
@@ -152,6 +183,8 @@ function onKeydown(e: KeyboardEvent) {
     activeIdx.value = activeIdx.value > 0 ? activeIdx.value - 1 : len - 1
     scrollToActive()
   } else if (e.key === 'Enter') {
+    // 空搜索框按回车不该打开网站，用方向键选中了才算
+    if (!ui.searchQuery.trim() && activeIdx.value < 0) return
     e.preventDefault()
     select(selectable.value[activeIdx.value] || selectable.value[0])
   } else if (e.key === 'Escape') {

@@ -105,6 +105,8 @@ export interface UIState {
   layoutMode: LayoutMode
   groupsOnTop: boolean
   searchQuery: string
+  /** 搜索时只看当前分类；默认搜全部书签，清空搜索词后复位 */
+  searchInCat: boolean
   focusedGroupId: string | null
   /** 分享只读态（null = 正常模式）。详见 ShareModeState 注释。 */
   shareMode: ShareModeState | null
@@ -197,6 +199,7 @@ export const useUIStore = defineStore('ui', {
       // 电脑端默认宫格模式（grid），手机移动端直接列表模式（list），实现首屏零闪烁无缝体验
       layoutMode: mobile ? 'list' : 'grid',
       searchQuery: '',
+      searchInCat: false,
       focusedGroupId: null,
       shareMode: null,
       purchasePreferCycle: null,
@@ -399,7 +402,11 @@ export const useUIStore = defineStore('ui', {
     /** 切换回传统书签分类列表视图 */
     switchToBookmarksView(catId?: string) {
       this.activeView = 'bookmarks'
-      if (catId) this.curCat = catId
+      if (catId) {
+        this.curCat = catId
+        // 搜索中点分类：就是想在这个分类里找（点的是当前分类时 curCat 不变，靠这里生效）
+        this.searchInCat = !!this.searchQuery.trim() && catId !== CAT_ALL
+      }
       if (this.isMobile) this.panels.rail = false
     },
 

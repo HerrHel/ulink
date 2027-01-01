@@ -78,6 +78,8 @@ export const zh = {
     note: '笔记',
     emptyTitle: '暂无书签',
     aiFindSites: '用 AI 找相关网站',
+    showAllMatches: '查看全部书签里的 {n} 条',
+    clearTagFilter: '清除标签筛选，查看 {n} 条',
     group: '笔记',
     unnamedGroup: '未命名笔记',
     unnamedBookmark: '未命名书签',
@@ -281,6 +283,10 @@ export const zh = {
   },
   search: {
     suggestions: '搜索建议',
+    recent: '最近收藏',
+    scope: '搜索范围',
+    scopeAll: '全部书签',
+    scopeCat: '只看「{name}」',
     bookmarks: '书签',
   },
   group: {

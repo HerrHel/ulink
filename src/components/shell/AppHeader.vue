@@ -129,6 +129,8 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useDataStore } from '../../stores/data.js'
+import { listScope } from '../../stores/dataGetters.js'
+import { CAT_ALL } from '../../config/constants.js'
 import { useUIStore } from '../../stores/ui.js'
 import { pushNavState } from '../../composables/interaction/useKeyboardOps.js'
 import { useSyncStatusStore } from '../../stores/overlay.js'
@@ -199,6 +201,9 @@ watch(localQuery, (val) => {
   const small = dataStore.bookmarks.length + dataStore.siblingGroups.length * 4 < 300
   _searchTimer = setTimeout(flushSearch, small ? 70 : 150)
 })
+// 搜索中换了分类就只看新分类；搜索词清空后复位，下次仍从全部书签搜起
+watch(() => ui.curCat, (cat) => { ui.searchInCat = !!ui.searchQuery.trim() && cat !== CAT_ALL }, { flush: 'sync' })
+watch(() => !!ui.searchQuery.trim(), (on) => { if (!on) ui.searchInCat = false }, { flush: 'sync' })
 // store 被外部清空时（如退出聚焦），取消待执行的防抖并同步本地值
 watch(() => ui.searchQuery, (val) => {
   if (val !== localQuery.value) {
@@ -253,7 +258,7 @@ const panelTitle = computed(() => {
   if (shareMode.value?.kind === 'category' && share.category) {
     return displayText(share.category.name) || t('shell.allBookmarks')
   }
-  return catLabel(dataStore.categoryMap[ui.curCat]) || t('shell.allBookmarks')
+  return catLabel(dataStore.categoryMap[listScope(ui)]) || t('shell.allBookmarks')
 })
 const panelCountText = computed(() => {
   if (ui.activeView === 'ai') {

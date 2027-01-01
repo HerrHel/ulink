@@ -102,11 +102,12 @@
         :aria-label="t('retention.urlLabel')"
         :aria-invalid="!!error"
         aria-describedby="wsGuideError"
-        @input="error = ''; canForce = false"
+        @input="error = ''; existingId = ''"
       >
       <button type="submit" class="btn btn-primary btn-sm" data-testid="lv-retention-add" :aria-busy="saving">{{ t(saving ? 'retention.savingUrl' : 'retention.saveUrl') }}</button>
       <p id="wsGuideError" class="ws-guide-error" aria-live="polite">{{ error }}</p>
-      <button v-if="canForce" type="button" class="ws-guide-link" data-testid="lv-retention-force" :disabled="saving" @click="submit(true)">{{ t('msg.saveAnyway') }}</button>
+      <button v-if="existingId" type="button" class="ws-guide-link" data-testid="lv-retention-view" @click="openBmModal(existingId)">{{ t('msg.viewSaved') }}</button>
+      <button v-if="existingId" type="button" class="ws-guide-link" data-testid="lv-retention-force" :disabled="saving" @click="submit(true)">{{ t('msg.saveAnyway') }}</button>
     </form>
   </aside>
 </template>
@@ -119,6 +120,7 @@ import { isDesktopEdge } from '../../lib/browserEnv.js'
 import { webSaveBookmarklet } from '../../lib/webSaveBookmarklet.js'
 import { lastImportCount } from '../../lib/retentionPrompts.js'
 import { quickSaveUrl } from '../../composables/domain/quickSave.js'
+import { openBmModal } from '../../composables/domain/useBookmark.js'
 import { useDataStore } from '../../stores/data.js'
 import type { WorkspacePrompt } from '../../lib/retentionPrompts.js'
 
@@ -153,8 +155,8 @@ const canSave = computed(() => props.prompt.kind === 'coldStartImport' || props.
 const inputEl = ref<HTMLInputElement | null>(null)
 const url = ref('')
 const error = ref('')
-/** 刚才因为已有同一页没存：给一个「仍然保存」 */
-const canForce = ref(false)
+/** 刚才因为已有同一页没存：记下那一条，给「查看」和「仍然保存」 */
+const existingId = ref('')
 const saving = ref(false)
 const lastSavedId = ref('')
 /** 刚在这里存下的书签名：从 store 取，后台读到网页标题后跟着更新，撤销后自动不再显示 */
@@ -174,7 +176,7 @@ async function submit(force = false) {
   }
   saving.value = true
   error.value = ''
-  canForce.value = false
+  existingId.value = ''
   try {
     const res = await quickSaveUrl(text, force)
     if (res.status === 'saved') {
@@ -183,8 +185,8 @@ async function submit(force = false) {
       // 收起手机键盘，好看到刚存下的书签；电脑上留在输入框里接着存
       if (props.touch) inputEl.value?.blur()
     } else if (res.status === 'duplicate') {
-      error.value = t('retention.urlDuplicate', { title: res.title })
-      canForce.value = true
+      error.value = t('retention.urlDuplicate', { title: res.title, where: res.where })
+      existingId.value = res.id
     }
     else if (res.status === 'invalid') error.value = t('retention.urlInvalid')
   } catch {

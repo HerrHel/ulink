@@ -92,7 +92,7 @@ const OTHERS = ['https://a.example/X', 'https://a.example:8443/x', `${URL_X}?fro
 describe('新增入口', () => {
   it.each(VARIANTS)('快速保存、扩展退回保存 / 手机分享 %s：已有同一页 → 不直接存，点「仍然保存」才存', async (url) => {
     ds.addBookmark(bm('old', URL_X))
-    expect(await quickSaveUrl(url)).toEqual({ status: 'duplicate', title: 'old' })
+    expect(await quickSaveUrl(url)).toMatchObject({ status: 'duplicate', title: 'old' })
     expect(saveFromExtension(url)).toBe(false)
     expect(alive()).toHaveLength(1)
     expect((await quickSaveUrl(url, true)).status).toBe('saved')

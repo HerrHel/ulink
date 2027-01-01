@@ -93,7 +93,7 @@ describe('WorkspaceGuideBanner', () => {
   })
 
   it('已有同一页时给「仍然保存」，点了才再存；改了输入就收起', async () => {
-    quickSaveUrl.mockResolvedValue({ status: 'duplicate', title: 'B 站' })
+    quickSaveUrl.mockResolvedValue({ status: 'duplicate', id: 'x1', title: 'B 站', where: '视频' })
     const w = mount(WorkspaceGuideBanner, { props: { prompt: { kind: 'coldStartImport' }, edgeUrl: EDGE_ADDON_URL } })
     const input = w.find<HTMLInputElement>('[data-testid="lv-retention-url"]')
     const force = () => w.find('[data-testid="lv-retention-force"]')
@@ -123,9 +123,9 @@ describe('WorkspaceGuideBanner', () => {
 
     await input.setValue('github.com')
     expect(err()).toBe('')
-    quickSaveUrl.mockResolvedValueOnce({ status: 'duplicate', title: 'GitHub' })
+    quickSaveUrl.mockResolvedValueOnce({ status: 'duplicate', id: 'x2', title: 'GitHub', where: '工具 · 3个月前' })
     await w.find('form').trigger('submit')
-    await vi.waitFor(() => expect(err()).toContain('「GitHub」已经在列表里了'))
+    await vi.waitFor(() => expect(err()).toContain('已经存过「GitHub」（工具 · 3个月前）'))
     quickSaveUrl.mockResolvedValueOnce({ status: 'invalid' })
     await w.find('form').trigger('submit')
     await vi.waitFor(() => expect(err()).toContain('没认出网址'))

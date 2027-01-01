@@ -46,6 +46,7 @@
                 @import="openImportGuide"
                 @dismiss="onRetentionDismiss"
               />
+              <SearchScope />
               <CardGrid />
               <SiteBeian v-if="!uiStore.shareMode && !extPanelActive" />
               <footer v-if="uiStore.shareMode" class="share-footer">
@@ -229,6 +230,7 @@ const currentYear = new Date().getUTCFullYear()
 const extPanelStore = useExtPanelStore()
 const extPanelActive = useExtPanel()
 const ExtPanelCurrentPage = defineAsyncComponent(() => import('./components/shell/ExtPanelCurrentPage.vue'))
+import SearchScope from './components/shell/SearchScope.vue'
 import WorkspaceGuideBanner from './components/shell/WorkspaceGuideBanner.vue'
 const ExtReaderDialog = defineAsyncComponent(() => import('./components/shell/ExtReaderDialog.vue'))
 

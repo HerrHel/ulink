@@ -75,6 +75,8 @@ export const en = {
     note: 'Note',
     emptyTitle: 'No bookmarks yet',
     aiFindSites: 'Find sites with AI',
+    showAllMatches: 'Show matches in all bookmarks ({n})',
+    clearTagFilter: 'Clear tag filters to see matches ({n})',
     group: 'Note',
     unnamedGroup: 'Untitled note',
     unnamedBookmark: 'Untitled bookmark',
@@ -285,6 +287,10 @@ export const en = {
   },
   search: {
     suggestions: 'Search suggestions',
+    recent: 'Recently saved',
+    scope: 'Search scope',
+    scopeAll: 'All bookmarks',
+    scopeCat: 'Only "{name}"',
     bookmarks: 'Bookmarks',
   },
   group: {

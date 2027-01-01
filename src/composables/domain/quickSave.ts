@@ -11,21 +11,22 @@ import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { useAuthStore } from '../../stores/auth.js'
 import { saveAppData, debouncedSaveAppData } from '../../stores/app.js'
-import { domain, favicon, fixUrl, isCompleteUrlCandidate } from '../../utils.js'
+import { displayText, domain, favicon, fixUrl, isCompleteUrlCandidate } from '../../utils.js'
 import { parseSharedLink } from '../../lib/sharedLink.js'
 import { bookmarkDefaults } from '../../lib/bookmarkDefaults.js'
 import { isDataHydrated } from '../../lib/dataReady.js'
 import { isAiEnabled } from '../../lib/ai/aiEnabled.js'
 import { isPrivateUrl } from '../../lib/ai/urlGuard.js'
 import { toast, toastWithUndo } from '../../lib/toast.js'
+import { savedMessage, savedWhere } from '../../lib/saveNotice.js'
 import { t } from '../../i18n/index.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
-import { findDuplicateBookmarks, loadBookmarkAssist } from './useBookmark.js'
+import { findDuplicateBookmarks, loadBookmarkAssist, openBmModal } from './useBookmark.js'
 import type { Bookmark } from '../../types.js'
 
 export type QuickSaveResult =
   | { status: 'saved'; id: string }
-  | { status: 'duplicate'; title: string }
+  | { status: 'duplicate'; id: string; title: string; where: string }
   | { status: 'invalid' }
   /** 没存成且已另行提示（数据未就绪、数量超限等） */
   | { status: 'failed' }
@@ -84,7 +85,7 @@ export async function quickSaveUrl(input: string, force = false): Promise<QuickS
   const ds = useDataStore()
   // 查重放在等待之后：中间没有别的异步，不会重复写入
   const exact = force ? null : findDuplicateBookmarks(url).exact
-  if (exact) return { status: 'duplicate', title: exact.title || domain(url) }
+  if (exact) return { status: 'duplicate', id: exact.id, title: displayText(exact.title) || domain(url), where: savedWhere(exact) }
 
   const ui = useUIStore()
   const cat = ui.curCat === CAT_ALL ? undefined : ds.categoryMap[ui.curCat]
@@ -102,11 +103,11 @@ export async function quickSaveUrl(input: string, force = false): Promise<QuickS
   }
   if (ds.addBookmark(bm) === false) return { status: 'failed' }
   saveAppData()
-  toastWithUndo(t('msg.savedToBookmarks'), () => {
+  toastWithUndo(savedMessage(bm.categoryId), () => {
     ds.deleteBookmark(bm.id)
     debouncedSaveAppData()
     toast(t('msg.undone'))
-  })
+  }, undefined, { label: t('msg.editSaved'), run: () => { void openBmModal(bm.id) } })
 
   // 读网页的接口只对登录用户开放；分享文字里的标题通常比网页标题准
   const readPage = !!known && ui.smartFillEnabled && isAiEnabled() && useAuthStore().isLoggedIn && !isPrivateUrl(url)

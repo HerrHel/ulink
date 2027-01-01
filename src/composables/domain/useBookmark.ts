@@ -9,6 +9,7 @@ import { parseSharedLink } from '../../lib/sharedLink.js'
 import { useAuthStore } from '../../stores/auth.js'
 
 import { toast, toastWithUndo, toastWithAction, showConfirm, showChoice } from '../../lib/toast.js'
+import { savedMessage, savedWhere } from '../../lib/saveNotice.js'
 import { t } from '../../i18n/index.js'
 import { collectDescendantIds } from '../../lib/collectSubIds.js'
 import { bookmarkDefaults } from '../../lib/bookmarkDefaults.js'
@@ -361,7 +362,7 @@ export function isBmSaving(): boolean { return _bmSaving }
 export async function askSamePage(bm: Bookmark, canView = true): Promise<'keep' | 'view' | null> {
   const url = displayText(bm.url)
   const choice = await showChoice(
-    t('msg.samePageFound', { title: displayText(bm.title) || t('common.unnamed'), url: url.length > 80 ? url.slice(0, 80) + '…' : url }),
+    t('msg.samePageFound', { title: displayText(bm.title) || t('common.unnamed'), url: url.length > 80 ? url.slice(0, 80) + '…' : url, where: savedWhere(bm) }),
     [
       { id: 'keep', label: t('msg.saveAnyway'), description: t('msg.saveAnywayDesc') },
       ...(canView ? [{ id: 'view', label: t('msg.samePageView'), description: t('msg.samePageViewDesc') }] : []),
@@ -512,6 +513,7 @@ export async function saveBm() {
       const newBm = { ...data, ...bookmarkDefaults(ds.nextBookmarkOrder()) } as Bookmark
       if (ds.addBookmark(newBm) === false) return
       const ui = useUIStore()
+      const addedToNote = !!ui.saveToGroup
       if (ui.saveToGroup) {
         const targetGid = ui.saveToGroup
         ui.saveToGroup = null
@@ -521,7 +523,8 @@ export async function saveBm() {
         }
       }
       saveAppData()
-      toast(t('msg.bookmarkAdded'))
+      // 子书签跟着上级显示，收进笔记的去向用户刚选过，都不提分类
+      toast(newBm.parentId || addedToNote ? t('msg.bookmarkAdded') : savedMessage(newBm.categoryId))
     }
     if (bmForm.id) saveAppData()
     // 学习用户对 AI 结果的修正（标题 / 备注 / 分类）：只对比 AI 实际填入过的字段
@@ -1028,8 +1031,8 @@ export function saveFromExtension(url: string, title?: string, notes?: string, f
 
   const exact = force ? null : findDuplicateBookmarks(safeUrl, undefined, undefined, true).exact
   if (exact) {
-    toastWithAction(t('msg.urlExistsBookmark', { title: exact.title || t('common.unnamed') }), t('msg.saveAnyway'),
-      () => { saveFromExtension(url, title, notes, true) })
+    toastWithAction(t('msg.urlExistsBookmark', { title: displayText(exact.title) || t('common.unnamed'), where: savedWhere(exact) }), t('msg.saveAnyway'),
+      () => { saveFromExtension(url, title, notes, true) }, undefined, { label: t('msg.viewSaved'), run: () => { void openBmModal(exact.id) } })
     return false
   }
 
@@ -1049,11 +1052,11 @@ export function saveFromExtension(url: string, title?: string, notes?: string, f
 
   if (ds.addBookmark(newBm) === false) return false
   saveAppData()
-  toastWithUndo(t('msg.savedToBookmarks'), () => {
+  toastWithUndo(savedMessage(newBm.categoryId), () => {
     ds.deleteBookmark(newBm.id)
     debouncedSaveAppData()
     toast(t('msg.undone'))
-  })
+  }, undefined, { label: t('msg.editSaved'), run: () => { void openBmModal(newBm.id) } })
 
   return true
 }

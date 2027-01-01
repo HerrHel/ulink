@@ -10,8 +10,9 @@
 
   <div v-if="store.undoToast" class="undo-toast" :class="store.undoToast.cls" role="status" aria-live="polite">
     <span class="undo-toast-msg">{{ store.undoToast.msg }}</span>
-    <button class="undo-toast-btn undo-toast-undo" @click="onUndoClick">{{ store.undoToast.actionLabel || t('toast.undo') }}</button>
-    <button class="undo-toast-btn undo-toast-confirm" @click="store.dismissUndo()">{{ t('common.confirm') }}</button>
+    <button v-if="store.undoToast.extra" class="undo-toast-btn undo-toast-extra" data-testid="lv-toast-extra" @click="runAndClose(store.undoToast.extra.run)">{{ store.undoToast.extra.label }}</button>
+    <button class="undo-toast-btn undo-toast-undo" @click="runAndClose(store.undoToast.undoFn)">{{ store.undoToast.actionLabel || t('toast.undo') }}</button>
+    <button v-if="!store.undoToast.extra" class="undo-toast-btn undo-toast-confirm" @click="store.dismissUndo()">{{ t('common.confirm') }}</button>
     <span class="undo-toast-countdown">{{ store.undoToast.countdown }}s</span>
   </div>
 </template>
@@ -23,10 +24,9 @@ import { t } from '../../i18n/index.js'
 
 const store = useToastStore()
 
-function onUndoClick() {
+function runAndClose(run: () => void) {
   // 先收起再执行：动作本身可能弹出新的提示（如「仍然保存」后的「撤销」），不能被一起收掉
-  const run = store.undoToast?.undoFn
   store.dismissUndo()
-  run?.()
+  run()
 }
 </script>

@@ -57,49 +57,90 @@ function byCategory<T extends Bookmark | SiblingGroup>(rows: T[]) {
   return buckets
 }
 
+/** 列表当前展示的分类；搜索时默认看全部（与搜索下拉同一范围），用户选了「只看当前分类」才收窄 */
+export function listScope(ui: { curCat: string; searchQuery: string; searchInCat: boolean }): string {
+  return ui.searchQuery.trim() && !ui.searchInCat ? CAT_ALL : ui.curCat
+}
+
 export const dataGetters = {
   bookmarksByCategory(state: DataState) { return byCategory(state.bookmarks) },
   groupsByCategory(state: DataState) { return byCategory(state.siblingGroups) },
+  /** 搜索命中的书签 id（全库，含因子书签命中而带出的上级）；没在搜索或检索库未就绪时为 null。列表与范围计数共用 */
+  searchBookmarkHits(this: DataStoreThis, state: DataState): Set<string> | null {
+    const ui = useUIStore()
+    const q = ui.searchQuery
+    if (!q.trim()) return null
+    // 如果搜索索引脏了，直接递增 version 触发重建（重入保护见 _bumpSearchVersionIfDirty）
+    _bumpSearchVersionIfDirty(state)
+    // AUDIT-R11 权衡记录：此处 getter 内写 state（state._searchVersion++）是 Vue 反模式（getter 副作用），
+    // 但是「立即性」的刻意设计，非可随意消除。
+    // · CRUD action（addBookmark/updateBookmark/...）末尾仅设 `_searchIndexDirty=true` 不递增 version——
+    //   version 递增唯一时机即此处 getter 求值时。若改为「写 action 末尾 debounced bump(setTimeout 0)」：
+    //   Vue 调度 flush effect（微任务）早于 setTimeout 0（宏任务）触发，getter 首次求值时 version 仍旧 →
+    //   `version === _bmVersion` → needsRebuild=false → 走 Fuse 缓存返回旧结果（搜索框闪旧值一 tick），
+    //   setTimeout 触发后才重建——「首条脏搜索拿到陈旧结果」是真实可见退化。
+    // · 批量导入路径（loadFromStorage/tryLoadFromIDB/importFromData）已直接 `clearSearchCache() + _searchVersion=1`，
+    //   不走本副作用，故「删 getter 副作用优化批量」论证不成立（批量本不经此）。
+    // · 现状 `_searchIndexDirty` 守护确保不无限递归；首次脏搜索立即拿新 version 重建，立即性正确；
+    //   副作用代价（下游 computed 同 tick 多算一次）ms 级无用户感知。
+    // 结论：用可见退化换不可见净化不划算，维持现状。理由入 [[lv-optimization-candidates-board]] R11 段。
+    // 在全量 bookmarks 上建/复用 Fuse 基准（引用稳定，CRUD 才变，配 version 双保险），
+    // 再用 bm.filter(matchIds) 限定到当前分类——结果与「在 bm 子集上搜」一致，
+    // 但 Fuse 缓存不再因每次 filter 产生的新数组引用而重建。旧实现传 bm（每次新建）
+    // → ref 永远 !== _bmBaseRef → 每个键击重建 Fuse + 与 SearchSuggest 互踩缓存基准。
+    // 审计 R8：删去显式 forceRebuild=true，仅依赖 version 不匹配触发重建（CRUD 时 _searchIndexDirty=true 递增 version）。
+    const matchIds = searchBookmarkIds(state.bookmarks, q, state.customAttributes, state._searchVersion, false, ui.semanticSearchEnabled && isProUser())
+    if (!matchIds) return null
+    // 子书签没有自己的卡片：命中时把上级卡片带出来，否则下拉有结果、列表却显示「无匹配」
+    const hits = new Set<string>(matchIds)
+    const byId = this.bookmarkMap
+    for (const id of matchIds) {
+      const b = byId[id]
+      if (!b?.parentId || b.deletedAt) continue
+      let pid: string | undefined = b.parentId
+      const seen = new Set<string>()
+      while (pid && !seen.has(pid)) { seen.add(pid); hits.add(pid); pid = byId[pid]?.parentId || undefined }
+    }
+    return hits
+  },
+  /** 搜索命中的笔记 id（全库） */
+  searchGroupHits(this: DataStoreThis, state: DataState): Set<string> | null {
+    const ui = useUIStore()
+    const q = ui.searchQuery
+    if (!q.trim()) return null
+    // 如果搜索索引脏了，直接递增 version 触发重建（重入保护见 _bumpSearchVersionIfDirty）
+    _bumpSearchVersionIfDirty(state)
+    // AUDIT-R11：同 filteredBookmarks，此处 getter 副作用是「立即性」刻意设计，见上方完整权衡记录。
+    // 同 filteredBookmarks：在全量 siblingGroups 上搜复用 Fuse 缓存（见上注释），
+    // 再用 groups.filter 限定当前分类。旧实现传每次新建的 groups 子集 → ref 永变 → 重建。
+    // 审计 R8：删 forceRebuild=true，仅依赖 version 不匹配触发重建（CRUD 时 _searchIndexDirty=true 递增 version）。
+    const matchIds = searchGroupIds(state.siblingGroups, q, this.bookmarkMap, state.customAttributes, state._searchVersion, false, ui.semanticSearchEnabled && isProUser())
+    return matchIds
+  },
+  /** 搜索结果张数（顶层卡片）：全部 / 当前分类，以及全部里不计标签筛选的张数 */
+  searchScopeCounts(this: DataStoreThis, state: DataState): { all: number; cat: number; untagged: number } {
+    const ui = useUIStore()
+    const bmHits = this.searchBookmarkHits
+    const groupHits = this.searchGroupHits
+    const byId = this.bookmarkMap
+    const rows = [
+      ...(bmHits ? state.bookmarks.filter(b => !b.deletedAt && bmHits.has(b.id) && (!b.parentId || !byId[b.parentId] || byId[b.parentId].deletedAt)) : []),
+      ...(groupHits ? state.siblingGroups.filter(g => !g.deletedAt && groupHits.has(g.id)) : []),
+    ]
+    const kept = _filterAttrs(rows, ui)
+    return { all: kept.length, cat: kept.filter(r => (r.categoryId || CAT_UNCATEGORIZED) === ui.curCat).length, untagged: rows.length }
+  },
   /** 过滤后的书签列表（排除软删除） */
   filteredBookmarks(this: DataStoreThis, state: DataState): Bookmark[] {
     const ui = useUIStore()
     // _sortItems 会原地排序，始终传副本。全部分类保留原始交错顺序。
-    const category = ui.curCat === CAT_ALL ? undefined : this.bookmarksByCategory.get(ui.curCat)
-    let bm = ui.curCat === CAT_ALL ? state.bookmarks.filter(b => !b.deletedAt) : category ?? []
+    const scope = listScope(ui)
+    const category = scope === CAT_ALL ? undefined : this.bookmarksByCategory.get(scope)
+    let bm = scope === CAT_ALL ? state.bookmarks.filter(b => !b.deletedAt) : category ?? []
     const q = ui.searchQuery
     if (q.trim()) {
-      // 如果搜索索引脏了，直接递增 version 触发重建（重入保护见 _bumpSearchVersionIfDirty）
-      _bumpSearchVersionIfDirty(state)
-      // AUDIT-R11 权衡记录：此处 getter 内写 state（state._searchVersion++）是 Vue 反模式（getter 副作用），
-      // 但是「立即性」的刻意设计，非可随意消除。
-      // · CRUD action（addBookmark/updateBookmark/...）末尾仅设 `_searchIndexDirty=true` 不递增 version——
-      //   version 递增唯一时机即此处 getter 求值时。若改为「写 action 末尾 debounced bump(setTimeout 0)」：
-      //   Vue 调度 flush effect（微任务）早于 setTimeout 0（宏任务）触发，getter 首次求值时 version 仍旧 →
-      //   `version === _bmVersion` → needsRebuild=false → 走 Fuse 缓存返回旧结果（搜索框闪旧值一 tick），
-      //   setTimeout 触发后才重建——「首条脏搜索拿到陈旧结果」是真实可见退化。
-      // · 批量导入路径（loadFromStorage/tryLoadFromIDB/importFromData）已直接 `clearSearchCache() + _searchVersion=1`，
-      //   不走本副作用，故「删 getter 副作用优化批量」论证不成立（批量本不经此）。
-      // · 现状 `_searchIndexDirty` 守护确保不无限递归；首次脏搜索立即拿新 version 重建，立即性正确；
-      //   副作用代价（下游 computed 同 tick 多算一次）ms 级无用户感知。
-      // 结论：用可见退化换不可见净化不划算，维持现状。理由入 [[lv-optimization-candidates-board]] R11 段。
-      // 在全量 bookmarks 上建/复用 Fuse 基准（引用稳定，CRUD 才变，配 version 双保险），
-      // 再用 bm.filter(matchIds) 限定到当前分类——结果与「在 bm 子集上搜」一致，
-      // 但 Fuse 缓存不再因每次 filter 产生的新数组引用而重建。旧实现传 bm（每次新建）
-      // → ref 永远 !== _bmBaseRef → 每个键击重建 Fuse + 与 SearchSuggest 互踩缓存基准。
-      // 审计 R8：删去显式 forceRebuild=true，仅依赖 version 不匹配触发重建（CRUD 时 _searchIndexDirty=true 递增 version）。
-      const matchIds = searchBookmarkIds(state.bookmarks, q, state.customAttributes, state._searchVersion, false, ui.semanticSearchEnabled && isProUser())
-      if (matchIds) {
-        // 子书签没有自己的卡片：命中时把上级卡片带出来，否则下拉有结果、列表却显示「无匹配」
-        const parents = new Set<string>()
-        const byId = this.bookmarkMap
-        for (const id of matchIds) {
-          const b = byId[id]
-          if (!b?.parentId || b.deletedAt) continue
-          let pid: string | undefined = b.parentId
-          while (pid && !parents.has(pid)) { parents.add(pid); pid = byId[pid]?.parentId || undefined }
-        }
-        bm = bm.filter(b => matchIds.has(b.id) || parents.has(b.id))
-      }
+      const hits = this.searchBookmarkHits
+      if (hits) bm = bm.filter(b => hits.has(b.id))
     }
     bm = _filterAttrs(bm, ui)
     // 与 filteredGroups / useCombinedList 统一用 updatedAt：同一「新→旧」排序
@@ -112,18 +153,13 @@ export const dataGetters = {
   /** 过滤后的组列表（排除软删除） */
   filteredGroups(this: DataStoreThis, state: DataState): SiblingGroup[] {
     const ui = useUIStore()
-    const category = ui.curCat === CAT_ALL ? undefined : this.groupsByCategory.get(ui.curCat)
-    let groups = ui.curCat === CAT_ALL ? state.siblingGroups.filter(g => !g.deletedAt) : category ?? []
+    const scope = listScope(ui)
+    const category = scope === CAT_ALL ? undefined : this.groupsByCategory.get(scope)
+    let groups = scope === CAT_ALL ? state.siblingGroups.filter(g => !g.deletedAt) : category ?? []
     const q = ui.searchQuery
     if (q.trim()) {
-      // 如果搜索索引脏了，直接递增 version 触发重建（重入保护见 _bumpSearchVersionIfDirty）
-      _bumpSearchVersionIfDirty(state)
-      // AUDIT-R11：同 filteredBookmarks，此处 getter 副作用是「立即性」刻意设计，见上方完整权衡记录。
-      // 同 filteredBookmarks：在全量 siblingGroups 上搜复用 Fuse 缓存（见上注释），
-      // 再用 groups.filter 限定当前分类。旧实现传每次新建的 groups 子集 → ref 永变 → 重建。
-      // 审计 R8：删 forceRebuild=true，仅依赖 version 不匹配触发重建（CRUD 时 _searchIndexDirty=true 递增 version）。
-      const matchIds = searchGroupIds(state.siblingGroups, q, this.bookmarkMap, state.customAttributes, state._searchVersion, false, ui.semanticSearchEnabled && isProUser())
-      if (matchIds) groups = groups.filter(g => matchIds.has(g.id))
+      const hits = this.searchGroupHits
+      if (hits) groups = groups.filter(g => hits.has(g.id))
     }
     groups = _filterAttrs(groups, ui)
     if (groups === category) groups = groups.slice()

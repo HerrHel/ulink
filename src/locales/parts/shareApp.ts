@@ -158,7 +158,7 @@ export const shareAppZh = {
     savingUrl: '正在存…',
     urlEmpty: '先粘贴一个网址',
     urlInvalid: '没认出网址，请粘贴完整的链接',
-    urlDuplicate: '「{title}」已经在列表里了',
+    urlDuplicate: '已经存过「{title}」（{where}）',
     urlFailed: '没存上，请检查网络后再试一次',
     keepSavingTitle: '已存好 {n} 个，再存几个常用的',
     keepSavingJustSaved: '已存好：{title}',

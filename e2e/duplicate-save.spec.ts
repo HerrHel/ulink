@@ -22,7 +22,7 @@ async function shareIn(page: Page, url: string) {
 
 test('手动添加：返回保留填写内容，仍然保存后多一份', async ({ page }) => {
   await shareIn(page, 'https://dup.example/x')
-  await expect(page.getByText('已保存到书签')).toBeVisible({ timeout: 15000 })
+  await expect(page.getByText('已存到本机「未分类」')).toBeVisible({ timeout: 15000 })
   await page.getByTestId('lv-add').click()
   const modal = page.getByTestId('lv-bm-modal')
   await page.getByTestId('lv-bm-url').fill('http://www.dup.example/x/')
@@ -40,11 +40,11 @@ test('手动添加：返回保留填写内容，仍然保存后多一份', async
 
 test('手机分享 / 扩展退回保存：提示里点「仍然保存」，随后仍能撤销', async ({ page }) => {
   await shareIn(page, 'https://dup.example/x')
-  await expect(page.getByText('已保存到书签')).toBeVisible({ timeout: 15000 })
+  await expect(page.getByText('已存到本机「未分类」')).toBeVisible({ timeout: 15000 })
   await expect(saved(page)).toHaveCount(1)
   await page.waitForTimeout(1500) // 等落盘
   await shareIn(page, 'https://dup.example/x?utm_source=wx')
-  await expect(page.getByText('该网址已存在书签「重复测试甲」')).toBeVisible({ timeout: 15000 })
+  await expect(page.getByText('已经存过「重复测试甲」')).toBeVisible({ timeout: 15000 })
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/toast.png` })
   await page.getByRole('button', { name: '仍然保存' }).click()
   await expect(saved(page)).toHaveCount(2)
