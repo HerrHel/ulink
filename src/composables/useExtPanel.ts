@@ -46,6 +46,33 @@ export async function openPanelSave(): Promise<void> {
   await openSaveForPage(tab)
 }
 
+/** 把选中的文字接到备注末尾，由用户在弹窗里确认后才保存。整段相同才算重复：只是某句话里的几个字也要加上 */
+function appendSelection(selection: string): void {
+  if (!`\n\n${bmForm.notes.trim()}\n\n`.includes(`\n\n${selection}\n\n`)) {
+    bmForm.notes = [bmForm.notes, selection].filter(Boolean).join('\n\n')
+    bmForm._userEditedNotes = true
+  }
+  bmForm._revealNotes++
+}
+
+/**
+ * 在网页上点「存到与链」、右键或快捷键发来的保存。
+ * 同一页可以接着摘：已收藏的打开编辑并接在原备注后面；这一页的弹窗还开着时直接接在里面，不重置没保存的内容。
+ */
+export async function savePageFromExtension(): Promise<void> {
+  const tab = useExtPanelStore().tab
+  if (!tab) return
+  await whenDataReady()
+  const selection = tab.selection.trim()
+  if (bmForm.isOpen && bmForm.url && samePageKey(bmForm.url) === samePageKey(tab.url)) {
+    if (selection) appendSelection(selection)
+    return
+  }
+  const existingId = findDuplicateBookmarks(tab.url).exact?.id
+  await openSaveForPage(tab)
+  if (selection && existingId && bmForm.isOpen && bmForm.id === existingId) appendSelection(selection)
+}
+
 /**
  * 为一个网页打开保存弹窗：已收藏则打开编辑，否则新增并预填标题 / 备注，再交给 AI 补齐。
  * 侧边栏「保存当前页」与「把网页上的链接拖进来」共用；ask：已收藏时先问（拖进来的链接事先看不到是否收藏过）。
@@ -74,6 +101,7 @@ export async function openSaveForPage(tab: { url: string; title: string; selecti
   if (tab.selection) {
     bmForm.notes = tab.selection
     bmForm._userEditedNotes = true
+    bmForm._revealNotes++
   }
   autoFetchFromUrl()
 }
@@ -109,7 +137,7 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
     if (!msg) return
     setParentOrigin(e.origin)
     if (msg.type === 'tab') store.tab = msg.tab
-    else if (msg.type === 'save') void openPanelSave()
+    else if (msg.type === 'save') void savePageFromExtension()
     else if (msg.type === 'caps') {
       store.caps = msg.caps
       // 划词保存与已收藏提示开着：同步已收藏网站索引（按需加载）

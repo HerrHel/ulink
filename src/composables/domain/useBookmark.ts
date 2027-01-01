@@ -139,6 +139,8 @@ interface BmFormState {
   _requireEncryption: boolean
   /** 用户已决定「仍然保存 / 作为同级或子书签」的网址（samePageKey），同一次填写不重复问 */
   _confirmedKey: string
+  /** 网页上选中的文字刚写进备注：每次加 1，弹窗据此展开「更多」并滚到备注 */
+  _revealNotes: number
   /** 原密码是密文但没解出来：框里为空不代表用户清空了，保存时沿用原值 */
   _pwUnread: boolean
 }
@@ -192,6 +194,7 @@ export const bmForm = reactive<BmFormState>({
   _userEditedCategory: false,
   _requireEncryption: false,
   _confirmedKey: '',
+  _revealNotes: 0,
   _pwUnread: false,
   _userEditedParent: false,
 })
@@ -312,6 +315,7 @@ export async function openBmModal(editId?: string) {
     bmForm._userEditedParent = !!editId || !!bmForm.parentId
     bmForm._requireEncryption = false
     bmForm._confirmedKey = ''
+    bmForm._revealNotes = 0
 
     ui.editingId = editId || null
     ui.lastFocusedEl = document.activeElement as HTMLElement

@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick } from 'vue'
 
 vi.mock('../../composables/domain/useBookmark.js', () => {
-  const bmForm = { url: '', title: '', notes: '', _autoTitle: '', _userEditedNotes: false }
+  const bmForm = { id: '', isOpen: false, url: '', title: '', notes: '', _autoTitle: '', _userEditedNotes: false, _revealNotes: 0 }
   return {
     bmForm,
     openBmModal: vi.fn(async () => {}),
@@ -56,7 +56,8 @@ beforeEach(() => {
   __resetExtPanelForTest()
   __testMarkDataReady()
   sessionStorage.clear()
-  Object.assign(bm.bmForm, { url: '', title: '', notes: '', _autoTitle: '', _userEditedNotes: false })
+  Object.assign(bm.bmForm, { id: '', isOpen: false, url: '', title: '', notes: '', _autoTitle: '', _userEditedNotes: false, _revealNotes: 0 })
+  vi.mocked(bm.openBmModal).mockReset().mockResolvedValue(undefined)
   vi.mocked(bm.findDuplicateBookmarks).mockReturnValue({ exact: null, suffix: null })
   postSpy = vi.spyOn(window, 'postMessage').mockImplementation(() => {})
 })
@@ -128,6 +129,72 @@ describe('useExtPanel 消息处理', () => {
     expect(bm.bmForm.notes).toBe('我划的重点')
     expect(bm.bmForm._userEditedNotes).toBe(true)
     expect(bm.autoFetchFromUrl).toHaveBeenCalled()
+    expect(bm.bmForm._revealNotes).toBe(1)
+  })
+
+  const save = async (selection: string) => {
+    send(tabMsg({ url: 'https://a.com/x', title: '页面标题', selection }))
+    await flush()
+    send({ ns: EXT_MSG_NS, v: EXT_MSG_VERSION, type: 'save' })
+    await flush()
+  }
+
+  it('同一页已收藏：再划一段接在原备注后面，不覆盖也不重复', async () => {
+    vi.mocked(bm.findDuplicateBookmarks).mockReturnValue({ exact: { id: 'b1' } as never, suffix: null })
+    vi.mocked(bm.openBmModal).mockImplementation(async (id) => {
+      Object.assign(bm.bmForm, { id, isOpen: true, url: 'https://a.com/x', notes: '第一段', _revealNotes: 0 })
+    })
+    await save('第二段')
+    expect(bm.openBmModal).toHaveBeenCalledWith('b1')
+    expect(bm.bmForm.notes).toBe('第一段\n\n第二段')
+    expect(bm.bmForm._revealNotes).toBe(1)
+
+    Object.assign(bm.bmForm, { isOpen: false })
+    vi.mocked(bm.openBmModal).mockClear()
+    await save('第一段')
+    expect(bm.openBmModal).toHaveBeenCalledWith('b1')
+    expect(bm.bmForm.notes).toBe('第一段')
+
+    // 只是已有句子里的几个字，不算重复
+    Object.assign(bm.bmForm, { isOpen: false })
+    await save('一段')
+    expect(bm.bmForm.notes).toBe('第一段\n\n一段')
+  })
+
+  it('已收藏、没划文字：只打开编辑，备注不变', async () => {
+    vi.mocked(bm.findDuplicateBookmarks).mockReturnValue({ exact: { id: 'b1' } as never, suffix: null })
+    vi.mocked(bm.openBmModal).mockImplementation(async (id) => {
+      Object.assign(bm.bmForm, { id, isOpen: true, url: 'https://a.com/x', notes: '第一段', _revealNotes: 0 })
+    })
+    await save('')
+    expect(bm.bmForm.notes).toBe('第一段')
+    expect(bm.bmForm._revealNotes).toBe(0)
+  })
+
+  it('这一页的弹窗还没保存就再划一段：接在里面，不重置已填内容', async () => {
+    Object.assign(bm.bmForm, { isOpen: true, url: 'https://a.com/x', title: '我改过的名字', notes: '第一段' })
+    await save('第二段')
+    expect(bm.openBmModal).not.toHaveBeenCalled()
+    expect(bm.bmForm.title).toBe('我改过的名字')
+    expect(bm.bmForm.notes).toBe('第一段\n\n第二段')
+  })
+
+  it('弹窗开着但是另一个网页：照常为新网页打开', async () => {
+    Object.assign(bm.bmForm, { isOpen: true, url: 'https://b.com/', notes: '别页' })
+    await save('新的一段')
+    expect(bm.openBmModal).toHaveBeenCalledWith()
+    expect(bm.bmForm.notes).toBe('新的一段')
+  })
+
+  it('点侧边栏里的「编辑」不会把上次划的文字再加一遍', async () => {
+    send(tabMsg({ url: 'https://a.com/x', title: '页面标题', selection: '划过的' }))
+    await flush()
+    vi.mocked(bm.findDuplicateBookmarks).mockReturnValue({ exact: { id: 'b1' } as never, suffix: null })
+    vi.mocked(bm.openBmModal).mockImplementation(async (id) => {
+      Object.assign(bm.bmForm, { id, isOpen: true, url: 'https://a.com/x', notes: '原备注' })
+    })
+    await openPanelSave()
+    expect(bm.bmForm.notes).toBe('原备注')
   })
 })
 

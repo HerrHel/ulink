@@ -162,6 +162,29 @@ describe('BookmarkModal 光标聚焦与滚动位置', () => {
     wrapper.unmount()
   })
 
+  it('新建时带着网页上选中的文字：「更多」自动展开，备注看得到', async () => {
+    Object.assign(bmForm, { isOpen: true, url: 'https://example.com', notes: '选中的一段', _revealNotes: 1 })
+    const wrapper = mount(BookmarkModal, { attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.find('#bmNotes').isVisible()).toBe(true)
+    expect(wrapper.find<HTMLTextAreaElement>('#bmNotes').element.value).toBe('选中的一段')
+    wrapper.unmount()
+    bmForm._revealNotes = 0
+  })
+
+  it('弹窗已打开后才写入选中的文字：同样展开', async () => {
+    Object.assign(bmForm, { isOpen: true, url: 'https://example.com', _revealNotes: 0 })
+    const wrapper = mount(BookmarkModal, { attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.find('#bmNotes').isVisible()).toBe(false)
+    bmForm.notes = '选中的一段'
+    bmForm._revealNotes++
+    await flushPromises()
+    expect(wrapper.find('#bmNotes').isVisible()).toBe(true)
+    wrapper.unmount()
+    bmForm._revealNotes = 0
+  })
+
   it('编辑已有书签且包含备注等字段时，「更多」区域自动展开', async () => {
     bmForm.isOpen = true
     bmForm.isEdit = true

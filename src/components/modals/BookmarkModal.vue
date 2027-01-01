@@ -113,7 +113,7 @@
           </div>
           <div class="form-group">
             <label class="form-label" for="bmNotes">{{ t('modal.bookmark.notes') }}</label>
-            <textarea class="form-textarea" id="bmNotes" v-model="bmForm.notes" :placeholder="t('modal.bookmark.notesPlaceholder')" @input="onNotesInput"></textarea>
+            <textarea ref="notesRef" class="form-textarea" id="bmNotes" v-model="bmForm.notes" :placeholder="t('modal.bookmark.notesPlaceholder')" @input="onNotesInput"></textarea>
           </div>
           <!-- 父级书签可搜索下拉框 -->
           <div class="form-group parent-select-wrap" ref="parentDropdownRef">
@@ -609,6 +609,19 @@ watch(() => bmForm.isOpen, (open) => {
     showMore.value = false
     closeParentDropdown()
   }
+}, { immediate: true })
+
+// 网页上选中的文字写进了备注：展开「更多」并滚到新加的那段，让用户看得到再保存
+const notesRef = ref<HTMLTextAreaElement | null>(null)
+watch(() => bmForm._revealNotes, async (n) => {
+  if (!n) return
+  showMore.value = true
+  await nextTick()
+  await nextTick() // 排在打开弹窗时「滚回顶部」之后
+  const el = notesRef.value
+  if (!el) return
+  el.scrollIntoView?.({ block: 'center' })
+  el.scrollTop = el.scrollHeight
 }, { immediate: true })
 
 onBeforeUnmount(() => {
