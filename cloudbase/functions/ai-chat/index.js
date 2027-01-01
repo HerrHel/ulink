@@ -25,6 +25,7 @@ const { Readable, Transform } = require('stream')
 const { validateChatBody, isOriginAllowed, buildCorsHeaders } = require('./chat-guard.js')
 const { verifyCbToken } = require('./cb-auth.js')
 const { sanitizeTurnId, classifyTurnRequest } = require('./turn-billing.js')
+const { recordFailure } = require('./chat-failure.js')
 const { createChatMeter, settledTokens, shouldReleaseCharge } = require('./chat-meter.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
@@ -423,11 +424,15 @@ const server = http.createServer(async (req, res) => {
   let meter = null              // 输出计量（真实 token 数 / 已收到的文字），开始转发上游响应时创建
   let upstreamStarted = false   // 是否已向上游发出请求（没发出就断开：不计 token）
   let clientAborted = false     // 客户端主动断开（响应尚未正常结束）
+  let stage = '验证登录'         // 进行到哪一步、最近一次告警的原因：没成功时记到后台「报错」
+  let failKind = null
+  let upstreamStatus = null
 
   /** 结构化单行 JSON 日志：恒定带 trace_id/uid/event/elapsedMs/status/tokens/errorKind */
   function logEvent(level, event, fields) {
     try {
       const f = fields || {}
+      if (level !== 'info' && f.errorKind && !settled) failKind = f.errorKind
       const line = JSON.stringify({
         ts: new Date().toISOString(),
         level,
@@ -464,6 +469,12 @@ const server = http.createServer(async (req, res) => {
     // 退还次数：服务端原因的失败（上游 5xx/超时、音频物化失败等）退；用户自己断开时没收到内容才退。
     // 同一次提问可能有多个请求共用一次扣费：库内记着还有几个没失败，全部失败才真正退还。
     const effectiveStatus = typeof e.status === 'number' ? e.status : res.statusCode
+    // 先发出、收口末尾再等：不拖慢退还次数与结算
+    const failureLogged = uid && db
+      ? recordFailure(db, uid, {
+        stage, errorKind: failKind || e.errorKind || null, status: effectiveStatus, upstreamStatus, clientAborted, outChars, elapsedMs: Date.now() - startedAt,
+      })
+      : null
     if (chargeId && shouldReleaseCharge(clientAborted, outChars, effectiveStatus) && uid && db) {
       const id = chargeId
       chargeId = null
@@ -509,6 +520,7 @@ const server = http.createServer(async (req, res) => {
       errorKind: e.errorKind ?? null,
       ...e,
     })
+    await failureLogged
   }
 
   // 上游取消链路：客户端断连即 abort 上游，不再空耗配额
@@ -640,6 +652,7 @@ const server = http.createServer(async (req, res) => {
       return
     }
     db = getDb()
+    stage = '检查请求频率'
     // 每个长 await 后检查连接是否已关闭：断连则尽早收口，不再继续预扣/空耗上游
     if (await bailIfDisconnected()) return
 
@@ -663,6 +676,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 全局日预算：与身份无关的最后一道闸，防模型成本被刷爆
+    stage = '检查当日总量'
     const budget = await consumeDailyBudget(db, 'ai-chat', DAILY_BUDGET)
     if (await bailIfDisconnected()) return
     if (budget !== 'ok') {
@@ -671,6 +685,7 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
+    stage = '读取请求'
     let body
     try {
       body = await readJsonBody(req)
@@ -699,6 +714,7 @@ const server = http.createServer(async (req, res) => {
     // 1 次 ai.trial.total（用完 402），PRO 扣 1 次每日 / 每月次数（用完 429）。依赖迁移 20261227000001。
     // 试用请求跳过 token 预扣（成本由次数与全局日预算约束）；PRO 继续走下方 token 预扣。
     // 必须登录：次数记在账号上，匿名无法计次。RPC 故障 fail-closed。
+    stage = '扣次数'
     if (BILLING_MODE === 'enforce') {
       if (!uid) {
         logEvent('warn', 'login_required', { status: 401, errorKind: 'login_required' })
@@ -758,6 +774,7 @@ const server = http.createServer(async (req, res) => {
     if (await bailIfDisconnected()) return
 
     // ── 音频物化（URL → base64）：必须在转发上游前完成 ──
+    stage = '准备图片和音频'
     try {
       const messages = guard.value.messages || []
       const [n, images] = await Promise.all([materializeAudioUrls(messages), materializeImageUrls(messages)])
@@ -782,6 +799,7 @@ const server = http.createServer(async (req, res) => {
     inChars = approximateBillableTextLength(guard.value)
     hasMedia = (guard.value.messages || []).some((m) => Array.isArray(m?.content) && m.content.some((p) => p?.type !== 'text'))
 
+    stage = '预扣额度'
     // ── 两段式预扣（enforce）：按「输入文本 + 4096 输出余量」估 token ──
     // ⚠️ p_metric 必须与 plans.features 的键名一致（ai.tokens.monthly）；
     // 写成 'ai.tokens' 会让 v_limit=0 → 所有登录用户在 enforce 下被 429。
@@ -847,6 +865,7 @@ const server = http.createServer(async (req, res) => {
     if (await bailIfDisconnected()) return
 
     upstreamStarted = true
+    stage = '等待模型回答'
     const upstream = await fetch(LLM_BASE_URL + '/chat/completions', {
       method: 'POST',
       headers: {
@@ -859,6 +878,7 @@ const server = http.createServer(async (req, res) => {
     if (await bailIfDisconnected()) return
 
     if (!upstream.ok) {
+      upstreamStatus = upstream.status
       // S11：不透传上游原始错误体（可能含 key 片段），只回状态码；
       // 但仍要读空 body 释放 undici 连接，否则高频 502 会耗尽连接池。
       const detail = redactUpstreamError(await upstream.text().catch(() => ''))
@@ -871,6 +891,7 @@ const server = http.createServer(async (req, res) => {
 
     // SSE 流式透传（含 text/event-stream 头），前端解析逻辑零改动
     const contentType = upstream.headers.get('Content-Type') || 'text/event-stream'
+    stage = '接收回答'
     meter = createChatMeter(!/application\/json/i.test(contentType))
     res.writeHead(200, {
       ...cors,

@@ -63,6 +63,11 @@ export const JOBS = [
     from: 'cloudbase/_shared/turn-billing.ts',
     to: 'cloudbase/functions/ai-chat/turn-billing.js',
   },
+  // 没成功的请求记到后台「报错」（停在哪一步、什么原因）
+  {
+    from: 'cloudbase/_shared/chat-failure.ts',
+    to: 'cloudbase/functions/ai-chat/chat-failure.js',
+  },
   // 输出计量：真实 token 数 + 用户断开时要不要退次数
   {
     from: 'cloudbase/_shared/chat-meter.ts',

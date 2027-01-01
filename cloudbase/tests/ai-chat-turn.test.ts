@@ -10,6 +10,7 @@ import Module, { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { enrichPrompt } from '../../src/contracts/aiHelperPrompts/index'
+import { allowFailureLog, anonymousId, describeFailure } from '../_shared/chat-failure'
 import { makeUser, openDb, run, su } from './harness'
 
 const FN_DIR = resolve(process.env.LV_CHAT_FN_DIR || 'cloudbase/functions/ai-chat')
@@ -36,6 +37,15 @@ const rdb = {
     // 与真实 SDK 一致：只有 then，没有 catch / finally
     return { then: p.then.bind(p) }
   },
+  from: (table: string) => ({
+    insert(row: Record<string, unknown>) {
+      const keys = Object.keys(row)
+      const sql = `INSERT INTO ${table} (${keys.join(', ')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')})`
+      const p = queue.then(async () => ({ error: (await run(db, 'service_role', null, sql, keys.map((k) => row[k]))).error?.message ?? null }))
+      queue = p
+      return { then: p.then.bind(p) }
+    },
+  }),
 }
 
 const M = Module as unknown as { _load: (r: string, ...rest: unknown[]) => unknown }
@@ -259,6 +269,59 @@ describe('用户中途断开', () => {
     await new Promise((r) => setTimeout(r, 300))
     await queue
     expect(await counters('d2')).toEqual([1, 1])
+  })
+})
+
+describe('没成功的请求记到后台「报错」', () => {
+  const logs = (uid: string) => su<{ message: string; stack: string }>(db, `SELECT message, stack FROM error_logs WHERE component = 'ai-chat' AND user_id = $1 ORDER BY id`, [anonymousId(uid)])
+  const settle = async () => { await new Promise((r) => setTimeout(r, 200)); await queue }
+
+  it('模型服务报错：记下原因与步骤，不含账号和提问内容', async () => {
+    await makeUser(db, 'f1')
+    failWhen = () => true
+    expect((await ask(0, 'f1', 'turn-f1-0001', { messages: [{ role: 'user', content: '我的秘密问题' }], stream: true })).status).toBe(502)
+    await settle()
+    const rows = await logs('f1')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].message).toBe('[AI] 没有完成：模型服务拒绝（upstream_non_2xx），停在「等待模型回答」')
+    expect(rows[0].stack).toContain('模型服务 500')
+    const all = JSON.stringify(await su(db, `SELECT * FROM error_logs WHERE component = 'ai-chat'`))
+    expect(all).not.toContain('秘密')
+    expect(all).not.toContain('"f1"')
+  })
+
+  it('还没扣次数就断开：记下停在哪一步', async () => {
+    await makeUser(db, 'f2')
+    let release!: () => void
+    queue = queue.then(() => new Promise<void>((r) => { release = r })) // 数据库变慢，用户等不及
+    const { port } = instances[0].address() as AddressInfo
+    const c = request({ port, host: '127.0.0.1', method: 'POST', headers: { authorization: 'Bearer f2', 'content-type': 'application/json', 'x-ulink-turn-id': 'turn-f2-0001' } })
+    c.on('error', () => {})
+    c.end(JSON.stringify(CHAT))
+    await new Promise((r) => setTimeout(r, 150))
+    c.destroy()
+    await new Promise((r) => setTimeout(r, 100))
+    release()
+    await expect.poll(async () => (await logs('f2')).map((r) => r.message)).toEqual(['[AI] 没有完成：用户停止或网络断开（client_disconnect），停在「检查请求频率」'])
+    expect(await used('f2')).toBe(0)
+  })
+
+  it('请求格式不对要记；成功、次数用完不记', async () => {
+    for (const u of ['f3', 'f4', 'f5']) await makeUser(db, u)
+    expect((await ask(0, 'f3', 'turn-f3-0001', { messages: [] })).status).toBe(400)
+    await su(db, `INSERT INTO ai_trial_usage (user_id, used) VALUES ('f4', 10)`)
+    expect((await ask(0, 'f4', 'turn-f4-0001')).status).toBe(402)
+    expect((await ask(0, 'f5', 'turn-f5-0001')).status).toBe(200)
+    await settle()
+    expect((await logs('f3')).map((r) => r.message)).toEqual(['[AI] 没有完成：请求被拒（messages must be a non-empty array），停在「读取请求」'])
+    expect(await logs('f4')).toEqual([])
+    expect(await logs('f5')).toEqual([])
+  })
+
+  it('同一账号反复失败：10 分钟内最多 10 条；看到内容后自己停下不算', () => {
+    expect(Array.from({ length: 12 }, () => allowFailureLog('f6', 1000)).filter(Boolean)).toHaveLength(10)
+    expect(allowFailureLog('f6', 1000 + 600_000)).toBe(true)
+    expect(describeFailure({ stage: '接收回答', errorKind: null, status: 200, clientAborted: true, outChars: 5, elapsedMs: 1 })).toBeNull()
   })
 })
 
