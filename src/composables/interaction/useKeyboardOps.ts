@@ -181,7 +181,8 @@ export function _onGlobalKeydown(e: KeyboardEvent) {
     // 打断当前编辑并丢失未保存内容（搜索框/BookmarkModal 表单/组 notes 编辑器均受影响）。
     // 对照同文件 Ctrl+Z/Y 的守卫（line 84-86），并补 isContentEditable 覆盖 TipTap。
     if (e.key.toLowerCase() === 'n') {
-      if (!isInEditableField(document.activeElement)) { e.preventDefault(); openBmModal() }
+      // 有弹窗开着时同样不拦：焦点在弹窗按钮上时会把正在填的表单清空
+      if (!isInEditableField(document.activeElement) && !document.querySelector('.modal-mask.open')) { e.preventDefault(); openBmModal() }
     }
   }
   if (e.key === 'Tab') {

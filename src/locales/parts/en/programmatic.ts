@@ -59,7 +59,7 @@ export const programmaticEn = {
 
     // ── Bookmarks (useBookmark) ──
     unsafeUrlBlocked: 'This link is unsafe and has been blocked',
-    urlExistsBookmark: 'Already saved: "{title}" ({where})',
+    urlExistsBookmark: 'Already saved: "{title}"',
     samePageFound: 'This page is already saved: "{title}" ({where})\n{url}',
     saveAnyway: 'Save anyway',
     saveAnywayDesc: 'Keep another copy, e.g. for a second account',
@@ -78,6 +78,9 @@ export const programmaticEn = {
     justNow: 'just now',
     editSaved: 'Edit',
     viewSaved: 'View',
+    savedGone: 'This bookmark is no longer here',
+    finishFormFirst: 'Save or close the bookmark you are editing first',
+    savedNotPersisted: 'Added to the list but not written to this device. It may be lost if you close the page',
     undone: 'Undone',
     dupeFound: 'An existing bookmark "{title}" was found',
     dupeSameDomain: ', same domain but a different path.',

@@ -46,7 +46,8 @@
               <span v-if="isPinned" class="pinned-badge" :title="t('cards.pinned')" v-html="I.pin"></span>
             </div>
             <div class="card-domain">
-              <span v-if="searchQuery" v-html="hlDomain"></span>
+              <span v-if="hitSub" class="card-hit-sub" data-testid="lv-hit-sub" v-html="'↳ ' + highlight(displayText(hitSub.title), hlRegex, searchQuery)"></span>
+              <span v-else-if="searchQuery" v-html="hlDomain"></span>
               <template v-else>{{ domainStr }}</template>
             </div>
           </div>
@@ -334,6 +335,15 @@ const searchQuery = computed(() => (uiStore.searchQuery || '').trim())
 // 账户展开等无关变更）都对 title/domain/notes 各 new RegExp + 正则循环。改用 computed 缓存
 // 三个高亮串；regex 提到 searchQuery 级 computed 共用，避免 N 张卡 ×3 字段重复编译正则。
 const hlRegex = computed<RegExp | null>(() => buildHighlightRegex(searchQuery.value))
+/** 卡片自己没有匹配的字、是子书签命中的：网址那一行改显示命中的子书签（列表视图里子书签平时收着） */
+const hitSub = computed(() => {
+  const re = hlRegex.value
+  if (!re || !children.value.length) return undefined
+  const b = props.bookmark
+  const q = searchQuery.value
+  const self = [displayText(b.title), domainStr.value, displayText(b.notes)].some(s => s && highlight(s, re, q).includes('<mark'))
+  return self ? undefined : children.value.find(c => dataStore.searchShownIds?.has(c.id))
+})
 const hlTitle = computed(() => hlRegex.value ? highlight(displayText(props.bookmark.title), hlRegex.value, searchQuery.value) : '')
 const hlDomain = computed(() => hlRegex.value ? highlight(domainStr.value, hlRegex.value, searchQuery.value) : '')
 const hlNotes = computed(() => hlRegex.value && props.bookmark.notes ? highlight(displayText(props.bookmark.notes), hlRegex.value, searchQuery.value) : '')

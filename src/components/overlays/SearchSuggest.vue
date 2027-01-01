@@ -5,7 +5,7 @@
       <!-- A3-002：active 用 selectable 下标，避免分隔线与键盘 activeIdx 错位 -->
       <div v-else class="search-suggest-item" :class="{ active: selectableIdxAt[idx] === activeIdx }"
            role="option" :id="'searchSuggestOpt' + selectableIdxAt[idx]" :aria-selected="selectableIdxAt[idx] === activeIdx"
-           @click="select(item)" @mouseenter="activeIdx = selectableIdxAt[idx]">
+           @click="onPick(item)" @mouseenter="activeIdx = selectableIdxAt[idx]">
         <span v-if="item._isGroup" class="ss-icon" aria-hidden="true" v-html="I.note"></span>
         <!-- 图标没到之前先显示首字母，与书签卡片一致；加载失败就一直留着首字母 -->
         <span v-else class="ss-logo" aria-hidden="true">
@@ -40,6 +40,9 @@ import { agoText } from '../../lib/agoText.js'
 import { SEED_BOOKMARK_IDS } from '../../lib/retentionPrompts.js'
 import type { SearchResultItem } from '../../lib/search.js'
 import type { Bookmark } from '../../types.js'
+
+/** 输入框里此刻的字；比 ui.searchQuery 早一个防抖间隔 */
+const props = defineProps<{ typing?: string }>()
 
 const ui = useUIStore()
 const dataStore = useDataStore()
@@ -77,18 +80,20 @@ function narrowToList(ranked: SuggestItem[]): SuggestItem[] {
     const ids = new Set(kept.map(i => i.id))
     return [...kept, ...rest.filter(i => !ids.has(i.id))].slice(0, max)
   }
+  // 只因子书签命中才留在列表里的上级，下拉里不再单列
+  const childHit = new Set(ranked.map(i => dataStore.bookmarkMap[i.id]?.parentId))
   const bms = dataStore.filteredBookmarks, groups = dataStore.filteredGroups
   const bmIds = new Set(bms.map(b => b.id)), groupIds = new Set(groups.map(g => g.id))
   const topGroups = pick(ranked.filter(i => i._isGroup && groupIds.has(i.id)),
     groups.slice(0, GROUPS_MAX * 2).map(g => ({ id: g.id, name: g.name, _isGroup: true, bookmarkIds: g.bookmarkIds, _highlights: {} })), GROUPS_MAX)
   return [...topGroups, ...pick(ranked.filter(i => !i._isGroup && bmIds.has(i.id)),
-    bms.slice(0, MAX_SUGGESTIONS * 2).map(b => ({ id: b.id, title: displayText(b.title), url: displayText(b.url), _highlights: {} })), MAX_SUGGESTIONS - topGroups.length)]
+    bms.filter(b => !childHit.has(b.id)).slice(0, MAX_SUGGESTIONS * 2).map(b => ({ id: b.id, title: displayText(b.title), url: displayText(b.url), _highlights: {} })), MAX_SUGGESTIONS - topGroups.length)]
 }
 
 const results = computed<SuggestItem[]>(() => {
   if (ui.focusedGroupId) return []
   const q = (ui.searchQuery || '').trim()
-  if (!q) return open.value ? recentItems() : []
+  if (!q) return open.value && !props.typing?.trim() ? recentItems() : []
 
   // 选了标签或「只看该分类」时，下拉与列表同一范围
   const narrowed = ui.searchInCat || ui.activeAttrs.length > 0 || ui.excludedAttrs.length > 0
@@ -149,6 +154,12 @@ watch(results, () => {
 // sync：顶栏在回车时才把最后几个字同步过来，这里要当场换成新词的结果
 watch(() => ui.searchQuery, updateVisibility, { flush: 'sync' })
 
+/** 刚打的字还没生效时，眼前仍是上一个词的结果：这一下不算，免得打开不相干的网站 */
+function onPick(item: SearchResultItem) {
+  if (props.typing !== undefined && props.typing !== ui.searchQuery) return
+  select(item)
+}
+
 function select(item: SearchResultItem) {
   ui.searchQuery = ''
   open.value = false // 放在清空之后：清空会触发 updateVisibility，光标还在框里时又会展开
@@ -185,6 +196,8 @@ function onKeydown(e: KeyboardEvent) {
     toastStore.confirmOpen || authStore.authModalOpen ||
     document.querySelector('.cmd-mask.open')
   ) return
+  // 焦点在清除按钮上时，回车和方向键归按钮自己
+  if (e.key !== 'Escape' && !(e.target as HTMLElement).matches('.search-input')) return
   const shown = visible.value // 先取一次结果，大库才会开始检索这个词
   if (e.key === 'Enter' && open.value && activeIdx.value < 0 && isSearchPending(ui.searchQuery)) {
     e.preventDefault()

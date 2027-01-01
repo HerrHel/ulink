@@ -17,11 +17,11 @@ import { bookmarkDefaults } from '../../lib/bookmarkDefaults.js'
 import { isDataHydrated } from '../../lib/dataReady.js'
 import { isAiEnabled } from '../../lib/ai/aiEnabled.js'
 import { isPrivateUrl } from '../../lib/ai/urlGuard.js'
-import { toast, toastWithUndo } from '../../lib/toast.js'
-import { savedMessage, savedWhere, undoSave } from '../../lib/saveNotice.js'
+import { toast } from '../../lib/toast.js'
+import { savedWhere, undoSave, pinPlace } from '../../lib/saveNotice.js'
 import { t } from '../../i18n/index.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
-import { findDuplicateBookmarks, loadBookmarkAssist, openBmModal } from './useBookmark.js'
+import { findDuplicateBookmarks, loadBookmarkAssist, announceSaved } from './useBookmark.js'
 import type { Bookmark } from '../../types.js'
 
 export type QuickSaveResult =
@@ -78,17 +78,22 @@ export async function quickSaveUrl(input: string, force = false): Promise<QuickS
     return { status: 'failed' }
   }
 
+  // 下面要等标题识别：存到哪由点「存下」那一刻决定，途中切分类不影响
+  const here = pinPlace()
+  const ui = useUIStore()
+  const catId = ui.curCat
+
   const known = shared?.title ? null : knownTitle(url)
   const quick = known
     ? await Promise.race([known, new Promise<null>((r) => { setTimeout(() => r(null), TITLE_WAIT_MS) })])
     : shared!.title
+  if (!here()) return { status: 'failed' }
   const ds = useDataStore()
   // 查重放在等待之后：中间没有别的异步，不会重复写入
   const exact = force ? null : findDuplicateBookmarks(url).exact
   if (exact) return { status: 'duplicate', id: exact.id, title: displayText(exact.title) || domain(url), where: savedWhere(exact) }
 
-  const ui = useUIStore()
-  const cat = ui.curCat === CAT_ALL ? undefined : ds.categoryMap[ui.curCat]
+  const cat = catId === CAT_ALL ? undefined : ds.categoryMap[catId]
   const bm: Bookmark = {
     ...bookmarkDefaults(ds.nextBookmarkOrder()),
     title: quick || domain(url),
@@ -102,9 +107,8 @@ export async function quickSaveUrl(input: string, force = false): Promise<QuickS
     attributes: {},
   }
   if (ds.addBookmark(bm) === false) return { status: 'failed' }
-  saveAppData()
   const undo = undoSave(bm.id)
-  toastWithUndo(savedMessage(bm.categoryId), undo.run, undefined, { label: t('msg.editSaved'), run: () => { void openBmModal(bm.id) } })
+  await announceSaved(bm, saveAppData(), undo.run, here)
 
   // 读网页的接口只对登录用户开放；分享文字里的标题通常比网页标题准
   const readPage = !!known && ui.smartFillEnabled && isAiEnabled() && useAuthStore().isLoggedIn && !isPrivateUrl(url)

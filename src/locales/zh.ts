@@ -80,6 +80,7 @@ export const zh = {
     aiFindSites: '用 AI 找相关网站',
     showAllMatches: '查看全部书签里的 {n} 条',
     clearTagFilter: '清除标签筛选，查看 {n} 条',
+    clearAllFilter: '清除全部筛选，查看 {n} 条',
     group: '笔记',
     unnamedGroup: '未命名笔记',
     unnamedBookmark: '未命名书签',

@@ -16,7 +16,8 @@ interface ToastItem {
   transition: string
 }
 
-export interface ToastExtra { label: string; run: () => void }
+/** detail：另起一行的小字（如分类与收藏时间），标题再长也不会被挤掉 */
+export interface ToastExtra { label: string; run: () => void; detail?: string }
 
 interface UndoToast {
   msg: string

@@ -45,7 +45,13 @@
 }
 .undo-toast-in{opacity:1;transform:translateX(-50%) translateY(0)}
 .undo-toast-out{opacity:0;transform:translateX(-50%) translateY(-100%);transition:opacity 0.3s ease-in,transform 0.3s ease-in}
-.undo-toast-msg{margin-right:2px}
+.undo-toast-msg{margin-right:2px;min-width:0}
+.undo-toast-detail{display:block;margin-top:2px;font-size:var(--fs-xs);font-weight:400;opacity:0.7}
+/* 带网页标题的提示：标题可能很长，最多两行 */
+.undo-toast.has-extra{max-width:min(640px,calc(100vw - 24px));box-sizing:border-box}
+.has-extra .undo-toast-msg{white-space:normal;overflow-wrap:anywhere}
+.has-extra .undo-toast-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.has-extra .undo-toast-btn,.has-extra .undo-toast-countdown{flex-shrink:0}
 .undo-toast-btn{
   background:var(--surface-hover);border:1px solid var(--border);
   color:var(--text);cursor:pointer;
@@ -76,5 +82,6 @@
 /* 窄屏：消息长、按钮多时换行，别超出屏幕 */
 @media (max-width:768px){
   .undo-toast{box-sizing:border-box;width:max-content;max-width:calc(100vw - 24px);flex-wrap:wrap;justify-content:center;row-gap:8px}
+  .undo-toast-msg{max-width:100%;white-space:normal;overflow-wrap:anywhere}
   .undo-toast-extra ~ .undo-toast-countdown{display:none}
 }

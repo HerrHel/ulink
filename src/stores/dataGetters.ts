@@ -7,7 +7,7 @@ import { isProUser } from '../composables/domain/useEntitlement.js'
 import { useUIStore } from './ui.js'
 import { searchBookmarkIds, searchGroupIds } from '../lib/search.js'
 import { _filterAttrs, _sortItems } from '../lib/dataQuery.js'
-import { _mergeShadow } from './dataShared.js'
+import { _mergeShadow, type SearchScopeCounts } from './dataShared.js'
 import { readParentId } from '../lib/legacyFields.js'
 import type { DataState } from './dataShared.js'
 import { shadowVersion, shadowData, shadowHasAny } from './shareShadow.js'
@@ -62,6 +62,19 @@ export function listScope(ui: { curCat: string; searchQuery: string; searchInCat
   return ui.searchQuery.trim() && !ui.searchInCat ? CAT_ALL : ui.curCat
 }
 
+/** 补上各级上级：子书签没有自己的卡片，靠上级卡片露出来 */
+function withParents(ids: Iterable<string>, byId: Record<string, Bookmark>): Set<string> {
+  const out = new Set(ids)
+  for (const id of [...out]) {
+    const b = byId[id]
+    if (!b || b.deletedAt) continue
+    const seen = new Set<string>()
+    let pid = b.parentId
+    while (pid && !seen.has(pid)) { seen.add(pid); out.add(pid); pid = byId[pid]?.parentId }
+  }
+  return out
+}
+
 export const dataGetters = {
   bookmarksByCategory(state: DataState) { return byCategory(state.bookmarks) },
   groupsByCategory(state: DataState) { return byCategory(state.siblingGroups) },
@@ -92,16 +105,7 @@ export const dataGetters = {
     const matchIds = searchBookmarkIds(state.bookmarks, q, state.customAttributes, state._searchVersion, false, ui.semanticSearchEnabled && isProUser())
     if (!matchIds) return null
     // 子书签没有自己的卡片：命中时把上级卡片带出来，否则下拉有结果、列表却显示「无匹配」
-    const hits = new Set<string>(matchIds)
-    const byId = this.bookmarkMap
-    for (const id of matchIds) {
-      const b = byId[id]
-      if (!b?.parentId || b.deletedAt) continue
-      let pid: string | undefined = b.parentId
-      const seen = new Set<string>()
-      while (pid && !seen.has(pid)) { seen.add(pid); hits.add(pid); pid = byId[pid]?.parentId || undefined }
-    }
-    return hits
+    return withParents(matchIds, this.bookmarkMap)
   },
   /** 搜索命中的笔记 id（全库） */
   searchGroupHits(this: DataStoreThis, state: DataState): Set<string> | null {
@@ -117,18 +121,38 @@ export const dataGetters = {
     const matchIds = searchGroupIds(state.siblingGroups, q, this.bookmarkMap, state.customAttributes, state._searchVersion, false, ui.semanticSearchEnabled && isProUser())
     return matchIds
   },
-  /** 搜索结果张数（顶层卡片）：全部 / 当前分类，以及全部里不计标签筛选的张数 */
-  searchScopeCounts(this: DataStoreThis, state: DataState): { all: number; cat: number; untagged: number } {
+  /** 搜索命中且过了标签筛选的书签 id；子书签自己符合标签时，上级卡片没这个标签也留着 */
+  searchShownIds(this: DataStoreThis, state: DataState): Set<string> | null {
     const ui = useUIStore()
-    const bmHits = this.searchBookmarkHits
-    const groupHits = this.searchGroupHits
+    const hits = this.searchBookmarkHits
+    if (!hits || (!ui.activeAttrs.length && !ui.excludedAttrs.length)) return hits
+    const kept = _filterAttrs(state.bookmarks.filter(b => !b.deletedAt && hits.has(b.id)), ui)
+    return withParents(kept.map(b => b.id), this.bookmarkMap)
+  },
+  /** 搜索结果张数（按卡片）：全部 / 当前分类，以及各自不计标签筛选的张数 */
+  searchScopeCounts(this: DataStoreThis, state: DataState): SearchScopeCounts {
+    const ui = useUIStore()
     const byId = this.bookmarkMap
-    const rows = [
-      ...(bmHits ? state.bookmarks.filter(b => !b.deletedAt && bmHits.has(b.id) && (!b.parentId || !byId[b.parentId] || byId[b.parentId].deletedAt)) : []),
-      ...(groupHits ? state.siblingGroups.filter(g => !g.deletedAt && groupHits.has(g.id)) : []),
-    ]
-    const kept = _filterAttrs(rows, ui)
-    return { all: kept.length, cat: kept.filter(r => (r.categoryId || CAT_UNCATEGORIZED) === ui.curCat).length, untagged: rows.length }
+    const shown = this.searchShownIds
+    const count = { all: 0, cat: 0, untagged: 0, catUntagged: 0 }
+    const add = (row: Bookmark | SiblingGroup, kept: boolean) => {
+      const inCat = (row.categoryId || CAT_UNCATEGORIZED) === ui.curCat
+      count.untagged++
+      if (inCat) count.catUntagged++
+      if (!kept) return
+      count.all++
+      if (inCat) count.cat++
+    }
+    const bmHits = this.searchBookmarkHits
+    if (bmHits) for (const b of state.bookmarks) {
+      if (b.deletedAt || !bmHits.has(b.id) || (b.parentId && byId[b.parentId] && !byId[b.parentId].deletedAt)) continue
+      add(b, !!shown?.has(b.id))
+    }
+    const groupHits = this.searchGroupHits
+    if (groupHits) for (const g of state.siblingGroups) {
+      if (!g.deletedAt && groupHits.has(g.id)) add(g, _filterAttrs([g], ui).length > 0)
+    }
+    return count
   },
   /** 过滤后的书签列表（排除软删除） */
   filteredBookmarks(this: DataStoreThis, state: DataState): Bookmark[] {
@@ -138,11 +162,8 @@ export const dataGetters = {
     const category = scope === CAT_ALL ? undefined : this.bookmarksByCategory.get(scope)
     let bm = scope === CAT_ALL ? state.bookmarks.filter(b => !b.deletedAt) : category ?? []
     const q = ui.searchQuery
-    if (q.trim()) {
-      const hits = this.searchBookmarkHits
-      if (hits) bm = bm.filter(b => hits.has(b.id))
-    }
-    bm = _filterAttrs(bm, ui)
+    const shown = q.trim() ? this.searchShownIds : null
+    bm = shown ? bm.filter(b => shown.has(b.id)) : _filterAttrs(bm, ui)
     // 与 filteredGroups / useCombinedList 统一用 updatedAt：同一「新→旧」排序
     // 不能因书签网格用 createdAt 而与合并列表顺序不一致。
     if (bm === category) bm = bm.slice()

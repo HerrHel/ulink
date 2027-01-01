@@ -55,7 +55,8 @@ for (const [device, viewport] of [['pc', { width: 1280, height: 800 }], ['phone'
     // 再存同一页：写明在哪、多久前，可直接看原来那条
     await page.waitForTimeout(1500) // 等落盘
     await shareIn('换个名字')
-    await expect(page.getByText(/已经存过「论文检索」（未分类 · /)).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText('已经存过「论文检索」')).toBeVisible({ timeout: 15000 })
+    await expect(page.locator('.undo-toast-detail')).toHaveText(/^未分类 · /)
     await shot(page, `${device}-duplicate`)
     await page.getByTestId('lv-toast-extra').click()
     await expect(page.getByTestId('lv-bm-title')).toHaveValue('论文检索')
@@ -90,3 +91,39 @@ for (const [device, viewport] of [['pc', { width: 1280, height: 800 }], ['phone'
     await shot(page, `${device}-scroll-back`)
   })
 }
+
+for (const width of [320, 375, 1280]) {
+  test(`宽 ${width}：重复提示的标题再长也不出屏，按钮完整可点`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 })
+    const title = 'ExtremelyLongUnbrokenEnglishTitle'.repeat(4) + '最新免费在线图片处理工具大全合集推荐'.repeat(4)
+    const url = `/app?ext_save=1&ext_save_url=${encodeURIComponent('https://long.example/x')}&ext_save_title=${encodeURIComponent(title)}`
+    await page.goto(url, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByText('已存到本机「未分类」')).toBeVisible({ timeout: 15000 })
+    await page.waitForTimeout(1500) // 等落盘
+    await page.goto(url, { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.undo-toast-detail')).toBeVisible({ timeout: 15000 })
+    await shot(page, `dup-long-${width}`)
+    const boxes = await page.locator('.undo-toast').evaluate((el) => [el, ...el.querySelectorAll('.undo-toast-text, .undo-toast-detail, button')].map((n) => { const r = n.getBoundingClientRect(); return [r.left, r.right, r.height] }))
+    for (const [left, right] of boxes) {
+      expect(left).toBeGreaterThanOrEqual(0)
+      expect(right).toBeLessThanOrEqual(width)
+    }
+    expect(boxes[1][2]).toBeLessThan(60) // 标题最多两行
+    await page.getByTestId('lv-toast-extra').click()
+    await expect(page.getByTestId('lv-bm-modal')).toBeVisible()
+  })
+}
+
+test('搜索框里 Tab 到清除按钮按回车，只清空不打开网站', async ({ page, context }) => {
+  await page.goto('/app', { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('lv-card-grid').waitFor({ state: 'attached', timeout: 15000 })
+  const search = page.getByTestId('lv-search-input')
+  await search.click()
+  await search.fill('GitHub')
+  await expect(page.locator('.search-suggest-item').first()).toBeVisible()
+  await page.keyboard.press('Tab')
+  await expect(page.getByTestId('lv-search-clear')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(search).toHaveValue('')
+  expect(context.pages()).toHaveLength(1)
+})

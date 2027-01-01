@@ -9,6 +9,9 @@ import { useToastStore } from '../../stores/toast.js'
 import { preloadSearchLibs, clearSearchCache } from '../../lib/search.js'
 import { savedMessage, savedWhere, undoSave } from '../../lib/saveNotice.js'
 import { agoText } from '../../lib/agoText.js'
+import { __testMarkDataReady } from '../../lib/dataReady.js'
+import { bmForm, openBmModal, saveFromExtension } from '../../composables/domain/useBookmark.js'
+import * as app from '../../stores/app.js'
 import AppHeader from '../../components/shell/AppHeader.vue'
 import SearchScope from '../../components/shell/SearchScope.vue'
 import CardGrid from '../../components/cards/CardGrid.vue'
@@ -95,7 +98,7 @@ describe('搜索范围', () => {
     const ui = useUIStore()
     ui.curCat = 'mail'
     ui.searchQuery = '樱桃'
-    expect(useDataStore().searchScopeCounts).toEqual({ all: 1, cat: 0, untagged: 1 })
+    expect(useDataStore().searchScopeCounts).toEqual({ all: 1, cat: 0, untagged: 1, catUntagged: 0 })
   })
 
   it('空结果：被分类挡住给查看全部，被标签挡住给清除标签，都没有才找 AI', async () => {
@@ -118,6 +121,127 @@ describe('搜索范围', () => {
     ui.searchQuery = 'zzqqxx'
     await nextTick()
     expect(grid.find('[data-testid="lv-empty-ai"]').exists()).toBe(true)
+  })
+})
+
+describe('误操作与组合筛选', () => {
+  it('分类和标签一起挡住时一次清掉，条数说到做到', async () => {
+    const ui = useUIStore()
+    const grid = show(CardGrid)
+    show(AppHeader)
+    ui.searchQuery = '苹果'
+    ui.curCat = 'mail'
+    ui.activeAttrs = ['nope']
+    await nextTick()
+    // 当前分类里就有一条：只清标签，报当前分类的条数
+    expect(grid.find('[data-testid="lv-empty-tags"]').text()).toContain('1')
+    ui.searchQuery = '樱桃'
+    await nextTick()
+    const both = grid.find('[data-testid="lv-empty-both"]')
+    expect(both.text()).toBe('清除全部筛选，查看 1 条')
+    await both.trigger('click')
+    expect(ids()).toHaveLength(2) // 子书签和带出来的上级，同一张卡
+    expect(useDataStore().searchScopeCounts.all).toBe(1)
+  })
+
+  it('子书签自己有标签、上级没有：列表留着上级卡片，下拉只列子书签', async () => {
+    setBms([bm('hub', '代码站', 'tools'), bm('kid', '项目后台', 'tools', { parentId: 'hub', attributes: { work: true } })])
+    clearSearchCache()
+    const ui = useUIStore()
+    const w = show(AppHeader)
+    ui.activeAttrs = ['work']
+    ui.searchQuery = '项目后台'
+    await nextTick()
+    expect(ids()).toEqual(['hub', 'kid'])
+    expect(useDataStore().searchScopeCounts.all).toBe(1)
+    expect(w.findAll('.ss-name').map(x => x.text())).toEqual(['项目后台'])
+    const grid = show(CardGrid)
+    ui.layoutMode = 'list'
+    await nextTick()
+    expect(grid.find('[data-testid="lv-hit-sub"]').text()).toBe('↳ 项目后台')
+    ui.searchQuery = ''
+    expect(ids()).toEqual(['kid']) // 没在搜索时标签筛选照旧
+  })
+
+  it('焦点在清除按钮上按回车不打开网站；字还没生效时点不到上一轮结果', async () => {
+    const ui = useUIStore()
+    const w = show(AppHeader)
+    const input = w.find('.search-input')
+    ui.searchQuery = ''
+    setBms([bm('mine', '我的', 'tools'), bm('apple', '苹果', 'tools')])
+    clearSearchCache()
+    ;(input.element as HTMLInputElement).focus()
+    await nextTick()
+    expect(w.findAll('.ss-name').length).toBeGreaterThan(0)
+    await input.setValue('苹果')
+    expect(w.findAll('.ss-name')).toHaveLength(0) // 一有字就收起最近收藏
+    ui.searchQuery = '苹果'
+    await nextTick()
+    await w.find('[data-testid="lv-search-clear"]').trigger('keydown', { key: 'Enter' })
+    expect(opened).toEqual([])
+    await input.setValue('苹果派')
+    await w.find('.search-suggest-item').trigger('click')
+    expect(opened).toEqual([])
+  })
+})
+
+describe('保存提示的安全', () => {
+  const save = () => saveFromExtension('https://new.example/a', '新网页')
+  const extra = () => useToastStore().undoToast?.extra
+  const newBm = () => useDataStore().bookmarks.find(b => b.title === '新网页')!
+  beforeEach(() => { __testMarkDataReady(); bmForm.isOpen = false })
+
+  it('打开表单时收起提示；表单开着时点「修改」不覆盖草稿', async () => {
+    const disk = vi.spyOn(app, 'saveAppData').mockResolvedValue(true)
+    save()
+    await vi.waitFor(() => expect(extra()?.label).toBe('修改'))
+    const run = extra()!.run
+    await openBmModal('apple')
+    await vi.waitFor(() => expect(extra()).toBeUndefined()) // 有 0.3 秒退场动画
+    bmForm.notes = '写了一半'
+    run()
+    await nextTick()
+    expect([bmForm.id, bmForm.notes]).toEqual(['apple', '写了一半'])
+    bmForm.isOpen = false
+    useDataStore().deleteBookmark(newBm().id)
+    run()
+    await nextTick()
+    expect(bmForm.isOpen).toBe(false)
+    disk.mockRestore()
+  })
+
+  it('进出私密空间后提示收起，旧操作也不再生效', async () => {
+    vi.spyOn(app, 'saveAppData').mockResolvedValue(true)
+    show(ToastContainer)
+    save()
+    await vi.waitFor(() => expect(extra()).toBeTruthy())
+    const edit = extra()!.run
+    const undo = undoSave(newBm().id)
+    useUIStore().curSpace = 'vault'
+    await vi.waitFor(() => expect(extra()).toBeUndefined())
+    edit()
+    await undo.run()
+    await nextTick()
+    expect(bmForm.isOpen).toBe(false)
+    expect(newBm().deletedAt).toBeFalsy()
+  })
+
+  it('没写进本机就不说已保存；连存两个各归各的', async () => {
+    const disk = vi.spyOn(app, 'saveAppData').mockResolvedValue(false)
+    const says = vi.spyOn(useToastStore(), 'show')
+    save()
+    await vi.waitFor(() => expect(says).toHaveBeenCalled())
+    expect(says.mock.lastCall![0]).toContain('没能写入')
+    expect(extra()).toBeUndefined()
+
+    disk.mockResolvedValue(true)
+    saveFromExtension('https://one.example/', '第一个')
+    saveFromExtension('https://two.example/', '第二个')
+    await vi.waitFor(() => expect(extra()).toBeTruthy())
+    await nextTick()
+    extra()!.run()
+    await vi.waitFor(() => expect(bmForm.isOpen).toBe(true))
+    expect(bmForm.title).toBe('第二个')
   })
 })
 

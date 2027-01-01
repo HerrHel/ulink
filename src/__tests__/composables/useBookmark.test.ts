@@ -2285,8 +2285,8 @@ describe('saveFromExtension 扩展端一键静默保存书签编排', () => {
     const res = saveFromExtension('https://dup.example', 'C')
     expect(res).toBe(false)
     expect(mockData.addBookmark).not.toHaveBeenCalled()
-    const [msg, label, run] = vi.mocked(toastWithAction).mock.lastCall!
-    expect([msg, label]).toEqual(['已经存过「已存在」（未分类）', '仍然保存'])
+    const [msg, label, run, , extra] = vi.mocked(toastWithAction).mock.lastCall!
+    expect([msg, label, extra?.detail]).toEqual(['已经存过「已存在」', '仍然保存', '未分类'])
     run()
     expect(mockData.addBookmark).toHaveBeenCalledTimes(1)
   })
@@ -2303,6 +2303,7 @@ describe('saveFromExtension 扩展端一键静默保存书签编排', () => {
     expect(typeof added.id).toBe('string')
     expect(added.id).toBeTruthy()
     expect(saveAppData).toHaveBeenCalledTimes(1)
+    await Promise.resolve()
     expect(toastWithUndo).toHaveBeenCalledWith(expect.stringContaining('「未分类」'), expect.any(Function), undefined, { label: '修改', run: expect.any(Function) })
     expect(mockToastWithUndo.undoFn).not.toBeNull()
   })
@@ -2352,6 +2353,7 @@ describe('saveFromExtension 扩展端一键静默保存书签编排', () => {
     const addedId = (mockData.addBookmark.mock.calls[0][0] as any).id
     expect(mockData.deleteBookmark).not.toHaveBeenCalled()
     expect(debouncedSaveAppData).not.toHaveBeenCalled()
+    await Promise.resolve()
     // 触发撤销
     mockToastWithUndo.undoFn!()
     expect(mockData.deleteBookmark).toHaveBeenCalledTimes(1)

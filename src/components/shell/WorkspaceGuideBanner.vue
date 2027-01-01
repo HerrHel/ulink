@@ -106,7 +106,7 @@
       >
       <button type="submit" class="btn btn-primary btn-sm" data-testid="lv-retention-add" :aria-busy="saving">{{ t(saving ? 'retention.savingUrl' : 'retention.saveUrl') }}</button>
       <p id="wsGuideError" class="ws-guide-error" aria-live="polite">{{ error }}</p>
-      <button v-if="existingId" type="button" class="ws-guide-link" data-testid="lv-retention-view" @click="openBmModal(existingId)">{{ t('msg.viewSaved') }}</button>
+      <button v-if="existingId" type="button" class="ws-guide-link" data-testid="lv-retention-view" @click="openSaved(existingId)">{{ t('msg.viewSaved') }}</button>
       <button v-if="existingId" type="button" class="ws-guide-link" data-testid="lv-retention-force" :disabled="saving" @click="submit(true)">{{ t('msg.saveAnyway') }}</button>
     </form>
   </aside>
@@ -120,7 +120,7 @@ import { isDesktopEdge } from '../../lib/browserEnv.js'
 import { webSaveBookmarklet } from '../../lib/webSaveBookmarklet.js'
 import { lastImportCount } from '../../lib/retentionPrompts.js'
 import { quickSaveUrl } from '../../composables/domain/quickSave.js'
-import { openBmModal } from '../../composables/domain/useBookmark.js'
+import { openSaved } from '../../composables/domain/useBookmark.js'
 import { useDataStore } from '../../stores/data.js'
 import type { WorkspacePrompt } from '../../lib/retentionPrompts.js'
 
@@ -184,6 +184,8 @@ async function submit(force = false) {
       if (url.value.trim() === text) url.value = ''
       // 收起手机键盘，好看到刚存下的书签；电脑上留在输入框里接着存
       if (props.touch) inputEl.value?.blur()
+    } else if (url.value.trim() !== text) {
+      // 等待期间已换成别的网址：上一个的结果不显示在新网址下面
     } else if (res.status === 'duplicate') {
       error.value = t('retention.urlDuplicate', { title: res.title, where: res.where })
       existingId.value = res.id

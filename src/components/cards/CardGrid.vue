@@ -15,7 +15,8 @@
       <h3>{{ t('common.noResults') }}</h3>
       <!-- 本地其实有，只是被分类或标签挡住：先指回去，不急着去找别的网站 -->
       <button v-if="blockedBy === 'cat'" type="button" class="btn btn-secondary btn-sm empty-ai-btn" data-testid="lv-empty-all" @click="ui.searchInCat = false">{{ tN('cards.showAllMatches', counts.all) }}</button>
-      <button v-else-if="blockedBy === 'tag'" type="button" class="btn btn-secondary btn-sm empty-ai-btn" data-testid="lv-empty-tags" @click="clearTags">{{ tN('cards.clearTagFilter', counts.untagged) }}</button>
+      <button v-else-if="blockedBy === 'tag'" type="button" class="btn btn-secondary btn-sm empty-ai-btn" data-testid="lv-empty-tags" @click="clearTags">{{ tN('cards.clearTagFilter', ui.searchInCat ? counts.catUntagged : counts.untagged) }}</button>
+      <button v-else-if="blockedBy === 'both'" type="button" class="btn btn-secondary btn-sm empty-ai-btn" data-testid="lv-empty-both" @click="clearAll">{{ tN('cards.clearAllFilter', counts.untagged) }}</button>
       <button v-else-if="aiSearchQ" type="button" class="btn btn-secondary btn-sm empty-ai-btn" data-testid="lv-empty-ai" @click="onAiSearch">{{ t('cards.aiFindSites') }}</button>
     </div>
     <div v-else class="empty" data-testid="lv-empty">
@@ -52,8 +53,18 @@ const bookmarkIcon = I.emptyBookmark
 const isFiltered = computed(() => !!ui.searchQuery?.trim() || ui.activeAttrs.length > 0)
 // 无匹配时才给全网找站入口（搜索下拉不再常驻），分享态 / 关闭 AI 时不显示
 const aiSearchQ = computed(() => (!ui.shareMode && ui.aiEnabled ? (ui.searchQuery || '').trim() : ''))
-const counts = computed(() => ui.searchQuery?.trim() && !ui.shareMode ? ds.searchScopeCounts : { all: 0, cat: 0, untagged: 0 })
-const blockedBy = computed(() => (counts.value.all ? 'cat' : counts.value.untagged ? 'tag' : ''))
+const counts = computed(() => ui.searchQuery?.trim() && !ui.shareMode ? ds.searchScopeCounts : { all: 0, cat: 0, untagged: 0, catUntagged: 0 })
+/** 是什么挡住了本地结果；按钮上的条数就是点下去会出现的条数 */
+const blockedBy = computed(() => {
+  const { all, untagged, catUntagged } = counts.value
+  if (all) return 'cat'
+  if (!untagged) return ''
+  return !ui.searchInCat || catUntagged ? 'tag' : 'both'
+})
+function clearAll() {
+  clearTags()
+  ui.searchInCat = false
+}
 function clearTags() {
   ui.activeAttrs = []
   ui.excludedAttrs = []

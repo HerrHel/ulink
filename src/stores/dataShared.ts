@@ -193,6 +193,8 @@ export function makeDataState(): DataState {
   }
 }
 
+export interface SearchScopeCounts { all: number; cat: number; untagged: number; catUntagged: number }
+
 /**
  * DataStoreThis — 各拆分文件内 action/getter 的 `this` 形状（全 store：state + getters + actions）。
  *
@@ -233,7 +235,8 @@ export interface DataStoreThis {
   groupsByCategory: Map<string, SiblingGroup[]>
   searchBookmarkHits: Set<string> | null
   searchGroupHits: Set<string> | null
-  searchScopeCounts: { all: number; cat: number; untagged: number }
+  searchShownIds: Set<string> | null
+  searchScopeCounts: SearchScopeCounts
   filteredBookmarks: Bookmark[]
   filteredGroups: SiblingGroup[]
   trashedBookmarks: Bookmark[]

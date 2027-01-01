@@ -2,6 +2,7 @@ import { reactive } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { useE2EStore } from '../../stores/e2e.js'
+import { useToastStore } from '../../stores/toast.js'
 import { saveAppData, debouncedSaveAppData } from '../../stores/app.js'
 import { useExtPanelStore } from '../../stores/extPanel.js'
 import { favicon, domain, fixUrl, displayText } from '../../utils.js'
@@ -9,7 +10,7 @@ import { parseSharedLink } from '../../lib/sharedLink.js'
 import { useAuthStore } from '../../stores/auth.js'
 
 import { toast, toastWithUndo, toastWithAction, showConfirm, showChoice } from '../../lib/toast.js'
-import { savedMessage, savedWhere, undoSave } from '../../lib/saveNotice.js'
+import { savedMessage, savedWhere, undoSave, pinPlace } from '../../lib/saveNotice.js'
 import { t } from '../../i18n/index.js'
 import { collectDescendantIds } from '../../lib/collectSubIds.js'
 import { bookmarkDefaults } from '../../lib/bookmarkDefaults.js'
@@ -239,6 +240,9 @@ export async function openBmModal(editId?: string) {
     const ds = useDataStore()
     const ui = useUIStore()
     const bm = editId ? ds.bookmarkMap[editId] : null
+    // 上一次保存留下的「修改 / 查看」不再压在表单上面
+    const notice = useToastStore()
+    if (notice.undoToast?.extra) notice.dismissUndo()
 
     bmForm.id = bm?.id || ''
     // E2E 密文（未解锁/解不开）不进编辑框：displayText 过滤为空，避免密文长串进表单
@@ -327,6 +331,27 @@ export async function openBmModal(editId?: string) {
   } finally { _opening = false }
 }
 
+/** 从提示里打开刚存的 / 已有的书签：换过账号或空间、书签没了、正在填别的表单时都不打开 */
+export function openSaved(id: string, here: () => boolean = () => true): void {
+  const bm = here() ? useDataStore().bookmarkMap[id] : undefined
+  if (!bm || bm.deletedAt) toast(t('msg.savedGone'), false)
+  else if (bmForm.isOpen) toast(t('msg.finishFormFirst'), false)
+  else void openBmModal(id)
+}
+
+/** 写进本机存储后才说「已保存」；没写进去就如实说 */
+async function afterSaved(saving: Promise<boolean>, done: () => void): Promise<void> {
+  if (await saving === false) toast(t('msg.savedNotPersisted'), false)
+  else done()
+}
+
+/** 快速保存后的提示：存到哪，可「修改」「撤回」 */
+export function announceSaved(bm: Bookmark, saving: Promise<boolean>, undo: () => void, here: () => boolean): Promise<void> {
+  return afterSaved(saving, () => {
+    if (here()) toastWithUndo(savedMessage(bm.categoryId), undo, undefined, { label: t('msg.editSaved'), run: () => openSaved(bm.id, here) })
+  })
+}
+
 /** 弹窗开着时才解锁（打开时取消过解锁）：把没解出来的密码补进框里；用户已输入新密码则不动 */
 export async function loadUnreadPassword(): Promise<void> {
   const id = bmForm.id
@@ -406,7 +431,12 @@ async function confirmNewUrl(url: string): Promise<boolean> {
 
   if (exact) {
     const choice = await askSamePage(exact)
-    if (choice === 'view') await openBmModal(exact.id)
+    if (choice === 'view') {
+      // 询问期间可能已在别的设备上删掉：留在原来的表单里
+      const live = useDataStore().bookmarkMap[exact.id]
+      if (!live || live.deletedAt) toast(t('msg.savedGone'), false)
+      else await openBmModal(exact.id)
+    }
     if (choice !== 'keep') return false
     asked = true
   }
@@ -522,9 +552,10 @@ export async function saveBm() {
           ds.updateGroup(targetGid, { bookmarkIds: [...sg.bookmarkIds, newBm.id] })
         }
       }
-      saveAppData()
       // 子书签跟着上级显示，收进笔记的去向用户刚选过，都不提分类
-      toast(newBm.parentId || addedToNote ? t('msg.bookmarkAdded') : savedMessage(newBm.categoryId))
+      const done = newBm.parentId || addedToNote ? t('msg.bookmarkAdded') : savedMessage(newBm.categoryId)
+      // 不等写完就关弹窗，只是写进去了才说「已保存」
+      void afterSaved(saveAppData(), () => toast(done))
     }
     if (bmForm.id) saveAppData()
     // 学习用户对 AI 结果的修正（标题 / 备注 / 分类）：只对比 AI 实际填入过的字段
@@ -1031,8 +1062,10 @@ export function saveFromExtension(url: string, title?: string, notes?: string, f
 
   const exact = force ? null : findDuplicateBookmarks(safeUrl, undefined, undefined, true).exact
   if (exact) {
-    toastWithAction(t('msg.urlExistsBookmark', { title: displayText(exact.title) || t('common.unnamed'), where: savedWhere(exact) }), t('msg.saveAnyway'),
-      () => { saveFromExtension(url, title, notes, true) }, undefined, { label: t('msg.viewSaved'), run: () => { void openBmModal(exact.id) } })
+    const here = pinPlace()
+    toastWithAction(t('msg.urlExistsBookmark', { title: displayText(exact.title) || t('common.unnamed') }), t('msg.saveAnyway'),
+      () => { if (here()) saveFromExtension(url, title, notes, true); else toast(t('msg.savedGone'), false) },
+      undefined, { label: t('msg.viewSaved'), run: () => openSaved(exact.id, here), detail: savedWhere(exact) })
     return false
   }
 
@@ -1051,8 +1084,7 @@ export function saveFromExtension(url: string, title?: string, notes?: string, f
   }
 
   if (ds.addBookmark(newBm) === false) return false
-  saveAppData()
-  toastWithUndo(savedMessage(newBm.categoryId), undoSave(newBm.id).run, undefined, { label: t('msg.editSaved'), run: () => { void openBmModal(newBm.id) } })
+  void announceSaved(newBm, saveAppData(), undoSave(newBm.id).run, pinPlace())
 
   return true
 }

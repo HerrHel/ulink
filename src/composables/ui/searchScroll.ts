@@ -31,9 +31,13 @@ export function onSearchStart(): void {
 export async function onSearchEnd(): Promise<void> {
   const ui = useUIStore()
   const input = searchInput()
-  // 手机上往下滚会收起搜索框：光标还在里面时先不动，离开后再回去
+  // 手机上往下滚会收起搜索框：光标还在里面时先不动，离开后再回去；期间用户自己滚走了就不拉回
   if (ui.isMobile && input && document.activeElement === input) {
-    input.addEventListener('blur', () => { if (!ui.searchQuery.trim()) void restore() }, { once: true })
+    input.addEventListener('blur', () => {
+      if (ui.searchQuery.trim()) return
+      if ((scroller()?.scrollTop ?? 0) > 200) saved = null
+      else void restore()
+    }, { once: true })
     return
   }
   await restore()

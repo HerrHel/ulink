@@ -51,7 +51,7 @@
         <button v-if="localQuery" type="button" class="search-clear" data-testid="lv-search-clear" :title="t('common.clear')" :aria-label="t('common.clear')"
                 @mousedown.prevent @click="clearSearch" v-html="I.close"></button>
       </div>
-      <SearchSuggest ref="suggestRef" />
+      <SearchSuggest ref="suggestRef" :typing="localQuery" />
     </div>
     <div class="header-right">
       <!-- Share readonly mode：右上角写类按钮整体换成「保存至我的库」+ 布局切换与主题切换 -->

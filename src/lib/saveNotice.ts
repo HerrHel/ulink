@@ -19,6 +19,13 @@ function catName(id: string | undefined): string {
   return name.length > 16 ? name.slice(0, 16) + '…' : name
 }
 
+/** 记下现在是哪个账号、哪个空间的数据；之后调用返回是否仍是同一份。换过就不能再按旧 id 改删 */
+export function pinPlace(): () => boolean {
+  const owner = getDataOwner()
+  const space = useUIStore().curSpace
+  return () => getDataOwner() === owner && useUIStore().curSpace === space
+}
+
 /** 「已保存到「设计工具」」；没登录、断网时说明还只在本机 */
 export function savedMessage(categoryId: string | undefined): string {
   const name = catName(categoryId)
@@ -46,6 +53,8 @@ export function undoSave(id: string): { run: () => Promise<void>; autoEdit: (fn:
   const ds = useDataStore()
   const print = () => { const bm = ds.bookmarkMap[id]; return bm ? itemFingerprint(bm) : 0 }
   let saved = print()
+  const here = pinPlace()
+  const gone = () => { const bm = ds.bookmarkMap[id]; return !here() || !bm || !!bm.deletedAt }
   return {
     autoEdit(fn) {
       const untouched = print() === saved
@@ -53,9 +62,13 @@ export function undoSave(id: string): { run: () => Promise<void>; autoEdit: (fn:
       if (untouched) saved = print()
     },
     async run() {
-      const bm = ds.bookmarkMap[id]
-      if (!bm || bm.deletedAt) return
-      if (print() !== saved && !await showConfirm(t('msg.confirmDeleteBookmark', { title: displayText(bm.title) }), true)) return
+      if (gone()) { toast(t('msg.savedGone'), false); return }
+      // 确认框开着时又变了（如同步进来新内容）：按最新的再问一次
+      for (let seen = saved; print() !== seen;) {
+        seen = print()
+        if (!await showConfirm(t('msg.confirmDeleteBookmark', { title: displayText(ds.bookmarkMap[id].title) }), true)) return
+        if (gone()) { toast(t('msg.savedGone'), false); return }
+      }
       ds.deleteBookmark(id)
       debouncedSaveAppData()
       toast(t('msg.undone'))

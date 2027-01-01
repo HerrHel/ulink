@@ -77,6 +77,7 @@ export const en = {
     aiFindSites: 'Find sites with AI',
     showAllMatches: 'Show matches in all bookmarks ({n})',
     clearTagFilter: 'Clear tag filters to see matches ({n})',
+    clearAllFilter: 'Clear all filters to see matches ({n})',
     group: 'Note',
     unnamedGroup: 'Untitled note',
     unnamedBookmark: 'Untitled bookmark',
