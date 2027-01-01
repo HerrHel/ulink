@@ -30,7 +30,7 @@ describe('扩展结构护栏', () => {
 
   it('2. 权限不扩张：无 tabs、无静态内容脚本；必需 host 只有主站，读取网站只能是可选权限', () => {
     const m = JSON.parse(read('manifest.json'))
-    expect(m.version).toBe('2.3.1')
+    expect(m.version).toBe('2.3.2')
     // storage 只存「此网站不再询问」的域名列表；不加 tabs
     expect([...m.permissions].sort()).toEqual(['activeTab', 'contextMenus', 'scripting', 'sidePanel', 'storage'])
     // 必需权限里加读取网站会让已安装用户更新时被浏览器停用：只能放 optional，且只要 http / https
