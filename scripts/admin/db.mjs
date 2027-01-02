@@ -145,6 +145,12 @@ export async function openDemo() {
     INSERT INTO bookmarks (id, user_id, title, url, notes, attributes, created_at, updated_at)
       SELECT 'd3-' || i, '100003', '示例', 'https://example.test/' || i, CASE WHEN i % 4 > 0 THEN '备注' ELSE '' END,
              CASE WHEN i % 3 > 0 THEN '{"a":true}' ELSE '{}' END::jsonb, now() - interval '5 days', now() - make_interval(hours => i % 40) FROM generate_series(1, 120) i;
+    -- user3 改动演示：AI 整理 30 条，另有 5 条内容没变的重复同步
+    INSERT INTO data_history (user_id, item_id, item_type, data, created_at)
+      SELECT '100003', 'd3-' || i, 'bookmark', CASE WHEN v = 0 OR i > 30 THEN '{"categoryId":"a","notes":""}'
+               WHEN i % 3 = 0 THEN '{"categoryId":"b","notes":""}' ELSE '{"categoryId":"b","notes":"备注"}' END::jsonb,
+             CASE WHEN v = 0 THEN now() - interval '5 days' ELSE now() - interval '2 hours' END FROM generate_series(1, 35) i, generate_series(0, 1) v;
+    INSERT INTO usage_ledger (user_id, metric, amount, period, kind, created_at) VALUES ('100003','ai.chars',3000,'demo','reserve', now() - interval '125 minutes');
     INSERT INTO deleted_item_graveyard (user_id, table_name, item_id, deleted_at)
       SELECT '100002', 'bookmarks', 'd2-' || i, now() - interval '3 hours' FROM generate_series(1, 12) i;
     INSERT INTO ai_trial_usage (user_id, used, limit_floor) VALUES ('100003', 30, 30), ('100004', 10, 0);

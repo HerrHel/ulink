@@ -361,7 +361,7 @@ export interface Diag {
   live: number; trashed: number; purged: number
   trial_used: number; trial_limit: number; pro: boolean
   errors7: number; dup_charges: number; fast_charges: number
-  events: { kind: string; item: string; note: string; at: string; until: string; n: number }[]
+  events: { kind: string; item: string; note: string; at: string; until: string; n: number; fields?: Record<string, number>; ai?: boolean }[]
 }
 export interface Alert { level: 'bad' | 'warn'; text: string }
 

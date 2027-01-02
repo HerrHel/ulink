@@ -418,12 +418,24 @@ function changed() {
 
 // ── 用户诊断（事件文案与手机后台 admin-web/app.js 对应）──────
 const itemName = map({ bookmarks: '条书签', groups: '个分组', categories: '个分类' })
+/** 快照里改了哪一项；只有项目名与条数，没有内容 */
+const FIELDS = { title: '改名称', url: '改网址', icon: '换图标', notes: '改备注', account: '改账号密码', category: '换分类', parent: '改上下级', order: '调整排序', tags: '改标签', pin: '置顶或取消', members: '改组内书签', share: '改公开状态' }
+function changeText(e) {
+  const parts = Object.entries(e.fields || {}).sort((a, b) => b[1] - a[1])
+  const what = parts.length === 1 ? `：${FIELDS[parts[0][0]] || '其他'}` : parts.length ? `：${parts.map(([k, n]) => `${FIELDS[k] || '其他'} ${num(n)}`).join('、')}` : ''
+  return `改动 ${num(e.n)} ${itemName(e.item)}${what}${e.ai ? '（同一时间用过 AI，可能是 AI 改的）' : ''}`
+}
+/** 平均 2 秒内一条，手动加不了这么快 */
+const inBulk = (e) => e.item === 'bookmarks' && e.n >= 20 && new Date(e.until) - new Date(e.at) < e.n * 2000
 const EVENTS = {
   register: () => '注册',
   login: () => '最近一次登录',
   password: () => '设置或修改密码',
-  add: (e) => `新增 ${num(e.n)} ${itemName(e.item)}`,
-  edit: (e) => `修改 ${num(e.n)} ${itemName(e.item)}`,
+  add: (e) => `新增 ${num(e.n)} ${itemName(e.item)}${inBulk(e) ? '（一次存入，可能是导入或首次同步）' : ''}`,
+  change: changeText,
+  restore: (e) => `从回收站恢复 ${num(e.n)} ${itemName(e.item)}`,
+  resync: (e) => `重新同步 ${num(e.n)} ${itemName(e.item)}，内容没变`,
+  edit: (e) => `修改 ${num(e.n)} ${itemName(e.item)}（没有快照，不知道改了什么）`,
   trash: (e) => `把 ${num(e.n)} ${itemName(e.item)}移进回收站`,
   purge: (e) => `彻底删除 ${num(e.n)} ${itemName(e.item)}`,
   ai: (e) => (e.item === 'charges' ? `扣 AI 额度 ${num(e.n)} 次（一次提问扣 1 次）` : `向 AI 发出 ${num(e.n)} 个请求（一次提问可能发几个，不另外扣次）`),
@@ -463,7 +475,7 @@ function timelineView(d) {
     [...days].map(([name, list]) => h('section', { class: 'day' }, h('h3', {}, name), h('ul', {}, list.map((e) => {
       const from = dayOf(e.at) === name ? clock(e.at) : time(e.at)
       return h('li', {}, h('span', { class: 'when' }, clock(e.until)), h('div', {},
-        h('span', { class: BAD_EVENTS.has(e.kind) ? 'bad' : '' }, EVENTS[e.kind]?.(e) || e.kind),
+        h('span', { class: BAD_EVENTS.has(e.kind) ? 'bad' : e.kind === 'resync' ? 'muted' : '' }, EVENTS[e.kind]?.(e) || e.kind),
         from !== clock(e.until) && muted(` 从 ${from} 开始`),
         ['error', 'feedback'].includes(e.kind) && h('div', { class: 'muted small' }, clamp(e.note))))
     })))),

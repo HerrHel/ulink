@@ -281,7 +281,7 @@ describe('用户诊断', () => {
 
   // 清掉本组造的数据：后面的用例要数用户总数
   afterAll(async () => {
-    for (const q of [`DELETE FROM bookmarks WHERE user_id IN ('d1','d2')`, `DELETE FROM deleted_item_graveyard WHERE user_id IN ('d1','d2')`,
+    for (const q of [`DELETE FROM bookmarks WHERE user_id IN ('d1','d2')`, `DELETE FROM data_history WHERE user_id = 'd2'`, `DELETE FROM private.feedback_threads WHERE user_id = 'd2'`, `DELETE FROM usage_ledger WHERE user_id = 'd2'`, `DELETE FROM deleted_item_graveyard WHERE user_id IN ('d1','d2')`,
       `DELETE FROM private.ai_turn_charges WHERE uid = 'd1'`, `DELETE FROM feedback_messages WHERE message = '我的反馈'`, `DELETE FROM auth.users WHERE sub IN ('d1','d2')`]) await su(db, q)
   })
 
@@ -296,6 +296,42 @@ describe('用户诊断', () => {
     expect(JSON.stringify(d)).not.toMatch(/私密|secret/)
     const times = d.events.map((e: J) => Date.parse(e.until))
     expect(times).toEqual([...times].sort((a, b) => b - a))
+  })
+
+  it('对比快照写明改了什么：按条去重、标出可能是 AI、认出恢复与重复同步，不带内容', async () => {
+    const C = (n: number) => `${'A'.repeat(20)}${n}.${'B'.repeat(16)}.${'C'.repeat(24)}`
+    await su(db, `INSERT INTO bookmarks (id, user_id, title, url, created_at) SELECT 's' || i, 'd2', '私密标题', 'https://secret.example', now() - interval '5 days' FROM generate_series(1, 6) i`)
+    await su(db, `UPDATE bookmarks SET deleted_at = now() - interval '1 hour' WHERE user_id = 'd2' AND id = 's6'`)
+    const base = { title: '私密标题', categoryId: 'c1', notes: '', attributes: {}, order: 1, updatedAt: 1 }
+    const snap = (id: string, hoursAgo: number, data: object) => su(db, `INSERT INTO data_history (user_id, item_id, item_type, data, created_at)
+      VALUES ('d2', '${id}', 'bookmark', '${JSON.stringify({ ...base, ...data })}'::jsonb, now() - interval '${hoursAgo} hours')`)
+    for (const id of ['s1', 's2', 's3', 's4', 's5', 's6']) await snap(id, 100, id === 's5' ? { notes: C(1) } : {})
+    await snap('s1', 50, { categoryId: 'c2', notes: '私密备注', attributes: { t: true }, updatedAt: 2 })
+    await snap('s2', 50, { categoryId: 'c2', updatedAt: 2 })
+    await snap('s3', 40, { useCount: 9, updatedAt: 3 })
+    await snap('s4', 30, { deletedAt: 1234 })
+    await snap('s4', 20, {})
+    await snap('s5', 10, { notes: C(2) })
+    await snap('s6', 1, { deletedAt: 1234 })
+    await su(db, `INSERT INTO usage_ledger (user_id, metric, amount, period, created_at) VALUES ('d2', 'ai.chars', 5, 'x', now() - interval '50 hours 3 minutes')`)
+    // 登录时提交的反馈按账号对上，联系方式填什么都行
+    await su(db, `WITH f AS (INSERT INTO feedback_messages (message, contact, app_version) VALUES ('我的反馈', 'qq 123', '1') RETURNING id)
+      INSERT INTO private.feedback_threads (feedback_id, user_id) SELECT id, 'd2' FROM f`)
+    const d = await rpc('admin_diag', { p_uid: 'd2' })
+    expect(d.events.filter((e: J) => e.kind === 'feedback')).toHaveLength(1)
+    const find = (kind: string) => d.events.filter((e: J) => e.kind === kind && e.item === 'bookmarks')
+    expect(find('change')).toHaveLength(1)
+    expect(find('change')[0]).toMatchObject({ n: 2, ai: true, fields: { category: 2, notes: 1, tags: 1 } })
+    expect(find('resync').map((e: J) => e.n)).toEqual([1])
+    expect(find('restore').map((e: J) => e.n)).toEqual([1])
+    // s4 删过又恢复；s6 还在回收站，只按 deleted_at 计一次
+    expect(find('trash').map((e: J) => e.n)).toEqual([1, 1])
+    expect(JSON.stringify(d)).not.toMatch(/私密|secret|AAAA/)
+    expect((await rpc('admin_diag', { p_uid: 'd1' })).events.some((e: J) => e.kind === 'change')).toBe(false)
+    // 内容没变的重复同步不算活跃
+    await snap('s3', 0, { useCount: 10, updatedAt: 4 })
+    const later = await rpc('admin_diag', { p_uid: 'd2' })
+    expect(later.last_active).toBe(d.last_active)
   })
 
   it('同一提问没用满就再扣才算重复；用满 12 个请求后续扣是正常的', async () => {
