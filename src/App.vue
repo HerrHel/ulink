@@ -97,6 +97,7 @@
 <template v-if="store.modals.aiEnrich">
   <AiEnrichModal />
 </template>
+<MessagesModal v-if="uiStore.overlays.messages" />
 <TrashPanel v-if="store.panels.trash" :open="store.panels.trash" @close="store.panels.trash = false" />
 <HistoryPanel v-if="store.panels.history" :open="store.panels.history" :item-id="store.historyItemId" :item-type="store.historyItemType" @close="store.panels.history = false" />
 <E2ESetupModal :open="store.modals.e2eSetup" @close="store.modals.e2eSetup = false" />
@@ -303,6 +304,7 @@ const ShareModal = lazyModal(() => import('./components/modals/ShareModal.vue'),
 // 异步组件：常驻挂载语义不变，但代码在首屏渲染后再拉取，不进首屏包
 const PurchaseModal = lazyModal(() => import('./components/modals/PurchaseModal.vue'), () => { store.modals.purchase = false })
 const AiEnrichModal = lazyModal(() => import('./components/modals/AiEnrichModal.vue'), () => { store.modals.aiEnrich = false; uiStore.aiEnrichTargetBmId = null })
+const MessagesModal = lazyModal(() => import('./components/modals/MessagesModal.vue'), () => { uiStore.overlays.messages = false })
 const TrashPanel = lazyModal(() => import('./components/modals/TrashPanel.vue'), () => { store.panels.trash = false })
 const HistoryPanel = lazyModal(() => import('./components/modals/HistoryPanel.vue'), () => { store.panels.history = false })
 const store = useAppStore()

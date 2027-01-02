@@ -1,4 +1,5 @@
 import { useUIStore } from '../../stores/ui.js'
+import { useMessagesStore } from '../../stores/messages.js'
 import { recordActiveDay } from '../../lib/activeDay.js'
 import { useE2E } from './useE2E.js'
 import type { useAuth } from './useAuth.js'
@@ -16,6 +17,7 @@ export async function prepareSession(
   const current = () => !!uid && auth.user?.id === uid
   if (!current() || !(await sync.ensureLocalOwner()) || !current()) return
   void recordActiveDay(uid)
+  void useMessagesStore().refresh(uid)
   const e2e = useE2E()
   try {
     if (source === 'login' || !e2e.isE2EEnabled.value) await e2e.checkE2EStatus()

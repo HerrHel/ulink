@@ -17,8 +17,12 @@ const cb = vi.hoisted(() => ({
 vi.mock('../../lib/cloudbase.js', () => cb)
 const pow = vi.hoisted(() => ({ solvePow: vi.fn(async () => 'nonce-1') }))
 vi.mock('../../lib/pow.js', () => pow)
+vi.mock('../../lib/authDriver.js', async (orig) => ({ ...await orig<object>(), getApiToken: vi.fn(async () => 'tok-1') }))
 const toastMock = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/toast.js', () => ({ toast: toastMock, showConfirm: vi.fn() }))
+
+const shot = vi.hoisted(() => vi.fn(async (f: File) => (f.name === 'bad' ? null : `data:image/webp;base64,${f.name}`)))
+vi.mock('../../lib/feedbackImage.js', () => ({ feedbackImage: shot }))
 
 import SettingsFeedbackModal from '../../components/shell/settings/SettingsFeedbackModal.vue'
 import { useUIStore } from '../../stores/ui.js'
@@ -90,9 +94,49 @@ describe('SettingsFeedbackModal', () => {
     await flush()
     expect(cb.invokeCbFunction).toHaveBeenCalledWith('send-feedback', expect.objectContaining({
       message: '这是一条足够长的反馈',
-    }))
+    }), undefined, { token: null })
     expect(toastMock).toHaveBeenCalledWith(expect.any(String), true)
     expect(ui.overlays.feedback).toBe(false)
+    w.unmount()
+  })
+
+  it('登录时带令牌提交，并告诉用户回信在哪看', async () => {
+    const ui = useUIStore()
+    useAuthStore().user = { id: 'u1', email: 'me@example.com' } as never
+    cb.invokeCbFunction.mockResolvedValueOnce({ data: { ok: true, canReply: true }, error: null } as never)
+    const w = mountModal()
+    ui.overlays.feedback = true
+    await flush()
+    expect(w.find('.sp-feedback-hint').text()).toContain('会记下你的账号')
+    await w.find('textarea').setValue('这是一条足够长的反馈')
+    await w.find('.modal-foot .btn-primary').trigger('click')
+    await vi.waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.stringContaining('消息与反馈'), true))
+    expect(cb.invokeCbFunction).toHaveBeenCalledWith('send-feedback', expect.anything(), undefined, { token: 'tok-1' })
+    w.unmount()
+  })
+
+  it('截图：登录才能加，最多 3 张，可移除；没全部传上要说清', async () => {
+    const ui = useUIStore()
+    const w = mountModal()
+    ui.overlays.feedback = true
+    await flush()
+    const paste = (...names: string[]) => w.find('textarea').trigger('paste', { clipboardData: { files: names.map((n) => new File(['x'], n, { type: 'image/png' })) } })
+    expect(w.find('.sp-feedback-shots').exists()).toBe(false)
+    await paste('a')
+    expect(toastMock).toHaveBeenLastCalledWith(expect.stringContaining('登录后'), false)
+    expect(shot).not.toHaveBeenCalled()
+
+    useAuthStore().user = { id: 'u1', email: 'me@example.com' } as never
+    await flush()
+    await paste('a', 'bad', 'b', 'c', 'd')
+    await vi.waitFor(() => expect(w.findAll('.sp-feedback-shot')).toHaveLength(3))
+    expect(toastMock).toHaveBeenLastCalledWith(expect.stringContaining('最多'), false)
+    await w.find('.sp-feedback-shot button').trigger('click')
+    await w.find('textarea').setValue('这是一条足够长的反馈')
+    cb.invokeCbFunction.mockResolvedValueOnce({ data: { ok: true, canReply: true, images: 1 }, error: null } as never)
+    await w.find('.modal-foot .btn-primary').trigger('click')
+    await vi.waitFor(() => expect(toastMock).toHaveBeenLastCalledWith(expect.stringContaining('没传上'), false))
+    expect(cb.invokeCbFunction).toHaveBeenCalledWith('send-feedback', expect.objectContaining({ images: ['b', 'c'] }), expect.any(AbortSignal), { token: 'tok-1' })
     w.unmount()
   })
 

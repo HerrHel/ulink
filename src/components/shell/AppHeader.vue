@@ -3,6 +3,7 @@
     <div class="header-left">
       <button v-show="!ui.focusedGroupId && !shareMode" class="hamburger-btn" id="hamburgerBtn" @click="$emit('toggle-rail')" :title="t('shell.menu')" :aria-label="t('shell.menu')">
         <span aria-hidden="true" v-html="I.hamburger"></span>
+        <i v-if="messages.hasUnread" class="rail-unread-dot hamburger-dot" role="img" :aria-label="t('nav.messagesUnread')"></i>
       </button>
       <!-- Share readonly mode & focus mode -->
       <template v-if="shareMode && ui.focusedGroupId && focusedGroup">
@@ -140,9 +141,11 @@ import BrandLogo from '../ui/BrandLogo.vue'
 import { useAuth } from '../../composables/domain/useAuth.js'
 import { useSyncState } from '../../composables/ui/useSyncStatus.js'
 import { useShareStore } from '../../stores/share.js'
+import { useMessagesStore } from '../../stores/messages.js'
 import SearchSuggest from '../overlays/SearchSuggest.vue'
 import { preloadSearchLibs } from '../../lib/search.js'
 // 异步组件：常驻挂载语义不变，但代码在首屏渲染后再拉取，不进首屏包
+const messages = useMessagesStore()
 const SettingsPanel = defineAsyncComponent(() => import('./SettingsPanel.vue'))
 // 只有登录后点同步状态才用到，不占首屏
 const SyncStatusPopover = defineAsyncComponent(() => import('../overlays/SyncStatusPopover.vue'))

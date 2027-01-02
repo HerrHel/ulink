@@ -39,6 +39,7 @@ import { useEntitlement } from './domain/useEntitlement.js'
 import { useCloudSync } from './domain/useCloudSync.js'
 import { prepareSession } from './domain/prepareSession.js'
 import { recordActiveDay } from '../lib/activeDay.js'
+import { useMessagesStore } from '../stores/messages.js'
 import { updateCardTagsOverflow, initCardTags, destroyCardTags } from './ui/useUI.js'
 import { captureNavState } from './interaction/navState.js'
 
@@ -332,7 +333,10 @@ export function registerAuthRecoverListeners(deps: AuthRecoverListenerDeps): () 
       profileTimer = undefined
       if (disposed || !auth.isLoggedIn || document.visibilityState === 'hidden' || navigator.onLine === false) return
       void auth.refreshProfile?.().catch(() => {})
-      if (!ui.shareMode) void recordActiveDay(auth.user?.id)
+      if (!ui.shareMode) {
+        void recordActiveDay(auth.user?.id)
+        void useMessagesStore().refresh(auth.user?.id)
+      }
     }, 100)
   }
   const onAuthRecoverTrigger = () => {

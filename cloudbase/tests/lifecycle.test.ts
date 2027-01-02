@@ -49,6 +49,10 @@ async function seedEverything(uid: string) {
   await rpc(db, 'authenticated', uid, `record_my_ext_consent('site_credentials', true, '2026-12-10', '2.1.0')`)
   // 20261230000002：按天记录的来访
   await rpc(db, 'authenticated', uid, `record_my_active_day()`)
+  // 20270102000002：登录时提交的反馈与回信
+  const [fb] = await su<{ id: string }>(db, `INSERT INTO feedback_messages (message, contact) VALUES ('反馈', md5($1)) RETURNING id`, [uid])
+  await svc(`link_feedback($1, $2)`, [fb.id, uid])
+  await svc(`add_feedback_image($1, 1, 'image/png', 'iVBORw0K')`, [fb.id])
   await svc(`consume_daily_feature_quota($1, 'linkcheck.daily', 'x')`, [uid])
   await su(db, `INSERT INTO private.deep_quota_refunds (job_id, uid) VALUES ('job-' || $1, $1)`, [uid])
   await su(db, `INSERT INTO legacy_identity_map (legacy_uuid, email, cb_sub) VALUES ('legacy-' || $1, $1 || '@x.test', $1)`, [uid])
@@ -191,6 +195,23 @@ describe('注销后的账号', () => {
     ]) expect((await run(db, 'authenticated', 'closed-1', sql)).error?.message, sql).toContain('account_closed')
     expect(await closed('keep-me')).toBe(false)
     expect((await bookmark('keep-me')).error).toBeNull()
+  })
+
+  it('登录时提交的反馈连原文一起删；注销后再提交的不再关联账号', async () => {
+    await seedEverything('closed-fb')
+    const left = async (uid: string) => (await su<{ n: number }>(db, `SELECT count(*)::int AS n FROM feedback_messages WHERE contact = md5($1)`, [uid]))[0].n
+    expect(await left('closed-fb')).toBe(1)
+    await svc(`purge_user_data('closed-fb')`)
+    expect(await left('closed-fb')).toBe(0)
+    expect(await left('keep-me')).toBe(1)
+    const shots = async () => (await su<{ u: string }>(db, `SELECT user_id AS u FROM private.feedback_images WHERE user_id IN ('closed-fb', 'keep-me')`)).map((r) => r.u)
+    expect(await shots()).toEqual(['keep-me'])
+    await su(db, `UPDATE private.feedback_images SET created_at = now() - interval '91 days' WHERE user_id = 'keep-me'`)
+    await svc(`cleanup_expired_data(365, 0)`)
+    expect(await shots()).toEqual([])
+    const [fb] = await su<{ id: string }>(db, `INSERT INTO feedback_messages (message) VALUES ('再来一条') RETURNING id`)
+    expect(await svc(`link_feedback($1, 'closed-fb')`, [fb.id])).toBe(false)
+    expect(await su(db, `SELECT 1 FROM private.feedback_threads WHERE user_id = 'closed-fb'`)).toEqual([])
   })
 
   it('下单、兑换、AI 都不放行，兑换码不消耗，用量记录不会重新长出来', async () => {

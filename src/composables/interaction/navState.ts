@@ -20,6 +20,7 @@ export interface NavState {
   history: boolean
   // A4-007：反馈弹窗
   feedback: boolean
+  messages?: boolean
 }
 
 export function captureNavState(): NavState {
@@ -39,6 +40,7 @@ export function captureNavState(): NavState {
     shortcutHelp: ui.panels?.shortcutHelp || false,
     history: ui.panels?.history || false,
     feedback: ui.overlays?.feedback || false,
+    messages: ui.overlays?.messages || false,
     quickLook: ui.modals?.quickLook || false,
   }
 }
