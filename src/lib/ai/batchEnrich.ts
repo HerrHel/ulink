@@ -63,6 +63,8 @@ export interface EnrichPlan {
   newTags: string[]
   /** 失败原因：'disabled' = AI 未开启；空 = 全部成功 */
   error: string
+  /** 失败是暂时的（限流、断网、服务繁忙）：等一会儿再试可能就好，额度用完等不算 */
+  transient?: boolean
   aborted: boolean
 }
 
@@ -144,7 +146,7 @@ export function buildEnrichMessages(lines: string[], tagNames: string[], opts: E
   return [{ role: 'system', content: system }, { role: 'user', content: user }]
 }
 
-function toBatches(targets: Bookmark[]): Array<Array<{ bookmark: Bookmark; text: string }>> {
+function toBatches(targets: Bookmark[], max = ENRICH_MAX_BATCHES): Array<Array<{ bookmark: Bookmark; text: string }>> {
   const batches: Array<Array<{ bookmark: Bookmark; text: string }>> = []
   let cur: Array<{ bookmark: Bookmark; text: string }> = []
   let used = 0
@@ -154,7 +156,7 @@ function toBatches(targets: Bookmark[]): Array<Array<{ bookmark: Bookmark; text:
     const size = text.length + 5
     if (cur.length && (cur.length >= ENRICH_BATCH_SIZE || used + size > ITEMS_CHAR_BUDGET)) {
       batches.push(cur)
-      if (batches.length >= ENRICH_MAX_BATCHES) return batches
+      if (batches.length >= max) return batches
       cur = []
       used = 0
     }
@@ -165,8 +167,21 @@ function toBatches(targets: Bookmark[]): Array<Array<{ bookmark: Bookmark; text:
   return batches
 }
 
+/** 把没看过的全部补一遍要几次提问 */
+export function estimateEnrichRounds(data: EnrichData, opts: EnrichOptions): number {
+  const fresh = findEnrichTargets(data, opts).filter((b) => !triedIds.has(b.id))
+  return Math.ceil(toBatches(fresh, Infinity).length / ENRICH_MAX_BATCHES)
+}
+
+/** 值得等一会儿再试的失败：分钟限流、断网 / 超时、服务端 5xx；额度用完（quota_exceeded）等 4xx 不是 */
+function isTransient(e: unknown): boolean {
+  const { status, code } = (e || {}) as { status?: number; code?: string }
+  if (!status) return true
+  return status >= 500 || (status === 429 && code !== 'quota_exceeded')
+}
+
 /** 按使用次数保留新标签：太零散的不建，总数封顶 */
-function pickNewTags(rows: Array<{ tags: string[] }>, existing: Map<string, string>, targetCount: number): Map<string, string> {
+function pickNewTags(rows: Array<{ tags: string[] }>, existing: Map<string, string>, targetCount: number, limit: number): Map<string, string> {
   const count = new Map<string, { name: string; n: number }>()
   for (const r of rows) {
     for (const name of r.tags) {
@@ -179,16 +194,26 @@ function pickNewTags(rows: Array<{ tags: string[] }>, existing: Map<string, stri
   }
   const min = targetCount >= LARGE_LIBRARY ? MIN_NEW_TAG_USES : 1
   return new Map(
-    [...count].filter(([, c]) => c.n >= min).sort((a, b) => b[1].n - a[1].n).slice(0, MAX_NEW_TAGS).map(([k, c]) => [k, c.name]),
+    [...count].filter(([, c]) => c.n >= min).sort((a, b) => b[1].n - a[1].n).slice(0, limit).map(([k, c]) => [k, c.name]),
   )
 }
 
 export async function planBatchEnrich(
   data: EnrichData,
   opts: EnrichOptions,
-  ctx?: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void; turnId?: string },
+  ctx?: {
+    signal?: AbortSignal
+    onProgress?: (done: number, total: number) => void
+    turnId?: string
+    /** 只处理本次打开还没看过的 */
+    freshOnly?: boolean
+    /** 最多再新建几个标签（默认 MAX_NEW_TAGS） */
+    newTagLimit?: number
+  },
 ): Promise<EnrichPlan> {
-  const targets = findEnrichTargets(data, opts)
+  const all = findEnrichTargets(data, opts)
+  const targets = ctx?.freshOnly ? all.filter((b) => !triedIds.has(b.id)) : all
+  const tagLimit = Math.min(ctx?.newTagLimit ?? MAX_NEW_TAGS, MAX_NEW_TAGS)
   const plan: EnrichPlan = {
     suggestions: [], total: targets.length, reviewed: 0, unknown: 0, remaining: targets.length, newTags: [], error: '', aborted: false,
   }
@@ -230,9 +255,16 @@ export async function planBatchEnrich(
         rows.push({ bookmark: target.bookmark, note: cleanNote(r.d), tags })
         triedIds.add(target.bookmark.id)
       }
-      if (!seen.size) plan.error ||= 'empty'
+      if (!seen.size && !plan.error) { plan.error = 'empty'; plan.transient = true }
     } catch (e) {
-      if (!ctx?.signal?.aborted) plan.error ||= e instanceof Error ? e.message : String(e)
+      if (!ctx?.signal?.aborted) {
+        // 几批的失败原因不同时，以不能重试的为准
+        const transient = isTransient(e)
+        if (!plan.error || (plan.transient && !transient)) {
+          plan.error = e instanceof Error ? e.message : String(e)
+          plan.transient = transient
+        }
+      }
     } finally {
       clearTimeout(timer)
       ctx?.signal?.removeEventListener('abort', onAbort)
@@ -244,7 +276,7 @@ export async function planBatchEnrich(
   await runBatch(batches[0])
   // 首批失败（未登录 / 次数用完 / 断网）就不再继续，免得把同样的错误重复几遍
   if (!plan.error && !ctx?.signal?.aborted) {
-    for (const [k, name] of pickNewTags(rows, existing, planned)) vocabulary.set(k, name)
+    for (const [k, name] of pickNewTags(rows, existing, planned, tagLimit)) vocabulary.set(k, name)
     const queue = batches.slice(1)
     await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
       while (queue.length && !ctx?.signal?.aborted) await runBatch(queue.shift()!)
@@ -252,7 +284,7 @@ export async function planBatchEnrich(
   }
   refreshAiAccessSoon()
 
-  const newTags = pickNewTags(rows, existing, planned)
+  const newTags = pickNewTags(rows, existing, planned, tagLimit)
   const tagIds = new Set(data.customAttributes.filter((a) => !a.deletedAt && a.id !== ATTR_IS_GROUP).map((a) => a.id))
   const usedNew = new Set<string>()
   for (const { bookmark, note, tags } of rows) {

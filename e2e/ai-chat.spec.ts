@@ -514,8 +514,16 @@ test.describe('批量补齐备注和标签（mock）', () => {
   const csv = 'title,url,tags\n' + Array.from({ length: 120 }, (_, i) =>
     `补齐站${i},https://enrich${i}.example.com/deep/path,${i < 2 ? '旧标签' : ''}`).join('\n')
 
-  async function setup(page: Page, onBatch: (n: number) => Promise<void> | void) {
+  async function setup(page: Page, onBatch: (n: number) => Promise<void> | void, opts: { pro?: boolean; csv?: string } = {}) {
     const cb = await installCloudBaseSession(page)
+    if (opts.pro) {
+      await page.route((u) => u.pathname.endsWith('/rpc/my_entitlement'), (route) => route.request().method() === 'OPTIONS'
+        ? route.fallback()
+        : route.fulfill({
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          json: { plan_id: 'pro_month', plan_name: 'PRO', status: 'active', expires_at: null, features: {} },
+        }))
+    }
     const bodies: string[] = []
     const turnIds = new Set<string>()
     await page.route((u) => /\/(functions\/v1\/)?ai-chat$/.test(u.pathname), async (route: Route) => {
@@ -534,7 +542,7 @@ test.describe('批量补齐备注和标签（mock）', () => {
     // 避免在导入预览期间切换归属，触发跨账号写保护。
     await expect.poll(() => cb.live('bookmarks').length, { timeout: 20000 }).toBeGreaterThan(0)
     await page.evaluate(() => navigator.locks.request('linkvault-sync', async () => {}))
-    await page.locator('#importFile').setInputFiles({ name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
+    await page.locator('#importFile').setInputFiles({ name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from(opts.csv || csv) })
     await page.getByTestId('lv-import-confirm').click()
     await expectPersisted(page, 'enrich119.example.com')
     await page.keyboard.press('Escape')
@@ -590,6 +598,42 @@ test.describe('批量补齐备注和标签（mock）', () => {
     await page.locator('.chat-textarea').fill('/undo')
     await page.locator('.chat-send-btn').click()
     await expect.poll(async () => (await saved(page)).filter((b) => b.notes || b.tags.includes('新标签')).length).toBe(0)
+  })
+
+  test('会员连续补齐：先看一批，应用后一次做完剩下的，可整批撤销', async ({ page }) => {
+    test.setTimeout(90000)
+    const big = 'title,url\n' + Array.from({ length: 700 }, (_, i) => `补齐站${i},https://enrich${i}.example.com/`).join('\n')
+    const { turnIds } = await setup(page, () => {}, { pro: true, csv: big })
+    const noted = async () => (await saved(page)).filter((b) => b.notes).length
+    const shot = async (name: string) => { if (process.env.LV_SHOT) await page.screenshot({ path: `${process.env.LV_SHOT}-${name}.png` }) }
+
+    await page.locator('.chat-textarea').fill('补齐备注和标签')
+    await page.locator('.chat-send-btn').click()
+    const card = page.locator('.chat-draft-diff-card')
+    await expect(card).toBeVisible({ timeout: 15000 })
+    await expect(page.locator('.suggested-reply-pill', { hasText: '连续补齐' })).toHaveCount(0)
+    await card.locator('.diff-apply-btn').click()
+    const pill = page.locator('.suggested-reply-pill', { hasText: '连续补齐剩下的备注和标签' })
+    await expect(pill).toBeInViewport()
+    await shot('offer')
+    const first = await noted()
+    const asked = turnIds.size
+
+    await pill.click()
+    const ok = page.getByTestId('lv-confirm-ok')
+    await expect(page.getByText('最多用 2 次 AI 提问')).toBeVisible()
+    await shot('confirm')
+    await ok.click()
+    await expect(page.locator('.chat-flow-text').last()).toContainText('个书签补上内容', { timeout: 30000 })
+    await shot('done')
+    // 页面本身不能比窗口高，否则定位卡片时整页会往上错位
+    expect(await page.evaluate(() => document.getElementById('app')!.scrollHeight - innerHeight)).toBeLessThanOrEqual(0)
+    expect(turnIds.size - asked).toBe(2)
+    await expect.poll(noted).toBeGreaterThan(first + 350)
+
+    await page.locator('.chat-textarea').fill('撤销')
+    await page.locator('.chat-send-btn').click()
+    await expect.poll(noted).toBe(first)
   })
 
   test('中途停止：保留已完成的部分', async ({ page }) => {
