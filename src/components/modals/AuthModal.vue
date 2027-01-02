@@ -44,6 +44,7 @@
               v-model="email" placeholder="your@email.com"
               @keydown.enter="onEmailEnter" ref="inputRef" autocomplete="email"
             />
+            <button v-if="typoFix" type="button" class="auth-typo" @click="applyTypoFix">{{ t('modal.auth.emailTypo', { email: typoFix }) }}</button>
           </div>
 
           <!-- 密码字段：用 0fr→1fr 的网格行高过渡展开，让「多一个输入框」
@@ -112,6 +113,7 @@
           </p>
           <p class="auth-email-display">{{ email }}</p>
           <p class="auth-hint-sub">{{ t('modal.auth.checkEmailHint') }}</p>
+          <button v-if="typoFix" type="button" class="auth-typo" @click="applyTypoFix">{{ t('modal.auth.emailTypo', { email: typoFix }) }}</button>
           <SpamFolderTip :email="email" />
           <div class="form-group">
             <div class="code-boxes" @click="focusCodeInput">
@@ -174,6 +176,7 @@ import { t, getLocale } from '../../i18n/index.js'
 import { toast } from '../../lib/toast.js'
 import { useExtPanelStore } from '../../stores/extPanel.js'
 import { ENABLED_OAUTH_PROVIDERS } from '../../config/authProviders.js'
+import { suggestEmail } from '../../lib/emailTypo.js'
 import { useMaskClose } from '../../composables/ui/useMaskClose.js'
 
 const oauthLoading = ref<'github' | 'google' | null>(null)
@@ -200,6 +203,15 @@ const syncTimer = ref<number | null>(null)
 
 const isZh = computed(() => getLocale().toLowerCase().startsWith('zh'))
 const emailTrim = computed(() => email.value.trim())
+/** 邮箱后缀像是写错时的建议。停顿一下再显示：正输到 gmail.co 不该提醒，也避免点按钮时布局跳动点空 */
+const typoFix = ref('')
+watch([email, step], ([e, s], _old, onCleanup) => {
+  const fix = suggestEmail(e.trim())
+  if (!fix || s === 'code') { typoFix.value = fix; return }
+  typoFix.value = ''
+  const timer = setTimeout(() => { typoFix.value = fix }, 600)
+  onCleanup(() => clearTimeout(timer))
+})
 const cooldownSec = computed(() => auth.sendCooldownRemaining(emailTrim.value))
 const lockSec = computed(() => auth.verifyLockRemaining(emailTrim.value))
 
@@ -355,6 +367,14 @@ function onBack() {
   })
 }
 
+/** 验证码已发出时先退回上一步，由用户确认后重新发送 */
+function applyTypoFix() {
+  const fix = typoFix.value
+  if (step.value === 'code') onBack()
+  email.value = fix
+  nextTick(() => inputRef.value?.focus())
+}
+
 function focusCodeInput() {
   codeInputRef.value?.focus()
 }
@@ -447,6 +467,14 @@ const { onMaskMouseDown, onMaskClick } = useMaskClose(onClose)
 .auth-tab:focus-visible{outline:2px solid var(--accent);outline-offset:-3px;border-radius:var(--radius-sm)}
 /* 选中态用「字色 + 字重 + 滑块」三重信号，不依赖低对比的底色差异 */
 .auth-tab--active{color:var(--text);font-weight:600}
+.auth-typo{
+  display:block;width:100%;margin:8px 0 0;padding:8px 12px;
+  border:0;border-radius:var(--radius-sm);background:var(--amber-light);
+  color:var(--text);font:inherit;font-size:var(--fs-sm);line-height:1.5;
+  overflow-wrap:anywhere;cursor:pointer;
+}
+.auth-typo:hover{text-decoration:underline}
+.auth-hint-sub + .auth-typo{margin:0 0 16px}
 .auth-email-display{
   font-size:var(--fs-md);font-weight:600;color:var(--accent);
   margin:0 0 4px;word-break:break-all;
