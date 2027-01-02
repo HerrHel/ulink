@@ -109,6 +109,7 @@ export const modalsEn = {
       resetSent: 'Reset email sent — check your inbox',
       loggingIn: 'Signing in…',
       codeSentTo: 'Verification code sent to',
+      emailTypo: 'Did you mean {email}? Tap to fix',
       checkEmailHint: 'Check your inbox (including spam) and enter the 6-digit code',
       spamTipTitle: 'No email yet? Check your Junk folder',
       spamTipText: 'Outlook, Hotmail and other Microsoft mailboxes often put our codes there. Mark it as "Not junk" to help future codes reach your inbox.',
