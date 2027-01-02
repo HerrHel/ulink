@@ -164,6 +164,18 @@
             </button>
           </div>
         </div>
+
+        <div class="sp-card-row">
+          <div class="sp-row-meta">
+            <span class="sp-row-title">{{ t('settings.signOutWipeTitle') }}</span>
+            <span class="sp-row-desc">{{ t('settings.signOutWipeDesc') }}</span>
+          </div>
+          <div class="sp-row-ctrl">
+            <button class="btn btn-ghost btn-sm text-danger" data-testid="lv-signout-wipe" :disabled="leaving" @click.stop="onLogoutWipe">
+              {{ leaving ? t('settings.deviceSigningOut') : t('settings.signOutWipe') }}
+            </button>
+          </div>
+        </div>
 </template>
       <template v-else>
         <div class="sp-card-row">
@@ -176,6 +188,8 @@
         </div>
       </template>
     </div>
+
+    <SettingsDevicesCard v-if="auth.isLoggedIn" />
 
     <!-- 端到端加密卡片 -->
     <div class="sp-card">
@@ -258,13 +272,14 @@
 </template>
 
 <script setup lang="ts">
+import SettingsDevicesCard from './SettingsDevicesCard.vue'
 import SettingsExtCredentialsCard from './SettingsExtCredentialsCard.vue'
 import SettingsExtWebAssistCard from './SettingsExtWebAssistCard.vue'
 /** 设置面板 ·「账号与安全（登录 / 同步状态 / 资料编辑 / 端到端加密 / 注销）」标签页。共享实例经 settingsContext 注入，见该文件说明。 */
 import { computed, ref, reactive } from 'vue'
 import { useUIStore, type E2EUnlockInitialMode } from '../../../stores/ui.js'
 import { I } from '../../../config/icons.js'
-import { toast } from '../../../lib/toast.js'
+import { showConfirm, toast } from '../../../lib/toast.js'
 import { PRESET_AVATAR_EMOJIS } from '../../../lib/avatar.js'
 import { t } from '../../../i18n/index.js'
 import { useSettingsContext } from './settingsContext.js'
@@ -444,6 +459,20 @@ async function onOpenLogin() {
 async function onLogout() {
   // signOutAndReset：无论远端是否确认都清同步态（详见 useCloudSync 里的注释）
   await sync.signOutAndReset()
+}
+
+const leaving = ref(false)
+async function onLogoutWipe() {
+  const uid = auth.user?.id
+  if (leaving.value || !uid || !(await showConfirm(t('settings.signOutWipeConfirm'), true))) return
+  leaving.value = true
+  try {
+    // 先尽量传完，能传上去的就不用留在本机；离线或失败也继续，没传完的会锁住而不是删掉
+    await sync.fullSync().catch(() => false)
+    if (auth.user?.id === uid) await (await import('../../../lib/deviceLeave.js')).leaveDevice(uid)
+  } finally {
+    leaving.value = false
+  }
 }
 
 // ── 设置/修改密码：表单在 SetPasswordModal 里，面板只负责唤起 ──

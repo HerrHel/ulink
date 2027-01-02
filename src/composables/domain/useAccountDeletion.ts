@@ -58,7 +58,7 @@ async function isAccountClosed(): Promise<boolean> {
 }
 
 /** 清空本机属于该账号的数据：落盘的、内存里的、密钥 */
-async function wipeLocalAccount(uid: string): Promise<void> {
+export async function wipeLocalAccount(uid: string): Promise<void> {
   // 现场是另一个账号的数据（换仓失败、尚未换仓）：只删自己的分仓，不能碰对方的
   const owner = getDataOwner()
   if (owner !== uid && owner !== GUEST_OWNER) {

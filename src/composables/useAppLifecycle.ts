@@ -23,7 +23,7 @@ import { markDataReady, isDataHydrated } from '../lib/dataReady.js'
 import { useE2EStore } from '../stores/e2e.js'
 import { useVaultStore } from '../stores/vault.js'
 import { onOtherInstanceLocked, onOtherInstanceSaved } from '../lib/crossInstance.js'
-import { initDataOwner, isWriteAllowed, requestReload, watchOwnerChanges } from '../lib/dataOwner.js'
+import { getDataOwner, GUEST_OWNER, initDataOwner, isWriteAllowed, requestReload, watchOwnerChanges } from '../lib/dataOwner.js'
 import { restoreDirty, currentDirty } from '../stores/dirtyPersist.js'
 import { loadOptionalChunk } from '../lib/chunkLoadRecovery.js'
 import { useSyncStore } from '../stores/sync.js'
@@ -215,6 +215,22 @@ export function useAppLifecycle() {
         subscribeRealtime: () => { if (!useSyncStore().ownerBlocked) sync.subscribeRealtime() },
       }),
     )
+
+    // 本机是否已被其他设备退出（lib/deviceGuard.ts，用到才加载）。从没登录过的访客不加载；
+    // 已退出登录的也要核对：本机数据还在，对方可能要求了清除
+    let guarding = false
+    const guardDevice = () => {
+      if (guarding) return
+      guarding = true
+      void loadOptionalChunk(() => import('../lib/deviceGuard.js'))
+        .then((m) => { cleanups.push(m.startDeviceGuard()) })
+        .catch(() => { guarding = false })
+    }
+    if (auth.isLoggedIn || getDataOwner() !== GUEST_OWNER) guardDevice()
+    cleanups.push(watch(() => auth.isLoggedIn, (on) => { if (on) guardDevice() }))
+    try {
+      if (sessionStorage.getItem('ulink_device_left')) void import('../lib/deviceLeave.js').then((m) => m.showLeftNotice()).catch(() => {})
+    } catch { /* 只影响提示 */ }
 
     // 数据变更后自动触发云同步（从 app.ts save() 解耦过来的横切关注点）
     const syncWatch = watch(() => ds._saveCount, () => {

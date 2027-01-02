@@ -53,6 +53,8 @@ async function seedEverything(uid: string) {
   const [fb] = await su<{ id: string }>(db, `INSERT INTO feedback_messages (message, contact) VALUES ('反馈', md5($1)) RETURNING id`, [uid])
   await svc(`link_feedback($1, $2)`, [fb.id, uid])
   await svc(`add_feedback_image($1, 1, 'image/png', 'iVBORw0K')`, [fb.id])
+  // 20270102000006：要求其他设备清除本机数据的标记
+  await rpc(db, 'authenticated', uid, `request_my_device_wipe(ARRAY['device-0000000001'])`)
   await svc(`consume_daily_feature_quota($1, 'linkcheck.daily', 'x')`, [uid])
   await su(db, `INSERT INTO private.deep_quota_refunds (job_id, uid) VALUES ('job-' || $1, $1)`, [uid])
   await su(db, `INSERT INTO legacy_identity_map (legacy_uuid, email, cb_sub) VALUES ('legacy-' || $1, $1 || '@x.test', $1)`, [uid])
@@ -192,6 +194,7 @@ describe('注销后的账号', () => {
       [`INSERT INTO user_security (user_id, master_canary) VALUES ('closed-1', '{}')`],
       [`SELECT record_my_ext_consent('site_credentials', true, '1', '1')`],
       [`SELECT record_my_active_day()`],
+      [`SELECT request_my_device_wipe(ARRAY['device-0000000001'])`],
     ]) expect((await run(db, 'authenticated', 'closed-1', sql)).error?.message, sql).toContain('account_closed')
     expect(await closed('keep-me')).toBe(false)
     expect((await bookmark('keep-me')).error).toBeNull()

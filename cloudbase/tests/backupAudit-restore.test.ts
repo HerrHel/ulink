@@ -135,9 +135,10 @@ describe('恢复演练（扩展）', () => {
     expect(missing).toContain('public.db_backup')
     // 备份节点心跳必须由当前任务重新产生，恢复旧时间戳会误报健康。
     // active_days 有意不备份：备份会让它超过隐私政策承诺的 90 天，丢了也不影响用户。
+    // device_wipes 有意不备份：恢复旧标记会让已重新登录的设备再被清一次。
     // feedback_threads 有意不备份：注销后不该还留在备份里；丢了只是少了回信，反馈原文仍在。
     // feedback_images 同理，且只留 90 天，进备份会超期。
     // channel_refunds 只是退款过程：办完的记在 orders 与 audit_log，没办完的单号可由订单重新算出，不会重复退钱。
-    expect(missing.filter((t) => t.startsWith('private.'))).toEqual(['private.active_days', 'private.ai_turn_charges', 'private.backup_node_health', 'private.backup_purge_queue', 'private.billing_alerts_sent', 'private.billing_job', 'private.channel_refunds', 'private.deep_quota_refunds', 'private.feedback_images', 'private.feedback_threads', 'private.internal_accounts', 'private.order_checks', 'private.rate_limit_counters'])
+    expect(missing.filter((t) => t.startsWith('private.'))).toEqual(['private.active_days', 'private.ai_turn_charges', 'private.backup_node_health', 'private.backup_purge_queue', 'private.billing_alerts_sent', 'private.billing_job', 'private.channel_refunds', 'private.deep_quota_refunds', 'private.device_wipes', 'private.feedback_images', 'private.feedback_threads', 'private.internal_accounts', 'private.order_checks', 'private.rate_limit_counters'])
   })
 })
