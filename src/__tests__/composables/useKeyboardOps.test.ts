@@ -1130,11 +1130,15 @@ describe('r9 #12 _onGlobalKeydown：Escape 7 优先级层 + 兜底全家桶', ()
     expect(mockUI.modals.e2eSetup).toBe(false)
   })
 
-  it('「消息与反馈」：后退键与 Esc 都能关', () => {
+  it('信箱：后退键与 Esc 都先从信退回列表，再关掉', () => {
     const prev = captureNavState()
-    mockUI.overlays.messages = true
-    restoreNavState(prev)
-    expect(mockUI.overlays.messages).toBe(false)
+    for (const step of [() => restoreNavState(prev), () => _onGlobalKeydown(makeKey('Escape'))]) {
+      mockUI.overlays.messages = 'letter-1'
+      step()
+      expect(mockUI.overlays.messages).toBe(true)
+      step()
+      expect(mockUI.overlays.messages).toBe(false)
+    }
   })
 
   it('层6 overlays.feedback=true → 关', () => {

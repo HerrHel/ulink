@@ -62,7 +62,7 @@ npm run release:manifest  # 发布清单：列出要发的迁移 / 函数 / 站�
 
 **登录用户回访（2026-12-30）**：`lib/activeDay.ts` 登录用户打开或切回本站时记一次「来过」，至少隔 10 分钟（`private.active_days`：账号 + 日期 + 最后一次的时间；时间只留最近一个、每次覆盖，**不要改成逐次留存**；保留 90 天、注销即删、有意不进备份），后台经 `admin_active` 看最后来访、近 30 天来过几天与注册 7 天后还回来的比例。**不要加记次数、设备或页面**，隐私政策 1.3 承诺了不记。
 
-**消息与反馈（2027-01-02）**：侧栏入口打开 `MessagesModal.vue`，反馈回信与版本更新按时间排在一起，单向只看。回信存 `private.feedback_threads`（登录提交反馈时由 `send-feedback` 验令牌后 `link_feedback` 登记，不进备份，注销连反馈原文一起删），登录用户可附最多 3 张截图（`private.feedback_images`，**不要改放图片桶**：那是公开链接；90 天清理、不进备份），两个后台经 `admin_reply_feedback` 写；前端 `stores/messages.ts` 只放内存，不落盘。版本更新写在 `src/config/updates.ts`（随站点发布，约两周到一个月一条，只写用户感觉得到的变化），大功能才填 `HIGHLIGHT_UPDATE` 亮圆点。**不要加聊天、营销推送或群发**。
+**信箱（2027-01-02，原「消息与反馈」）**：侧栏入口打开 `MessagesModal.vue`，一行一封，点开是一张信纸（`overlays.messages`：`true` 为列表，字符串为正在看的那封；返回键 / Esc 先回列表再关）；点开才标已读，只有一封未读时直接展开；单向只看。回信存 `private.feedback_threads`（登录提交反馈时由 `send-feedback` 验令牌后 `link_feedback` 登记，不进备份，注销连反馈原文一起删），登录用户可附最多 3 张截图（`private.feedback_images`，**不要改放图片桶**：那是公开链接；90 天清理、不进备份），两个后台经 `admin_reply_feedback` 写；前端 `stores/messages.ts` 只放内存，不落盘。版本更新写在 `src/config/updates.ts`（随站点发布，约两周到一个月一条，只写用户感觉得到的变化），大功能才填 `HIGHLIGHT_UPDATE` 亮圆点。**不要加聊天、营销推送或群发**。
 
 **昵称 / 头像跨设备（2026-12-27）**：SDK 的 `getSession` 只读本机缓存，其他设备的修改靠 `auth.refreshProfile()`（启动 / 切回窗口 / 联网时，至少隔 1 分钟）取回；`lv_user_*_cloud` 记上次见到的云端值，云端变了才覆盖本机的，**不要改成直接以云端为准**（没存上云的头像会被冲掉）。
 

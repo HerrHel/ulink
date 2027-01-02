@@ -81,7 +81,7 @@ export function restoreNavState(prev: NavState) {
     () => { if (prev.shortcutHelp !== true && ui.panels.shortcutHelp) { ui.panels.shortcutHelp = false; return true } return false },
     () => { if (prev.history !== true && ui.panels.history) { ui.panels.history = false; return true } return false },
     () => { if (prev.feedback !== true && ui.overlays.feedback) { ui.overlays.feedback = false; return true } return false },
-    () => { if (prev.messages !== true && ui.overlays.messages) { ui.overlays.messages = false; return true } return false },
+    () => stepBackMessages(ui),
     () => {
       if (prev.curCat !== ui.curCat) { ui.curCat = prev.curCat; ui.focusedGroupId = null; return true }
       return false
@@ -90,6 +90,13 @@ export function restoreNavState(prev: NavState) {
   for (const close of closers) {
     if (close()) return
   }
+}
+
+/** 信箱：在看信就先退回列表，在列表就关掉 */
+function stepBackMessages(ui: ReturnType<typeof useUIStore>): boolean {
+  const open = ui.overlays.messages
+  if (open) ui.overlays.messages = typeof open === 'string'
+  return !!open
 }
 
 const NON_TEXT_SELECT_TYPES = new Set(['checkbox', 'radio', 'button', 'submit', 'reset'])
@@ -266,7 +273,7 @@ export function _onGlobalKeydown(e: KeyboardEvent) {
         if (!ui.overlays.feedback) return false
         ui.overlays.feedback = false; return true
       },
-      () => { if (!ui.overlays.messages) return false; ui.overlays.messages = false; return true },
+      () => stepBackMessages(ui),
       () => { if (!ui.batchMode) return false; toggleBatchMode(); return true },
     ]
     for (const tryClose of priority) {

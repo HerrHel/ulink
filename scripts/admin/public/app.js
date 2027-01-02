@@ -664,7 +664,7 @@ function askReply(f, after) {
   ask({
     title: '回复反馈', submit: '确认发送', name: 'reply', after,
     fields: [h('p', { class: 'muted small' }, clamp(f.message)), h('label', {}, '回信（最多 1000 字）', reply)],
-    effect: () => `${f.email || f.uid} 会在与链的「消息与反馈」里看到，不发邮件。`,
+    effect: () => `${f.email || f.uid} 会在与链的「信箱」里看到，不发邮件。`,
     build: () => ({ feedbackId: f.id, reply: reply.value }),
   })
 }

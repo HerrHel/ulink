@@ -20,7 +20,7 @@ export interface NavState {
   history: boolean
   // A4-007：反馈弹窗
   feedback: boolean
-  messages?: boolean
+  messages?: boolean | string
 }
 
 export function captureNavState(): NavState {

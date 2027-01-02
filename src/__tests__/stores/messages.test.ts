@@ -58,18 +58,21 @@ describe('messages store', () => {
     expect(s.hasUnread).toBe(false)
   })
 
-  it('标已读只带未读的那几封和其中最新的时间；失败时仍算未读', async () => {
+  it('只标点开的那封；失败时仍算未读，已读的不再请求', async () => {
     const s = useMessagesStore()
     answer(reply('2', '2027-01-03'), reply('1', '2027-01-02'), reply('0', '2027-01-01', false))
     await s.refresh('a')
     expect(s.hasUnread).toBe(true)
     api.dbRpc.mockResolvedValueOnce({ data: null, error: { message: 'x' } })
-    await s.markRead()
-    expect(s.hasUnread).toBe(true)
+    await s.markRead('2')
+    expect(s.replies[0].unread).toBe(true)
     api.dbRpc.mockResolvedValueOnce({ data: null, error: null })
-    await s.markRead()
-    expect(api.dbRpc).toHaveBeenLastCalledWith('mark_my_replies_read', { p_ids: ['2', '1'], p_until: '2027-01-03' })
-    expect(s.hasUnread).toBe(false)
+    await s.markRead('2')
+    expect(api.dbRpc).toHaveBeenLastCalledWith('mark_my_replies_read', { p_ids: ['2'], p_until: '2027-01-03' })
+    expect(s.replies.map((r) => r.unread)).toEqual([false, true, false])
+    const calls = api.dbRpc.mock.calls.length
+    await s.markRead('0')
+    expect(api.dbRpc).toHaveBeenCalledTimes(calls)
   })
 
   it('取不到时保留已有内容并标记失败', async () => {
