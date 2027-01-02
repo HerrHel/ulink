@@ -120,7 +120,6 @@ describe('admin_read', () => {
       ['user', { uid: 'u1' }, { p_q: 'u1' }],
       ['orders', {}, {}],
       ['orders', { filter: 'unfulfilled' }, { p_filter: 'unfulfilled' }],
-      ['feedback', {}, {}],
       ['errors', {}, {}],
     ]
     for (const [view, a, b] of cases) {
@@ -584,6 +583,59 @@ describe('写操作', () => {
     expect((await write('mark_internal', { uid: 'nobody' })).status).toBe(409)
     expect(await audits('admin_mark_internal')).toHaveLength(1)
     expect((await su<J>(db, `SELECT has_table_privilege('authenticated', 'private.internal_accounts', 'SELECT') AS a`))[0].a).toBe(false)
+  })
+  it('站内回信：只有本人看得到，改过重新变未读，没关联账号的不能回', async () => {
+    const add = async (msg: string, uid?: string) => {
+      const [{ id }] = await su<J>(db, 'INSERT INTO feedback_messages (message) VALUES ($1) RETURNING id', [msg])
+      if (uid) expect(await rpc('link_feedback', { p_id: id, p_uid: uid })).toBe(true)
+      return id as string
+    }
+    const inbox = (uid: string) => userRpc<J[]>(db, 'authenticated', uid, 'my_feedback_replies()')
+    const mark = (uid: string, r: J) => userRpc(db, 'authenticated', uid, `mark_my_replies_read($1::uuid[], $2)`, [[r.id], r.replied_at])
+    const mine = await add('按钮点不动', 'u1')
+    const guest = await add('没登录提的')
+    // 截图：没关联账号的不收，超过 300KB 的存不进，每个账号每天 15 张封顶
+    const png = Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), Buffer.alloc(200, 7)]).toString('base64')
+    const attach = (p_id: string, p_n: number, p_data = png) => rpc('add_feedback_image', { p_id, p_n, p_mime: 'image/png', p_data })
+    expect(await attach(guest, 1)).toBe(false)
+    expect(await attach(mine, 1)).toBe(true)
+    expect(await attach(mine, 3)).toBe(true)
+    await expect(attach(mine, 2, Buffer.alloc(307201).toString('base64'))).rejects.toThrow()
+    const look = (q: string, offset: number) => call({ action: 'feedback_image', q, offset })
+    expect((await look(mine, 3)).body.data).toEqual({ mime: 'image/png', data: png })
+    expect((await look(mine, 2)).status).toBe(404)
+    for (const [q, n] of [['x', 1], [mine, 0], [mine, 4]] as const) expect((await look(q, n)).status).toBe(400)
+    await su(db, `INSERT INTO private.feedback_images SELECT gen_random_uuid(), 1, 'u1', 'image/png', 'x' FROM generate_series(1, 13)`)
+    expect(await attach(mine, 2)).toBe(false)
+    expect(await inbox('u1')).toEqual([])
+
+    const r = await write('reply', { feedbackId: mine, reply: '  已修好 <b>\n刷新即可  ' })
+    expect(r.body.data).toMatchObject({ ok: true, action: 'admin_reply', email: 'u1@example.test' })
+    expect(JSON.stringify(await audits('admin_reply'))).not.toContain('已修好')
+    expect(ports.notify.mock.calls[0].join()).toContain('已修好')
+    const [first] = await inbox('u1')
+    expect(first).toMatchObject({ id: mine, message: '按钮点不动', reply: '已修好 <b>\n刷新即可', unread: true })
+    expect(await inbox('u2')).toEqual([])
+    await mark('u2', first)
+    expect((await inbox('u1'))[0].unread).toBe(true)
+    await mark('u1', first)
+    expect((await inbox('u1'))[0].unread).toBe(false)
+
+    expect((await write('reply', { feedbackId: mine, reply: '更正' })).status).toBe(200)
+    // 拿旧列表标已读，不会把改过的那封也标掉
+    await mark('u1', first)
+    expect((await inbox('u1'))[0]).toMatchObject({ reply: '更正', unread: true })
+
+    expect((await write('reply', { feedbackId: guest, reply: '你好' })).body.error).toContain('没有关联账号')
+    for (const args of [{ feedbackId: mine, reply: ' ' }, { feedbackId: mine, reply: 'x'.repeat(1001) }, { feedbackId: 'x', reply: '好' }]) {
+      expect((await write('reply', args)).status).toBe(400)
+    }
+    const list = (await call({ action: 'feedback' })).body.data as J[]
+    expect(list.find((f) => f.id === mine)).toMatchObject({ uid: 'u1', email: 'u1@example.test', reply: '更正', read_at: null, images: [1, 3] })
+    expect(list.find((f) => f.id === guest)).toMatchObject({ uid: null, reply: null })
+    await su(db, 'DELETE FROM private.feedback_images')
+    await su(db, 'DELETE FROM private.feedback_threads')
+    await su(db, 'DELETE FROM feedback_messages WHERE id = ANY ($1)', [[mine, guest]])
   })
   it('已注销的账号不能延长会员或标为内部，解封仍可用', async () => {
     await su(db, `INSERT INTO private.closed_accounts (uid_hash) VALUES (private.uid_hash('u2'))`)

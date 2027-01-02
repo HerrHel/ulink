@@ -41,6 +41,9 @@ const AUTH_EXEC = [
   'my_account_closed()',
   'my_ai_access()',
   'my_entitlement()',
+  // 反馈站内回信（20270102000002）：只认 auth.uid()，只能读自己的、标已读
+  'my_feedback_replies()',
+  'mark_my_replies_read(p_ids uuid[], p_until timestamp with time zone)',
   // 旧历史补加密（20261229000001）：只认 auth.uid()，写回只收密文
   'my_plain_history(p_after bigint, p_limit integer)',
   'seal_my_history(p_items jsonb)',

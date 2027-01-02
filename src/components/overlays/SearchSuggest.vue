@@ -192,7 +192,7 @@ function onKeydown(e: KeyboardEvent) {
   if (
     Object.values(ui.modals).some(Boolean) ||
     ui.panels.settings || ui.panels.trash || ui.panels.history || ui.panels.shortcutHelp ||
-    ui.overlays.deadLinks || ui.overlays.addPopover || ui.overlays.feedback ||
+    ui.overlays.deadLinks || ui.overlays.addPopover || ui.overlays.feedback || ui.overlays.messages ||
     toastStore.confirmOpen || authStore.authModalOpen ||
     document.querySelector('.cmd-mask.open')
   ) return

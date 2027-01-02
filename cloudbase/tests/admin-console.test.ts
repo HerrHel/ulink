@@ -195,6 +195,19 @@ describe('封禁与退款', () => {
     expect(await banned()).toBeFalsy()
     expect((await post('unban', { uid: 'u2' })).status).toBe(409)
   })
+  it('站内回信：关联了账号才能回，正文里的引号与标签原样保存', async () => {
+    const [{ id }] = await su<J>(db, `INSERT INTO feedback_messages (message) VALUES ('有问题') RETURNING id`)
+    expect((await post('reply', { feedbackId: id, reply: '你好' })).status).toBe(409)
+    await su(db, `INSERT INTO private.feedback_threads (feedback_id, user_id) VALUES ($1, 'u2')`, [id])
+    const reply = `it's $$ok$$ <b>`
+    expect((await post('reply', { feedbackId: id, reply })).status).toBe(200)
+    expect((await get('feedback')).json.data.find((f: J) => f.id === id)).toMatchObject({ uid: 'u2', reply })
+    expect((await post('reply', { feedbackId: id, reply: '' })).status).toBe(400)
+    await su(db, `INSERT INTO private.feedback_images VALUES ($1, 2, 'u2', 'image/webp', 'abc')`, [id])
+    expect((await get(`feedback_image?id=${id}&n=2`)).json.data).toEqual({ mime: 'image/webp', data: 'YWJj' })
+    expect((await get(`feedback_image?id=${id}&n=1`)).status).toBe(404)
+    expect((await get(`feedback_image?id=${id}&n=9`)).status).toBe(400)
+  })
   it('部分退款保留会员，全额退款终止会员，超额与非现金订单被拒', async () => {
     await post('grant', { uid: 'u3', days: 30 })
     expect((await post('refund', { orderId: 'o1', cents: 500 })).json.data.detail.full_refund).toBe(false)

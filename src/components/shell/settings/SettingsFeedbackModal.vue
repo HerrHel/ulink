@@ -9,7 +9,7 @@
             <button type="button" class="modal-close" :title="t('common.close')" :aria-label="t('common.close')" @click="uiStore.overlays.feedback = false" v-html="I.close"></button>
           </div>
           <div class="modal-body">
-            <p class="sp-feedback-hint">{{ refundId ? t('settings.refundHint') : t('settings.feedbackFormHint') }}</p>
+            <p class="sp-feedback-hint">{{ refundId ? t('settings.refundHint') : auth.isLoggedIn ? t('settings.feedbackHintUser') : t('settings.feedbackHintGuest') }}</p>
             <textarea
               ref="feedbackTextEl"
               class="form-textarea sp-feedback-text"
@@ -18,10 +18,20 @@
               :placeholder="t('settings.feedbackPlaceholder')"
               :aria-label="title"
               v-model="feedbackText"
+              @paste="onPaste"
             ></textarea>
             <!-- 按钮被禁用时必须给出原因：只显示计数的话，用户不知道还差几个字 -->
             <div class="sp-feedback-meta" :class="{ 'sp-feedback-short': feedbackTooShort }">
               {{ feedbackTooShort ? t('settings.feedbackTooShort') : t('settings.feedbackCount', { n: feedbackText.length }) }}
+            </div>
+            <div v-if="auth.isLoggedIn" class="sp-feedback-shots">
+              <div v-for="(src, i) in images" :key="src" class="sp-feedback-shot">
+                <img :src="src" :alt="t('settings.feedbackShot', { n: i + 1 })" />
+                <button type="button" :aria-label="t('settings.feedbackShotRemove', { n: i + 1 })" :title="t('settings.feedbackShotRemove', { n: i + 1 })" @click="images.splice(i, 1)" v-html="I.close"></button>
+              </div>
+              <button v-if="images.length < MAX_IMAGES" type="button" class="btn btn-secondary btn-sm" :disabled="imageBusy" @click="fileEl?.click()">{{ imageBusy ? t('settings.feedbackShotBusy') : t('settings.feedbackShotAdd') }}</button>
+              <span class="sp-feedback-shot-hint">{{ t('settings.feedbackShotHint') }}</span>
+              <input ref="fileEl" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden data-testid="feedback-file" @change="onPick" />
             </div>
             <label class="form-label" for="lv-feedback-contact">{{ t('settings.feedbackContact') }}</label>
             <input
@@ -90,6 +100,7 @@ import { useMaskClose } from '../../../composables/ui/useMaskClose.js'
 import { useUIStore } from '../../../stores/ui.js'
 import { useAuthStore } from '../../../stores/auth.js'
 import { invokeCbFunction, getCbFnBase, getCbAuth, ensureCbReady } from '../../../lib/cloudbase.js'
+import { getApiToken } from '../../../lib/authDriver.js'
 import { solvePow } from '../../../lib/pow.js'
 import { toast } from '../../../lib/toast.js'
 import { APP_VERSION } from '../../../version.js'
@@ -97,6 +108,7 @@ import { I } from '../../../config/icons.js'
 import { t, useI18n } from '../../../i18n/index.js'
 
 const uiStore = useUIStore()
+const auth = useAuthStore()
 const refundId = ref('')
 const title = computed(() => refundId.value ? t('settings.refundApply') : t('settings.feedback'))
 
@@ -125,6 +137,51 @@ const feedbackContact = ref('')
 const feedbackHoneypot = ref('')
 
 const feedbackSending = ref(false)
+
+// ── 截图（登录用户，最多 3 张；存放与保留期见 20270102000002 迁移）──
+const MAX_IMAGES = 3
+/** data: 地址，直接用于预览；提交时去掉前缀 */
+const images = ref<string[]>([])
+const imageBusy = ref(false)
+const fileEl = ref<HTMLInputElement | null>(null)
+/** 每次打开递增：压缩期间关掉又打开，旧图不进新表单 */
+let formSeq = 0
+
+async function addImages(files: File[]) {
+  if (imageBusy.value || !files.length) return
+  const seq = formSeq
+  imageBusy.value = true
+  try {
+    // 选了图才用到，不占首屏
+    const { feedbackImage } = await import('../../../lib/feedbackImage.js')
+    for (const f of files) {
+      if (images.value.length >= MAX_IMAGES) { toast(t('settings.feedbackShotMax'), false); break }
+      const url = await feedbackImage(f).catch(() => null)
+      if (seq !== formSeq) return
+      if (!url) toast(t('settings.feedbackShotBad'), false)
+      else if (!images.value.includes(url)) images.value.push(url)
+    }
+  } catch {
+    toast(t('settings.feedbackShotBad'), false)
+  } finally {
+    if (seq === formSeq) imageBusy.value = false
+  }
+}
+
+function onPick(e: Event) {
+  const el = e.target as HTMLInputElement
+  const files = [...(el.files || [])]
+  el.value = ''
+  void addImages(files)
+}
+
+function onPaste(e: ClipboardEvent) {
+  const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'))
+  if (!files.length) return
+  e.preventDefault()
+  if (auth.isLoggedIn) void addImages(files)
+  else toast(t('settings.feedbackShotLogin'), false)
+}
 
 /**
  * 图形人机验证（CloudBase auth captcha，按需挑战）。
@@ -203,6 +260,7 @@ const canSendFeedback = computed(
   () =>
     feedbackText.value.trim().length >= MIN_FEEDBACK &&
     !feedbackSending.value &&
+    !imageBusy.value &&
     (!captcha.visible || captcha.input.trim().length > 0),
 )
 
@@ -214,10 +272,13 @@ const feedbackTooShort = computed(() => {
 
 /** 弹窗每次打开：清空表单与验证状态，并后台预解 PoW（用户打字期间解完，提交零等待、零感知） */
 function resetFeedbackForm() {
+  formSeq++
+  images.value = []
+  imageBusy.value = false
   refundId.value = uiStore.refundOrderId
   uiStore.refundOrderId = ''
   feedbackText.value = refundId.value ? t('settings.refundDraft', { id: refundId.value }) : ''
-  feedbackContact.value = refundId.value ? useAuthStore().user?.email || '' : ''
+  feedbackContact.value = refundId.value ? auth.user?.email || '' : ''
   feedbackHoneypot.value = ''
   captcha.visible = false
   captcha.imageData = ''
@@ -339,15 +400,26 @@ async function submitFeedback() {
     if (!getCbFnBase()) { toast(t('settings.feedbackFailed'), false); return }
     // 服务端成功回 {ok:true}（honeypot 也回 ok——对机器人保持静默）；失败回 {error:'...'}。
     // 非 2xx 时 invokeCbFunction 仍读 body，所以错误码在 data.error 里。
-    let r = await invokeCbFunction('send-feedback', payload)
-    let d = (r.data || {}) as { error?: string; ok?: boolean; pow?: PowChallenge }
+    // 登录时带上令牌，服务端据此记下账号，才能站内回信；拿不到就按未登录提交
+    const token = auth.isLoggedIn ? await getApiToken().catch(() => null) : null
+    const shots = token ? images.value.length : 0
+    if (shots) payload.images = images.value.map((s) => s.slice(s.indexOf(',') + 1))
+    // 带图时上传慢，默认 15 秒不够
+    const post = () => {
+      if (!shots) return invokeCbFunction('send-feedback', payload, undefined, { token })
+      const ctl = new AbortController()
+      const timer = setTimeout(() => ctl.abort(), 60_000)
+      return invokeCbFunction('send-feedback', payload, ctl.signal, { token }).finally(() => clearTimeout(timer))
+    }
+    let r = await post()
+    let d = (r.data || {}) as { error?: string; ok?: boolean; pow?: PowChallenge; canReply?: boolean; images?: number }
     // PoW 失效（过期/重放）且服务端附新挑战 → 自动重解重交一次（仍无感）
     if (d.error === 'pow_required' && d.pow) {
       const retried = await solvePowChallenge(d.pow)
       if (retried) {
         payload.pow = retried
-        r = await invokeCbFunction('send-feedback', payload)
-        d = (r.data || {}) as { error?: string; ok?: boolean; pow?: PowChallenge }
+        r = await post()
+        d = (r.data || {}) as typeof d
       }
     }
     // 图形人机验证兜底（PoW 失败/缺失时）：弹验证码，验证后带 captcha_token 重交
@@ -362,7 +434,9 @@ async function submitFeedback() {
       toast(t(FEEDBACK_ERROR_KEYS[errCode] || 'settings.feedbackFailed'), false)
       return
     }
-    toast(refundId.value ? t('settings.refundSent') : t('settings.feedbackSent'), true)
+    // 文字已收到，不能让用户以为截图也到了
+    if (images.value.length && d.images !== images.value.length) toast(t('settings.feedbackShotLost'), false)
+    else toast(t(refundId.value ? 'settings.refundSent' : d.canReply ? 'settings.feedbackSentReply' : 'settings.feedbackSent'), true)
     feedbackText.value = ''
     feedbackContact.value = ''
     uiStore.overlays.feedback = false
@@ -393,6 +467,39 @@ async function submitFeedback() {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
+.sp-feedback-shots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.sp-feedback-shot { position: relative; width: 64px; height: 64px; }
+.sp-feedback-shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.sp-feedback-shot button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.sp-feedback-shot button :deep(svg) { width: 12px; height: 12px; }
+.sp-feedback-shot-hint { font-size: var(--fs-xs); color: var(--text-muted); }
 .sp-feedback-short { color: var(--danger); }
 /* 机器人陷阱：移出可视区，不用 display:none（部分机器人会跳过） */
 .sp-feedback-hp {

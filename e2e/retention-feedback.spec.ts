@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 test.describe('浅层反馈与工作区留存提示', () => {
-  test('侧栏底部反馈按钮直接打开反馈弹窗且不打开设置抽屉', async ({ page }) => {
+  test('侧栏底部入口经消息窗口打开反馈弹窗，且不打开设置抽屉', async ({ page }) => {
     await page.route('**/send-feedback*', async (route) => {
       await route.fulfill({
         status: 200,
@@ -26,6 +26,7 @@ test.describe('浅层反馈与工作区留存提示', () => {
     const feedbackBtn = page.getByTestId('rail-feedback-btn')
     await expect(feedbackBtn).toBeVisible()
     await feedbackBtn.click()
+    await page.getByTestId('lv-messages-write').click()
 
     await expect(page.locator('.sp-feedback-text')).toBeVisible({ timeout: 5000 })
     await expect(page.getByTestId('lv-settings-drawer')).not.toBeVisible()
