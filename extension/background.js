@@ -42,6 +42,8 @@ const PWA_TAB_URL_PATTERNS = [
 ]
 /** 待侧边栏领取的保存请求有效期：侧边栏冷启动加载主站一般在数秒内 */
 const PENDING_SAVE_TTL_MS = 60000
+/** 用户主动保存时最多等网页这么久，超时就只用网址和标题（网页脚本卡死时注入的脚本排不上队） */
+const SAVE_META_TIMEOUT_MS = 1000
 
 // ── 统一网页元数据抓取（现场提取 OpenGraph、SEO 描述、划词与视频字幕）──
 async function extractTabMeta(tab) {
@@ -61,6 +63,8 @@ async function extractTabMeta(tab) {
     const results = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: extractPageMetadataInTab,
+      // 默认要等网页加载完才执行，慢网页会等很久；没读全的简介在加载完成后会再读一次
+      injectImmediately: true,
     })
     const r = results && results[0] && results[0].result
     if (r) {
@@ -78,6 +82,17 @@ async function extractTabMeta(tab) {
     // 受限或不可注入页面（无 activeTab 授权、商店页等）静默降级为标签属性
   }
   return base
+}
+
+/** 保存用：网页迟迟不响应时退回标签页自带的标题和图标 */
+function extractTabMetaForSave(tab) {
+  let timer
+  const fallback = new Promise(function (resolve) {
+    timer = setTimeout(function () {
+      resolve({ title: (tab && tab.title) || '', icon: (tab && tab.favIconUrl) || '' })
+    }, SAVE_META_TIMEOUT_MS)
+  })
+  return Promise.race([extractTabMeta(tab), fallback]).finally(function () { clearTimeout(timer) })
 }
 
 // ── 初始化：创建右键菜单（每次 worker 启动时执行，以防重启后丢失）──
@@ -102,12 +117,19 @@ chrome.contextMenus.removeAll(function () {
   }
 })
 
-// ── 安装/更新时：点击工具栏图标直接打开侧边栏 ──
-chrome.runtime.onInstalled.addListener(function () {
-  if (chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === 'function') {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(function () {})
-  }
-})
+// ── 点击工具栏图标：由扩展自己打开侧边栏 ──
+// 让浏览器代开（openPanelOnActionClick: true）拿不到 activeTab 授权，没开网站权限的用户就看不到当前页卡片。
+// 浏览器会记住这个设置，2.3.1 及以前存的是 true，必须明确改回 false；每次后台启动都设，不依赖安装事件。
+if (chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === 'function') {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(function () {})
+}
+if (chrome.action && chrome.action.onClicked) {
+  chrome.action.onClicked.addListener(function (tab) {
+    openPanel(tab)
+    // 侧边栏本来就开着：由它决定刷新成当前页，还是（已经是当前页时）收起
+    chrome.runtime.sendMessage({ type: 'PANEL_ICON_CLICKED', windowId: tab.windowId }).catch(function () {})
+  })
+}
 
 /**
  * 在用户手势内打开侧边栏。必须在监听器里同步调用（先 await 别的会丢失手势）。
@@ -179,7 +201,8 @@ function saveViaPanel(tab, override, alreadyOpened) {
   // 同步发起，保住用户手势；网页上的「存到与链」按钮已在自己的点击里打开了侧边栏，直接传入结果
   const opened = alreadyOpened || openPanel(tab)
   const o = override || {}
-  return extractTabMeta(tab).then(async function (meta) {
+  // 保存的是链接本身时用不到当前网页的信息，不必等它
+  return (o.url ? Promise.resolve({}) : extractTabMetaForSave(tab)).then(async function (meta) {
     const payload = o.url
       ? buildTabPayload({ url: o.url, title: o.url }, null)
       : buildTabPayload(tab, {

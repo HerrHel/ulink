@@ -9,6 +9,7 @@
  */
 import { watch } from 'vue'
 import { samePageKey } from '../lib/samePage.js'
+import { fixUrl } from '../utils.js'
 import { useExtPanelStore } from '../stores/extPanel.js'
 import { useDataStore } from '../stores/data.js'
 import {
@@ -22,6 +23,7 @@ import { getParentOrigin, postToExtension as post, setParentOrigin } from './ext
 import { findDuplicateBookmarks, askSamePage, openBmModal, bmForm, autoFetchFromUrl } from './domain/useBookmark.js'
 import { whenDataReady } from '../lib/dataReady.js'
 import { markWebSaved, markWebSaveReady } from '../lib/retentionPrompts.js'
+import { saveAppData } from '../stores/app.js'
 import { cleanWebTitle } from '../lib/webTitle.js'
 
 let _installed = false
@@ -77,7 +79,7 @@ export async function savePageFromExtension(): Promise<void> {
  * 为一个网页打开保存弹窗：已收藏则打开编辑，否则新增并预填标题 / 备注，再交给 AI 补齐。
  * 侧边栏「保存当前页」与「把网页上的链接拖进来」共用；ask：已收藏时先问（拖进来的链接事先看不到是否收藏过）。
  */
-export async function openSaveForPage(tab: { url: string; title: string; selection?: string }, ask = false): Promise<void> {
+export async function openSaveForPage(tab: { url: string; title: string; selection?: string; description?: string }, ask = false): Promise<void> {
   await whenDataReady()
   const exact = findDuplicateBookmarks(tab.url).exact
   const choice = exact && ask ? await askSamePage(exact) : 'view'
@@ -97,6 +99,8 @@ export async function openSaveForPage(tab: { url: string; title: string; selecti
   bmForm.title = title
   bmForm._autoTitle = title
   bmForm._userEditedTitle = !!title
+  // 网页自带的简介：本地猜不出备注时用它，登录用户随后仍由 AI 提炼替换
+  if (tab.description) bmForm._pageNotes = { url: fixUrl(tab.url), text: tab.description }
   // 用户划选的文字是用户意图，作为备注保留，不让 AI 覆盖
   if (tab.selection) {
     bmForm.notes = tab.selection
@@ -172,8 +176,8 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
       store.matchedId = exact ? exact.id : null
       const key = url ? url + '|' + (exact ? '1' : '0') : ''
       if (url && key !== _lastMatchedKey) {
-        // 同一页由未收藏变为已收藏：刚在侧边栏存成了
-        if (exact && _lastMatchedKey === url + '|0') markWebSaved()
+        // 同一页由未收藏变为已收藏：刚在侧边栏加上，写进本机了才算存成
+        if (exact && _lastMatchedKey === url + '|0') void saveAppData().then((ok) => { if (ok) markWebSaved() })
         _lastMatchedKey = key
         post({ type: 'matched', url, saved: !!exact })
       }

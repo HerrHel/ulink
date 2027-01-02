@@ -161,6 +161,8 @@ export const shareAppZh = {
     urlDuplicate: '已经存过「{title}」（{where}）',
     urlFailed: '没存上，请检查网络后再试一次',
     keepSavingTitle: '已存好 {n} 个，再存几个常用的',
+    notWritten: '有内容还没写进本机',
+    notWrittenDesc: '关掉页面可能会丢，请重试',
     keepSavingJustSaved: '已存好：{title}',
     keepSavingDesc: '再存几个，以后都从这里打开',
     keepSavingDescGuest: '登录后换手机也能找回',

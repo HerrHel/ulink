@@ -3,6 +3,7 @@
  * 组合 data / ui 两个子 Store，提供统一接口。
  * 新代码也可直接使用 useDataStore / useUIStore。
  */
+import { storageFailing } from '../lib/storageFailing.js'
 import { computed, toRaw } from 'vue'
 import { defineStore } from 'pinia'
 import { useDataStore, _flushPendingHist } from './data.js'
@@ -307,6 +308,7 @@ export const useAppStore = defineStore('app', () => {
           _lastInvalidSnapshotToastAt = now
           toast(t('msg.storageInvalidSnapshot'), false)
         }
+        storageFailing.value = true
         return Promise.resolve(false)
       }
       d._storageInfoDirty = true
@@ -317,6 +319,7 @@ export const useAppStore = defineStore('app', () => {
       // 主页快照与待同步标记由同一次 IDB put 提交。校验失败时保留上次完整状态。
       const pending = space === 'main' ? snapshotDirty(d) : undefined
       const p = persist.saveData(data, space, pending).then(ok => {
+        storageFailing.value = !ok
         if (ok) {
           _lastSavedFp[space] = fp
           // 通知同浏览器内的其他实例（另一个标签页 / 扩展侧边栏）从 IDB 重新载入，避免后写覆盖
@@ -339,6 +342,7 @@ export const useAppStore = defineStore('app', () => {
         // 防御：persist 已在内部把序列化/IDB 失败收敛成 false，但万一有漏网的
         // reject，也不能变成 unhandled rejection + 静默丢写。
         console.error('[app.save] 落盘异常:', err)
+        storageFailing.value = true
         toast(t('msg.storageUnavailable'), false)
         return false
       })

@@ -120,6 +120,8 @@ interface BmFormState {
   _autoTitle: string
   /** 标题取自分享文字时对应的网址：网址没变就不让自动预填 / 网页标题覆盖它 */
   _shareTitleUrl: string
+  /** 扩展从网页里读到的自带简介：按网址猜不出备注时用它；换了网址即不再适用 */
+  _pageNotes: { url: string; text: string } | null
   /** 只认得出是哪个平台的内容页（如某个 B 站视频），认不出具体标题：提示用户自己写 */
   titleUnknown: boolean
   _autoNotes: string
@@ -183,6 +185,7 @@ export const bmForm = reactive<BmFormState>({
   candidateUsernames: [],
   _autoTitle: '',
   _shareTitleUrl: '',
+  _pageNotes: null,
   titleUnknown: false,
   _autoNotes: '',
   _autoIcon: '',
@@ -306,6 +309,7 @@ export async function openBmModal(editId?: string) {
     bmForm.candidateUsernames = []
     bmForm._autoTitle = ''
     bmForm._shareTitleUrl = ''
+    bmForm._pageNotes = null
     bmForm.titleUnknown = false
     bmForm._autoNotes = ''
     bmForm._autoIcon = ''
@@ -339,17 +343,34 @@ export function openSaved(id: string, here: () => boolean = () => true): void {
   else void openBmModal(id)
 }
 
-/** 写进本机存储后才说「已保存」；没写进去就如实说 */
-async function afterSaved(saving: Promise<boolean>, done: () => void): Promise<void> {
-  if (await saving === false) toast(t('msg.savedNotPersisted'), false)
-  else done()
+/**
+ * 写进本机存储后才算存好（done）；没写进去就如实说并给「重试」。重试只重新写盘，书签已在列表里，不会再建一条。
+ * 返回这一次写成了没有。
+ */
+async function afterSaved(done: () => void, here = pinPlace()): Promise<boolean> {
+  const ok = await saveAppData() !== false
+  if (!here()) return ok
+  if (ok) done()
+  else toastWithAction(t('msg.savedNotPersisted'), t('common.retry'), () => { if (here()) void afterSaved(done, here) })
+  return ok
 }
 
-/** 快速保存后的提示：存到哪，可「修改」「撤回」 */
-export function announceSaved(bm: Bookmark, saving: Promise<boolean>, undo: () => void, here: () => boolean): Promise<void> {
-  return afterSaved(saving, () => {
-    if (here()) toastWithUndo(savedMessage(bm.categoryId), undo, undefined, { label: t('msg.editSaved'), run: () => openSaved(bm.id, here) })
+/** 首页引导里的「重试」 */
+export function retrySave(): Promise<boolean> {
+  return afterSaved(() => {
+    useToastStore().dismissUndo() // 收起还在屏上的失败提示
+    toast(t('msg.retrySaved'))
   })
+}
+
+/** 落盘并提示：存到哪，可「修改」「撤回」。onSaved：真正写进本机后调用（含重试成功） */
+export function persistAndAnnounce(bm: Bookmark, undo: () => void, here: () => boolean, onSaved?: () => void): Promise<boolean> {
+  return afterSaved(() => {
+    onSaved?.()
+    // 重试前已被删掉的不再说「已保存」
+    if (useDataStore().bookmarkMap[bm.id]?.deletedAt) return
+    toastWithUndo(savedMessage(bm.categoryId), undo, undefined, { label: t('msg.editSaved'), run: () => openSaved(bm.id, here) })
+  }, here)
 }
 
 /** 弹窗开着时才解锁（打开时取消过解锁）：把没解出来的密码补进框里；用户已输入新密码则不动 */
@@ -555,7 +576,7 @@ export async function saveBm() {
       // 子书签跟着上级显示，收进笔记的去向用户刚选过，都不提分类
       const done = newBm.parentId || addedToNote ? t('msg.bookmarkAdded') : savedMessage(newBm.categoryId)
       // 不等写完就关弹窗，只是写进去了才说「已保存」
-      void afterSaved(saveAppData(), () => toast(done))
+      void afterSaved(() => toast(done))
     }
     if (bmForm.id) saveAppData()
     // 学习用户对 AI 结果的修正（标题 / 备注 / 分类）：只对比 AI 实际填入过的字段
@@ -704,8 +725,9 @@ function _applyPrefill(raw: string, assist: BookmarkAssist): void {
   // 简介与备注：如果当前备注为空，或者是由上一次自动预填生成且用户未手动修改过，则顺畅替换为新网址备注
   const canUpdateNotes = !bmForm.notes.trim() || (!bmForm._userEditedNotes && bmForm.notes === bmForm._autoNotes)
   if (canUpdateNotes) {
-    bmForm.notes = prefill.notes || ''
-    bmForm._autoNotes = prefill.notes || ''
+    const pageNotes = ui.smartFillEnabled && bmForm._pageNotes?.url === url ? bmForm._pageNotes.text : ''
+    bmForm.notes = prefill.notes || pageNotes
+    bmForm._autoNotes = bmForm.notes
   }
   if (prefill.confidence === 'high' && !titleUnknown && prefill.title && prefill.notes) {
     bmForm.aiFetchedSuccess = true
@@ -1047,7 +1069,7 @@ export async function deleteBookmarkWithUndo(id: string, skipConfirm?: boolean) 
  * 调用方须 await whenDataReady() 后再调用（E1-001/E1-002）；未 hydrate 时拒绝写入，
  * 避免空 store 快照覆盖 IDB 或随后被 load 整表冲掉。
  */
-export function saveFromExtension(url: string, title?: string, notes?: string, force = false): boolean {
+export function saveFromExtension(url: string, title?: string, notes?: string, force = false, onSaved?: () => void): boolean {
   if (!isDataHydrated()) {
     console.warn('[LinkVault] saveFromExtension 在 dataReady 前被调用，已拒绝')
     toast(t('msg.dataNotReady'), false)
@@ -1064,7 +1086,7 @@ export function saveFromExtension(url: string, title?: string, notes?: string, f
   if (exact) {
     const here = pinPlace()
     toastWithAction(t('msg.urlExistsBookmark', { title: displayText(exact.title) || t('common.unnamed') }), t('msg.saveAnyway'),
-      () => { if (here()) saveFromExtension(url, title, notes, true); else toast(t('msg.savedGone'), false) },
+      () => { if (here()) saveFromExtension(url, title, notes, true, onSaved); else toast(t('msg.savedGone'), false) },
       undefined, { label: t('msg.viewSaved'), run: () => openSaved(exact.id, here), detail: savedWhere(exact) })
     return false
   }
@@ -1084,7 +1106,7 @@ export function saveFromExtension(url: string, title?: string, notes?: string, f
   }
 
   if (ds.addBookmark(newBm) === false) return false
-  void announceSaved(newBm, saveAppData(), undoSave(newBm.id).run, pinPlace())
+  void persistAndAnnounce(newBm, undoSave(newBm.id).run, pinPlace(), onSaved)
 
   return true
 }

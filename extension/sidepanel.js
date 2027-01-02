@@ -43,6 +43,8 @@ let fillRequest = null
 let fillSequence = 0
 /** 最近推给主站的页面（含快捷键保存的页面）：主站回报 matched 时按网址找回标签页设角标 */
 const recentPushed = []
+/** 主站卡片当前显示的页面「标签页|网址」；内部页为空串。用来判断要不要先推一份基本信息 */
+let shownPage = ''
 const RECENT_MAX = 8
 
 function msg(key) {
@@ -150,8 +152,13 @@ async function getVisibleCaptions(message) {
   post(toAppMessage('captions-result', { id: message.id, captions }))
 }
 
+function pageKey(tab, payload) {
+  return payload ? tab.id + '|' + payload.url : ''
+}
+
 function sendTab(tabId, payload) {
   pushSeq++
+  shownPage = pageKey({ id: tabId }, payload)
   if (payload && tabId) {
     recentPushed.unshift({ tabId, url: payload.url })
     if (recentPushed.length > RECENT_MAX) recentPushed.length = RECENT_MAX
@@ -159,14 +166,43 @@ function sendTab(tabId, payload) {
   post(toAppMessage('tab', { tab: payload }))
 }
 
-/** 读当前标签页（含现场提取的元数据，由 background 统一执行）并推给主站 */
+/**
+ * 读当前标签页并推给主站，分两步：
+ * 1. 换了页面就先推浏览器已知的网址和标题，卡片立刻可用，不等网页响应（网页卡住时第 2 步会等很久）；
+ * 2. 再推现场提取的简介、划词等（由 background 统一执行）。同一页重读时跳过第 1 步，免得标题来回变。
+ */
 async function pushCurrentTab() {
   if (!ready) return
-  const seq = ++pushSeq
+  let seq = ++pushSeq
   let tab = null
+  try {
+    const [current] = await chrome.tabs.query({ active: true, currentWindow: true })
+    if (seq !== pushSeq) return
+    const basic = buildTabPayload(current, null)
+    if (pageKey(current, basic) !== shownPage) {
+      sendTab(current && current.id, basic)
+      seq = pushSeq
+    }
+  } catch (_) {
+    if (seq !== pushSeq) return
+  }
   try { tab = await chrome.runtime.sendMessage({ type: 'GET_CURRENT_TAB' }) } catch (_) { tab = null }
   if (seq !== pushSeq) return
   sendTab(tab && tab.id, buildTabPayload(tab, tab))
+}
+
+/**
+ * 侧边栏开着时又点了工具栏图标：这次点击刚让扩展能读到当前页，卡片不是它就刷新；
+ * 已经是它，说明用户想收起侧边栏（与以前「再点一次关闭」一致）。
+ */
+async function onIconClicked(windowId) {
+  if (!ready) return
+  try {
+    if ((await chrome.windows.getCurrent()).id !== windowId) return
+    const [current] = await chrome.tabs.query({ active: true, currentWindow: true })
+    if (pageKey(current, buildTabPayload(current, null)) === shownPage) window.close()
+    else pushCurrentTab()
+  } catch (_) {}
 }
 
 function schedulePush() {
@@ -302,6 +338,8 @@ window.addEventListener('message', function (e) {
   if (!m) return
   if (m.type === 'ready') {
     ready = true
+    // 主站刚加载（含在侧边栏里刷新）：卡片还是空的
+    shownPage = ''
     clearTimeout(readyTimer)
     loadingEl.hidden = true
     offlineEl.hidden = true
@@ -343,6 +381,8 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
   if (!sender || sender.id !== chrome.runtime.id) return
   if (message?.type === 'PANEL_FILL_AVAILABLE' && !sender.tab) {
     void takePasswordFill(message.windowId)
+  } else if (message?.type === 'PANEL_ICON_CLICKED' && !sender.tab) {
+    void onIconClicked(message.windowId)
   } else if (message && message.type === 'PANEL_SAVE' && message.save && message.save.tab) {
     if (!ready) { sendResponse({ ok: false }); return }
     performSave(message.save)

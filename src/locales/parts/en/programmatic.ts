@@ -81,6 +81,7 @@ export const programmaticEn = {
     savedGone: 'This bookmark is no longer here',
     finishFormFirst: 'Save or close the bookmark you are editing first',
     savedNotPersisted: 'Added to the list but not written to this device. It may be lost if you close the page',
+    retrySaved: 'Written to this device',
     undone: 'Undone',
     dupeFound: 'An existing bookmark "{title}" was found',
     dupeSameDomain: ', same domain but a different path.',

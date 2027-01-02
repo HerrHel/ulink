@@ -75,7 +75,7 @@ test('登录用户看到回信圆点，打开后消失；写反馈时带上登�
   expect(sent).toHaveLength(2)
   for (const b of sent) {
     expect(b.length).toBeLessThanOrEqual(300 * 1024)
-    expect(b.toString('latin1', 8, 12)).toBe('WEBP')
+    expect(b.toString('hex', 0, 3)).toBe('ffd8ff')
   }
   await expect(page.getByText('提交成功，回信会出现在「消息与反馈」里')).toBeVisible()
 })

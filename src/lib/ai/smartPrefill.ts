@@ -10,6 +10,7 @@ import { domain, fixUrl } from '../../utils.js'
 import { getLocale } from '../../i18n/index.js'
 import { CURATED_SITES } from './knowledge/curatedSites.js'
 import { extractBrandFromHostname } from './hostnameBrand.js'
+import { isTechHost } from './techHost.js'
 export { extractBrandFromHostname } from './hostnameBrand.js'
 import { CATEGORY_SYNONYMS } from './knowledge/categorySynonyms.js'
 import { inferUrlSemantics } from './universalUrlInference.js'
@@ -123,8 +124,8 @@ function parsePathSemantics(urlObj: URL, isZh: boolean): { title?: string; notes
     }
   }
 
-  // 2. 技术文档子域 (docs.*, *.org/docs)
-  if (host.startsWith('docs.') || path.startsWith('/docs') || path.startsWith('/guide')) {
+  // 2. 技术文档（docs.*，或技术站点下的 /docs、/guide）；普通网站的 /guide 可能是参观指南，不能套这句
+  if (host.startsWith('docs.') || (isTechHost(host) && /^\/(docs|guide)/.test(path))) {
     const { brand } = extractBrandFromHostname(host)
     const formattedBrand = brand.charAt(0).toUpperCase() + brand.slice(1)
     return {

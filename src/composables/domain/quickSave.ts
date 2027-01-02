@@ -10,7 +10,7 @@
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { useAuthStore } from '../../stores/auth.js'
-import { saveAppData, debouncedSaveAppData } from '../../stores/app.js'
+import { debouncedSaveAppData } from '../../stores/app.js'
 import { displayText, domain, favicon, fixUrl, isCompleteUrlCandidate } from '../../utils.js'
 import { parseSharedLink } from '../../lib/sharedLink.js'
 import { bookmarkDefaults } from '../../lib/bookmarkDefaults.js'
@@ -21,11 +21,13 @@ import { toast } from '../../lib/toast.js'
 import { savedWhere, undoSave, pinPlace } from '../../lib/saveNotice.js'
 import { t } from '../../i18n/index.js'
 import { CAT_ALL, CAT_UNCATEGORIZED } from '../../config/constants.js'
-import { findDuplicateBookmarks, loadBookmarkAssist, announceSaved } from './useBookmark.js'
+import { findDuplicateBookmarks, loadBookmarkAssist, persistAndAnnounce } from './useBookmark.js'
 import type { Bookmark } from '../../types.js'
 
 export type QuickSaveResult =
   | { status: 'saved'; id: string }
+  /** 已加进列表，但没写进本机存储；已提示并给了重试 */
+  | { status: 'unsaved'; id: string }
   | { status: 'duplicate'; id: string; title: string; where: string }
   | { status: 'invalid' }
   /** 没存成且已另行提示（数据未就绪、数量超限等） */
@@ -108,11 +110,11 @@ export async function quickSaveUrl(input: string, force = false): Promise<QuickS
   }
   if (ds.addBookmark(bm) === false) return { status: 'failed' }
   const undo = undoSave(bm.id)
-  await announceSaved(bm, saveAppData(), undo.run, here)
+  const written = await persistAndAnnounce(bm, undo.run, here)
 
   // 读网页的接口只对登录用户开放；分享文字里的标题通常比网页标题准
   const readPage = !!known && ui.smartFillEnabled && isAiEnabled() && useAuthStore().isLoggedIn && !isPrivateUrl(url)
   const late = quick === null ? known : null
   if (late || readPage) void refineTitle(bm, late, readPage, undo.autoEdit)
-  return { status: 'saved', id: bm.id }
+  return { status: written ? 'saved' : 'unsaved', id: bm.id }
 }

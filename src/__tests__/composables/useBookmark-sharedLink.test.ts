@@ -37,6 +37,17 @@ describe('粘贴网址 / 分享文字时的标题', () => {
     expect(meta.fetch).not.toHaveBeenCalled()
   })
 
+  it('访客：猜不出备注时用扩展读到的网页简介，换了网址就不再用', async () => {
+    useAuthStore().user = null
+    bmForm.url = 'https://www.sxhm.com/guide.html'
+    bmForm._pageNotes = { url: bmForm.url, text: '开放时间与参观路线' }
+    autoFetchFromUrl()
+    await vi.waitFor(() => expect(bmForm.notes).toBe('开放时间与参观路线'), { timeout: 5000 })
+    bmForm.url = 'https://www.example.com/other'
+    autoFetchFromUrl()
+    await vi.waitFor(() => expect(bmForm.notes).toBe(''), { timeout: 5000 })
+  })
+
   it('分享文字：网址框只留网址，标题用文字里的，网页标题不覆盖它', async () => {
     meta.fetch.mockResolvedValue({ success: true, title: '哔哩哔哩首页', notes: '', ai: 'none' })
     await paste('【做饭三分钟-哔哩哔哩】 https://b23.tv/AbC123')
