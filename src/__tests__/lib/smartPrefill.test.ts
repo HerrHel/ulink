@@ -146,6 +146,37 @@ describe('smartPrefill — 智能书签预填引擎', () => {
     expect(dockerDocEn.title).toBe('Docker Official Docs')
   })
 
+  it.each([
+    'https://www.sxhm.com/guide.html',
+    'https://www.sxhm.com/guide/visit',
+    'https://museum.example.cn/about/guidelines',
+    'https://city.example.com/manual/apply',
+  ])('普通网站的指南页不当成技术文档，备注留空：%s', (url) => {
+    for (const lang of ['zh-CN', 'en-US']) {
+      const res = getSmartPrefill(url, [], [], [], lang)
+      expect(res.notes).toBe('')
+      expect(res.title).not.toMatch(/文档|Docs|Documentation/)
+    }
+  })
+
+  it.each([
+    'https://vuejs.org/guide/introduction.html',
+    'https://vitejs.dev/guide/',
+    'https://nextjs.org/docs',
+    'https://redis.io/docs/latest/',
+    'https://docs.docker.com/guides/',
+  ])('技术站点的文档页照旧：%s', (url) => {
+    const res = getSmartPrefill(url, [], [], [], 'zh-CN')
+    expect(res.title).toContain('官方开发文档')
+    expect(res.notes).toContain('官方指南')
+  })
+
+  it('看不出是不是技术站点的 /docs：只标「文档」，不编备注', () => {
+    const res = getSmartPrefill('https://stripe.com/docs', [], [], [], 'zh-CN')
+    expect(res.title).toBe('Stripe 文档')
+    expect(res.notes).toBe('')
+  })
+
   it('文章 Slug 提炼：长路径文章自动转换为清晰单词标题', () => {
     const slugRes = getSmartPrefill('https://mydevblog.org/articles/how-to-learn-modern-vue')
     expect(slugRes.title).toContain('How To Learn Modern Vue')

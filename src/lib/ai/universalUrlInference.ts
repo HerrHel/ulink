@@ -9,6 +9,7 @@
 
 import type { Category, CustomAttribute } from '../../types.js'
 import { extractBrandFromHostname } from './hostnameBrand.js'
+import { isTechHost } from './techHost.js'
 import { CATEGORY_SYNONYMS } from './knowledge/categorySynonyms.js'
 
 export interface UniversalInferenceResult {
@@ -180,7 +181,7 @@ export function formatCompoundBrand(rawBrand: string): string {
 /**
  * 通用路径模式解构分析算法
  */
-export function analyzePathPattern(pathname: string, search: string): {
+export function analyzePathPattern(pathname: string, search: string, techHost = false): {
   type: string
   subTitleZh?: string
   subTitleEn?: string
@@ -215,8 +216,8 @@ export function analyzePathPattern(pathname: string, search: string): {
     }
   }
 
-  // 3. 官方技术文档场景
-  if (p.includes('/docs') || p.includes('/guide') || p.includes('/wiki') || p.includes('/reference') || p.includes('/manual')) {
+  // 3. 官方技术文档场景：只有技术站点才给「架构指南」这类说法
+  if (techHost && (p.includes('/docs') || p.includes('/guide') || p.includes('/wiki') || p.includes('/reference') || p.includes('/manual'))) {
     return {
       type: 'docs',
       subTitleZh: '开发指南与文档',
@@ -225,6 +226,11 @@ export function analyzePathPattern(pathname: string, search: string): {
       notesHintEn: 'Guides, architecture reference, and official documentation.',
       catKeyword: '开发',
     }
+  }
+
+  // 其他网站的 /docs 多半是文档，但看不出内容：只标「文档」，不写备注
+  if (/^\/docs(\/|$)/.test(p)) {
+    return { type: 'docs', subTitleZh: '文档', subTitleEn: 'Docs', catKeyword: '开发' }
   }
 
   // 4. 视频播放场景
@@ -346,7 +352,7 @@ export function inferUrlSemantics(
   const brandLower = brand.toLowerCase()
   const formattedBrand = BRAND_PHONETICS[brandLower] || formatCompoundBrand(brand)
 
-  const pathInfo = analyzePathPattern(urlObj.pathname, urlObj.search)
+  const pathInfo = analyzePathPattern(urlObj.pathname, urlObj.search, isTechHost(hostname))
   const subFunc = sub && FUNCTIONAL_SUBDOMAINS[sub] ? FUNCTIONAL_SUBDOMAINS[sub] : null
   const isSearchEngineDomain = SEARCH_ENGINES.has(brandLower)
 

@@ -120,6 +120,8 @@ interface BmFormState {
   _autoTitle: string
   /** 标题取自分享文字时对应的网址：网址没变就不让自动预填 / 网页标题覆盖它 */
   _shareTitleUrl: string
+  /** 扩展从网页里读到的自带简介：按网址猜不出备注时用它；换了网址即不再适用 */
+  _pageNotes: { url: string; text: string } | null
   /** 只认得出是哪个平台的内容页（如某个 B 站视频），认不出具体标题：提示用户自己写 */
   titleUnknown: boolean
   _autoNotes: string
@@ -183,6 +185,7 @@ export const bmForm = reactive<BmFormState>({
   candidateUsernames: [],
   _autoTitle: '',
   _shareTitleUrl: '',
+  _pageNotes: null,
   titleUnknown: false,
   _autoNotes: '',
   _autoIcon: '',
@@ -306,6 +309,7 @@ export async function openBmModal(editId?: string) {
     bmForm.candidateUsernames = []
     bmForm._autoTitle = ''
     bmForm._shareTitleUrl = ''
+    bmForm._pageNotes = null
     bmForm.titleUnknown = false
     bmForm._autoNotes = ''
     bmForm._autoIcon = ''
@@ -721,8 +725,9 @@ function _applyPrefill(raw: string, assist: BookmarkAssist): void {
   // 简介与备注：如果当前备注为空，或者是由上一次自动预填生成且用户未手动修改过，则顺畅替换为新网址备注
   const canUpdateNotes = !bmForm.notes.trim() || (!bmForm._userEditedNotes && bmForm.notes === bmForm._autoNotes)
   if (canUpdateNotes) {
-    bmForm.notes = prefill.notes || ''
-    bmForm._autoNotes = prefill.notes || ''
+    const pageNotes = ui.smartFillEnabled && bmForm._pageNotes?.url === url ? bmForm._pageNotes.text : ''
+    bmForm.notes = prefill.notes || pageNotes
+    bmForm._autoNotes = bmForm.notes
   }
   if (prefill.confidence === 'high' && !titleUnknown && prefill.title && prefill.notes) {
     bmForm.aiFetchedSuccess = true
