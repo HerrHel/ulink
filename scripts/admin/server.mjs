@@ -115,6 +115,7 @@ export function createAdminServer(db, token) {
       if (req.method === 'GET' && Object.hasOwn(reads, name)) {
         const data = await read(reads[name](Object.fromEntries(url.searchParams)))
         if (name === 'user' && !data) return send(res, 404, { error: '找不到这个用户' })
+        if (name === 'feedback_image' && !data) return send(res, 404, { error: '截图已删除' })
         // 多取一条用来判断有没有下一页
         const paged = Array.isArray(data) && data.length > PAGE_SIZE
         return send(res, 200, { data: paged ? data.slice(0, PAGE_SIZE) : data, more: paged })

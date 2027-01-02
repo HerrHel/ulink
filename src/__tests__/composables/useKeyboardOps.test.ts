@@ -314,26 +314,26 @@ describe('r9 #12 _onGlobalKeydown：.group-body Ctrl+B 触发 toggleBold + saveG
 })
 
 // d1-95: 换扫法深挖断言浅 — captureNavState / restoreNavState 的真实分支此前仅 11 用例单层独立测，
-//        14 字段完整快照契约 / `?.` 防御 / `|| false` 归一 / closers 顺序短路 / focus 与 curCat 兜底 closer /
+//        15 字段完整快照契约 / `?.` 防御 / `|| false` 归一 / closers 顺序短路 / focus 与 curCat 兜底 closer /
 //        `prev.X !== true` 严格判断 全零直测，靠 11 行实现口头维护。
-describe('d1-95 captureNavState 14 字段完整快照契约 + 可选链防御 + ||false 归一', () => {
-  it('默认全关闭态 → 14 字段全 false 空快照（curCat/focusedGroupId 除外取当前值）', () => {
+describe('d1-95 captureNavState 15 字段完整快照契约 + 可选链防御 + ||false 归一', () => {
+  it('默认全关闭态 → 15 字段全 false 空快照（curCat/focusedGroupId 除外取当前值）', () => {
     mockUI.curCat = 'work'
     mockUI.focusedGroupId = 'g1'
     const s = captureNavState()
-    // 14 字段逐个断言：modal 4 + panel 5(detail counted as detailPanelOpen) + overlay 2 + curCat + focusedGroupId
+    // 15 字段逐个断言：modal 4 + panel 5(detail counted as detailPanelOpen) + overlay 2 + curCat + focusedGroupId
     expect(s).toEqual({
       curCat: 'work', focusedGroupId: 'g1',
       detailPanelOpen: false, bm: false, groupEdit: false, cat: false, attr: false,
       settings: false, trash: false, deadLinks: false, shortcutHelp: false,
-      history: false, feedback: false, quickLook: false,
+      history: false, feedback: false, messages: false, quickLook: false,
     })
   })
 
   it('全开态 → 15 字段逐字段真实映射 modal/panel/overlay 三组', () => {
     mockUI.modals = { bookmark: true, category: true, attribute: true, groupEdit: true, e2eSetup: false, e2eUnlock: false, quickLook: true }
     mockUI.panels = { settings: true, detail: true, trash: true, history: true, rail: false, shortcutHelp: true }
-    mockUI.overlays = { addPopover: false, deadLinks: true, feedback: true }
+    mockUI.overlays = { addPopover: false, deadLinks: true, feedback: true, messages: true }
     mockUI.curCat = 'cat-a'
     mockUI.focusedGroupId = 'g2'
     const s = captureNavState()
@@ -352,7 +352,7 @@ describe('d1-95 captureNavState 14 字段完整快照契约 + 可选链防御 + 
     expect(s.curCat).toBe('cat-a')
     expect(s.focusedGroupId).toBe('g2')
     // 非 NavState 字段（rail 等）不该泄漏进快照
-    expect(Object.keys(s).sort()).toEqual(['attr','bm','cat','curCat','deadLinks','detailPanelOpen','feedback','focusedGroupId','groupEdit','history','quickLook','settings','shortcutHelp','trash'])
+    expect(Object.keys(s).sort()).toEqual(['attr','bm','cat','curCat','deadLinks','detailPanelOpen','feedback','focusedGroupId','groupEdit','history','messages','quickLook','settings','shortcutHelp','trash'])
   })
 
   it('可选链 ?: 防御：panels/modals/overlays 缺失不抛返 false（防 partial mock / store 迁移期 TypeError）', () => {
@@ -470,7 +470,7 @@ describe('d1-95 restoreNavState closers 顺序短路 + prev!==true 严格判断 
   })
 })
 
-// d1-115: A2-011 全周期护栏真增量缺口（d1-95 已锁 captureNavState 14 字段 + restoreNavState
+// d1-115: A2-011 全周期护栏真增量缺口（d1-95 已锁 captureNavState 15 字段 + restoreNavState
 //        modal/close 顺序短路 + curCat 兜底，本轮补 d1-95 漏掉的真缺口：pushNavState 自身零护栏 +
 //        restoreNavState panel/overlay 7 closer 顺序短路优先级 + prev=open 已开层不关穷举 +
 //        modal 分支 delegate close vs panel 分支直写 store 真实差异）。
@@ -497,7 +497,7 @@ describe('d1-115 pushNavState 委托 history.pushState 入参契约（A2-011 导
     expect(arg).toMatchObject({ curCat: 'dev', focusedGroupId: 'gA', settings: true, detailPanelOpen: false })
     // 入参含完整 NavState 键集（与 captureNavState 同结构，非 partial）
     expect(Object.keys(arg).sort()).toEqual(
-      ['attr','bm','cat','curCat','deadLinks','detailPanelOpen','feedback','focusedGroupId','groupEdit','history','quickLook','settings','shortcutHelp','trash']
+      ['attr','bm','cat','curCat','deadLinks','detailPanelOpen','feedback','focusedGroupId','groupEdit','history','messages','quickLook','settings','shortcutHelp','trash']
     )
   })
 
@@ -1128,6 +1128,13 @@ describe('r9 #12 _onGlobalKeydown：Escape 7 优先级层 + 兜底全家桶', ()
     mockUI.modals.e2eSetup = true
     _onGlobalKeydown(makeKey('Escape'))
     expect(mockUI.modals.e2eSetup).toBe(false)
+  })
+
+  it('「消息与反馈」：后退键与 Esc 都能关', () => {
+    const prev = captureNavState()
+    mockUI.overlays.messages = true
+    restoreNavState(prev)
+    expect(mockUI.overlays.messages).toBe(false)
   })
 
   it('层6 overlays.feedback=true → 关', () => {

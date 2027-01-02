@@ -57,7 +57,7 @@ export interface CbBackend {
   closed: Set<string>
   /** 登录中的设备：sub → 设备编号 → 设备信息（平台 /user/authorized/devices） */
   devices: Map<string, Map<string, Row>>
-  /** 「清除那台设备的书签」标记：`sub|设备编号` → 写入时间（迁移 20270102000002） */
+  /** 「清除那台设备的书签」标记：`sub|设备编号` → 写入时间（迁移 20270102000006） */
   wipes: Map<string, number>
   /** 读某表某 id 的当前行（不存在返回 undefined） */
   row(table: string, id: string): Row | undefined

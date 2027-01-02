@@ -156,9 +156,13 @@ export const reads = {
      WHERE NOT (o.channel = 'redeem' AND o.status = 'pending')${filter === 'unfulfilled' ? ` AND ${UNFULFILLED}` : ''}
      ORDER BY o.created_at DESC, o.id LIMIT ${PAGE + 1} OFFSET ${offset(off)}`),
 
-  feedback: ({ offset: off } = {}) => list(`
-    SELECT id, created_at, message, contact, app_version, mail_sent FROM public.feedback_messages
-     ORDER BY created_at DESC, id LIMIT ${PAGE + 1} OFFSET ${offset(off)}`),
+  /** 与手机后台同一个数据库函数 */
+  feedback: ({ offset: off } = {}) => `SELECT public.admin_feedback(${offset(off)})::text AS j`,
+
+  feedback_image: ({ id, n }) => {
+    if (!/^[0-9a-f-]{36}$/.test(id || '') || !/^[1-3]$/.test(n || '')) throw new InputError('参数不对')
+    return `SELECT public.admin_feedback_image('${id}', ${n})::text AS j`
+  },
 
   errors: () => list(`
     SELECT message, component, count(*) AS times, count(DISTINCT user_id) AS users, max(created_at) AS last_at
@@ -213,6 +217,21 @@ const requireOpenUser = (u) => `${requireUser(u)}
   IF EXISTS (SELECT 1 FROM private.closed_accounts WHERE uid_hash = private.uid_hash(v_uid)) THEN RAISE EXCEPTION 'admin_account_closed'; END IF;`
 
 export const writes = {
+  /** 站内回信：与手机后台同一个数据库函数，拒绝原因转成异常 */
+  reply: ({ feedbackId, reply }, opId) => {
+    const text = typeof reply === 'string' ? reply.trim() : ''
+    if (!text) throw new InputError('请填写回信内容')
+    if (text.length > 1000) throw new InputError('回信最多 1000 字')
+    if (typeof feedbackId !== 'string' || !/^[0-9a-f-]{36}$/.test(feedbackId)) throw new InputError('反馈编号格式不对')
+    const tag = `$adm_${randomBytes(8).toString('hex')}$`
+    return `DO ${tag}
+DECLARE v jsonb;
+BEGIN
+  v := public.admin_reply_feedback('local-admin', ${id(opId, '操作编号')}, ${lit(feedbackId)}::uuid, ${lit(text)}, 'local');
+  IF (v->>'ok')::boolean IS NOT TRUE THEN RAISE EXCEPTION '%', 'admin_' || (v->>'reason'); END IF;
+END ${tag}`
+  },
+
   /** 延长会员：未到期从到期日往后加，已到期 / 从未开通从现在算 */
   grant: ({ uid, days, note: n }, opId) => {
     const u = id(uid, '用户 ID')
@@ -354,6 +373,7 @@ export const opResult = (opId) =>
   one(`SELECT action, uid, detail FROM public.audit_log WHERE action LIKE 'admin\\_%' AND detail->>'op_id' = ${id(opId, '操作编号')} LIMIT 1`)
 
 const REASONS = {
+  admin_feedback_no_account: '这条反馈没有关联账号，或对方已注销，不能站内回信',
   admin_user_not_found: '找不到这个用户',
   admin_account_closed: '这个账号已注销，不能再操作',
   admin_already_permanent: '该用户已是永久会员，无需延长',

@@ -10,6 +10,7 @@ vi.mock('../../composables/interaction/useKeyboardOps.js', () => ({
 
 import AppNav from '../../components/shell/AppNav.vue'
 import { useUIStore } from '../../stores/ui.js'
+import { useMessagesStore } from '../../stores/messages.js'
 import { K_SESSION_HINT, useAuthStore } from '../../stores/auth.js'
 
 describe('AppNav 账户卡：登录状态查清之前', () => {
@@ -55,7 +56,17 @@ describe('AppNav 浅层反馈入口', () => {
     w.unmount()
   })
 
-  it('点击反馈按钮打开 overlays.feedback 并推入导航历史，移动端同时收起抽屉', async () => {
+  it('有没看过的回信时亮圆点，读屏也能听到', async () => {
+    const w = mount(AppNav, { attachTo: document.body })
+    expect(w.find('[data-testid="rail-unread-dot"]').exists()).toBe(false)
+    useMessagesStore().replies = [{ id: 'a', message: 'm', sent_at: '', reply: 'r', replied_at: '', unread: true }]
+    await nextTick()
+    expect(w.find('[data-testid="rail-unread-dot"]').exists()).toBe(true)
+    expect(w.find('[data-testid="rail-feedback-btn"]').attributes('aria-label')).toContain('未读')
+    w.unmount()
+  })
+
+  it('点击入口打开「消息与反馈」并推入导航历史，移动端同时收起抽屉', async () => {
     const ui = useUIStore()
     ui.isMobile = true
     ui.panels.rail = true
@@ -63,7 +74,7 @@ describe('AppNav 浅层反馈入口', () => {
     await nextTick()
 
     await w.find('[data-testid="rail-feedback-btn"]').trigger('click')
-    expect(ui.overlays.feedback).toBe(true)
+    expect(ui.overlays.messages).toBe(true)
     expect(ui.panels.rail).toBe(false)
     expect(pushNavStateMock).toHaveBeenCalledTimes(1)
 

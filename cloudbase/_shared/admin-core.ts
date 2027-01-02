@@ -61,7 +61,7 @@ const COOKIE: Record<CookieKind, string> = {
   device: '__Secure-ulink_admin_d',
 }
 export const TTL_SEC: Record<Kind, number> = { verify: 600, device: 30 * 86400, session: 2 * 3600, challenge: 120 }
-const VIEWS = new Set(['overview', 'users', 'user', 'diag', 'orders', 'codes', 'feedback', 'errors'])
+const VIEWS = new Set(['overview', 'users', 'user', 'diag', 'orders', 'codes', 'feedback', 'feedback_image', 'errors'])
 const PAGE = 50
 /** 验证码凭证补齐到固定长度：避免从密文长短看出邮箱是否正确 */
 const VERIFY_PAD = 2000
@@ -213,6 +213,13 @@ const int = (v: unknown, min: number, max: number, name: string) => {
   return v
 }
 const ID = /^[\w-]{1,80}$/
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const replyText = (v: unknown) => {
+  const s = typeof v === 'string' ? v.trim() : ''
+  if (!s) throw new InputError('请填写回信内容')
+  if (s.length > 1000) throw new InputError('回信最多 1000 字')
+  return s
+}
 /** 去掉易混的 I O 0 1，与 scripts/gen-redeem-codes.mjs 同格式 */
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 function newCodes(count: number): string[] {
@@ -234,12 +241,14 @@ const OPS = new Map<string, { title: string; parse(a: Args): Args }>([
   ['codes', { title: '创建兑换码', parse: (a) => ({ plan: text(a.plan, ID, '套餐'), days: int(a.days, 1, 365, '有效期'), codes: newCodes(int(a.count, 1, 10, '数量')) }) }],
   ['resolve', { title: '标记异常收款已处理', parse: (a) => ({ orderId: text(a.orderId, ID, '订单号') }) }],
   ['void', { title: '作废兑换码', parse: (a) => ({ orderId: text(a.orderId, ID, '兑换码编号') }) }],
+  ['reply', { title: '回复反馈', parse: (a) => ({ feedbackId: text(a.feedbackId, UUID, '反馈编号'), reply: replyText(a.reply) }) }],
 ])
 
 /** admin_write 拒绝原因 → 中文 */
 const REASONS: Record<string, string> = {
   daily_limit: '24 小时内的操作次数已达上限（30 次），急用请在电脑上操作',
   codes_daily_limit: '24 小时内最多创建 30 个兑换码',
+  feedback_no_account: '这条反馈没有关联账号，或对方已注销，不能站内回信',
   user_not_found: '找不到这个用户',
   account_closed: '这个账号已注销，不能再操作',
   already_permanent: '该用户已是永久会员，无需延长',
@@ -352,7 +361,7 @@ export interface Diag {
   live: number; trashed: number; purged: number
   trial_used: number; trial_limit: number; pro: boolean
   errors7: number; dup_charges: number; fast_charges: number
-  events: { kind: string; item: string; note: string; at: string; until: string; n: number }[]
+  events: { kind: string; item: string; note: string; at: string; until: string; n: number; fields?: Record<string, number>; ai?: boolean }[]
 }
 export interface Alert { level: 'bad' | 'warn'; text: string }
 
@@ -550,7 +559,8 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     let args: Args
     try {
       args = spec.parse(b.args as Args)
-      const note = (b.args as Args).note
+      // 回信本身就是内容，不用再填原因
+      const note = b.op === 'reply' ? spec.title : (b.args as Args).note
       args.note = typeof note === 'string' ? note.trim() : ''
       if (!args.note) throw new InputError('请填写原因或用途')
       if ((args.note as string).length > 200) throw new InputError('原因或用途最多 200 字')
@@ -566,7 +576,9 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
     const bad = b.passkey ? await usePasskey(b.passkey, writeBind(b)) : await useTotp('op', 10, b.code as string)
     if (bad) return bad
     if (b.op === 'channel_refund') return channelRefund(b.opId, args)
-    const r = await rpc('admin_write', { p_actor: c.uid, p_op_id: b.opId, p_op: b.op, p_args: args }) as Args | null
+    const r = (b.op === 'reply'
+      ? await rpc('admin_reply_feedback', { p_actor: c.uid, p_op_id: b.opId, p_id: args.feedbackId, p_reply: args.reply })
+      : await rpc('admin_write', { p_actor: c.uid, p_op_id: b.opId, p_op: b.op, p_args: args })) as Args | null
     if (r?.ok !== true) {
       const reason = REASONS[String(r?.reason)]
       if (!reason) throw new Error(`admin_write: ${String(r?.reason)}`)
@@ -581,7 +593,7 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
       b.op === 'ban' && `时长：${args.days === null ? '长期' : `${args.days} 天`}`,
       d.cents && `金额：${(Number(d.cents) / 100).toFixed(2)} 元（只登记，未打款）`,
       args.orderId && `编号：${args.orderId}`,
-      `原因 / 用途：${args.note}`,
+      args.reply ? `回信：${args.reply}` : `原因 / 用途：${args.note}`,
     ].filter(Boolean)
     await notify(`与链后台操作：${spec.title}`, [`后台执行了「${spec.title}」。`, ...facts].join('\n'))
     return reply(200, { data: r })
@@ -621,8 +633,15 @@ export function createAdminHandler(c: AdminConfig, ports: AdminPorts, opts: { no
       || typeof q !== 'string' || q.length > 120 || !['all', 'pro', 'banned', 'internal', 'closed', 'unfulfilled'].includes(String(filter))) {
       return fail(400, '参数不对')
     }
+    // 截图：q 是反馈编号，offset 是第几张
+    if (view === 'feedback_image') {
+      if (!UUID.test(q) || offset < 1 || offset > 3) return fail(400, '参数不对')
+      const img = await rpc('admin_feedback_image', { p_id: q, p_n: offset })
+      return img ? reply(200, { data: img }) : fail(404, '截图已删除')
+    }
     const data = view === 'codes'
       ? await rpc('admin_codes', { p_offset: offset })
+      : view === 'feedback' ? await rpc('admin_feedback', { p_offset: offset })
       : view === 'diag'
         ? await rpc('admin_diag', { p_uid: q })
         : await rpc('admin_read', { p_view: view, p_q: q, p_filter: filter, p_offset: offset })

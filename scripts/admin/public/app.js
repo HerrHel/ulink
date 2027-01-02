@@ -21,6 +21,35 @@ function h(tag, props = {}, ...children) {
   return el
 }
 
+/** 反馈截图：滚到附近才取，取过的留在内存里；点一下放大，再点收回 */
+const shots = new Map()
+const bigShots = new Set()
+// eslint-disable-next-line no-undef
+const shotSeen = new IntersectionObserver((list) => {
+  for (const { target, isIntersecting } of list) if (isIntersecting) { shotSeen.unobserve(target); target.loadShot() }
+}, { rootMargin: '200px' })
+function shot(id, n) {
+  const key = `${id}:${n}`
+  const el = h('button', { type: 'button', class: bigShots.has(key) ? 'shot big' : 'shot', 'aria-label': `截图 ${n}`, 'aria-expanded': String(bigShots.has(key)), onclick: () => {
+    if (!shots.has(key)) { el.loadShot(); return }
+    const big = el.classList.toggle('big')
+    bigShots[big ? 'add' : 'delete'](key)
+    el.setAttribute('aria-expanded', String(big))
+  } }, '加载中')
+  const show = () => el.replaceChildren(h('img', { src: shots.get(key), alt: `截图 ${n}` }))
+  el.loadShot = async () => {
+    el.textContent = '加载中'
+    try {
+      const { data } = await api('feedback_image', { params: { id, n } })
+      shots.set(key, `data:${data.mime};base64,${data.data}`)
+      show()
+    } catch (e) { el.textContent = `${e.message}，点这里重试` }
+  }
+  if (shots.has(key)) show()
+  else shotSeen.observe(el)
+  return el
+}
+
 /** 线条图标，画法与主站 src/config/icons.ts 一致（24 格、线宽 2、圆角） */
 const ICONS = {
   overview: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z',
@@ -293,9 +322,12 @@ const pages = {
     if (!data.length) return h('div', { class: 'table empty' }, '还没有反馈')
     return h('div', { class: 'read' }, data.map((f) => h('article', { class: 'card' },
       h('p', { class: 'text' }, f.message),
+      f.images?.length > 0 && h('div', { class: 'shots' }, f.images.map((n) => shot(f.id, n))),
       h('div', { class: 'line' }, h('span', { class: 'muted small' }, ago(f.created_at), f.contact ? `，${f.contact}` : '，没留联系方式', f.app_version ? `，版本 ${f.app_version}` : '', f.mail_sent ? '' : '，提醒邮件未发出'),
-        h('div', { class: 'acts' }, f.contact && copyButton('复制联系方式', f.contact),
-          /^\S+@\S+$/.test(f.contact || '') && h('button', { class: 'quiet', type: 'button', onclick: () => go('users', { q: f.contact }) }, '查这个用户'))))), pager(more, data.length))
+        h('div', { class: 'acts' }, f.uid && h('button', { class: 'quiet', type: 'button', onclick: () => askReply(f, () => load()) }, f.reply ? '修改回信' : '写回信'),
+          f.contact && copyButton('复制联系方式', f.contact),
+          (f.uid || /^\S+@\S+$/.test(f.contact || '')) && h('button', { class: 'quiet', type: 'button', onclick: () => go('users', { q: f.uid || f.contact }) }, '查这个用户'))),
+      f.reply && h('p', { class: 'text muted' }, '回信（', ago(f.replied_at), `，${f.read_at ? '对方已看' : '对方还没看'}）：${f.reply}`))), pager(more, data.length))
   } },
 
   errors: { name: '报错', view: async () => {
@@ -386,12 +418,24 @@ function changed() {
 
 // ── 用户诊断（事件文案与手机后台 admin-web/app.js 对应）──────
 const itemName = map({ bookmarks: '条书签', groups: '个分组', categories: '个分类' })
+/** 快照里改了哪一项；只有项目名与条数，没有内容 */
+const FIELDS = { title: '改名称', url: '改网址', icon: '换图标', notes: '改备注', account: '改账号密码', category: '换分类', parent: '改上下级', order: '调整排序', tags: '改标签', pin: '置顶或取消', members: '改组内书签', share: '改公开状态' }
+function changeText(e) {
+  const parts = Object.entries(e.fields || {}).sort((a, b) => b[1] - a[1])
+  const what = parts.length === 1 ? `：${FIELDS[parts[0][0]] || '其他'}` : parts.length ? `：${parts.map(([k, n]) => `${FIELDS[k] || '其他'} ${num(n)}`).join('、')}` : ''
+  return `改动 ${num(e.n)} ${itemName(e.item)}${what}${e.ai ? '（同一时间用过 AI，可能是 AI 改的）' : ''}`
+}
+/** 平均 2 秒内一条，手动加不了这么快 */
+const inBulk = (e) => e.item === 'bookmarks' && e.n >= 20 && new Date(e.until) - new Date(e.at) < e.n * 2000
 const EVENTS = {
   register: () => '注册',
   login: () => '最近一次登录',
   password: () => '设置或修改密码',
-  add: (e) => `新增 ${num(e.n)} ${itemName(e.item)}`,
-  edit: (e) => `修改 ${num(e.n)} ${itemName(e.item)}`,
+  add: (e) => `新增 ${num(e.n)} ${itemName(e.item)}${inBulk(e) ? '（一次存入，可能是导入或首次同步）' : ''}`,
+  change: changeText,
+  restore: (e) => `从回收站恢复 ${num(e.n)} ${itemName(e.item)}`,
+  resync: (e) => `重新同步 ${num(e.n)} ${itemName(e.item)}，内容没变`,
+  edit: (e) => `修改 ${num(e.n)} ${itemName(e.item)}（没有快照，不知道改了什么）`,
   trash: (e) => `把 ${num(e.n)} ${itemName(e.item)}移进回收站`,
   purge: (e) => `彻底删除 ${num(e.n)} ${itemName(e.item)}`,
   ai: (e) => (e.item === 'charges' ? `扣 AI 额度 ${num(e.n)} 次（一次提问扣 1 次）` : `向 AI 发出 ${num(e.n)} 个请求（一次提问可能发几个，不另外扣次）`),
@@ -431,7 +475,7 @@ function timelineView(d) {
     [...days].map(([name, list]) => h('section', { class: 'day' }, h('h3', {}, name), h('ul', {}, list.map((e) => {
       const from = dayOf(e.at) === name ? clock(e.at) : time(e.at)
       return h('li', {}, h('span', { class: 'when' }, clock(e.until)), h('div', {},
-        h('span', { class: BAD_EVENTS.has(e.kind) ? 'bad' : '' }, EVENTS[e.kind]?.(e) || e.kind),
+        h('span', { class: BAD_EVENTS.has(e.kind) ? 'bad' : e.kind === 'resync' ? 'muted' : '' }, EVENTS[e.kind]?.(e) || e.kind),
         from !== clock(e.until) && muted(` 从 ${from} 开始`),
         ['error', 'feedback'].includes(e.kind) && h('div', { class: 'muted small' }, clamp(e.note))))
     })))),
@@ -555,7 +599,8 @@ function ask({ title, fields, effect, submit, danger, name, build, after, noteLa
   const opId = crypto.randomUUID()
   const note = h('input', { required: true, maxlength: 200, autocomplete: 'off', placeholder: '点下面的常用项，或自己写' })
   // 上次做同类操作填过的排在前面
-  const common = [...new Set([...(lastNotes.get(name) || []), ...NOTES[name]])].slice(0, 5)
+  // 没有常用原因的操作（回信）不用另填原因
+  const common = NOTES[name] && [...new Set([...(lastNotes.get(name) || []), ...NOTES[name]])].slice(0, 5)
   const result = h('p', { class: 'effect' })
   const update = () => { result.textContent = effect() }
   const ok = h('button', { class: `primary ${danger ? 'danger' : ''}`, type: 'submit' }, submit)
@@ -569,15 +614,15 @@ function ask({ title, fields, effect, submit, danger, name, build, after, noteLa
       e.preventDefault()
       if (busy) return
       busy = true
-      const inputs = [...form.querySelectorAll('input, select, button')]
+      const inputs = [...form.querySelectorAll('input, select, textarea, button')]
       let body
-      try { body = { ...build(), note: note.value, opId } } catch (err) { busy = false; failed.replaceChildren(errorBox(err)); return }
+      try { body = { ...build(), ...(common && { note: note.value }), opId } } catch (err) { busy = false; failed.replaceChildren(errorBox(err)); return }
       inputs.forEach((x) => { x.disabled = true })
       ok.textContent = '提交中…'
       failed.replaceChildren()
       try {
         const { data } = await api(name, { body })
-        lastNotes.set(name, [note.value.trim()])
+        if (common) lastNotes.set(name, [note.value.trim()])
         if (done) done(box, data)
         else box.close()
         toast(`${title}成功`)
@@ -592,12 +637,12 @@ function ask({ title, fields, effect, submit, danger, name, build, after, noteLa
       }
       busy = false
     },
-  }, h('h2', {}, title), fields, h('label', {}, noteLabel, note), picks(note, common.map((t) => [t, t])), result, failed, h('div', { class: 'row end' }, cancel, ok))
+  }, h('h2', {}, title), fields, common && [h('label', {}, noteLabel, note), picks(note, common.map((t) => [t, t]))], result, failed, h('div', { class: 'row end' }, cancel, ok))
   update()
   box.replaceChildren(form)
   box.showModal()
   // 有要填的先填，否则直接停在原因
-  ;(form.querySelector('label input:not([type=hidden]), label select') || note).focus()
+  ;(form.querySelector('label input:not([type=hidden]), label select, label textarea') || note).focus()
 }
 
 const who = (u) => u.email || u.uid
@@ -610,6 +655,17 @@ function askGrant(u, after) {
     fields: [h('label', {}, '增加天数', days), picks(days, [7, 30, 90, 365].map((n) => [n, `${n} 天`]))],
     effect: () => days.validity.valid ? `${who(u)} 的会员将延长到 ${day(new Date(base.getTime() + days.valueAsNumber * 864e5))}。` : '请输入 1～3660 天。',
     build: () => ({ uid: u.uid, days: days.valueAsNumber }),
+  })
+}
+
+function askReply(f, after) {
+  const reply = h('textarea', { rows: 7, maxlength: 1000, required: true })
+  reply.value = f.reply || ''
+  ask({
+    title: '回复反馈', submit: '确认发送', name: 'reply', after,
+    fields: [h('p', { class: 'muted small' }, clamp(f.message)), h('label', {}, '回信（最多 1000 字）', reply)],
+    effect: () => `${f.email || f.uid} 会在与链的「消息与反馈」里看到，不发邮件。`,
+    build: () => ({ feedbackId: f.id, reply: reply.value }),
   })
 }
 

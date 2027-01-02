@@ -81,6 +81,7 @@ export function restoreNavState(prev: NavState) {
     () => { if (prev.shortcutHelp !== true && ui.panels.shortcutHelp) { ui.panels.shortcutHelp = false; return true } return false },
     () => { if (prev.history !== true && ui.panels.history) { ui.panels.history = false; return true } return false },
     () => { if (prev.feedback !== true && ui.overlays.feedback) { ui.overlays.feedback = false; return true } return false },
+    () => { if (prev.messages !== true && ui.overlays.messages) { ui.overlays.messages = false; return true } return false },
     () => {
       if (prev.curCat !== ui.curCat) { ui.curCat = prev.curCat; ui.focusedGroupId = null; return true }
       return false
@@ -265,6 +266,7 @@ export function _onGlobalKeydown(e: KeyboardEvent) {
         if (!ui.overlays.feedback) return false
         ui.overlays.feedback = false; return true
       },
+      () => { if (!ui.overlays.messages) return false; ui.overlays.messages = false; return true },
       () => { if (!ui.batchMode) return false; toggleBatchMode(); return true },
     ]
     for (const tryClose of priority) {

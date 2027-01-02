@@ -158,6 +158,9 @@
 /* 图标缩小，两侧补边距让文字仍与分类对齐 */
 .rail-feedback-btn svg{width:15px;height:15px;margin:0 1.5px}
 
+/* 有没看过的回信 */
+.rail-unread-dot{width:7px;height:7px;margin-left:auto;border-radius:50%;background:var(--accent);flex-shrink:0}
+
 .rail-action-row{
   display:flex;align-items:center;gap:4px;
   width:100%;

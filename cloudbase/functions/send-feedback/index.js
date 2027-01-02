@@ -14,7 +14,8 @@
  * 3) 限流与 report-error 同款 DB 计数形状（select head+count + eq + gte），查询失败
  *    500 fail-closed（与原版 rate_check_failed 一致）。
  *
- * feedback_messages 表无 user_id 列，不涉及「落 NULL」约束问题。
+ * 登录用户带令牌提交时，另在 private.feedback_threads 记下账号，供后台站内回信（20270102000002）。
+ * 令牌无效或登记失败都不影响反馈本身，按未登录处理。
  * 凭据：HTTP 云函数必须显式凭证（CLOUDBASE_APIKEY，绝不进代码/响应）。
  */
 
@@ -24,6 +25,7 @@ const http = require('http')
 const crypto = require('crypto')
 const { SmtpSession, buildMime, withTimeout } = require('./smtp.js')
 const { issuePowChallenge, verifyPowSolution } = require('./pow.js')
+const { verifyCbToken } = require('./cb-auth.js')
 
 const ENV_ID = process.env.CLOUDBASE_ENV_ID || ''
 const API_KEY = process.env.CLOUDBASE_APIKEY || ''
@@ -105,7 +107,22 @@ function sendJson(res, status, body) {
   res.end(payload)
 }
 
-function readJsonBody(req) {
+/** 登录用户可附截图；前端已压到单张 300KB 以内，base64 约多三分之一 */
+const MAX_IMAGES = 3
+const MAX_IMAGE_BYTES = 300 * 1024
+
+/** 按文件头认格式，不信前端报的类型；不是图片或过大返回 null */
+function parseImage(b64) {
+  if (typeof b64 !== 'string' || b64.length > MAX_IMAGE_BYTES * 1.4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return null
+  const buf = Buffer.from(b64, 'base64')
+  if (buf.length < 12 || buf.length > MAX_IMAGE_BYTES) return null
+  const mime = buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp'
+    : buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff ? 'image/jpeg'
+      : buf.toString('latin1', 0, 8) === '\x89PNG\r\n\x1a\n' ? 'image/png' : null
+  return mime && { mime, data: buf.toString('base64') }
+}
+
+function readJsonBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = []
     let size = 0
@@ -113,7 +130,7 @@ function readJsonBody(req) {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
       chunks.push(buf)
       size += buf.length
-      if (size > 100_000) {
+      if (size > limit) {
         reject(new Error('body_too_large'))
         req.destroy()
       }
@@ -146,6 +163,8 @@ function buildBody(f) {
     '',
     '时间：' + f.at,
     '联系方式：' + (f.contact || '（未填写）'),
+    '站内回信：' + (f.canReply ? '可以，在管理后台「反馈」里写' : '不可以（提交时未登录）'),
+    ...(f.images ? ['截图：' + f.images + ' 张，在管理后台「反馈」里看'] : []),
     '语言：' + (f.locale || '未知'),
     '版本：' + (f.appVersion || '未知'),
     'IP 哈希：' + f.ipHash,
@@ -204,7 +223,7 @@ const handleRequest = async (req, res) => {
 
   let payload
   try {
-    payload = await readJsonBody(req)
+    payload = await readJsonBody(req, req.headers.authorization ? 1_400_000 : 100_000)
   } catch (e) {
     sendJson(res, 400, { error: e.message || 'invalid_json' })
     return
@@ -321,6 +340,37 @@ const handleRequest = async (req, res) => {
     return
   }
 
+  // 登记是哪个账号提的：只认验过签的令牌，不信请求体
+  let canReply = false
+  if (req.headers.authorization) {
+    try {
+      const auth = await verifyCbToken(req.headers.authorization, { envId: ENV_ID })
+      if (auth.ok) {
+        const link = await db.rpc('link_feedback', { p_id: rowId, p_uid: auth.uid })
+        if (link.error) console.error('[send-feedback] link failed:', link.error)
+        canReply = !link.error && link.data === true
+      }
+    } catch (e) {
+      console.error('[send-feedback] link threw:', e && e.message)
+    }
+  }
+
+  // 截图只收已登记账号的；存不进去不影响文字，把存下的张数告诉前端
+  let images = 0
+  if (canReply && Array.isArray(payload.images)) {
+    for (const [i, raw] of payload.images.slice(0, MAX_IMAGES).entries()) {
+      const img = parseImage(raw)
+      if (!img) continue
+      try {
+        const r = await db.rpc('add_feedback_image', { p_id: rowId, p_n: i + 1, p_mime: img.mime, p_data: img.data })
+        if (r.error) console.error('[send-feedback] image failed:', r.error)
+        else if (r.data === true) images++
+      } catch (e) {
+        console.error('[send-feedback] image threw:', e && e.message)
+      }
+    }
+  }
+
   // 发信：失败不影响已落库的反馈内容
   let mailSent = false
   let mailError = null
@@ -332,6 +382,8 @@ const handleRequest = async (req, res) => {
         id: rowId,
         at,
         contact,
+        canReply,
+        images,
         locale,
         appVersion,
         ipHash,
@@ -371,7 +423,7 @@ const handleRequest = async (req, res) => {
     .eq('id', rowId)
   if (upd.error) console.error('[send-feedback] update mail status failed:', upd.error)
 
-  sendJson(res, 200, { ok: true, mailSent })
+  sendJson(res, 200, { ok: true, mailSent, canReply, images })
 }
 
 // 外层兜底（2026-12-08 入口层审计）：PoW 认领 / 落库 / 回写等 RPC 在网络层抛异常时，

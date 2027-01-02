@@ -1,4 +1,4 @@
-/** 退出其他设备时的「清除本机书签」标记（20270102000002～4）：只能标记自己的设备、匿名只查得到时长、满 1 年删 */
+/** 退出其他设备时的「清除本机书签」标记（20270102000006～8）：只能标记自己的设备、匿名只查得到时长、满 1 年删 */
 import type { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { makeUser, openDb, rpc, run, su } from './harness'

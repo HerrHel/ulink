@@ -67,11 +67,12 @@
         class="rail-item rail-feedback-btn"
         data-testid="rail-feedback-btn"
         @click="onFeedbackClick"
-        :title="t('settings.feedback')"
-        :aria-label="t('settings.feedback')"
+        :title="t('nav.messages')"
+        :aria-label="messages.hasUnread ? t('nav.messagesUnread') : t('nav.messages')"
       >
         <span aria-hidden="true" v-html="I.feedback"></span>
-        {{ t('nav.feedback') }}
+        {{ t('nav.messages') }}
+        <i v-if="messages.hasUnread" class="rail-unread-dot" data-testid="rail-unread-dot" aria-hidden="true"></i>
       </button>
 
       <!-- 专属账户底座 -->
@@ -113,6 +114,7 @@ import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useDataStore } from '../../stores/data.js'
 import { useUIStore } from '../../stores/ui.js'
 import { useUserPopoverStore } from '../../stores/overlay.js'
+import { useMessagesStore } from '../../stores/messages.js'
 import { useVault } from '../../composables/domain/useVault.js'
 import { openCatModal } from '../../composables/ui/useUI.js'
 import { I, getCategoryIcon } from '../../config/icons.js'
@@ -274,9 +276,10 @@ function onUserClick() {
 
 function openCatModalNav() { openCatModal() }
 
+const messages = useMessagesStore()
 function onFeedbackClick() {
-  if (!uiStore.overlays.feedback) pushNavState()
-  uiStore.overlays.feedback = true
+  if (!uiStore.overlays.messages) pushNavState()
+  uiStore.overlays.messages = true
   if (uiStore.isMobile) {
     uiStore.panels.rail = false
   }

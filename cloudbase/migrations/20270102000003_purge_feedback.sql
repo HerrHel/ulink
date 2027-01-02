@@ -1,4 +1,4 @@
--- 注销时删除「清除设备」标记（2027-01-02，依赖 20270102000002）
+-- 注销时删除提过的反馈与回信（2027-01-02，依赖 20270102000002）
 -- purge_user_data 在 20261230000003 版本上只多这一步，其余逐字相同。
 BEGIN;
 
@@ -79,8 +79,10 @@ BEGIN
   DELETE FROM private.ai_turn_charges WHERE uid = p_uid;
   -- 20261230000002：按天记录的来访
   DELETE FROM private.active_days WHERE user_id = p_uid;
-  -- 20270102000002：要求其他设备清除本机数据的标记
-  DELETE FROM private.device_wipes WHERE user_id = p_uid;
+  -- 20270102000002：登录时提交的反馈连同截图、回信一起删
+  DELETE FROM public.feedback_messages WHERE id IN (SELECT feedback_id FROM private.feedback_threads WHERE user_id = p_uid);
+  DELETE FROM private.feedback_images WHERE user_id = p_uid;
+  DELETE FROM private.feedback_threads WHERE user_id = p_uid;
   -- 20261228000001：备份分批清理，见 purge_backup_step
   INSERT INTO private.backup_purge_queue (user_id) VALUES (p_uid)
   ON CONFLICT (user_id) DO UPDATE SET next_id = 0;

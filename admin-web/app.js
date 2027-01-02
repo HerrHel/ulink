@@ -38,7 +38,7 @@ const API = '/admin-console'
 let session = ''
 
 /** 只读请求断网时自动再试两次；登录与写操作不自动重发 */
-const RETRY = new Set(['status', 'overview', 'users', 'user', 'diag', 'orders', 'codes', 'feedback', 'errors', 'passkeys'])
+const RETRY = new Set(['status', 'overview', 'users', 'user', 'diag', 'orders', 'codes', 'feedback', 'feedback_image', 'errors', 'passkeys'])
 async function api(action, args = {}) {
   for (let left = RETRY.has(action) ? 2 : 0; ; left--) {
     try { return await request(action, args) } catch (e) {
@@ -91,7 +91,7 @@ const statusName = map({ pending: '待支付', paid: '已支付', failed: '已�
 const sourceName = map({ order: '购买', redeem: '兑换码', manual: '人工开通', trial: '试用' })
 const metricName = map({ 'ai.tokens.monthly': 'AI token', 'ai.requests.monthly': 'AI 请求', 'ai.requests': 'AI 请求（计数）', 'ai.chars': 'AI 字符' })
 const actionName = map({
-  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_mark_internal: '标为内部账号', admin_unmark_internal: '取消内部账号标记', admin_refund: '登记退款', admin_resolve: '标记异常收款已处理', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
+  admin_grant: '延长会员', admin_ban: '封禁', admin_unban: '解封', admin_mark_internal: '标为内部账号', admin_unmark_internal: '取消内部账号标记', admin_refund: '登记退款', admin_resolve: '标记异常收款已处理', admin_codes: '创建兑换码', admin_void: '作废兑换码', admin_reply: '回复反馈', admin_passkey_add: '绑定指纹设备', admin_passkey_remove: '移除指纹设备',
   admin_login: '登录线上后台', admin_device: '线上后台新设备验证', order_create: '创建订单', order_status: '订单状态变化',
   ban_set: '封禁生效', ban_lift: '封禁解除', share_on: '开启分享', share_off: '关闭分享', share_password_set: '修改分享密码',
 })
@@ -333,6 +333,34 @@ function passkeyTip() {
   return tip
 }
 
+/** 反馈截图：滚到附近才取，取过的留在内存里；点一下放大，再点收回 */
+const shots = new Map()
+const bigShots = new Set()
+const shotSeen = new IntersectionObserver((list) => {
+  for (const { target, isIntersecting } of list) if (isIntersecting) { shotSeen.unobserve(target); target.loadShot() }
+}, { rootMargin: '200px' })
+function shot(id, n) {
+  const key = `${id}:${n}`
+  const el = h('button', { type: 'button', class: bigShots.has(key) ? 'shot big' : 'shot', 'aria-label': `截图 ${n}`, 'aria-expanded': String(bigShots.has(key)), onclick: () => {
+    if (!shots.has(key)) { el.loadShot(); return }
+    const big = el.classList.toggle('big')
+    bigShots[big ? 'add' : 'delete'](key)
+    el.setAttribute('aria-expanded', String(big))
+  } }, '加载中')
+  const show = () => el.replaceChildren(h('img', { src: shots.get(key), alt: `截图 ${n}` }))
+  el.loadShot = async () => {
+    el.textContent = '加载中'
+    try {
+      const { data } = await api('feedback_image', { q: id, offset: n })
+      shots.set(key, `data:${data.mime};base64,${data.data}`)
+      show()
+    } catch (e) { el.textContent = `${e.message}，点这里重试` }
+  }
+  if (shots.has(key)) show()
+  else shotSeen.observe(el)
+  return el
+}
+
 const PAGES = {
   overview: { name: '概览', render: (d) => {
     const stat = (name, value, extra, to, opts) => h(to ? 'button' : 'div', { class: 'box', ...(to && { type: 'button', onclick: () => go(to, opts) }) },
@@ -380,9 +408,14 @@ const PAGES = {
       c.state === 'unused' && h('div', { class: 'acts' }, h('button', { type: 'button', onclick: () => openOp('void', c) }, '作废'))) },
   feedback: { name: '反馈', empty: '还没有反馈', card: (f) => h('div', { class: 'box' },
     h('div', { class: 'text' }, f.message),
+    f.images?.length > 0 && h('div', { class: 'shots' }, f.images.map((n) => shot(f.id, n))),
     small(ago(f.created_at), f.contact ? `，联系方式：${f.contact}` : '', f.mail_sent ? '' : '，邮件未发出'),
-    f.contact && h('div', { class: 'acts' }, copyButton('复制联系方式', f.contact),
-      /^\S+@\S+$/.test(f.contact) && h('button', { type: 'button', onclick: () => go('users', { q: f.contact }) }, '查这个用户'))) },
+    f.reply && h('div', { class: 'text reply' }, f.reply, h('div', {}, small(ago(f.replied_at), `回信，${f.read_at ? '对方已看' : '对方还没看'}`))),
+    !f.uid && h('div', {}, small(`提交时没登录，${f.contact ? '只能用联系方式回复' : '也没留联系方式，没法回复'}`)),
+    (f.uid || f.contact) && h('div', { class: 'acts' },
+      f.uid && h('button', { type: 'button', onclick: () => openOp('reply', f) }, f.reply ? '修改回信' : '写回信'),
+      f.contact && copyButton('复制联系方式', f.contact),
+      (f.uid || /^\S+@\S+$/.test(f.contact)) && h('button', { type: 'button', onclick: () => go('users', { q: f.uid || f.contact }) }, '查这个用户'))) },
   errors: { name: '报错', empty: '近 7 天没有报错', card: (e) => h('div', { class: 'box' },
     line(h('span', { class: 'name clamp', onclick: (ev) => ev.currentTarget.classList.toggle('clamp') }, e.message), h('span', {}, `${num(e.times)} 次`)),
     small(`${e.component || '未知位置'}，最近 ${ago(e.last_at)}`)) },
@@ -457,12 +490,24 @@ function searchBar() {
 
 // ── 用户诊断 ────────────────────────────────────────────
 const itemName = map({ bookmarks: '条书签', groups: '个分组', categories: '个分类' })
+/** 快照里改了哪一项；只有项目名与条数，没有内容 */
+const FIELDS = { title: '改名称', url: '改网址', icon: '换图标', notes: '改备注', account: '改账号密码', category: '换分类', parent: '改上下级', order: '调整排序', tags: '改标签', pin: '置顶或取消', members: '改组内书签', share: '改公开状态' }
+function changeText(e) {
+  const parts = Object.entries(e.fields || {}).sort((a, b) => b[1] - a[1])
+  const what = parts.length === 1 ? `：${FIELDS[parts[0][0]] || '其他'}` : parts.length ? `：${parts.map(([k, n]) => `${FIELDS[k] || '其他'} ${num(n)}`).join('、')}` : ''
+  return `改动 ${num(e.n)} ${itemName(e.item)}${what}${e.ai ? '（同一时间用过 AI，可能是 AI 改的）' : ''}`
+}
+/** 平均 2 秒内一条，手动加不了这么快 */
+const inBulk = (e) => e.item === 'bookmarks' && e.n >= 20 && new Date(e.until) - new Date(e.at) < e.n * 2000
 const EVENTS = {
   register: () => '注册',
   login: () => '最近一次登录',
   password: () => '设置或修改密码',
-  add: (e) => `新增 ${num(e.n)} ${itemName(e.item)}`,
-  edit: (e) => `修改 ${num(e.n)} ${itemName(e.item)}`,
+  add: (e) => `新增 ${num(e.n)} ${itemName(e.item)}${inBulk(e) ? '（一次存入，可能是导入或首次同步）' : ''}`,
+  change: changeText,
+  restore: (e) => `从回收站恢复 ${num(e.n)} ${itemName(e.item)}`,
+  resync: (e) => `重新同步 ${num(e.n)} ${itemName(e.item)}，内容没变`,
+  edit: (e) => `修改 ${num(e.n)} ${itemName(e.item)}（没有快照，不知道改了什么）`,
   trash: (e) => `把 ${num(e.n)} ${itemName(e.item)}移进回收站`,
   purge: (e) => `彻底删除 ${num(e.n)} ${itemName(e.item)}`,
   ai: (e) => (e.item === 'charges' ? `扣 AI 额度 ${num(e.n)} 次（一次提问扣 1 次）` : `向 AI 发出 ${num(e.n)} 个请求（一次提问可能发几个，不另外扣次）`),
@@ -484,7 +529,7 @@ function timeline(events) {
   return [...days].map(([day, list]) => h('section', { class: 'day' }, h('h3', {}, day), h('ul', {}, list.map((e) => {
     const from = dayOf(e.at) === day ? clock(e.at) : time(e.at)
     return h('li', {}, h('span', { class: 'when' }, clock(e.until)), h('div', {},
-      h('span', { class: BAD_EVENTS.has(e.kind) ? 'bad' : '' }, EVENTS[e.kind]?.(e) || e.kind),
+      h('span', { class: BAD_EVENTS.has(e.kind) ? 'bad' : e.kind === 'resync' ? 'muted' : '' }, EVENTS[e.kind]?.(e) || e.kind),
       from !== clock(e.until) && small(` 从 ${from} 开始`),
       (e.kind === 'error' || e.kind === 'feedback') && h('div', { class: 'muted small clamp', onclick: (ev) => ev.currentTarget.classList.toggle('clamp') }, e.note)))
   }))))
@@ -610,8 +655,21 @@ const otherOrders = (o) => {
   return others.length > 0 && `该用户还有 ${others.length} 笔已支付或已兑换的订单：${others.map((x) => `${planName(x.plan_id)}（${channelName(x.channel)}，${time(x.paid_at || x.created_at)}）`).join('、')}。全额退款只扣这一笔的天数，其他订单和人工延长的时长会保留。`
 }
 
+/** 多行文字 */
+function area(label, value, max) {
+  const input = h('textarea', { rows: 7, maxlength: max })
+  input.value = value
+  return { el: h('label', { class: 'field' }, h('span', { class: 'muted' }, label), input), get: () => input.value.trim() }
+}
+
 /** fields：要填的项；args：提交内容；say：核对页的一句话；done：成功后的说明 */
 const OPS = {
+  reply: { title: '回复反馈', submit: '确认发送',
+    hint: '对方会在与链的「消息与反馈」里看到，不发邮件。对方不能在这里回复你，需要继续沟通时会再提交一次反馈。',
+    fields: (f) => ({ reply: area('回信（最多 1000 字）', f.reply || '', 1000) }),
+    args: (f, v) => { if (!v.reply) throw new Error('请填写回信内容'); return { feedbackId: f.id, reply: v.reply } },
+    say: (f, v) => `发给 ${f.email || f.uid}：\n${v.reply}`,
+    done: () => '已发送，对方下次打开与链时会看到' },
   grant: { title: '延长会员', submit: '确认延长', notes: ['补偿', '活动赠送', '感谢反馈'],
     fields: () => ({ days: choice('延长多久', dayChoices([7, 30, 90, 365]), { value: 30, custom: 366 }) }),
     args: (u, v) => ({ uid: u.uid, days: v.days }),
@@ -750,21 +808,22 @@ function openOp(name, target) {
   const show = (...c) => { box.replaceChildren(h('div', { class: 'line' }, h('h1', {}, spec.title), h('button', { type: 'button', onclick: close }, '关闭')), ...c.filter(Boolean)); box.scrollTop = 0 }
 
   const fields = spec.fields(target)
-  const note = noteField(spec.note || '原因', spec.notes)
+  // 没有常用原因的操作（回信）不用另填原因
+  const note = spec.notes && noteField(spec.note || '原因', spec.notes)
   const failed = h('div')
   const next = (e) => {
     e.preventDefault()
     try {
       const v = Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, f.get()]))
-      const args = { ...spec.args(target, v), note: note.get() }
-      if (!args.note) throw new Error(`请填写${spec.note || '原因'}`)
+      const args = { ...spec.args(target, v), ...(note && { note: note.get() }) }
+      if (note && !args.note) throw new Error(`请填写${spec.note || '原因'}`)
       failed.replaceChildren()
       confirm(args, spec.say(target, v, args))
     } catch (err) { failed.replaceChildren(errorBox(err)) }
   }
   const form = h('form', { onsubmit: next, oninput: () => failed.replaceChildren(), novalidate: true }, spec.hint && h('p', { class: 'muted' }, spec.hint),
     spec.warn?.(target) && h('p', { class: 'error', role: 'note' }, spec.warn(target)),
-    Object.values(fields).map((f) => f.el), note.el, failed, h('button', { class: 'primary', type: 'submit' }, '下一步'))
+    Object.values(fields).map((f) => f.el), note && note.el, failed, h('button', { class: 'primary', type: 'submit' }, '下一步'))
 
   function confirm(args, sentence) {
     const opId = newOpId()
@@ -809,7 +868,7 @@ function openOp(name, target) {
     const swap = h('button', { type: 'button', class: 'plain wide', hidden: !finger, onclick: () => { finger = false; byCode.hidden = false; swap.hidden = true; submit.textContent = spec.submit; code.focus() } }, '改用动态码')
     if (finger) submit.textContent = `按指纹 / 刷脸，${spec.submit}`
     show(h('form', { class: 'confirm', onsubmit }, h('p', { class: 'say' }, sentence),
-      h('p', { class: 'muted' }, `${spec.note || '原因'}：${args.note}`), byCode, error, submit, swap, back))
+      note && h('p', { class: 'muted' }, `${spec.note || '原因'}：${args.note}`), byCode, error, submit, swap, back))
     if (!finger) code.focus()
   }
 

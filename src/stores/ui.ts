@@ -93,6 +93,8 @@ interface OverlayState {
   deadLinks: boolean     // deadLinksPopoverOpen
   /** A4-007：反馈弹窗纳入 overlays，支持 Esc / popstate */
   feedback: boolean
+  /** 「消息与反馈」窗口（回信 + 版本更新） */
+  messages: boolean
 }
 
 export interface UIState {
@@ -258,6 +260,7 @@ export const useUIStore = defineStore('ui', {
         addPopover: false,
         deadLinks: false,
         feedback: false,
+        messages: false,
       },
       addToGid: null,
       _addPopoverTrigger: null,

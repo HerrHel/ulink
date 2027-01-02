@@ -17,14 +17,14 @@ afterAll(async () => { await db?.close() })
 const ANON_EXEC = [
   'get_public_category(p_share_id text)',
   'get_public_group(p_gid text)',
-  // 被退出的设备令牌已失效，凭「账号 + 随机设备编号」查清除标记（20270102000002），只返回秒数
+  // 被退出的设备令牌已失效，凭「账号 + 随机设备编号」查清除标记（20270102000006），只返回秒数
   'device_wipe_age(p_uid text, p_device_id text)',
   'list_purchase_plans()',
 ].sort()
 
 /** 允许 authenticated 直接调用的函数（均需在函数体内以 auth.uid() 自证身份） */
 const AUTH_EXEC = [
-  // 退出其他设备时的清除标记（20270102000002）：写与取消只认 auth.uid()
+  // 退出其他设备时的清除标记（20270102000006）：写与取消只认 auth.uid()
   'cancel_my_device_wipe(p_device_ids text[])',
   'device_wipe_age(p_uid text, p_device_id text)',
   'request_my_device_wipe(p_device_ids text[])',
@@ -47,6 +47,9 @@ const AUTH_EXEC = [
   'my_account_closed()',
   'my_ai_access()',
   'my_entitlement()',
+  // 反馈站内回信（20270102000002）：只认 auth.uid()，只能读自己的、标已读
+  'my_feedback_replies()',
+  'mark_my_replies_read(p_ids uuid[], p_until timestamp with time zone)',
   // 旧历史补加密（20261229000001）：只认 auth.uid()，写回只收密文
   'my_plain_history(p_after bigint, p_limit integer)',
   'seal_my_history(p_items jsonb)',
@@ -216,7 +219,7 @@ describe('SECURITY DEFINER 卫生', () => {
        WHERE n.nspname = 'public' AND p.prosecdef
          AND 'p_uid' = ANY(p.proargnames)
          AND has_function_privilege('authenticated', p.oid, 'EXECUTE')`)
-    // device_wipe_age：给令牌已失效的设备查清除标记，凭随机设备编号，只返回秒数（20270102000002）
+    // device_wipe_age：给令牌已失效的设备查清除标记，凭随机设备编号，只返回秒数（20270102000006）
     const offenders = rows.filter((r) => r.f !== 'device_wipe_age' && !/auth\.uid\(\)/.test(r.body))
     expect(offenders.map((r) => r.f)).toEqual([])
   })

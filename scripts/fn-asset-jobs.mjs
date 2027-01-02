@@ -117,6 +117,11 @@ export const JOBS = [
     from: 'cloudbase/_shared/gateway-auth.ts',
     to: 'cloudbase/functions/account/gateway-auth.js',
   },
+  // 反馈：登录用户提交时记下账号，供站内回信
+  {
+    from: 'cloudbase/_shared/cb-auth.ts',
+    to: 'cloudbase/functions/send-feedback/cb-auth.js',
+  },
   // redeem（兑换码核销）同样需要验签
   {
     from: 'cloudbase/_shared/cb-auth.ts',

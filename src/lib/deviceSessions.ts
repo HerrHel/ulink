@@ -7,7 +7,7 @@
  * - 退出一台不存在的设备同样返回成功 → 必须重新读列表核对；
  * - 平台的「全部下线」会连当前设备一起退掉 → 退出其他设备只能逐台来。
  *
- * 清除标记存在自己的库里（迁移 20270102000002）；被退出的设备由 deviceGuard.ts 发现并处理。
+ * 清除标记存在自己的库里（迁移 20270102000006）；被退出的设备由 deviceGuard.ts 发现并处理。
  */
 import { ensureCbReady, getCbOAuthClient } from './cloudbase.js'
 import { dbRpc } from './dbApi.js'

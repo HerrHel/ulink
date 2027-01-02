@@ -568,7 +568,7 @@ const FN_PROFILE = {
   'redeem': { timeout: 20, memorySize: 128 },
   'pay': { timeout: 30, memorySize: 128 },
   'report-error': { timeout: 15, memorySize: 128 },
-  'send-feedback': { timeout: 20, memorySize: 128 },
+  'send-feedback': { timeout: 40, memorySize: 128 },
   'edge-headers': { timeout: 15, memorySize: 128 },
   'maintenance': { timeout: 60, memorySize: 128 },
   // extract-metadata 要「抓网页 + Jina 兜底 + LLM 提炼」串行，最坏 30s 级

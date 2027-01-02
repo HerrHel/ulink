@@ -1,4 +1,4 @@
--- 「清除设备」标记只留 1 年（2027-01-02，依赖 20270102000002）
+-- 反馈截图只留 90 天（2027-01-02，依赖 20270102000002）
 -- cleanup_expired_data 在 20261230000004 版本上只多第 ⑨ 步，其余逐字相同。
 BEGIN;
 
@@ -85,8 +85,8 @@ BEGIN
   -- ⑧ 按天记录的来访：只留 90 天（20261230000002，与隐私政策 5.3 一致）
   DELETE FROM private.active_days WHERE day <= (now() AT TIME ZONE 'Asia/Shanghai')::date - 90;
 
-  -- ⑨ 要求其他设备清除本机数据的标记：只留 1 年（20270102000002，与隐私政策 5.3 一致）
-  DELETE FROM private.device_wipes WHERE created_at < now() - interval '1 year';
+  -- ⑨ 反馈截图：只留 90 天（20270102000002，与隐私政策 5.3 一致）
+  DELETE FROM private.feedback_images WHERE created_at < now() - interval '90 days';
 
   RETURN jsonb_build_object(
     'ok', true,

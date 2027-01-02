@@ -289,7 +289,7 @@ var COOKIE = {
   device: "__Secure-ulink_admin_d"
 };
 var TTL_SEC = { verify: 600, device: 30 * 86400, session: 2 * 3600, challenge: 120 };
-var VIEWS = /* @__PURE__ */ new Set(["overview", "users", "user", "diag", "orders", "codes", "feedback", "errors"]);
+var VIEWS = /* @__PURE__ */ new Set(["overview", "users", "user", "diag", "orders", "codes", "feedback", "feedback_image", "errors"]);
 var PAGE = 50;
 var VERIFY_PAD = 2e3;
 function readAdminConfig(env) {
@@ -401,6 +401,13 @@ var int = (v, min, max, name) => {
   return v;
 };
 var ID = /^[\w-]{1,80}$/;
+var UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var replyText = (v) => {
+  const s = typeof v === "string" ? v.trim() : "";
+  if (!s) throw new InputError("\u8BF7\u586B\u5199\u56DE\u4FE1\u5185\u5BB9");
+  if (s.length > 1e3) throw new InputError("\u56DE\u4FE1\u6700\u591A 1000 \u5B57");
+  return s;
+};
 var CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 function newCodes(count) {
   const out = /* @__PURE__ */ new Set();
@@ -418,11 +425,13 @@ var OPS = /* @__PURE__ */ new Map([
   ["channel_refund", { title: "\u539F\u8DEF\u9000\u6B3E", parse: (a) => ({ orderId: text(a.orderId, ID, "\u8BA2\u5355\u53F7"), cents: int(a.cents, 1, 1e8, "\u9000\u6B3E\u91D1\u989D\uFF08\u5206\uFF09") }) }],
   ["codes", { title: "\u521B\u5EFA\u5151\u6362\u7801", parse: (a) => ({ plan: text(a.plan, ID, "\u5957\u9910"), days: int(a.days, 1, 365, "\u6709\u6548\u671F"), codes: newCodes(int(a.count, 1, 10, "\u6570\u91CF")) }) }],
   ["resolve", { title: "\u6807\u8BB0\u5F02\u5E38\u6536\u6B3E\u5DF2\u5904\u7406", parse: (a) => ({ orderId: text(a.orderId, ID, "\u8BA2\u5355\u53F7") }) }],
-  ["void", { title: "\u4F5C\u5E9F\u5151\u6362\u7801", parse: (a) => ({ orderId: text(a.orderId, ID, "\u5151\u6362\u7801\u7F16\u53F7") }) }]
+  ["void", { title: "\u4F5C\u5E9F\u5151\u6362\u7801", parse: (a) => ({ orderId: text(a.orderId, ID, "\u5151\u6362\u7801\u7F16\u53F7") }) }],
+  ["reply", { title: "\u56DE\u590D\u53CD\u9988", parse: (a) => ({ feedbackId: text(a.feedbackId, UUID, "\u53CD\u9988\u7F16\u53F7"), reply: replyText(a.reply) }) }]
 ]);
 var REASONS = {
   daily_limit: "24 \u5C0F\u65F6\u5185\u7684\u64CD\u4F5C\u6B21\u6570\u5DF2\u8FBE\u4E0A\u9650\uFF0830 \u6B21\uFF09\uFF0C\u6025\u7528\u8BF7\u5728\u7535\u8111\u4E0A\u64CD\u4F5C",
   codes_daily_limit: "24 \u5C0F\u65F6\u5185\u6700\u591A\u521B\u5EFA 30 \u4E2A\u5151\u6362\u7801",
+  feedback_no_account: "\u8FD9\u6761\u53CD\u9988\u6CA1\u6709\u5173\u8054\u8D26\u53F7\uFF0C\u6216\u5BF9\u65B9\u5DF2\u6CE8\u9500\uFF0C\u4E0D\u80FD\u7AD9\u5185\u56DE\u4FE1",
   user_not_found: "\u627E\u4E0D\u5230\u8FD9\u4E2A\u7528\u6237",
   account_closed: "\u8FD9\u4E2A\u8D26\u53F7\u5DF2\u6CE8\u9500\uFF0C\u4E0D\u80FD\u518D\u64CD\u4F5C",
   already_permanent: "\u8BE5\u7528\u6237\u5DF2\u662F\u6C38\u4E45\u4F1A\u5458\uFF0C\u65E0\u9700\u5EF6\u957F",
@@ -688,7 +697,7 @@ function createAdminHandler(c, ports, opts = {}) {
     let args;
     try {
       args = spec.parse(b.args);
-      const note = b.args.note;
+      const note = b.op === "reply" ? spec.title : b.args.note;
       args.note = typeof note === "string" ? note.trim() : "";
       if (!args.note) throw new InputError("\u8BF7\u586B\u5199\u539F\u56E0\u6216\u7528\u9014");
       if (args.note.length > 200) throw new InputError("\u539F\u56E0\u6216\u7528\u9014\u6700\u591A 200 \u5B57");
@@ -703,7 +712,7 @@ function createAdminHandler(c, ports, opts = {}) {
     const bad = b.passkey ? await usePasskey(b.passkey, writeBind(b)) : await useTotp("op", 10, b.code);
     if (bad) return bad;
     if (b.op === "channel_refund") return channelRefund(b.opId, args);
-    const r = await rpc("admin_write", { p_actor: c.uid, p_op_id: b.opId, p_op: b.op, p_args: args });
+    const r = b.op === "reply" ? await rpc("admin_reply_feedback", { p_actor: c.uid, p_op_id: b.opId, p_id: args.feedbackId, p_reply: args.reply }) : await rpc("admin_write", { p_actor: c.uid, p_op_id: b.opId, p_op: b.op, p_args: args });
     if (r?.ok !== true) {
       const reason = REASONS[String(r?.reason)];
       if (!reason) throw new Error(`admin_write: ${String(r?.reason)}`);
@@ -717,7 +726,7 @@ function createAdminHandler(c, ports, opts = {}) {
       b.op === "ban" && `\u65F6\u957F\uFF1A${args.days === null ? "\u957F\u671F" : `${args.days} \u5929`}`,
       d.cents && `\u91D1\u989D\uFF1A${(Number(d.cents) / 100).toFixed(2)} \u5143\uFF08\u53EA\u767B\u8BB0\uFF0C\u672A\u6253\u6B3E\uFF09`,
       args.orderId && `\u7F16\u53F7\uFF1A${args.orderId}`,
-      `\u539F\u56E0 / \u7528\u9014\uFF1A${args.note}`
+      args.reply ? `\u56DE\u4FE1\uFF1A${args.reply}` : `\u539F\u56E0 / \u7528\u9014\uFF1A${args.note}`
     ].filter(Boolean);
     await notify(`\u4E0E\u94FE\u540E\u53F0\u64CD\u4F5C\uFF1A${spec.title}`, [`\u540E\u53F0\u6267\u884C\u4E86\u300C${spec.title}\u300D\u3002`, ...facts].join("\n"));
     return reply(200, { data: r });
@@ -750,7 +759,12 @@ function createAdminHandler(c, ports, opts = {}) {
     if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > 1e6 || typeof q !== "string" || q.length > 120 || !["all", "pro", "banned", "internal", "closed", "unfulfilled"].includes(String(filter))) {
       return fail(400, "\u53C2\u6570\u4E0D\u5BF9");
     }
-    const data = view === "codes" ? await rpc("admin_codes", { p_offset: offset }) : view === "diag" ? await rpc("admin_diag", { p_uid: q }) : await rpc("admin_read", { p_view: view, p_q: q, p_filter: filter, p_offset: offset });
+    if (view === "feedback_image") {
+      if (!UUID.test(q) || offset < 1 || offset > 3) return fail(400, "\u53C2\u6570\u4E0D\u5BF9");
+      const img = await rpc("admin_feedback_image", { p_id: q, p_n: offset });
+      return img ? reply(200, { data: img }) : fail(404, "\u622A\u56FE\u5DF2\u5220\u9664");
+    }
+    const data = view === "codes" ? await rpc("admin_codes", { p_offset: offset }) : view === "feedback" ? await rpc("admin_feedback", { p_offset: offset }) : view === "diag" ? await rpc("admin_diag", { p_uid: q }) : await rpc("admin_read", { p_view: view, p_q: q, p_filter: filter, p_offset: offset });
     if ((view === "user" || view === "diag") && !data) return fail(404, "\u627E\u4E0D\u5230\u8FD9\u4E2A\u7528\u6237");
     if (data === null || typeof data !== "object") throw new Error("admin_read: unexpected result");
     if (view === "diag") {
