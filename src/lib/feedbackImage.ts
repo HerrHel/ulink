@@ -1,4 +1,4 @@
-/** 反馈截图：压到 300KB 以内再转 base64（与 send-feedback 的 MAX_IMAGE_BYTES 一致）。比笔记图片清楚些，小字要看得清 */
+/** 反馈截图：压到 300KB 以内再转 base64（与 send-feedback 的 MAX_IMAGE_BYTES 一致）。比笔记图片清楚些，小字要看得清；用 JPEG，部分邮箱打不开 WebP */
 import { compressImage } from './imageCompress.js'
 
 const MAX_BYTES = 300 * 1024
@@ -18,7 +18,7 @@ function toDataUrl(blob: Blob): Promise<string> {
 export async function feedbackImage(file: File): Promise<string | null> {
   if (!TYPES.test(file.type)) return null
   for (const [maxSize, quality] of STEPS) {
-    const r = await compressImage(file, { maxSize, quality })
+    const r = await compressImage(file, { maxSize, quality, format: 'jpeg' })
     if (!r.width) return null
     if (r.blob.size <= MAX_BYTES && TYPES.test(r.blob.type)) return toDataUrl(r.blob)
   }
