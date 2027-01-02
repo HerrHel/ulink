@@ -665,7 +665,7 @@ function area(label, value, max) {
 /** fields：要填的项；args：提交内容；say：核对页的一句话；done：成功后的说明 */
 const OPS = {
   reply: { title: '回复反馈', submit: '确认发送',
-    hint: '对方会在与链的「消息与反馈」里看到，不发邮件。对方不能在这里回复你，需要继续沟通时会再提交一次反馈。',
+    hint: '对方会在与链的「信箱」里看到，不发邮件。对方不能在这里回复你，需要继续沟通时会再提交一次反馈。',
     fields: (f) => ({ reply: area('回信（最多 1000 字）', f.reply || '', 1000) }),
     args: (f, v) => { if (!v.reply) throw new Error('请填写回信内容'); return { feedbackId: f.id, reply: v.reply } },
     say: (f, v) => `发给 ${f.email || f.uid}：\n${v.reply}`,

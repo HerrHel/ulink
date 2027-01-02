@@ -1,4 +1,4 @@
-/** 消息与反馈：未读圆点 → 看回信 → 标已读 → 写反馈带上账号；返回键与 Esc 能关 */
+/** 信箱：未读圆点 → 直接展开唯一未读的回信 → 返回列表 → 写信带上账号；返回键与 Esc 先回列表再关 */
 import { test, expect } from '@playwright/test'
 import { gotoAppSignedIn, installCloudBaseSession } from './helpers/cloudbaseSession'
 
@@ -19,7 +19,7 @@ test('登录用户看到回信圆点，打开后消失；写反馈时带上登�
   const cb = await installCloudBaseSession(page)
   const reply = { id: '00000000-0000-4000-8000-000000000001', message: '手机上长按分组没有反应，换了浏览器也一样', sent_at: '2026-12-30T02:00:00Z', reply: '已经修好了，刷新页面就能用。\n谢谢你告诉我们。', replied_at: '2027-01-02T03:00:00.123456+00:00', unread: true }
   const marked: unknown[] = []
-  await page.route('**/rpc/my_feedback_replies*', (r) => r.fulfill({ headers: cors, json: [reply] }))
+  await page.route('**/rpc/my_feedback_replies*', (r) => r.fulfill({ headers: cors, json: [{ ...reply, unread: !marked.length }] }))
   await page.route('**/rpc/mark_my_replies_read*', (r) => {
     if (r.request().method() === 'POST') marked.push(r.request().postDataJSON())
     return r.fulfill({ headers: cors, json: null })
@@ -31,9 +31,8 @@ test('登录用户看到回信圆点，打开后消失；写反馈时带上登�
   await page.getByTestId('rail-feedback-btn').click()
   const box = page.getByTestId('lv-messages')
   await expect(box.locator('[data-kind="reply"]')).toContainText('已经修好了')
-  await expect(box.locator('article').first()).toHaveAttribute('data-kind', 'reply')
-  await expect(box.locator('[data-kind="update"]').first()).toBeVisible()
-  await expect.poll(() => marked).toEqual([{ p_ids: [reply.id], p_until: reply.replied_at }])
+  await expect(box).toContainText('手机上长按分组没有反应')
+  await expect.poll(() => marked[0]).toEqual({ p_ids: [reply.id], p_until: reply.replied_at })
   await expect(page.getByTestId('rail-unread-dot')).toHaveCount(0)
   if (SHOT) {
     await page.waitForTimeout(400)
@@ -43,6 +42,13 @@ test('登录用户看到回信圆点，打开后消失；写反馈时带上登�
     await page.screenshot({ path: `${SHOT}/3-dark.png` })
     await page.evaluate(() => document.documentElement.removeAttribute('data-theme'))
   }
+  await page.getByTestId('lv-messages-back').click()
+  const first = box.locator('.msg-row').first()
+  await expect(first).toHaveAttribute('data-kind', 'reply')
+  await expect(first).toBeFocused()
+  await expect(box.locator('.msg-dot')).toHaveCount(0)
+  await expect(box.locator('.msg-row[data-kind="update"]').first()).toBeVisible()
+  if (SHOT) { await page.mouse.move(5, 5); await page.waitForTimeout(400); await page.screenshot({ path: `${SHOT}/2b-list.png` }) }
 
   await page.getByTestId('lv-messages-write').click()
   await expect(box).toBeHidden()
@@ -77,7 +83,7 @@ test('登录用户看到回信圆点，打开后消失；写反馈时带上登�
     expect(b.length).toBeLessThanOrEqual(300 * 1024)
     expect(b.toString('hex', 0, 3)).toBe('ffd8ff')
   }
-  await expect(page.getByText('提交成功，回信会出现在「消息与反馈」里')).toBeVisible()
+  await expect(page.getByText('提交成功，回信会出现在「信箱」里')).toBeVisible()
 })
 
 test('没登录也能看版本更新，不查回信；返回键和 Esc 都能关', async ({ page }) => {
@@ -94,10 +100,16 @@ test('没登录也能看版本更新，不查回信；返回键和 Esc 都能关
   }
   await open()
   if (SHOT) { await page.waitForTimeout(400); await page.screenshot({ path: `${SHOT}/5-mobile.png` }) }
-  await page.goBack()
-  await expect(box).toBeHidden()
-  await open()
-  await page.keyboard.press('Escape')
-  await expect(box).toBeHidden()
+  const row = box.locator('.msg-row').first()
+  for (const back of [() => page.goBack(), () => page.keyboard.press('Escape')]) {
+    await row.click()
+    await expect(box.locator('.msg-points li').first()).toBeVisible()
+    if (SHOT) { await page.waitForTimeout(400); await page.screenshot({ path: `${SHOT}/6-mobile-update.png` }) }
+    await back()
+    await expect(row).toBeVisible()
+    await back()
+    await expect(box).toBeHidden()
+    await open()
+  }
   expect(asked).toBe(0)
 })
