@@ -110,7 +110,7 @@ describe('SettingsFeedbackModal', () => {
     expect(w.find('.sp-feedback-hint').text()).toContain('会记下你的账号')
     await w.find('textarea').setValue('这是一条足够长的反馈')
     await w.find('.modal-foot .btn-primary').trigger('click')
-    await vi.waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.stringContaining('消息与反馈'), true))
+    await vi.waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.stringContaining('信箱'), true))
     expect(cb.invokeCbFunction).toHaveBeenCalledWith('send-feedback', expect.anything(), undefined, { token: 'tok-1' })
     w.unmount()
   })

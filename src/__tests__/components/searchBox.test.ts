@@ -48,6 +48,21 @@ describe('顶栏搜索框', () => {
     expect(opened).toEqual(['banana'])
   })
 
+  it('点进搜索框：大库提前建索引，小库不动引擎', async () => {
+    const sync = vi.spyOn(largeScaleSearch, 'sync').mockImplementation(() => {})
+    const large = vi.spyOn(largeScaleSearch, 'shouldHandle').mockReturnValue(false)
+    input.dispatchEvent(new FocusEvent('focus'))
+    expect(sync).not.toHaveBeenCalled()
+    large.mockReturnValue(true)
+    const ds = useDataStore()
+    ds._searchIndexDirty = true
+    input.dispatchEvent(new FocusEvent('focus'))
+    expect(sync).toHaveBeenCalledOnce()
+    expect(sync.mock.calls[0][1]).toBe(ds._searchVersion)
+    expect(ds._searchIndexDirty).toBe(false)
+    vi.restoreAllMocks()
+  })
+
   it('输入法选词的回车不打开网站', async () => {
     await settle('苹果')
     press(input, 'Enter', { isComposing: true })

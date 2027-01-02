@@ -508,3 +508,33 @@ describe('AuthModal 微软邮箱的垃圾邮件提醒', () => {
     wrapper.unmount()
   })
 })
+
+describe('邮箱拼写提醒', () => {
+  it('停顿后才提醒，点一下改好；直接发送也不拦，下一步仍能改回去', async () => {
+    const wrapper = mount(AuthModal)
+    await openModal(wrapper)
+    vi.useFakeTimers()
+    try {
+      const input = wrapper.find<HTMLInputElement>('#authEmailInput')
+      await input.setValue('me@gamil.com')
+      expect(wrapper.find('.auth-typo').exists()).toBe(false)
+      await vi.advanceTimersByTimeAsync(600)
+      expect(wrapper.find('.auth-typo').text()).toContain('me@gmail.com')
+      await wrapper.find('.auth-typo').trigger('click')
+      expect(input.element.value).toBe('me@gmail.com')
+      expect(wrapper.find('.auth-typo').exists()).toBe(false)
+
+      await input.setValue('me@gamil.com')
+      await input.trigger('keydown.enter')
+      await flushPromises()
+      expect(sendOtpMock).toHaveBeenCalledWith('me@gamil.com')
+      expect(wrapper.find('#authCodeInput').exists()).toBe(true)
+      await wrapper.find('.auth-typo').trigger('click')
+      expect(wrapper.find<HTMLInputElement>('#authEmailInput').element.value).toBe('me@gmail.com')
+      expect(sendOtpMock).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+      wrapper.unmount()
+    }
+  })
+})

@@ -34,6 +34,8 @@ export const programmaticZh = {
     dataDamaged: '本机有 {n} 条数据损坏，原始内容已另存',
     dataUnreadable: '本机数据读不出来，原始内容已另存',
     dataDamagedDownload: '下载原始数据',
+    importReading: '正在读取文件，请稍候…',
+    importing: '正在导入 {n} 个书签，页面会停顿一会儿，请不要关闭…',
     importedBookmarks: '{n} 个书签',
     importedCategories: '{n} 个分类',
     importedGroups: '{n} 个笔记',

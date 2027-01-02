@@ -45,7 +45,7 @@
       <div class="search-box">
         <span aria-hidden="true" v-html="I.search"></span>
         <input type="text" class="search-input" :aria-label="t('shell.search')" id="searchInput" data-testid="lv-search-input" v-model="localQuery"
-               :placeholder="t('shell.searchPlaceholder')" autocomplete="off" @focus="preloadSearchLibs"
+               :placeholder="t('shell.searchPlaceholder')" autocomplete="off" @focus="onSearchFocus"
                role="combobox" aria-autocomplete="list" aria-controls="searchSuggestList"
                :aria-expanded="!!suggestRef?.visible" :aria-activedescendant="suggestRef?.activeOptionId"
                ref="searchInputRef" @keydown.enter="onSearchEnter" @keydown.esc="onSearchEsc">
@@ -144,6 +144,8 @@ import { useShareStore } from '../../stores/share.js'
 import { useMessagesStore } from '../../stores/messages.js'
 import SearchSuggest from '../overlays/SearchSuggest.vue'
 import { preloadSearchLibs } from '../../lib/search.js'
+import { largeScaleSearch } from '../../lib/searchClient.js'
+import { _bumpSearchVersionIfDirty } from '../../stores/dataGetters.js'
 // 异步组件：常驻挂载语义不变，但代码在首屏渲染后再拉取，不进首屏包
 const messages = useMessagesStore()
 const SettingsPanel = defineAsyncComponent(() => import('./SettingsPanel.vue'))
@@ -155,6 +157,15 @@ import { t, tN } from '../../i18n/index.js'
 
 const ui = useUIStore()
 const dataStore = useDataStore()
+
+/** 点进搜索框就备好检索；书签很多时提前建索引，不等打第一个字才开始 */
+function onSearchFocus() {
+  void preloadSearchLibs()
+  const { bookmarks, siblingGroups: groups, customAttributes } = dataStore
+  if (!largeScaleSearch.shouldHandle(bookmarks.length, groups.length)) return
+  _bumpSearchVersionIfDirty(dataStore)
+  largeScaleSearch.sync({ bookmarks, groups, customAttributes }, dataStore._searchVersion)
+}
 const emit = defineEmits(['toggle-rail', 'exit-focus', 'focus-title-change', 'toggle-detail', 'search', 'focus-edit-group', 'focus-share-group'])
 
 const auth = useAuth()

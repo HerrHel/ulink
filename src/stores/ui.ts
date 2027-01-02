@@ -93,8 +93,8 @@ interface OverlayState {
   deadLinks: boolean     // deadLinksPopoverOpen
   /** A4-007：反馈弹窗纳入 overlays，支持 Esc / popstate */
   feedback: boolean
-  /** 「消息与反馈」窗口（回信 + 版本更新） */
-  messages: boolean
+  /** 信箱（回信 + 版本更新）：true 为列表，字符串为正在看的那封的编号 */
+  messages: boolean | string
 }
 
 export interface UIState {

@@ -1,5 +1,5 @@
 /**
- * messages.ts — 「消息与反馈」：管理员对反馈的站内回信 + 版本更新的未读提示
+ * messages.ts — 信箱：管理员对反馈的站内回信 + 版本更新的未读提示
  *
  * 单向信箱：用户只能看，不能在这里回复。回信只在内存里，不落盘——换账号、退出登录即清空，
  * 也就不用进账号分仓。取不到（离线、接口未上线）时静默，不打扰用户。
@@ -62,23 +62,25 @@ export const useMessagesStore = defineStore('messages', () => {
     if (list) replies.value = list
   }
 
-  /** 打开窗口看过之后调用。只标手上这几封，期间新到的仍算未读 */
-  async function markRead(): Promise<void> {
+  /** 打开信箱即算看过版本更新 */
+  function seeUpdates(): void {
     if (HIGHLIGHT_UPDATE && seenUpdate.value !== HIGHLIGHT_UPDATE) {
       seenUpdate.value = HIGHLIGHT_UPDATE
       safeSetItem(SEEN_UPDATE_KEY, HIGHLIGHT_UPDATE)
     }
-    const unread = replies.value.filter((r) => r.unread)
-    if (!unread.length) return
+  }
+
+  /** 点开某封回信后调用。带上看到的回信时间，期间回信被改过的仍算未读 */
+  async function markRead(id: string): Promise<void> {
+    const at = replies.value.find((r) => r.id === id && r.unread)?.replied_at
+    if (!at) return
     const uid = owner.value
     try {
-      // 列表按回信时间倒序，第一封最新
-      const { error } = await dbRpc('mark_my_replies_read', { p_ids: unread.map((r) => r.id), p_until: unread[0].replied_at })
+      const { error } = await dbRpc('mark_my_replies_read', { p_ids: [id], p_until: at })
       if (error || owner.value !== uid) return
-      const ids = new Set(unread.map((r) => r.id + r.replied_at))
-      replies.value = replies.value.map((r) => (ids.has(r.id + r.replied_at) ? { ...r, unread: false } : r))
+      replies.value = replies.value.map((r) => (r.id === id && r.replied_at === at ? { ...r, unread: false } : r))
     } catch { /* 下次打开再标 */ }
   }
 
-  return { owner, replies, failed, hasUnread, refresh, markRead }
+  return { owner, replies, failed, hasUnread, refresh, markRead, seeUpdates }
 })

@@ -66,7 +66,7 @@ describe('AppNav 浅层反馈入口', () => {
     w.unmount()
   })
 
-  it('点击入口打开「消息与反馈」并推入导航历史，移动端同时收起抽屉', async () => {
+  it('点击入口打开信箱并推入导航历史，移动端同时收起抽屉', async () => {
     const ui = useUIStore()
     ui.isMobile = true
     ui.panels.rail = true

@@ -223,9 +223,20 @@ const ENRICH_FILLER =
 /** 说的是整个库才算；「帮我打标签」这类没说范围的交回大模型问清楚 */
 const ENRICH_SCOPE = /一键|批量|一次性|全部|所有|都|全库|剩下|继续|接着|书签|网站|没有|缺|空|补齐|补全|重写|整理/
 
-export interface EnrichIntent { notes: boolean; tags: boolean; rewrite: boolean }
+export interface EnrichIntent {
+  notes: boolean
+  tags: boolean
+  rewrite: boolean
+  /** 连续补齐：自动一轮接一轮，直接写入（会员，见 siteCommands/enrichAll.ts） */
+  auto?: boolean
+}
 
 export function parseEnrichIntent(query: string): EnrichIntent | null {
+  const auto = query.trim().match(/^(?:连续|keep\s+)(.+)$/i)
+  if (auto) {
+    const rest = parseEnrichIntent(auto[1]!)
+    return rest && !rest.rewrite && !auto[1]!.startsWith('/') ? { ...rest, auto: true } : null
+  }
   const q = query.trim()
   const slash = q.match(/^\/enrich(?:\s+(notes|tags|备注|标签))?(?:\s+(rewrite|重写))?$/i)
   if (slash) {

@@ -34,7 +34,7 @@ import { getDataOwner, UNKNOWN_OWNER } from '../../lib/dataOwner.js'
 import type { AppData, Bookmark } from '../../types.js'
 import { summarizeAgainstStore } from './folderImportChoice.js'
 import { askImportPreview, type FolderMode, type RestoreRef } from '../../stores/importPreview.js'
-import { buildImportPreview } from './importPreview.js'
+import { buildImportPreview, describePlan } from './importPreview.js'
 import { prepareSecrets, type SecretResult } from './importSecrets.js'
 import { pullChanges } from './syncPull.js'
 import { captureBeforeImport, rollbackImport, recordImport, undoLastImport, patchItem } from './importUndo.js'
@@ -355,10 +355,23 @@ function _writeRaindrop() {
 
 // ── 多格式导入入口（A3）──
 
+/** 超过这么多条时，处理期间页面会停住，先把提示画出来 */
+const BIG_IMPORT = 2000
+const BIG_FILE = 1_000_000
+
+/** 显示提示并等它画到屏幕上；标签页在后台时没有绘制，最多等 200 毫秒 */
+function _announce(message: string): Promise<void> {
+  toast(message)
+  return new Promise(resolve => {
+    setTimeout(resolve, 200)
+    requestAnimationFrame(() => setTimeout(resolve))
+  })
+}
+
 export function importData(file: File) {
   if (useUIStore().shareMode) return
   const reader = new FileReader()
-  reader.onload = () => {
+  const read = () => {
     try {
       const content = decodeImportBytes(reader.result as ArrayBuffer)
       const fmt = detectFormat(file.name, content)
@@ -402,6 +415,7 @@ export function importData(file: File) {
       }
     } catch (e) { toast(t('msg.importFailed', { msg: (e as Error).message }), false) }
   }
+  reader.onload = () => { if (file.size > BIG_FILE) void _announce(t('msg.importReading')).then(read); else read() }
   reader.readAsArrayBuffer(file)
 }
 
@@ -547,6 +561,7 @@ export async function previewAndImport(req: ImportRequest): Promise<void> {
 
   let changed = false
   let answer
+  let ready: { data: Partial<AppData>; plan: ImportPlan }
   for (;;) {
     // 查询或预览期间换了空间或账号：放弃，避免导进别处
     if (moved()) return
@@ -560,14 +575,23 @@ export async function previewAndImport(req: ImportRequest): Promise<void> {
       changed = false
       continue
     }
+    if ((raw.bookmarks?.length || 0) >= BIG_IMPORT) {
+      await _announce(tN('msg.importing', raw.bookmarks!.length))
+      if (moved()) return
+    }
     // 看预览的时候数据变了（同步、另一个标签页）：给新清单让用户再确认
-    if (describe(answer.folderMode).signature === answer.signature) break
+    const data = build(answer.folderMode)
+    const now = _localData(ds)
+    ready = { data, plan: planImport(data, now, purged()) }
+    if (describePlan(ready.plan, data, now, req.damaged).signature === answer.signature) break
     changed = true
   }
   const before = captureBeforeImport()
   const restored = _restoreFromTrash(ds, answer.restore)
   let message = ''
-  const done = importFromDataInternal(build(answer.folderMode), req.source, {
+  // 核对到写入之间没有等待，刚算好的计划仍然有效；恢复过回收站条目时本机数据已变，重新算
+  const done = importFromDataInternal(restored ? build(answer.folderMode) : ready.data, req.source, {
+    plan: restored ? undefined : ready.plan,
     damaged: req.damaged, cloudPurged: cloud ?? undefined, purgeUnchecked: ask && !cloud, restored,
     notify: m => { message = m },
   })
@@ -735,6 +759,8 @@ export function importFromDataInternal(
   source: string,
   opts: {
     damaged?: number; cloudPurged?: Set<string>; purgeUnchecked?: boolean; restored?: number
+    /** 刚按当前本机数据算好的计划，省去重算 */
+    plan?: ImportPlan
     /** 由调用方显示结果提示 */
     notify?: (message: string) => void
   } = {},
@@ -753,8 +779,8 @@ export function importFromDataInternal(
     read: _readVaultCanary, write: _writeVaultCanary, enable: () => useVaultStore().setEnabled(true),
   })
 
-  const purged = new Set([...readPurged(), ...(opts.cloudPurged || [])])
-  const plan = planImport(data, _localData(ds), purged)
+  const plan = opts.plan
+    ?? planImport(data, _localData(ds), new Set([...readPurged(), ...(opts.cloudPurged || [])]))
 
   const { cats, attrs, bms, groups, replaced } = applyImport(ds, plan)
 

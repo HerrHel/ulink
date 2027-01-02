@@ -109,7 +109,7 @@
 </ErrorBoundary>
 
 <ErrorBoundary name="Overlays">
-<ContextMenu /><ActionSheet v-if="sheetReady" /><FormatToolbar /><MentionDropdown />
+<ContextMenu /><ActionSheet v-if="sheetReady" /><FormatToolbar v-if="uiStore.isMobile" /><MentionDropdown />
 <AddPopover />
 <DeadLinksPopover v-if="linksReady" />
 <SyncConflictBanner />
