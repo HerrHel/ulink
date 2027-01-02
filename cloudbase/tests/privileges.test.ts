@@ -17,11 +17,17 @@ afterAll(async () => { await db?.close() })
 const ANON_EXEC = [
   'get_public_category(p_share_id text)',
   'get_public_group(p_gid text)',
+  // 被退出的设备令牌已失效，凭「账号 + 随机设备编号」查清除标记（20270102000002），只返回秒数
+  'device_wipe_age(p_uid text, p_device_id text)',
   'list_purchase_plans()',
 ].sort()
 
 /** 允许 authenticated 直接调用的函数（均需在函数体内以 auth.uid() 自证身份） */
 const AUTH_EXEC = [
+  // 退出其他设备时的清除标记（20270102000002）：写与取消只认 auth.uid()
+  'cancel_my_device_wipe(p_device_ids text[])',
+  'device_wipe_age(p_uid text, p_device_id text)',
+  'request_my_device_wipe(p_device_ids text[])',
   'ai_sync_pull(p_since bigint)',
   'ai_sync_push(p_sessions jsonb, p_profile jsonb)',
   'ai_sync_wipe(p_scope text)',
@@ -210,7 +216,8 @@ describe('SECURITY DEFINER 卫生', () => {
        WHERE n.nspname = 'public' AND p.prosecdef
          AND 'p_uid' = ANY(p.proargnames)
          AND has_function_privilege('authenticated', p.oid, 'EXECUTE')`)
-    const offenders = rows.filter((r) => !/auth\.uid\(\)/.test(r.body))
+    // device_wipe_age：给令牌已失效的设备查清除标记，凭随机设备编号，只返回秒数（20270102000002）
+    const offenders = rows.filter((r) => r.f !== 'device_wipe_age' && !/auth\.uid\(\)/.test(r.body))
     expect(offenders.map((r) => r.f)).toEqual([])
   })
 })

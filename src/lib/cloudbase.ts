@@ -111,6 +111,7 @@ interface CbApp {
   rdb?: () => RdbClient
   auth?: unknown
   storage?: { from?: (bucket: string) => unknown }
+  oauthInstance?: { oauth2client?: unknown }
 }
 
 /** 单次加载内的重试间隔；断网时不重试，直接交给联网恢复后的下一次调用 */
@@ -230,6 +231,11 @@ export function getCbDb(): RdbClient {
 /** 取已就绪的 Auth；未配置或 SDK 尚未加载时返回 null（先 `await ensureCbReady()`） */
 export function getCbAuth(): unknown {
   return _app?.auth ?? null
+}
+
+/** 身份 SDK 的底层请求客户端（带登录态与续期保护），供 SDK 没有公开方法的接口使用；未就绪返回 null */
+export function getCbOAuthClient(): unknown {
+  return _app?.oauthInstance?.oauth2client ?? null
 }
 
 /**

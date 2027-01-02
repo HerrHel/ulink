@@ -49,6 +49,8 @@ async function seedEverything(uid: string) {
   await rpc(db, 'authenticated', uid, `record_my_ext_consent('site_credentials', true, '2026-12-10', '2.1.0')`)
   // 20261230000002：按天记录的来访
   await rpc(db, 'authenticated', uid, `record_my_active_day()`)
+  // 20270102000002：要求其他设备清除本机数据的标记
+  await rpc(db, 'authenticated', uid, `request_my_device_wipe(ARRAY['device-0000000001'])`)
   await svc(`consume_daily_feature_quota($1, 'linkcheck.daily', 'x')`, [uid])
   await su(db, `INSERT INTO private.deep_quota_refunds (job_id, uid) VALUES ('job-' || $1, $1)`, [uid])
   await su(db, `INSERT INTO legacy_identity_map (legacy_uuid, email, cb_sub) VALUES ('legacy-' || $1, $1 || '@x.test', $1)`, [uid])
@@ -188,6 +190,7 @@ describe('注销后的账号', () => {
       [`INSERT INTO user_security (user_id, master_canary) VALUES ('closed-1', '{}')`],
       [`SELECT record_my_ext_consent('site_credentials', true, '1', '1')`],
       [`SELECT record_my_active_day()`],
+      [`SELECT request_my_device_wipe(ARRAY['device-0000000001'])`],
     ]) expect((await run(db, 'authenticated', 'closed-1', sql)).error?.message, sql).toContain('account_closed')
     expect(await closed('keep-me')).toBe(false)
     expect((await bookmark('keep-me')).error).toBeNull()

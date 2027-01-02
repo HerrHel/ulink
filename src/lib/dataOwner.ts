@@ -37,6 +37,11 @@ const K_SEED_PENDING = 'lv_seed_pending'
 export const GUEST_OWNER = ''
 /** 升级迁移时无法判定归属（旧版「刚切换账号」标记仍挂着）的数据 */
 export const UNKNOWN_OWNER = '__unknown__'
+/**
+ * 账号的数据被锁进分仓、现场留空时的归属前缀（后接时间戳，每次都是全新的空白现场）。
+ * 用于「在其他设备上被退出并要求清除」但本机还有没上传的内容：原账号重新登录才搬回来。
+ */
+const LOCKED_PREFIX = '__locked__:'
 /** 换仓进行中：所有实例的写入都被围栏拒绝 */
 const SWITCHING = '__switching__'
 
@@ -82,7 +87,7 @@ export const ACCOUNT_SCOPED_KEYS: readonly string[] = [
 ]
 export const ACCOUNT_SCOPED_PREFIXES: readonly string[] = ['lv_hist:', 'lv_ai_enrich_']
 
-interface StashPayload {
+export interface StashPayload {
   v: 1
   owner: string
   savedAt: number
@@ -192,6 +197,22 @@ export async function dropStash(owner: string): Promise<void> {
 }
 
 // ── 现场 ↔ 分仓 ──
+
+/** 归属是否为真实账号（不是游客、不明归属、换仓中或锁定后的空白现场） */
+export function isAccountOwner(owner: string): boolean {
+  return owner !== GUEST_OWNER && !owner.startsWith('__')
+}
+
+/** 读某账号在本机的全部数据，不论在现场还是分仓；没有返回 null，读失败抛错 */
+export async function readAccountData(owner: string): Promise<StashPayload | null> {
+  return getDataOwner() === owner ? _captureLive(owner) : readStash(owner)
+}
+
+/** 把现场数据整体收进该账号的分仓，现场留空；成功后调用方必须整页重载 */
+export async function lockAccountData(owner: string): Promise<boolean> {
+  if (getDataOwner() !== owner) return false
+  return (await ensureOwnerFor(LOCKED_PREFIX + Date.now())) === 'switched'
+}
 
 function _isScopedKey(k: string): boolean {
   return ACCOUNT_SCOPED_KEYS.includes(k) || ACCOUNT_SCOPED_PREFIXES.some(p => k.startsWith(p))
@@ -371,7 +392,7 @@ export function ambiguousStashes(currentUserId: string): Array<{ owner: string }
   for (const [owner, e] of Object.entries(idx)) {
     if (e.ack || !e.count || owner === currentUserId) continue
     const legacyLike = _UUID_RE.test(owner) && !_UUID_RE.test(currentUserId)
-    if (owner === UNKNOWN_OWNER || legacyLike) out.push({ owner, ...e })
+    if (owner === UNKNOWN_OWNER || owner.startsWith(LOCKED_PREFIX) || legacyLike) out.push({ owner, ...e })
   }
   return out
 }

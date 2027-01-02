@@ -55,6 +55,10 @@ export interface CbBackend {
   profiles: Map<string, { name?: string; picture?: string }>
   /** 已注销账号的 sub：云端不再接受它的写入（复刻 aa_reject_closed_account） */
   closed: Set<string>
+  /** 登录中的设备：sub → 设备编号 → 设备信息（平台 /user/authorized/devices） */
+  devices: Map<string, Map<string, Row>>
+  /** 「清除那台设备的书签」标记：`sub|设备编号` → 写入时间（迁移 20270102000002） */
+  wipes: Map<string, number>
   /** 读某表某 id 的当前行（不存在返回 undefined） */
   row(table: string, id: string): Row | undefined
   /** 直接写入云端行（模拟「另一台设备早已同步上来的数据」） */
@@ -95,6 +99,8 @@ export function createCloudBaseBackend(user: CbUser = CB_USER, extraUsers: CbUse
     down: false,
     profiles: new Map(),
     closed: new Set(),
+    devices: new Map(),
+    wipes: new Map(),
     row: (table, id) => t(table).get(key(user.sub, id)),
     seed(table, row) {
       t(table).set(key(row.user_id ?? user.sub, row.id), { user_id: user.sub, deleted_at: null, ...stamp(), ...row })
@@ -345,6 +351,12 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
       // 多账号：按请求体里出现的邮箱认人，token 里带 sub，后续 /user/me 据此返回对应账号
       const body = req.postData() || ''
       const u = backend.users.find((x) => body.includes(x.email)) ?? backend.user
+      const id = req.headers()['x-device-id']
+      if (id) {
+        const now = new Date().toISOString()
+        const mine = backend.devices.get(u.sub) ?? new Map<string, Row>()
+        backend.devices.set(u.sub, mine.set(id, { device_id: id, user_agent: req.headers()['user-agent'], created_at: now, updated_at: now }))
+      }
       return reply(route, 200, {
         token_type: 'Bearer', access_token: `e2e-at.${u.sub}`, refresh_token: `e2e-rt.${u.sub}`,
         expires_in: 7200, scope: 'user', sub: u.sub,
@@ -353,6 +365,20 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
     if (path.includes('/auth/v1/')) {
       const auth = req.headers()['authorization'] || ''
       const u = backend.users.find((x) => auth.endsWith(`e2e-at.${x.sub}`)) ?? backend.user
+      const mine = backend.devices.get(u.sub) ?? new Map<string, Row>()
+      const self = req.headers()['x-device-id'] ?? ''
+      // 被退出的设备不能续期；手里的访问令牌到期前仍可用，所以别的接口照常回
+      if (path.endsWith('/auth/v1/token') && !mine.has(self)) return reply(route, 400, { error: 'invalid_grant', error_description: 'invalid refresh token' })
+      if (path.endsWith('/auth/v1/token')) {
+        return reply(route, 200, { token_type: 'Bearer', access_token: `e2e-at.${u.sub}`, refresh_token: `e2e-rt.${u.sub}`, expires_in: 7200, scope: 'user', sub: u.sub })
+      }
+      if (path.endsWith('/auth/v1/revoke')) mine.delete(self)
+      if (path.endsWith('/user/authorized/devices')) return reply(route, 200, { data: [...mine.values()] })
+      if (path.includes('/user/authorized/devices/')) {
+        // 退出不存在的设备同样回 200（线上实测）
+        mine.delete(decodeURIComponent(path.split('/').pop()!))
+        return reply(route, 200, {})
+      }
       if (path.endsWith('/user/basic/edit')) {
         const b = req.postDataJSON() as { nickname?: string; avatar_url?: string }
         const p = { ...backend.profiles.get(u.sub) }
@@ -533,6 +559,18 @@ export async function attachCloudBase(context: BrowserContext, backend: CbBacken
         return reply(route, 200, { plan_id: 'free', plan_name: '免费版', status: 'active', expires_at: null, features: {} })
       }
       if (fn === 'list_purchase_plans') return reply(route, 200, [])
+      if (fn === 'request_my_device_wipe' || fn === 'cancel_my_device_wipe') {
+        for (const id of req.postDataJSON().p_device_ids) {
+          if (fn === 'request_my_device_wipe') backend.wipes.set(`${callerUid}|${id}`, Date.now())
+          else backend.wipes.delete(`${callerUid}|${id}`)
+        }
+        return reply(route, 200, true)
+      }
+      if (fn === 'device_wipe_age') {
+        const { p_uid, p_device_id } = req.postDataJSON()
+        const at = backend.wipes.get(`${p_uid}|${p_device_id}`)
+        return reply(route, 200, at === undefined ? null : Math.max(1, Math.floor((Date.now() - at) / 1000)))
+      }
       if (fn === 'my_account_closed') return reply(route, 200, backend.closed.has(callerUid))
       return reply(route, 200, null)
     }
