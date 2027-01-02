@@ -24,6 +24,7 @@ const { weakClientIp } = require('./weak-ip.js')
 const http = require('http')
 const crypto = require('crypto')
 const { SmtpSession, buildMime, withTimeout } = require('./smtp.js')
+const { buildImageMime } = require('./image-mail.js')
 const { issuePowChallenge, verifyPowSolution } = require('./pow.js')
 const { verifyCbToken } = require('./cb-auth.js')
 
@@ -164,7 +165,7 @@ function buildBody(f) {
     '时间：' + f.at,
     '联系方式：' + (f.contact || '（未填写）'),
     '站内回信：' + (f.canReply ? '可以，在管理后台「反馈」里写' : '不可以（提交时未登录）'),
-    ...(f.images ? ['截图：' + f.images + ' 张，在管理后台「反馈」里看'] : []),
+    ...(f.images ? ['截图：' + f.images + ' 张，见下方（后台「反馈」里也能看，保留 90 天）'] : []),
     '语言：' + (f.locale || '未知'),
     '版本：' + (f.appVersion || '未知'),
     'IP 哈希：' + f.ipHash,
@@ -356,7 +357,7 @@ const handleRequest = async (req, res) => {
   }
 
   // 截图只收已登记账号的；存不进去不影响文字，把存下的张数告诉前端
-  let images = 0
+  const images = []
   if (canReply && Array.isArray(payload.images)) {
     for (const [i, raw] of payload.images.slice(0, MAX_IMAGES).entries()) {
       const img = parseImage(raw)
@@ -364,7 +365,7 @@ const handleRequest = async (req, res) => {
       try {
         const r = await db.rpc('add_feedback_image', { p_id: rowId, p_n: i + 1, p_mime: img.mime, p_data: img.data })
         if (r.error) console.error('[send-feedback] image failed:', r.error)
-        else if (r.data === true) images++
+        else if (r.data === true) images.push(img)
       } catch (e) {
         console.error('[send-feedback] image threw:', e && e.message)
       }
@@ -383,21 +384,18 @@ const handleRequest = async (req, res) => {
         at,
         contact,
         canReply,
-        images,
+        images: images.length,
         locale,
         appVersion,
         ipHash,
         ua: req.headers['user-agent'] || '',
         message,
       })
-      const mime = buildMime(
-        '与链 ulink · 用户反馈' + (contact ? '（' + contact + '）' : ''),
-        body,
-        FEEDBACK_FROM,
-        FEEDBACK_TO,
-        looksLikeEmail(contact) ? contact : '',
-        'ulink.ren',
-      )
+      const subject = '与链 ulink · 用户反馈' + (contact ? '（' + contact + '）' : '')
+      const replyTo = looksLikeEmail(contact) ? contact : ''
+      const mime = images.length
+        ? buildImageMime({ subject, body, from: FEEDBACK_FROM, to: FEEDBACK_TO, replyTo, domain: 'ulink.ren', images })
+        : buildMime(subject, body, FEEDBACK_FROM, FEEDBACK_TO, replyTo, 'ulink.ren')
       await withTimeout(
         (async () => {
           await session.connect()
@@ -423,7 +421,7 @@ const handleRequest = async (req, res) => {
     .eq('id', rowId)
   if (upd.error) console.error('[send-feedback] update mail status failed:', upd.error)
 
-  sendJson(res, 200, { ok: true, mailSent, canReply, images })
+  sendJson(res, 200, { ok: true, mailSent, canReply, images: images.length })
 }
 
 // 外层兜底（2026-12-08 入口层审计）：PoW 认领 / 落库 / 回写等 RPC 在网络层抛异常时，
