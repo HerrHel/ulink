@@ -1,6 +1,8 @@
+import { nextTick } from 'vue'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { storageFailing } from '../../lib/storageFailing.js'
 import WorkspaceGuideBanner from '../../components/shell/WorkspaceGuideBanner.vue'
 import { setLocale } from '../../i18n/index.js'
 import { EDGE_ADDON_URL } from '../../config/urls.js'
@@ -134,6 +136,27 @@ describe('WorkspaceGuideBanner', () => {
     await vi.waitFor(() => expect(err()).toContain('没存上'))
     expect(input.element.value).toBe('github.com')
     w.unmount()
+  })
+
+  it('没写进本机时，哪种引导都不说已存好，只给重试；写成后恢复', async () => {
+    for (const kind of ['keepSaving', 'webSave', 'guestLocalSync'] as const) {
+      const w = mount(WorkspaceGuideBanner, { props: { prompt: { kind, localCount: 1 }, edgeUrl: EDGE_ADDON_URL } })
+      const before = w.text()
+      storageFailing.value = true
+      await nextTick()
+      expect(w.find('.ws-guide-title').text()).toBe('有内容还没写进本机')
+      expect(w.findAll('button, a').map((b) => b.text())).toEqual(['重试'])
+      storageFailing.value = false
+      await nextTick()
+      expect(w.text()).toBe(before)
+      w.unmount()
+    }
+    // 还没存过自己的：输入框留着
+    storageFailing.value = true
+    const cold = mount(WorkspaceGuideBanner, { props: { prompt: { kind: 'coldStartImport' }, edgeUrl: EDGE_ADDON_URL } })
+    expect(cold.find('[data-testid="lv-retention-url"]').exists()).toBe(true)
+    cold.unmount()
+    storageFailing.value = false
   })
 
   it('保存途中重复提交只存一次', async () => {

@@ -192,6 +192,8 @@ export const shareAppEn = {
     urlDuplicate: 'Already saved: “{title}” ({where})',
     urlFailed: 'Couldn’t save. Check your connection and try again',
     keepSavingTitle: '{n} saved. Add a few more you use often',
+    notWritten: 'Some changes aren’t written to this device',
+    notWrittenDesc: 'They may be lost if you close the page. Please retry',
     keepSavingJustSaved: 'Saved: {title}',
     keepSavingDesc: 'Add a few more and open them all from here',
     keepSavingDescGuest: 'Sign in to keep them on any phone',

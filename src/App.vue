@@ -533,8 +533,8 @@ onMounted(async () => {
     const cleanUrl = window.location.origin + window.location.pathname
     window.history.replaceState(null, '', cleanUrl)
     whenDataReady().then(() => {
-      if (saveFromExtension(incomingUrl, incomingTitle, incomingText)) markWebSaved()
-      else markWebSaveReady()
+      // 写进本机了才算在网页上存成一次
+      if (!saveFromExtension(incomingUrl, incomingTitle, incomingText, false, markWebSaved)) markWebSaveReady()
     })
   }
 })

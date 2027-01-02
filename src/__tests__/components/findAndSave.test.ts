@@ -228,13 +228,23 @@ describe('保存提示的安全', () => {
 
   it('没写进本机就不说已保存；连存两个各归各的', async () => {
     const disk = vi.spyOn(app, 'saveAppData').mockResolvedValue(false)
-    const says = vi.spyOn(useToastStore(), 'show')
-    save()
-    await vi.waitFor(() => expect(says).toHaveBeenCalled())
-    expect(says.mock.lastCall![0]).toContain('没能写入')
-    expect(extra()).toBeUndefined()
+    const written = vi.fn()
+    const notice = () => useToastStore().undoToast
+    saveFromExtension('https://new.example/a', '新网页', '', false, written)
+    await vi.waitFor(() => expect(notice()?.msg).toContain('没能写入'))
+    expect([notice()!.actionLabel, extra()]).toEqual(['重试', undefined])
+    notice()!.undoFn() // 还是写不进：继续给重试，不算存成
+    await vi.waitFor(() => expect(disk).toHaveBeenCalledTimes(2))
+    await nextTick()
+    expect(notice()!.actionLabel).toBe('重试')
+    expect(written).not.toHaveBeenCalled()
 
     disk.mockResolvedValue(true)
+    notice()!.undoFn()
+    await vi.waitFor(() => expect(notice()!.msg).toContain('「未分类」'))
+    expect(written).toHaveBeenCalledTimes(1)
+    expect(useDataStore().bookmarks.filter(b => b.title === '新网页')).toHaveLength(1)
+
     saveFromExtension('https://one.example/', '第一个')
     saveFromExtension('https://two.example/', '第二个')
     await vi.waitFor(() => expect(extra()).toBeTruthy())

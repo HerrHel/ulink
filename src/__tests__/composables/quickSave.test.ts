@@ -39,6 +39,14 @@ describe('quickSaveUrl', () => {
     expect(assist.fetchUrlMetadataAsync).not.toHaveBeenCalled()
   })
 
+  it('没写进本机返回 unsaved，不当成已存好；书签仍在列表里', async () => {
+    vi.mocked(saveAppData).mockResolvedValueOnce(false)
+    const r = await quickSaveUrl('https://fail.example.com')
+    expect(r.status).toBe('unsaved')
+    expect(saved((r as { id: string }).id).url).toBe('https://fail.example.com')
+    expect(useToastStore().undoToast?.actionLabel).toBe('重试')
+  })
+
   it('认不出标题、只认得平台、预填分包加载失败时都用域名', async () => {
     const title = async (u: string) => saved((await quickSaveUrl(u) as { id: string }).id).title
     expect(await title('https://www.foo.example.com/a')).toBe('foo.example.com')

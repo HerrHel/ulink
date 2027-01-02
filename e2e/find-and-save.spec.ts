@@ -127,3 +127,34 @@ test('搜索框里 Tab 到清除按钮按回车，只清空不打开网站', asy
   await expect(search).toHaveValue('')
   expect(context.pages()).toHaveLength(1)
 })
+
+for (const width of [375, 1280]) {
+  test(`宽 ${width}：写不进本机时首页不说已存好，重试后存住且不重复`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 })
+    await page.addInitScript(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, ...args) {
+        if ((window as unknown as { __full?: boolean }).__full) throw new DOMException('full', 'QuotaExceededError')
+        return put.call(this, value, ...args)
+      }
+    })
+    await page.goto('/app', { waitUntil: 'domcontentloaded' })
+    const input = page.getByTestId('lv-retention-url')
+    await input.waitFor({ timeout: 15000 })
+    await page.evaluate(() => { (window as unknown as { __full?: boolean }).__full = true })
+    await input.fill('https://full.example/')
+    await page.getByTestId('lv-retention-add').click()
+    const banner = page.locator('.ws-guide-banner')
+    await expect(banner).toContainText('有内容还没写进本机')
+    await expect(banner).not.toContainText('已存好')
+    await expect(page.locator('.undo-toast')).toContainText('没能写入本机存储')
+    await shot(page, `unsaved-${width}`)
+
+    await page.evaluate(() => { (window as unknown as { __full?: boolean }).__full = false })
+    await page.getByTestId('lv-retention-retry').click()
+    await expect(page.getByTestId('lv-retention-retry')).toHaveCount(0)
+    await expect(banner).toContainText('已存好')
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(page.locator('#cardGrid .card').filter({ hasText: 'full.example' })).toHaveCount(1, { timeout: 15000 })
+  })
+}

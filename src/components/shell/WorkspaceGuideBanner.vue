@@ -13,7 +13,9 @@
       <span class="ws-guide-desc">{{ descParts[0] }}<template v-if="descParts.length > 1"><kbd v-for="k in descKeys" :key="k">{{ k }}</kbd>{{ descParts[1] }}</template></span>
     </div>
     <div class="ws-guide-actions">
-      <template v-if="prompt.kind === 'guestShareSync' || prompt.kind === 'guestLocalSync'">
+      <!-- 没写进本机时只说这件事，写成后自动回到原来的引导 -->
+      <button v-if="unwritten" type="button" class="btn btn-primary btn-xs" data-testid="lv-retention-retry" @click="retrySave()">{{ t('common.retry') }}</button>
+      <template v-else-if="prompt.kind === 'guestShareSync' || prompt.kind === 'guestLocalSync'">
         <button
           type="button"
           class="btn btn-primary btn-xs"
@@ -77,6 +79,7 @@
       </template>
     </div>
     <button
+      v-if="!unwritten"
       type="button"
       class="ws-guide-close"
       data-testid="lv-retention-dismiss"
@@ -120,7 +123,8 @@ import { isDesktopEdge } from '../../lib/browserEnv.js'
 import { webSaveBookmarklet } from '../../lib/webSaveBookmarklet.js'
 import { lastImportCount } from '../../lib/retentionPrompts.js'
 import { quickSaveUrl } from '../../composables/domain/quickSave.js'
-import { openSaved } from '../../composables/domain/useBookmark.js'
+import { openSaved, retrySave } from '../../composables/domain/useBookmark.js'
+import { storageFailing } from '../../lib/storageFailing.js'
 import { useDataStore } from '../../stores/data.js'
 import type { WorkspacePrompt } from '../../lib/retentionPrompts.js'
 
@@ -151,7 +155,10 @@ const bookmarklet = webSaveBookmarklet()
 const webSaveTried = ref(false)
 const isMac = /Macintosh/.test(navigator.userAgent)
 
-const canSave = computed(() => props.prompt.kind === 'coldStartImport' || props.prompt.kind === 'keepSaving')
+/** 有内容没写进本机。还没存过自己的书签时不提：输入框得留着让他存第一个 */
+const unwritten = computed(() => storageFailing.value && props.prompt.kind !== 'coldStartImport')
+
+const canSave = computed(() => !unwritten.value && (props.prompt.kind === 'coldStartImport' || props.prompt.kind === 'keepSaving'))
 const inputEl = ref<HTMLInputElement | null>(null)
 const url = ref('')
 const error = ref('')
@@ -179,7 +186,7 @@ async function submit(force = false) {
   existingId.value = ''
   try {
     const res = await quickSaveUrl(text, force)
-    if (res.status === 'saved') {
+    if (res.status === 'saved' || res.status === 'unsaved') {
       lastSavedId.value = res.id
       if (url.value.trim() === text) url.value = ''
       // 收起手机键盘，好看到刚存下的书签；电脑上留在输入框里接着存
@@ -201,10 +208,12 @@ async function submit(force = false) {
 const iconSvg = computed(() => {
   if (props.prompt.kind === 'guestShareSync' || props.prompt.kind === 'guestLocalSync') return I.cloud
   if (props.prompt.kind === 'aiOrganizeImport') return I.sparkles
+  if (unwritten.value) return I.alert
   return props.prompt.kind === 'keepSaving' || props.prompt.kind === 'webSave' ? I.check : I.link
 })
 
 const titleText = computed(() => {
+  if (unwritten.value) return t('retention.notWritten')
   if (props.prompt.kind === 'guestShareSync') return t('retention.guestShareTitle')
   if (props.prompt.kind === 'guestLocalSync') return tN('retention.guestLocalTitle', props.prompt.localCount ?? 0)
   if (props.prompt.kind === 'aiOrganizeImport') {
@@ -225,6 +234,7 @@ const titleText = computed(() => {
 })
 
 const descText = computed(() => {
+  if (unwritten.value) return t('retention.notWrittenDesc')
   if (props.prompt.kind === 'guestShareSync') return t('retention.guestShareDesc')
   if (props.prompt.kind === 'guestLocalSync') return t('retention.guestLocalDesc')
   if (props.prompt.kind === 'aiOrganizeImport') return t(props.guest ? 'retention.aiOrganizeDescGuest' : 'retention.aiOrganizeDesc')

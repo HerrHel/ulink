@@ -22,6 +22,7 @@ import { getParentOrigin, postToExtension as post, setParentOrigin } from './ext
 import { findDuplicateBookmarks, askSamePage, openBmModal, bmForm, autoFetchFromUrl } from './domain/useBookmark.js'
 import { whenDataReady } from '../lib/dataReady.js'
 import { markWebSaved, markWebSaveReady } from '../lib/retentionPrompts.js'
+import { saveAppData } from '../stores/app.js'
 import { cleanWebTitle } from '../lib/webTitle.js'
 
 let _installed = false
@@ -172,8 +173,8 @@ export function useExtPanel(env: { framed?: boolean; ancestorOrigins?: ArrayLike
       store.matchedId = exact ? exact.id : null
       const key = url ? url + '|' + (exact ? '1' : '0') : ''
       if (url && key !== _lastMatchedKey) {
-        // 同一页由未收藏变为已收藏：刚在侧边栏存成了
-        if (exact && _lastMatchedKey === url + '|0') markWebSaved()
+        // 同一页由未收藏变为已收藏：刚在侧边栏加上，写进本机了才算存成
+        if (exact && _lastMatchedKey === url + '|0') void saveAppData().then((ok) => { if (ok) markWebSaved() })
         _lastMatchedKey = key
         post({ type: 'matched', url, saved: !!exact })
       }

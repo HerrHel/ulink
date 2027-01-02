@@ -69,6 +69,7 @@ export const programmaticZh = {
     savedGone: '这条书签已经不在这里了',
     finishFormFirst: '先保存或关掉正在填写的书签',
     savedNotPersisted: '已加进列表，但没能写入本机存储，关掉页面可能会丢',
+    retrySaved: '已写进本机',
     undone: '已撤销',
     dupeFound: '发现已有书签「{title}」',
     dupeSameDomain: '，网址域名相同但路径不同。',
