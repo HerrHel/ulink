@@ -1,7 +1,7 @@
 /**
  * importPreview.ts — 把导入计划整理成预览里的清单。只读，不改任何数据。
  */
-import { planImport, type LocalData } from './importPlan.js'
+import { planImport, type ImportPlan, type LocalData } from './importPlan.js'
 import { safeGetItem } from '../../lib/storageSafe.js'
 import type { AppData } from '../../types.js'
 import type { RestoreRef } from '../../stores/importPreview.js'
@@ -47,7 +47,11 @@ const differs = (incoming: Item, local: Item) => ['title', 'name', 'url', 'notes
   .some(k => !!incoming[k] && JSON.stringify(incoming[k]) !== JSON.stringify(local[k]))
 
 export function buildImportPreview(data: Partial<AppData>, local: LocalData, purged: Set<string>, damaged = 0): ImportPreview {
-  const plan = planImport(data, local, purged)
+  return describePlan(planImport(data, local, purged), data, local, damaged)
+}
+
+/** 计划已经算好时用这个：大批量导入算一次计划要好几百毫秒 */
+export function describePlan(plan: ImportPlan, data: Partial<AppData>, local: LocalData, damaged = 0): ImportPreview {
   const restorable: ImportPreview['restorable'] = []
   const existing: PreviewRow[] = []
   let differing = 0

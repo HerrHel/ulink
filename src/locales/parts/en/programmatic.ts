@@ -42,6 +42,8 @@ export const programmaticEn = {
     dataDamaged_one: '{n} damaged record on this device; the original data was saved',
     dataUnreadable: 'Data on this device could not be read; the original was saved',
     dataDamagedDownload: 'Download original',
+    importReading: 'Reading the file, please wait…',
+    importing: 'Importing {n} bookmarks. The page may pause for a moment, please keep it open…',
     importedBookmarks: '{n} bookmarks',
     importedBookmarks_one: '{n} bookmark',
     importedCategories: '{n} categories',

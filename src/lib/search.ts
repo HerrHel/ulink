@@ -4,7 +4,7 @@
  *
  * PERF-5：fuse.js / pinyin-pro 动态 import，不进首包；未就绪时用 includes 降级。
  */
-import { shallowRef } from 'vue'
+import { shallowRef, toRaw } from 'vue'
 import type { Bookmark, SiblingGroup, CustomAttribute } from '../types.js'
 import { isThreePartCipher } from '../crypto.js'
 import type { searchSemanticBookmarks as SemanticFn } from './ai/semanticSearch.js'
@@ -482,9 +482,10 @@ export function searchBookmarkIds(
     // 万级规模：增量倒排引擎（Worker 常驻）；结果未到时 includes 降级先顶上
     largeScaleSearch.sync({ bookmarks, customAttributes }, version)
     const res = largeScaleSearch.query(q, { kinds: 'bm' })
+    // 过渡结果：引擎回包后 resultTick 会触发重算，这里读原始数据，省去上万条的响应式开销
     matchedIds = res
       ? new Set(res.hits.map(h => h.id))
-      : _andOfTerms(q, term => _fallbackBmIds(bookmarks, term, customAttributes))
+      : _andOfTerms(q, term => _fallbackBmIds(toRaw(bookmarks), term, customAttributes))
   } else if (!_ensureBookmarkBase(bookmarks, customAttributes, version, needsRebuild) || !_bmFuse) {
     matchedIds = _andOfTerms(q, term => _fallbackBmIds(bookmarks, term, customAttributes))
   } else {
@@ -684,8 +685,9 @@ export function searchWithHighlights(
   } else if (largeRes === null || !_ensureBookmarkBase(bookmarks, customAttributes, version, needsRebuildBm) || !_bmFuse) {
     // largeRes === null：大规模模式下 Worker 结果未到，直接 includes 降级（绝不在主线程建 Fuse）
     // 降级：无高亮
-    const bmIds = _andOfTerms(q, term => _fallbackBmIds(bookmarks, term, customAttributes))
-    bookmarkResults = bookmarks.filter(b => !b.deletedAt && bmIds.has(b.id)).slice(0, maxResults).map(b => ({
+    const list = largeRes === null ? toRaw(bookmarks) : bookmarks
+    const bmIds = _andOfTerms(q, term => _fallbackBmIds(list, term, customAttributes))
+    bookmarkResults = list.filter(b => !b.deletedAt && bmIds.has(b.id)).slice(0, maxResults).map(b => ({
       id: b.id, title: _plain(b.title || ''), url: _plain(b.url || ''), _highlights: {},
     }))
     const grpIds = _andOfTerms(q, term => _fallbackGrpIds(groups, term, bookmarkMap, customAttributes))
